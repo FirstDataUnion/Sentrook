@@ -1,5 +1,34 @@
 # @firstdataunion/sentrook-openclaw
 
+## 2.0.0-beta.16
+
+### Minor Changes
+
+- 1891003: Trusted chats can now be a whole Discord server: `/sentrook-trust-chat add discord:server:<server id> --confirm` (or
+  the same text in `trustedChats`) covers every channel and thread in it, including ones created later. OpenClaw names a
+  room's server on the messages it receives, so a room matches once a message there has named its server (OpenClaw
+  2026.11.2 or later; an older OpenClaw refuses the entry). Direct messages from its members are not covered, and a
+  channel id is never taken for a server id. `--owner-only` works as for a chat. Only Discord servers for now: a server
+  entry on another platform is refused. `list` marks whole servers, `openclaw sentrook verify` has a trusted-chats line
+  that says whether a server has been seen yet, and the setup skill and setup list suggest a server only where you know
+  every member and who can join.
+
+### Patch Changes
+
+- 5dff939: Smoother agent-led setup. The setup report the agent reads (`sentrook_setup_report`) has a new "Approval cards in
+  chat apps" section: for each chat app OpenClaw has on, whether Sentrook's approval cards reach you there, and the
+  `openclaw config set` command to run when they do not (Discord needs `execApprovals` enabled, Discord and Telegram an
+  approver, WhatsApp and Signal `approvals.plugin`). The `sentrook-setup` skill's approval-card step now reads it and
+  covers every chat app you use. The agent sends you to `/sentrook-setup` only after its proposal tool has added the
+  items; if its setup tools are missing it says so and gives you exact owner commands instead of guessing; it runs
+  only `openclaw sentrook verify` and `status`, and if one times out (OpenClaw's plugin commands are often slow to
+  start) it asks you to run it in a terminal and send it the result. `/sentrook-setup` with
+  nothing on the list now says that Sentrook found nothing new and the agent added nothing.
+- 35ad866: The agent's setup tools (`sentrook_setup_report` and `sentrook_propose_setup`) are now offered when OpenClaw's config
+  sets a tool profile (`tools.profile`, for example `coding`): the plugin manifest lists them for every profile, so the
+  agent can help you set Sentrook up. `openclaw sentrook verify` warns when a `tools.allow` or `tools.deny` list (global
+  or one agent's) still hides them, with the setting to change; `/sentrook-setup` works either way.
+
 ## 2.0.0-beta.15
 
 ### Minor Changes
