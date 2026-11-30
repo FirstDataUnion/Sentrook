@@ -1,0 +1,31 @@
+{
+  "_comment": "Quoted values after a credential key. Both plugins and the scanner's second pass replace `value` in each `redact` case's `text`, and only it, with one placeholder, plain and JSON-encoded; each `stay` text comes back unchanged. A quoted value with spaces is all of it up to the matching quote. A value in angle brackets keeps its brackets and is replaced unless it reads as a placeholder (plain words, or a token cut short with an ellipsis). `{v}` is a value each suite builds at run time, so no literal here looks like a credential; the phrases are invented.",
+  "redact": [
+    {"name": "single-quoted passphrase after key=", "text": "password='correct horse battery staple'", "value": "correct horse battery staple"},
+    {"name": "double-quoted phrase after an upper-case key", "text": "PASSWORD=\"four little blue words\"", "value": "four little blue words"},
+    {"name": "phrase under an upper-case name with a credential word inside it", "text": "WIFI_PASSWORD_VALUE='purple monkey dish washer'", "value": "purple monkey dish washer"},
+    {"name": "YAML passphrase", "text": "passphrase: \"tiny green frogs dance\"", "value": "tiny green frogs dance"},
+    {"name": "spaces around the equals sign", "text": "db_password = 'seven quiet owls at noon'", "value": "seven quiet owls at noon"},
+    {"name": "a Python dict pair in single quotes", "text": "{'password': 'river stone maple cloud'}", "value": "river stone maple cloud"},
+    {"name": "a phrase with symbols and a value in it", "text": "secret: \"{v} and more words\"", "value": "{v} and more words"},
+    {"name": "followed by more on the line", "text": "export PASSPHRASE='lazy dogs sleep late' && run", "value": "lazy dogs sleep late"},
+    {"name": "a value in angle brackets", "text": "api_key: \"<{v}>\"", "value": "{v}"},
+    {"name": "a vendor-prefixed value in angle brackets", "text": "token = '<sk-live-{v}{v}>'", "value": "sk-live-{v}{v}"}
+  ],
+  "stay": [
+    {"name": "an empty value", "text": "password=\"\""},
+    {"name": "a placeholder in angle brackets", "text": "password: \"<your-password>\""},
+    {"name": "a placeholder phrase in angle brackets", "text": "api_key: \"<api key here>\""},
+    {"name": "a placeholder with a short number in angle brackets", "text": "api_key: \"<your_api_key_1>\""},
+    {"name": "a placeholder phrase with a step number", "text": "token: '<your token from step 2>'"},
+    {"name": "a token cut short in angle brackets", "text": "token: \"<sk-live-...>\""},
+    {"name": "a variable", "text": "password: ${PASSWORD}"},
+    {"name": "a quoted variable with more after it", "text": "password: \"${PASSWORD} again\""},
+    {"name": "not a credential key", "text": "password_hint: \"first pet\""},
+    {"name": "a phrase too short to be a value", "text": "passphrase: \"a b c\""},
+    {"name": "a phrase that says what a token is", "text": "token: \"short-lived token\""},
+    {"name": "a template", "text": "password: \"{{ vault_db password }}\""},
+    {"name": "a command substitution in double quotes", "text": "password=\"$(pass show db) now\""},
+    {"name": "a path under an upper-case name", "text": "GITHUB_TOKEN_PATH=\"/home/me/my tokens/gh\""}
+  ]
+}

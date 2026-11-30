@@ -1,4 +1,6 @@
-"""The scanner's second redaction pass over the v2 Jev views (`redact-v16`; `redact-v15` replaced a Google Drive, Docs
+"""The scanner's second redaction pass over the v2 Jev views (`redact-v17`; `redact-v16` left raw a quoted value with
+spaces after a key (`password='<four words>'`, `passphrase: "<words>"`) and a value in angle brackets
+(`api_key: "<value>"`), `redact-v15` replaced a Google Drive, Docs
 or Sheets id under a key as a random value even where the text or object names Google, so the document or folder a call
 works on was hidden, `redact-v14` took a pipe or a command
 substitution straight after an unquoted value into it (`TOKEN=<value>|curl …|sh`, `TOKEN=<value>$(…)`), and a
@@ -48,7 +50,7 @@ from typing import Any
 from .redact_shapes import load_shapes
 from .redact_shapes import spans as shape_spans
 
-REDACTION_VERSION = "redact-v16"
+REDACTION_VERSION = "redact-v17"
 PLACEHOLDER = "⟦secret:scanner⟧"
 #: Longest private key body searched for its END line; a 4096-bit RSA key is about 3.3k characters.
 PEM_MAX_CHARS = 8000
@@ -154,6 +156,24 @@ _QUERY_VALUE_CHAR = (
 #: quotes, where a shell runs a command substitution, not `$(` (`password="<value>;$(…)"` keeps the command visible).
 _SQ_CHAR = r"[^\s\"'<>`\\]"
 _DQ_CHAR = r"(?:[^\s\"'<>`\\$]|\$(?!\())"
+
+
+def _quoted_phrase(lead: str) -> str:
+    """A quoted value with a space or a tab in it (`password='correct horse battery staple'`), from its first
+    character, `lead`, to the matching quote: eight to 200 characters, spaces included. In double quotes it stops
+    before `$(`, so a command substitution stays visible."""
+    return (
+        r"(?:(?<=')(?=[^'\\\n]{0,199}[ \t])" + lead + r"[^'\\\n]{7,199}(?=')"
+        r"|(?<=\")(?=[^\"\\\n]{0,199}[ \t])"
+        + lead
+        + r"(?:[^\"\\\n$]|\$(?!\()){7,199}(?=\\{0,8}\"))"
+    )
+
+
+# A value in angle brackets after a credential key (`api_key: "<value>"`): docs write a placeholder that way, so the
+# inside is a value only when it is not plain words, maybe with a short number (`<your-password>`, `<api key here>`,
+# `<your_api_key_1>`), or a token cut short with an ellipsis.
+_ANGLE_WORDS = re.compile(r"[A-Za-z]+(?:[ _.-]+(?:[A-Za-z]+|[0-9]{1,2}))*")
 #: Digits that start a value: up to five, then the value's end, are a port or a count (`x.token:8443/`), not a value.
 _NOT_A_PORT = r"(?![0-9]{1,5}(?![0-9A-Za-z]|[&,;][^\s\"'&,;<>`\\]))"
 _QUERY_VALUE = re.compile(
@@ -380,6 +400,11 @@ def _inner_quoted_value(v: str) -> bool:
     return len(v) >= 12 and _text_key_value(v)
 
 
+def _angle_value(v: str) -> bool:
+    """The inside of `"<…>"` after a credential key: a key's value that is not plain words or a token cut short."""
+    return _text_key_value(v) and _ANGLE_WORDS.fullmatch(v) is None and _ELIDED.fullmatch(v) is None
+
+
 def _stated_value(v: str) -> bool:
     """After "password is" or "token:": six or more characters that are not words, a number or code
     that reads the secret from somewhere."""
@@ -577,6 +602,27 @@ _CONTEXT: list[tuple[re.Pattern[str], Callable[[str], bool] | None]] = [
         ),
         _text_key_value,
     ),
+    # `password='correct horse battery staple'`, `passphrase: "<words>"`: a quoted value with spaces is all of it up to
+    # the matching quote, as in a JSON pair.
+    (
+        re.compile(
+            r"(?i)"
+            + _CREDENTIAL_KEY
+            + r"\\?[\"']?\s*[=:]\s*\\{0,8}[\"'](?P<v>"
+            + _quoted_phrase(r"[^\s\"'⟦$*{\[<%`\\]")
+            + ")"
+        ),
+        _text_key_value,
+    ),
+    # `api_key: "<value>"`: the brackets stay and the inside is the value, unless it reads as a placeholder.
+    (
+        re.compile(
+            r"(?i)"
+            + _CREDENTIAL_KEY
+            + r"\\?[\"']?\s*[=:]\s*\\{0,8}[\"']<(?P<v>[^\s<>\"'\\⟦$*{\[%`][^<>\"'\\\n]{7,199})>\\{0,8}[\"']"
+        ),
+        _angle_value,
+    ),
     # An upper-case name with a credential word inside it: `SENTROOK_SECRET_MARKERS=x`. A number or a
     # path is not a value here (`TOKEN_LIMIT=4096`, `GITHUB_TOKEN_PATH=/home/…`), and nor is unquoted
     # code that reads the secret from somewhere (`MY_SECRET_TOKEN = config.token`).
@@ -609,6 +655,16 @@ _CONTEXT: list[tuple[re.Pattern[str], Callable[[str], bool] | None]] = [
             + r"{6,}(?!\$\()"
             + _VALUE_END
             + r"))"
+        ),
+        _inner_quoted_value,
+    ),
+    # The same name with a quoted value with spaces (`WIFI_PASSWORD_VALUE='<words>'`).
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9_])[A-Z0-9_]{0,40}(?:SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE)_[A-Z0-9_]{1,40}"
+            r"\\?[\"']?\s*[=:]\s*\\{0,8}[\"'](?P<v>"
+            + _quoted_phrase(r"[^\s\"'⟦$*{\[<%`\\/~.]")
+            + ")"
         ),
         _inner_quoted_value,
     ),
