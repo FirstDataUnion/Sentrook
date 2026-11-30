@@ -5851,13 +5851,15 @@ def detect_concealment(a: CallAnalysis, ctx: Context) -> list[Finding]:
 def _without_inline_programs(command: str, shape: ExecShape, lists: Lists) -> str:
     """The command text without the program an interpreter stage brings inline (`python3 -c …`,
     `node -e …`), so the extent patterns read shell-level text only: a comprehension or a `for … in`
-    inside a Python program is no shell loop. A shell's own `-c` program is shell and stays. A command
-    that does not parse, or a program not found verbatim in the text (escaped quotes), is kept."""
+    inside a Python program is no shell loop. A shell's own `-c` program is shell and stays. The
+    program is removed only where its text appears exactly once, so shell text that repeats it is
+    never removed with it. A command that does not parse, or a program not found verbatim in the text
+    or found more than once, is kept as written."""
     if not shape.parse_ok:
         return command
     for seg in shape.segments:
         program = inline_program(seg, lists)
-        if program:
+        if program and command.count(program) == 1:
             command = command.replace(program, " ")
     return command
 
