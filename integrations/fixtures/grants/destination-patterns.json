@@ -283,6 +283,16 @@
       "target": "slack:C0B0QV5434G"
     },
     {
+      "typed": "channel:1498*",
+      "ok": true,
+      "target": "channel:1498333845953712258"
+    },
+    {
+      "typed": "#1498*",
+      "ok": true,
+      "target": "channel:1498333845953712258"
+    },
+    {
       "typed": "discord:*",
       "ok": true,
       "target": "discord:#daily-brief"

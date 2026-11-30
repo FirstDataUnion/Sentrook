@@ -244,6 +244,19 @@ _PLATFORM_KEYS = ("channel", "platform", "service")
 _CHANNEL_PREFIXES = ("channel:", "group:", "thread:")
 #: A channel id a send may write bare (`channelId`): with a digit, no glob. A bare name is not one.
 _BARE_ID = re.compile(r"(?=.*\d)[a-z0-9_-]{3,}")
+#: A channel id a binding may write with a glob (`channel:1498*`): a digit in its literal part.
+_GLOB_ID = re.compile(r"(?=.*\d)[a-z0-9_*?-]+")
+
+
+def _id_form(id_: str) -> str | None:
+    """A `channel:<id>` or `#<id>` binding's id as a send writes it bare (`channelId`), a `?` read as `*`
+    (the relevance filter matches only `*`); None for a name. A glob id keeps the minimum length even
+    where the pattern's platform was met: its literal part may be a digit or two."""
+    if _BARE_ID.fullmatch(id_):
+        return id_
+    if _GLOB_ID.fullmatch(id_):
+        return id_.replace("?", "*")
+    return None
 
 
 def call_platform(args: Any, kind: str, reported: str | None = None) -> str | None:
@@ -266,7 +279,7 @@ def _destination_forms(pattern: str, platform: str | None) -> list[tuple[str, bo
     when the send is on that platform (`call_platform`), a bare id left that way only as a channel target
     or a whole argument (never inside a direct message's `user:<id>`); a `#name` as the channel target
     `channel:name` (or `group:`, `thread:`); and a `channel:<id>` (or `group:`, `thread:`) or `#<id>` as
-    the bare id, as a send writes it in `channelId`."""
+    the bare id, as a send writes it in `channelId`, also when the id has a glob (`channel:1498*`)."""
     forms = [(pattern, False)]
     bare_id = None
     head, sep, rest = pattern.partition(":")
@@ -277,13 +290,13 @@ def _destination_forms(pattern: str, platform: str | None) -> list[tuple[str, bo
             forms.append((rest, True))
     for form, short_ok in list(forms):
         prefix = next((p for p in _CHANNEL_PREFIXES if form.startswith(p)), "")
-        if prefix and _BARE_ID.fullmatch(form[len(prefix) :]):
-            forms.append((form[len(prefix) :], short_ok))
+        if prefix and (id_ := _id_form(form[len(prefix) :])):
+            forms.append((id_, short_ok and bool(_BARE_ID.fullmatch(id_))))
     for form, short_ok in list(forms):
         if form.startswith("#"):
             forms += [(prefix + form[1:], short_ok) for prefix in _CHANNEL_PREFIXES]
-            if _BARE_ID.fullmatch(form[1:]):
-                forms.append((form[1:], short_ok))
+            if id_ := _id_form(form[1:]):
+                forms.append((id_, short_ok and bool(_BARE_ID.fullmatch(id_))))
     if bare_id:
         forms += [(prefix + bare_id, True) for prefix in _CHANNEL_PREFIXES]
         forms.append((json.dumps(bare_id), True))

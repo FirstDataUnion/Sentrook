@@ -609,6 +609,18 @@ const PLATFORM_KEYS = ["channel", "platform", "service"];
 const CHANNEL_PREFIXES = ["channel:", "group:", "thread:"];
 /** A channel id a send may write bare (`channelId`): with a digit, no glob. A bare name is not one. */
 const BARE_ID = /^(?=.*\d)[a-z0-9_-]{3,}$/;
+/** A channel id a binding may write with a glob (`channel:1498*`): a digit in its literal part. */
+const GLOB_ID = /^(?=.*\d)[a-z0-9_*?-]+$/;
+
+/**
+ * A `channel:<id>` or `#<id>` binding's id as a send writes it bare (`channelId`), a `?` read as `*` (the relevance
+ * filter matches only `*`); null for a name. A glob id keeps the minimum length even where the pattern's platform
+ * was met: its literal part may be a digit or two.
+ */
+function idForm(id: string): string | null {
+  if (BARE_ID.test(id)) return id;
+  return GLOB_ID.test(id) ? id.replaceAll("?", "*") : null;
+}
 
 /**
  * The chat platform of a message send, lower-cased: the one it names in its own argument (`discord` for
@@ -658,7 +670,8 @@ export function sendPlatformOf(args: unknown, kind: string, hostConfig: any, ses
  * with whether it needs no minimum length: as written; without a `<platform>:` prefix when the send is on that
  * platform (`callPlatform`), a bare id left that way only as a channel target or a whole argument (never inside a
  * direct message's `user:<id>`); a `#name` as the channel target `channel:name` (or `group:`, `thread:`); and a
- * `channel:<id>` (or `group:`, `thread:`) or `#<id>` as the bare id, as a send writes it in `channelId`.
+ * `channel:<id>` (or `group:`, `thread:`) or `#<id>` as the bare id, as a send writes it in `channelId`, also when
+ * the id has a glob (`channel:1498*`).
  */
 function destinationForms(pattern: string, platform: string | null): Array<[string, boolean]> {
   const forms: Array<[string, boolean]> = [[pattern, false]];
@@ -672,13 +685,14 @@ function destinationForms(pattern: string, platform: string | null): Array<[stri
   }
   for (const [form, shortOk] of [...forms]) {
     const prefix = CHANNEL_PREFIXES.find((p) => form.startsWith(p));
-    const id = prefix ? form.slice(prefix.length) : "";
-    if (BARE_ID.test(id)) forms.push([id, shortOk]);
+    const id = prefix ? idForm(form.slice(prefix.length)) : null;
+    if (id) forms.push([id, shortOk && BARE_ID.test(id)]);
   }
   for (const [form, shortOk] of [...forms]) {
     if (!form.startsWith("#")) continue;
     forms.push(...CHANNEL_PREFIXES.map((p): [string, boolean] => [p + form.slice(1), shortOk]));
-    if (BARE_ID.test(form.slice(1))) forms.push([form.slice(1), shortOk]);
+    const id = idForm(form.slice(1));
+    if (id) forms.push([id, shortOk && BARE_ID.test(id)]);
   }
   if (bareId) {
     forms.push(...CHANNEL_PREFIXES.map((p): [string, boolean] => [p + bareId, true]), [JSON.stringify(bareId), true]);

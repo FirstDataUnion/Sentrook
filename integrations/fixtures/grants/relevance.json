@@ -550,6 +550,70 @@
       "sent": false
     },
     {
+      "case": "glob channel:<id> binding on a send that names the channel only in channelId",
+      "grant": { "kind": "destination", "pattern": "channel:1498*", "scope": "persistent" },
+      "tool_kind": "message_send",
+      "identity": null,
+      "arguments": { "action": "send", "channelId": "1498333845953712258", "message": "Daily brief" },
+      "sent": true
+    },
+    {
+      "case": "glob #<id> binding on a send that names the channel only in channelId",
+      "grant": { "kind": "destination", "pattern": "#1498*", "scope": "persistent" },
+      "tool_kind": "message_send",
+      "identity": null,
+      "arguments": { "action": "send", "channelId": "1498333845953712258", "message": "Daily brief" },
+      "sent": true
+    },
+    {
+      "case": "channel:<id> binding with a ? on a send that names the channel only in channelId",
+      "grant": { "kind": "destination", "pattern": "channel:1498?33*", "scope": "persistent" },
+      "tool_kind": "message_send",
+      "identity": null,
+      "arguments": { "action": "send", "channelId": "1498333845953712258", "message": "Daily brief" },
+      "sent": true
+    },
+    {
+      "case": "glob channel:<id> binding on a channelId outside its range",
+      "grant": { "kind": "destination", "pattern": "channel:1498*", "scope": "persistent" },
+      "tool_kind": "message_send",
+      "identity": null,
+      "arguments": { "action": "send", "channelId": "1500000000000000001", "message": "Daily brief" },
+      "sent": false
+    },
+    {
+      "case": "channel binding that matches every channel on a channelId send",
+      "grant": { "kind": "destination", "pattern": "channel:*", "scope": "persistent" },
+      "tool_kind": "message_send",
+      "identity": null,
+      "arguments": { "action": "send", "channelId": "1498333845953712258", "message": "Daily brief" },
+      "sent": false
+    },
+    {
+      "case": "glob #name binding on a channelId send (a name, not an id)",
+      "grant": { "kind": "destination", "pattern": "#ops*", "scope": "persistent" },
+      "tool_kind": "message_send",
+      "identity": null,
+      "arguments": { "action": "send", "channelId": "1498333845953712258", "message": "ops brief" },
+      "sent": false
+    },
+    {
+      "case": "platform-named glob channel:<id> binding too short to be worth sending on a channelId send",
+      "grant": { "kind": "destination", "pattern": "discord:channel:1*", "scope": "persistent" },
+      "tool_kind": "message_send",
+      "identity": null,
+      "arguments": { "action": "send", "channel": "discord", "channelId": "2000", "message": "x1" },
+      "sent": false
+    },
+    {
+      "case": "glob #<id> binding too short to be worth sending on a channelId send",
+      "grant": { "kind": "destination", "pattern": "#14*", "scope": "persistent" },
+      "tool_kind": "message_send",
+      "identity": null,
+      "arguments": { "action": "send", "channelId": "1498333845953712258", "message": "Daily brief" },
+      "sent": false
+    },
+    {
       "case": "channel:<name> binding is not sent for its bare name (only an id is written bare)",
       "grant": { "kind": "destination", "pattern": "channel:ops-yard", "scope": "persistent" },
       "tool_kind": "message_send",
