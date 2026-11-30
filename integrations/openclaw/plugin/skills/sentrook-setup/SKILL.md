@@ -28,6 +28,16 @@ There are two entry points:
 - **Do the looking yourself.** Never ask the owner something you can find out from your own scheduled jobs, skills,
   MCP servers, the setup report or this conversation. Most owners would have to ask you anyway.
 
+## Calling the setup tools
+
+Sentrook gives you two setup tools, `sentrook_setup_report` and `sentrook_propose_setup`. OpenClaw (from 2026.11) can keep a plugin's tools in its tool catalog instead of listing them among your tools by name, and then calling one by its bare name says the tool is not found. So if a setup tool is not among your tools, or calling it by name says it is not found, find it with `tool_search` (search for `sentrook`) and call it through the catalog's dispatcher, `dispatch_action` (`tool_call` on older OpenClaw), with the tool's id and its arguments:
+
+```
+dispatch_action {"id": "sentrook_setup_report", "args": {"days": 14}}
+```
+
+Do this every time this skill says to call a setup tool. Only if the catalog does not have it either, follow "If the setup tools are missing" under "Hand over".
+
 ## Just installed
 
 1. **Where you are talking.** If this chat is a chat app (Telegram, Discord, Slack, WhatsApp and so on) and not
@@ -136,9 +146,9 @@ approved.
 
 ### If the setup tools are missing
 
-If `sentrook_setup_report` or `sentrook_propose_setup` is not among your tools, or calling it says the tool is
-unknown, say so to the owner in one sentence. Whether someone is the owner is OpenClaw's call, not yours: the tools'
-absence does not mean the owner is someone else. OpenClaw offers them only on the owner's own turns, and a tool profile or an allow or deny list in its config can hide them: ask the owner to run `openclaw sentrook verify` in a terminal on this machine, which names such a setting. Meanwhile give the owner one command per
+If `sentrook_setup_report` or `sentrook_propose_setup` is neither among your tools nor in OpenClaw's tool catalog
+(see "Calling the setup tools"), or calling it through the catalog also says the tool is unknown, say so to the owner in one sentence. Whether someone is the owner is OpenClaw's call, not yours: the tools'
+absence does not mean the owner is someone else. A call by bare name that says the tool is not found is not enough: look in the catalog first. OpenClaw offers the tools only on the owner's own turns, and an allow or deny list in its config can hide them: ask the owner to run `openclaw sentrook verify` in a terminal on this machine, which names such a setting. Meanwhile give the owner one command per
 item they kept, each in its own code block, to send as a direct message to you:
 
 | Item | Command |

@@ -614,3 +614,19 @@ test("the setup skill hands over with a proposal", () => {
   const outside = skill.replace(hand.slice(fallback, hand.indexOf("### Notes")), "");
   assert.ok(fallback > 0 && !outside.includes("/sentrook-grant destination") && !outside.includes("/sentrook-bind add"));
 });
+
+test("the setup skill looks for the setup tools in OpenClaw's tool catalog before giving up on them", () => {
+  // Under a tool profile, OpenClaw lists plugin tools in its tool catalog, not by name: a call by bare name is "not
+  // found" although the tool is there. The skill says how to reach them, before anything that calls them.
+  const skill = readFileSync(path.join(import.meta.dirname, "skills", "sentrook-setup", "SKILL.md"), "utf8");
+  const reach = skill.indexOf("## Calling the setup tools");
+  assert.ok(reach > 0 && reach < skill.indexOf("## Just installed"));
+  const section = skill.slice(reach, skill.indexOf("## Just installed"));
+  for (const word of ["`tool_search`", "`dispatch_action`", "`tool_call`", `\`${proposals.TOOL}\``, "`sentrook_setup_report`"]) {
+    assert.ok(section.includes(word), word);
+  }
+  assert.ok(section.includes('"id": "sentrook_setup_report"'));
+  // the fallback starts only once the catalog does not have them either
+  const fallback = skill.slice(skill.indexOf("### If the setup tools are missing"), skill.indexOf("| Item | Command |"));
+  assert.ok(fallback.includes("tool catalog") && fallback.includes('"Calling the setup tools"'));
+});
