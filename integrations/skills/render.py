@@ -392,9 +392,12 @@ HOSTS: dict[str, dict] = {
                 "which names such a setting."
             ),
             "cli_wait": (
-                "OpenClaw's plugin commands are often slow to start, so this one may time out. If it does, tell the "
-                "owner that this is a common OpenClaw slowness, not a fault in Sentrook, and ask them to run it in a "
-                "terminal on this machine and send you what it prints."
+                "OpenClaw's plugin commands are often slow to start (half a minute or more on a small machine), and "
+                "the exec tool hands back a `Command still running` handle after 10 seconds, so give the exec call "
+                "`yieldMs: 60000`. A `Command still running` answer is not a failure: wait for it with `process` "
+                "(`poll`, that session, `timeout` 60000) until it exits, then read what it printed. Only if it has "
+                "still not finished after two minutes, tell the owner that this is a common OpenClaw slowness, not a "
+                "fault in Sentrook, and ask them to run it in a terminal on this machine and send you what it prints."
             ),
             "local_places": "the Control UI (`openclaw dashboard`) or the terminal (`openclaw tui`) on the machine",
             "chat_app_reason": (
