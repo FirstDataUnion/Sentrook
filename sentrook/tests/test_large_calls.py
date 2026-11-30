@@ -754,6 +754,13 @@ def test_nested_lists_count_toward_the_bound():
     held_for_review(res)
 
 
+def test_repeated_dicts_of_many_keys_scan_fast():
+    """One dict of many keys passed 60,000 times: the scan reads it no further than the bound."""
+    row = {f"key{i:03d}": "x" for i in range(200)}
+    res = scan_fast(lambda d: _with_args(ex("ls"), zz=[row] * (60_000 // d)), "repeated dicts")
+    held_for_review(res)
+
+
 def _nested(n: int = 60_000) -> dict:
     value: object = ""
     for _ in range(30):
