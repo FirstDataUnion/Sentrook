@@ -244,6 +244,8 @@ HOSTS: dict[str, dict] = {
             "owner_commands_where_short": "in a direct message to you, or on the machine",
             "cli_prefix_host": "hermes",
             "cli_wait": "Wait for it to finish; do not stop it early.",
+            "calling_setup_tools": "",
+            "tools_missing_when": "is not among your tools, or calling it says the tool is\nunknown",
             "tools_missing_hint": (
                 "Hermes offers both tools in every chat, so a missing one means the running Hermes has an older "
                 "plugin or none: ask the owner to run `{{cli verify}}` in a terminal on this machine and, after an "
@@ -386,10 +388,29 @@ HOSTS: dict[str, dict] = {
             ),
             "owner_commands_where_short": "as a direct message to you, in the Control UI, or on the machine",
             "cli_prefix_host": "openclaw",
+            "calling_setup_tools": (
+                "\n## Calling the setup tools\n\n"
+                "Sentrook gives you two setup tools, `sentrook_setup_report` and `sentrook_propose_setup`. OpenClaw "
+                "(from 2026.11) can keep a plugin's tools in its tool catalog instead of listing them among your tools "
+                "by name, and then calling one by its bare name says the tool is not found. So if a setup tool is not "
+                "among your tools, or calling it by name says it is not found, find it with `tool_search` (search for "
+                "`sentrook`) and call it through the catalog's dispatcher, `dispatch_action` (`tool_call` on older "
+                "OpenClaw), with the tool's id and its arguments:\n\n"
+                "```\n"
+                'dispatch_action {"id": "sentrook_setup_report", "args": {"days": 14}}\n'
+                "```\n\n"
+                "Do this every time this skill says to call a setup tool. Only if the catalog does not have it "
+                'either, follow "If the setup tools are missing" under "Hand over".\n'
+            ),
+            "tools_missing_when": (
+                'is neither among your tools nor in OpenClaw\'s tool catalog\n(see "Calling the setup tools"), or '
+                "calling it through the catalog also says the tool is unknown"
+            ),
             "tools_missing_hint": (
-                "OpenClaw offers them only on the owner's own turns, and a tool profile or an allow or deny list in "
-                "its config can hide them: ask the owner to run `{{cli verify}}` in a terminal on this machine, "
-                "which names such a setting."
+                "A call by bare name that says the tool is not found is not enough: look in the catalog first. "
+                "OpenClaw offers the tools only on the owner's own turns, and an allow or deny list in its config can "
+                "hide them: ask the owner to run `{{cli verify}}` in a terminal on this machine, which names such a "
+                "setting."
             ),
             "cli_wait": (
                 "OpenClaw's plugin commands are often slow to start, so this one may time out. If it does, tell the "
