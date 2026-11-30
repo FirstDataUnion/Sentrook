@@ -887,9 +887,10 @@ seconds), cannot be reached, or rate-limits the scan. The call is then not scann
 - **In a cron job, a heartbeat, a subagent or a run started from an event** (`approval.scheduledIntentKinds`) nobody
   is there to answer, so the call is blocked. The agent is told that Sentrook did not scan the call, that this is a
   service problem rather than a security block, and that the call did not run. The call is not held, so there is
-  nothing to approve, but you get a notice where held-call notices go (`/sentrook-notify here`). It names the run,
-  the tool and the reason (the service could not be reached, did not answer in time, returned an error or
-  rate-limited the scan, or the endpoint or credentials are wrong). You get one notice per cron job (per session for
+  nothing to approve, but you get a notice where held-call notices go (`/sentrook-notify here`). It names the run as
+  a held-call notice does (the cron job, or a heartbeat's agent or a subagent's parent session), the tool and the
+  reason (the service could not be reached, did not answer in time, returned an error or rate-limited the scan, or
+  the endpoint or credentials are wrong). You get one notice per cron job, its subagents included (per session for
   other runs): further failures in the same job are blocked without a notice for 6 hours, so an outage sends one
   message per job, not one per call. The traffic log records each with `notice` `queued`, `quiet` or `unsent`.
 - **Anywhere else**, such as a chat, you are asked whether to run the call without a scan. It runs only if you
