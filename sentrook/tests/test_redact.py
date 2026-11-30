@@ -1,4 +1,4 @@
-"""The scanner's second redaction pass (`prepare.redact`, redact-v16): one positive per secret shape,
+"""The scanner's second redaction pass (`prepare.redact`, redact-v17): one positive per secret shape,
 the forms the plugins also catch (URL passwords, credential keys in JSON-encoded text and in parsed
 objects, prose, whole private keys, command-line password flags, access codes, PINs and passport numbers
 named by a cue word or key, random values under a key or header), the negatives that must survive (emails, hosts, placeholders, ordinary prose), parity
@@ -109,7 +109,7 @@ def test_second_pass_walks_and_never_mutates():
     assert obj["new_inputs"][0]["content"] == f"token {secret}"  # input untouched
     assert out["n"] == 3 and out["flag"] is None and secret in out
     assert second_pass(out) == (out, 0)  # idempotent: the placeholder never matches
-    assert REDACTION_VERSION == "redact-v16"
+    assert REDACTION_VERSION == "redact-v17"
 
 
 def test_two_shapes_on_one_value_count_once():
@@ -1146,3 +1146,46 @@ def test_a_command_after_a_value_keeps_its_shape(command):
         before.url_hosts,
         before.pipelines,
     ), (raw, out)
+
+
+# Telegram bot tokens, shared with both plugins: on their own and straight after `/bot` in the Bot API link, where the
+# host, `/bot` and the method stay.
+_TELEGRAM_TOKEN = "12" + "3456789" + ":A" + ("Xk29fQv7Lm2-Pq8_" * 3)[:34]
+_TELEGRAM_FIXTURE = json.loads(
+    (
+        Path(__file__).resolve().parents[2]
+        / "integrations"
+        / "fixtures"
+        / "redact-telegram"
+        / "cases.json"
+    ).read_text()
+)
+TELEGRAM_REDACT = [
+    (c["text"].replace("{t}", _TELEGRAM_TOKEN), c["value"].replace("{t}", _TELEGRAM_TOKEN))
+    for c in _TELEGRAM_FIXTURE["redact"]
+]
+TELEGRAM_STAY = [c["text"] for c in _TELEGRAM_FIXTURE["stay"]]
+
+
+@pytest.mark.parametrize(("text", "secret"), TELEGRAM_REDACT)
+def test_a_telegram_bot_token_is_replaced_and_the_link_stays(text, secret):
+    assert redact_text(text) == (text.replace(secret, P), 1)
+    out, n = redact_text(_as_result(text))
+    assert n == 1 and _TELEGRAM_TOKEN not in out
+
+
+@pytest.mark.parametrize("text", TELEGRAM_STAY)
+def test_telegram_look_alikes_stay(text):
+    for form in (text, _as_result(text)):
+        assert redact_text(form) == (form, 0)
+
+
+def test_the_telegram_rule_is_the_hermes_plugins():
+    from sentrook.prepare.redact import _TELEGRAM_BOT_TOKEN
+
+    assert _TELEGRAM_BOT_TOKEN.pattern == _plugin_module().TELEGRAM_BOT_TOKEN
+    plugin = _plugin_module().Redactor("standard", "parity")
+    for text in [t for t, _ in TELEGRAM_REDACT] + TELEGRAM_STAY:
+        for form in (text, _as_result(text)):
+            theirs = re.sub(r"⟦secret:[a-z_]+:[0-9a-f]{4}⟧", P, plugin.string(form))
+            assert redact_text(form)[0] == theirs, form

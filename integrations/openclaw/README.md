@@ -969,7 +969,8 @@ next parameter is kept, and a command piped from, substituted or run after a val
 `$@`-style parameter in it (`TOKEN=…|sh`, `TOKEN=…|c*rl …`), is read as part of the value, as a password's tail
 would be. So are access codes and PINs named as such ("the gate code is …", `client_pin=…`), passport numbers
 (`⟦secret:identifier:…⟧`) and random-looking values under a key or header (`X-Desk: …`); a number with no such cue
-word, such as an order number or a status code, is kept. Recipients, hosts and email addresses are kept, because
+word, such as an order number or a status code, is kept. A Telegram bot token is replaced inside the Bot API link too
+(`api.telegram.org/bot<token>/sendMessage`), where the host and the method are kept. Recipients, hosts and email addresses are kept, because
 Sentrook needs them to judge where data is going, and so is a Google Drive, Docs or Sheets file or folder id where the
 call names Google (a Google API host or library, `documentId`, a Drive query, a Drive or Docs tool), as it says which
 document or folder the call works on. So is code that only reads a secret from where it is kept, such as
