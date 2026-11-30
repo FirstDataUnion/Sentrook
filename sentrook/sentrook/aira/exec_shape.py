@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
+from .file_args import file_arguments
 from .path_classes import (
     ExecPath,
     derive_path_roles,
@@ -311,6 +312,24 @@ def _default_groups() -> Mapping[str, PathList]:
     return load_lists().path_groups
 
 
+#: The binary lists whose commands may take any argument as a file (`file_args.file_arguments`).
+_FILE_HEAD_LISTS = (
+    "reading_binaries",
+    "listing_binaries",
+    "fetch_binaries",
+    "shell_binaries",
+    "interpreter_binaries",
+    "file_operand_binaries",
+)
+
+
+def _file_heads() -> frozenset[str]:
+    from .lists import load_lists
+
+    lists = load_lists()
+    return frozenset().union(*(lists.binary_set(name) for name in _FILE_HEAD_LISTS))
+
+
 def derive_exec_shape(
     command: str | None,
     groups: Mapping[str, PathList] | None = None,
@@ -346,6 +365,8 @@ def derive_exec_shape(
     wrappers: list[str] = []
     assignments: list[str] = []
     head_paths: list[str] = []
+    file_args: list[str] = []
+    file_heads = _file_heads()
     index_by_start: dict[int, int] = {}
     for raw in raw_segments:
         assignments.extend(raw.assignments)
@@ -359,6 +380,7 @@ def derive_exec_shape(
         head = _basename(head)
         if not head:
             continue
+        file_args.extend(file_arguments(head, argv, file_heads, head_is_path="/" in written))
         flags = [a for a in argv if a.startswith("-") and a != "-"]
         positional = [a for a in argv if not a.startswith("-") or a == "-"]
         index_by_start[raw.start] = len(shape.segments)
@@ -386,9 +408,7 @@ def derive_exec_shape(
     shape.pipelines = _derive_pipelines(root, source, index_by_start)
     # One role scan, shared by the per-path view and the roll-up: the group regexes dominate the
     # cost, so computing them per consumer would run several scans.
-    shape.path_roles = derive_path_roles(
-        command, groups, [a for seg in shape.segments for a in seg.argv]
-    )
+    shape.path_roles = derive_path_roles(command, groups, file_args)
     shape.paths = derive_paths(
         command,
         [s.argv for s in shape.segments],
