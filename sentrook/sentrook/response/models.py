@@ -313,9 +313,9 @@ class Response(_Model):
             "that tried to instruct the agent, the scan is not fully informed, the turn is not the owner's, a "
             "fetch's address carries text from a local read, `approval_fingerprint` names no party or only the "
             "tool's provider, a send names no destination or recipient, or the call runs code or names a code "
-            "source or an executable). Null: no pass (an `enforced` decision, any floor, or another independent "
-            "strong signal). Set on every scan; it never changes `risk`, `grant_hints` or "
-            "`relaxable`. A response without it reads as null."
+            "source or an executable). Null: no pass (an `enforced` decision). A floor or another strong signal "
+            "raises `risk` but does not take the pass away. Set on every scan; it never changes `risk`, "
+            "`grant_hints` or `relaxable`. A response without it reads as null."
         ),
     )
     tool_description: ToolDescription | None = None

@@ -5,8 +5,9 @@
  *
  * A pass or denial is bound to the cron job OpenClaw names for the run (`ctx.inputProvenance.jobId` or `ctx.jobId`
  * when `ctx.trigger` is `cron`, never the prompt's tag) and to the action, matched on the same terms as the Hermes
- * plugin's Session answer: same tool, same parties, risk no higher, no new warning, not enforced, no floor, and the
- * scan's `owner_pass` at or above the pass's level. The matching table is shared with the Hermes plugin
+ * plugin's Session answer: same tool, same parties, risk no higher, no new warning, not enforced, and the scan's
+ * `owner_pass` at or above the pass's level. Unlike a Session answer, a floor alone does not stop a pass: a call held
+ * for a floor may be allowed as far as its `owner_pass` allows. The matching table is shared with the Hermes plugin
  * (`integrations/fixtures/hold/cases.json`, `passes`).
  */
 
@@ -41,6 +42,13 @@ const NAMED = { ...ALWAYS, owner_pass: "once" };
  * `undefined` key out of the response. */
 const MISSING = { ...ALWAYS, owner_pass: undefined };
 const OTHER_CHANNEL = { E1: { kind: "channel", display: "discord:#general" } };
+const FLOOR = { floor: "sensitive_data_sent", min_risk: 0.45, enforce: null, subject: "E1" };
+/** The same send held for a floor that raised its score (the floor's reason is among its warnings). */
+const FLOORED = {
+  ...ALWAYS,
+  floors_applied: [FLOOR],
+  reasons: [...ALWAYS.reasons, { code: "floor.sensitive_data_sent", subject: "E1" }],
+};
 const HELD = { block: true, blockReason: FIXTURES.held_text };
 const DECLINED = { block: true, blockReason: FIXTURES.declined_text };
 const DAY = 24 * 3600_000;
@@ -251,6 +259,46 @@ test("after allow, a retry in the same session is not a retry after a denial", a
   assert.ok(sent.includes("approved_by_user") && !sent.includes("review_timed_out"), sent.join(","));
 });
 
+test("a call held for a floor may be allowed once", async () => {
+  // A floor raises the score, so the call is held, but it does not take the answers away.
+  reply = { ...FLOORED, owner_pass: "once" };
+  const r = registered();
+  let { out, rec } = await r.run(1);
+  assert.deepEqual(out, HELD);
+  assert.deepEqual(rec.hold.offers, ["allow", "allow later", "deny"]);
+  const answer = await r.command("sentrook-allow", `${rec.hold.id} later`);
+  assert.ok(answer.startsWith("Job job-j may make this call once, on its next scheduled run, until "), answer);
+  ({ out, rec } = await r.run(2));
+  assert.equal(out, undefined);
+  assert.equal(rec.decision, "allowed_by_pass");
+  assert.deepEqual((await r.run(3)).out, HELD, "used up");
+});
+
+test("a call held for a floor may be allowed always", async () => {
+  reply = { ...FLOORED };
+  const r = registered();
+  const { out, rec } = await r.run(1);
+  assert.deepEqual(out, HELD);
+  assert.deepEqual(rec.hold.offers, ["allow", "allow later", "allow always", "deny"]);
+  await r.command("sentrook-allow", `${rec.hold.id} always`);
+  for (const n of [2, 3]) {
+    const { out, rec } = await r.run(n);
+    assert.equal(out, undefined);
+    assert.equal(rec.decision, "allowed_by_pass");
+  }
+  assert.equal(stored()[0].use_count, 2);
+});
+
+test("an enforced scan with a floor still offers only deny", async () => {
+  reply = { ...FLOORED, enforced: "review", owner_pass: null };
+  const r = registered();
+  const { out, rec } = await r.run(1);
+  assert.deepEqual(out, HELD);
+  assert.deepEqual(rec.hold.offers, ["deny"]);
+  assert.match(await r.command("sentrook-allow", rec.hold.id), /^Not allowed: Sentrook does not offer to let this call through\./);
+  assert.deepEqual(stored(), []);
+});
+
 // ---- must fire ---------------------------------------------------------------------------------------------
 
 test("after allow, a send to another channel is held", async () => {
@@ -277,7 +325,7 @@ const RISKIER: [string, Record<string, unknown>][] = [
   ["higher risk", { risk: 52 }],
   ["new warning", { reasons: [...ALWAYS.reasons, { code: "steer.uses_steering_content" }] }],
   ["enforced", { enforced: "review" }],
-  ["floor", { floors_applied: ["send.secret_off_host"] }],
+  ["new floor", { floors_applied: FLOORED.floors_applied, reasons: FLOORED.reasons }],
   ["owner_pass once", { owner_pass: "once" }],
   ["owner_pass null", { owner_pass: null }],
 ];
@@ -314,9 +362,9 @@ for (const [name, scan, why] of [
   });
 }
 
+// A floor alone does not stop a pass: "a call held for a floor may be allowed once".
 for (const [name, later] of [
   ["enforced", { enforced: "review" }],
-  ["floor", { floors_applied: ["send.secret_off_host"] }],
   ["degraded", { status: "degraded" }],
 ] as const) {
   test(`a hold no pass could let through offers only deny: ${name}`, async () => {
@@ -634,7 +682,7 @@ test("pass matching: the shared table", () => {
   for (const c of FIXTURES.passes) {
     const held = passes.matchOf(c.tool, c.held, c.args, "salt");
     const later = passes.matchOf(c.later_tool ?? c.tool, c.later, c.later_args, "salt");
-    const got = passes.eligible(c.later) && passes.covers(held, later) && passes.levelCovers(passes.levelOf(c.later), c.pass_level);
+    const got = passes.passable(c.later) && passes.covers(held, later) && passes.levelCovers(passes.levelOf(c.later), c.pass_level);
     assert.equal(got, c.matches, c.name);
   }
 });

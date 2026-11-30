@@ -126,7 +126,8 @@ def risk_of(resp: dict[str, Any]) -> float | None:
 def eligible(resp: dict[str, Any]) -> bool:
     """Whether an earlier answer may cover this scan at all: it has a risk, the scanner neither enforced it nor
     applied a floor, and it is complete. A scan where a check failed (`degraded`) was scored without it: nothing it
-    would have said is known. Shared with the per-job passes of held calls (`passes`)."""
+    would have said is known. Session answers and Always answers (`always_allow`) use it; the per-job passes of held
+    calls use the looser `passes.passable`, which lets a floored scan through."""
     return (
         risk_of(resp) is not None
         and resp.get("enforced") is None

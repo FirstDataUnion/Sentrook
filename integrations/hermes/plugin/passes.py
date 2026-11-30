@@ -20,8 +20,9 @@ pass bound to the call's exact arguments, for 7 days, and nothing else is offere
 A later call matches as a Session answer in a chat does (`session_allow`), with the job as the scope and without that
 answer's margin: a call of the same tool about the same parties (the entities its reasons and description name),
 scoring no higher, with no warning the held call lacked (a rising consequence trend included), which the scanner
-neither enforced nor applied a floor to, and on a complete scan. A pass also needs the scan's `owner_pass` at or
-above its own level (`level_of`): a call that has since picked up a strong signal is never passed. When the call
+did not enforce, and on a complete scan (`passable`). A floor does not stop a pass: the floor raises the score, so
+the call is held, and the owner may still let it through. A pass also needs the scan's `owner_pass` at or above its
+own level (`level_of`): a call whose scan has since been enforced, or now allows only once, is not passed. When the call
 names no party, or its approval fingerprint names nothing, the match also binds to the call's exact arguments
 (hashed), and only a one-use pass is offered. A denial matches the job and action whatever the scan says: refusing
 is always safe.
@@ -108,11 +109,22 @@ def level_of(resp: dict[str, Any]) -> str | None:
     return value if value in LEVELS else None
 
 
+def passable(resp: dict[str, Any]) -> bool:
+    """Whether a pass may cover this scan at all: it has a risk, the scanner did not enforce it, and it is complete.
+    A floor does not stop a pass: it raises the risk (so the call is held), but the owner may still let it through,
+    as far as `owner_pass` allows. Session answers and Always answers keep the stricter `session_allow.eligible`."""
+    return (
+        session_allow.risk_of(resp) is not None
+        and resp.get("enforced") is None
+        and resp.get("status", "ok") == "ok"
+    )
+
+
 def offered_level(resp: dict[str, Any]) -> str | None:
     """The level a hold of this scan offers (`level_of`), or None when no pass could ever let it through: a scan the
-    scanner enforced, applied a floor to, or did not finish (`session_allow.eligible`). Such a hold offers only
-    `deny` (or nothing, off a cron job)."""
-    return level_of(resp) if session_allow.eligible(resp) else None
+    scanner enforced or did not finish (`passable`). Such a hold offers only `deny` (or nothing, off a cron job). A
+    floored scan offers what its `owner_pass` allows."""
+    return level_of(resp) if passable(resp) else None
 
 
 def level_covers(have: str | None, need: str | None) -> bool:
@@ -214,7 +226,7 @@ def match_of(
 
 def covers(held: dict[str, Any], later: dict[str, Any]) -> bool:
     """Whether a call matched as `later` is the same action as `held` at no higher risk and with no new warning:
-    a repeat of a waiting hold, or a call a pass set from it covers (with `session_allow.eligible` checked apart)."""
+    a repeat of a waiting hold, or a call a pass set from it covers (with `passable` checked apart)."""
     if not isinstance(held, dict) or held.get("key") != later.get("key"):
         return False
     risk, held_risk = later.get("risk"), held.get("risk")
@@ -572,7 +584,7 @@ def check(
     """The denial or pass that settles this held-to-be call, or None. `ref`: the call's job ref, else its source's
     ref (`scope_ref`), else None (only a pass bound to exact arguments can settle it). `in_run`: the pass whose
     started run this call is in (`run_of`); a run-bound pass serves no other run. A denial of the same job or source
-    and action wins over any pass. A pass applies only to an eligible scan (`session_allow.eligible`) that the pass covers
+    and action wins over any pass. A pass applies only to a passable scan (`passable`, a floored one included) that the pass covers
     (`covers`) at an `owner_pass` level at or above the pass's own. A one-use pass is used up; a standing one
     counts the use. A file that cannot be read settles nothing (the call is held as before)."""
     store = Store(state_dir)
@@ -592,7 +604,7 @@ def check(
             and (not p.get("run_with") or (in_run is not None and p.get("run_with") == in_run))
         ]
         hit = next((p for p in same if p["kind"] == "deny" and ref is not None), None)
-        if hit is None and session_allow.eligible(resp):
+        if hit is None and passable(resp):
             have = level_of(resp)
             hit = next(
                 (

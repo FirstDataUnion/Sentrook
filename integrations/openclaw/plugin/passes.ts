@@ -22,9 +22,10 @@
  * A later call matches as the Hermes plugin's Session answer in a chat does, with the job as the scope and without
  * that answer's margin: a call of the same tool about the same parties (the entities its reasons and description
  * name), scoring no higher, with no warning the held call lacked (a rising consequence trend included), which the
- * scanner neither enforced nor applied a floor to, and on a complete scan. A pass also needs the scan's `owner_pass`
- * at or above its own level (`levelOf`): a call that has since picked up a strong signal is never passed. When the
- * call names no party, or its approval fingerprint names nothing, the match also binds to the call's exact arguments
+ * scanner did not enforce, and on a complete scan (`passable`). A floor does not stop a pass: the floor raises the
+ * score, so the call is held, and the owner may still let it through. A pass also needs the scan's `owner_pass` at
+ * or above its own level (`levelOf`): a call whose scan has since been enforced, or now allows only once, is not
+ * passed. When the call names no party, or its approval fingerprint names nothing, the match also binds to the call's exact arguments
  * (hashed), and only a one-use pass is offered. A denial matches the job and action whatever the scan says: refusing
  * is always safe. Both plugins check the same table (`integrations/fixtures/hold/cases.json`, `passes`).
  *
@@ -172,7 +173,8 @@ export function riskOf(resp: ScanResponse | Entry): number | null {
 
 /**
  * Whether an earlier answer may cover this scan at all: it has a risk, the scanner neither enforced it nor applied a
- * floor, and it is complete (a `degraded` scan was scored without a check that failed).
+ * floor, and it is complete (a `degraded` scan was scored without a check that failed). Always answers
+ * (`alwaysAllow`) use it; the passes of held calls use the looser `passable`, which lets a floored scan through.
  */
 export function eligible(resp: ScanResponse | Entry): boolean {
   const r = resp as Entry;
@@ -196,12 +198,22 @@ export function levelOf(resp: ScanResponse | Entry): Level | null {
 }
 
 /**
+ * Whether a pass may cover this scan at all: it has a risk, the scanner did not enforce it, and it is complete. A
+ * floor does not stop a pass: it raises the risk (so the call is held), but the owner may still let it through, as
+ * far as `owner_pass` allows.
+ */
+export function passable(resp: ScanResponse | Entry): boolean {
+  const r = resp as Entry;
+  return riskOf(r) !== null && (r.enforced === null || r.enforced === undefined) && (r.status ?? "ok") === "ok";
+}
+
+/**
  * The level a hold of this scan offers (`levelOf`), or null when no pass could ever let it through: a scan the
- * scanner enforced, applied a floor to, or did not finish (`eligible`). Such a hold offers only deny (or nothing,
- * off a cron job).
+ * scanner enforced or did not finish (`passable`). Such a hold offers only deny (or nothing, off a cron job). A
+ * floored scan offers what its `owner_pass` allows.
  */
 export function offeredLevel(resp: ScanResponse | Entry): Level | null {
-  return eligible(resp) ? levelOf(resp) : null;
+  return passable(resp) ? levelOf(resp) : null;
 }
 
 /** Whether a scan at level `have` may use a pass set at level `need`. */
@@ -464,7 +476,8 @@ export function add(
  * The denial or pass that settles this call, or null. `ref`: the call's job ref, else its source's ref (`scopeRef`),
  * else null (only a pass bound to exact arguments can settle it). A denial of the same job or source and action wins
  * over any pass. A pass
- * applies only to an eligible scan that it covers at an `owner_pass` level at or above its own. A one-use pass is used
+ * applies only to a passable scan (`passable`, a floored one included) that it covers at an `owner_pass` level at or
+ * above its own. A one-use pass is used
  * up; a standing one counts the use. A file that cannot be read settles nothing (the call is held as before).
  */
 export function check(
@@ -492,7 +505,7 @@ export function check(
         (!p.run_with || (inRun !== null && p.run_with === inRun)),
     );
     let hit = ref !== null ? (same.find((p) => p.kind === "deny") ?? null) : null;
-    if (hit === null && eligible(resp)) {
+    if (hit === null && passable(resp)) {
       const have = levelOf(resp);
       hit = same.find((p) => p.kind === "allow" && covers(p.match, match) && levelCovers(have, p.level)) ?? null;
     }

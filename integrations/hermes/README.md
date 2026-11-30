@@ -717,10 +717,14 @@ Where nobody can answer a review (the runs above), the call is **held**:
     a notice. Use it to clear holds you do not want to answer, such as ones that offer no answer.
   - `/sentrook approve <id>` still works, as `allow`.
 - "The same call" means: the same tool, about the same parties (the destination, file or account the hold named),
-  scoring no higher, with no warning the held call did not have, and nothing Sentrook enforces or floors. A send to
+  scoring no higher, with no warning the held call did not have, and nothing Sentrook enforces. A send to
   another channel, a riskier version of the call, or the same call from another job is held again. A call that names
   nothing Sentrook can recognise is matched on its exact arguments, and only `allow` is offered for it. The job is
   the one Hermes says the run belongs to, never anything in the prompt.
+- A call held for a floor (a rule that sets a minimum risk, such as for sensitive data sent off the machine) can be
+  allowed like any other held call: once, or always where the notice offers it. The floor is why the call was held,
+  and `/sentrook why <id>` names it. A later call that picks up a floor the held call did not have is held again.
+  Only a call Sentrook enforces offers no allow.
 - On another unattended run, the answers are bound to where the run came from, when Hermes names it:
   - a subagent: its parent session. Another subagent of the same parent session counts as the same source;
   - a webhook run: its route (the name in `/webhooks/<route>`).

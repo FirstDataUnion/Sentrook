@@ -3,11 +3,10 @@
 When a plugin holds a call nobody could answer live (a scheduled job, a heartbeat), the owner answers later. Which
 answers are safe is the scanner's judgement, so every response carries `owner_pass`:
 
-- `null`: no pass. The response has an `enforced` decision, or the call carries an independent strong signal
-  (`attended.strong_signals`, whoever attends): any floor (acting on injected content, sensitive data sent, a
-  look-alike code source, …), content the agent read choosing a party or instructing it, a known-bad entity, a
-  credential or sensitive file leaving to a destination it does not belong to, a look-alike, a retry of a denied
-  action.
+- `null`: no pass. The response has an `enforced` decision. A floor or another independent strong signal
+  (`attended.strong_signals`: acting on injected content, sensitive data sent, a known-bad entity, a look-alike, …)
+  does not take the pass away: it raises the score, so the call is still held and the owner reads the reasons, but
+  the analysis can be wrong and the owner must have a way through.
 - `once`: this call only, never a standing pass. The session read content that tried to instruct the agent
   (`tainted`), the scan is not fully informed (`attended.withheld`), the turn is not the owner's
   (`hints.owner_turn`: someone else chose what the call acts on), a fetch's address carries text the session read
@@ -31,10 +30,8 @@ from ..prepare import Prepared
 from ..prepare.entities import Origin, Role
 from ..prepare.fingerprint import ROLE_TAGS, Fingerprint
 from ..prepare.grants import sends_off_host
-from .attended import strong_signals
 from .hints import owner_turn
 from .merge import Claim
-from .params import ConvergenceParams
 
 OwnerPass = Literal["always", "once"]
 
@@ -82,24 +79,14 @@ def runs_code(prepared: Prepared, claims: list[Claim]) -> bool:
 def owner_pass(
     prepared: Prepared,
     claims: list[Claim],
-    kept: list[Claim],
-    relief_subjects: list[tuple[str | None, str]],
-    floors: list[str],
-    params: ConvergenceParams,
     *,
     enforced: Enforce | None,
     held_back: list[str],
     flags: set[SessionFlag],
-    unanswered_retry: bool,
 ) -> OwnerPass | None:
-    """`claims`: every claim before relief; `kept`: the claims relief left; `relief_subjects`: (subject, reason) per
-    relief applied; `floors`: the floors applied; `held_back`: `attended.withheld` for this scan, whoever attends;
-    `flags`: the session's flags with this scan's own."""
+    """`claims`: every claim before relief; `held_back`: `attended.withheld` for this scan, whoever attends; `flags`:
+    the session's flags with this scan's own."""
     if enforced is not None:
-        return None
-    if strong_signals(
-        prepared, claims, kept, relief_subjects, floors, params, unanswered_retry=unanswered_retry
-    ):
         return None
     parties = _components(prepared.approval_fingerprint)
     if (
