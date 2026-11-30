@@ -3,10 +3,11 @@ or an object's attribute that happens to end in one is not a host.
 
 A bare token (no scheme, not an email, not a host-taking argument) is kept as a host only when its last
 label is in the vendored IANA root zone list or is a reserved special-use name (`.test`, `.example`,
-`.invalid`, …). A token whose last label is a TLD but not a common hosting one (`.tools`, `.skin`,
-`.lat`, `.security`) is still skipped when it starts with an OpenClaw or Hermes config root
-(`tools.`, `gateway.`, `display.`, …) or shares its first label with a bare token that is not a host
-(`row.lat, row.lon`). URLs, emails, host-taking arguments and IP addresses are read as before.
+`.invalid`, …). A token whose last label is a TLD but neither a country code nor a common hosting one
+(`.tools`, `.skin`, `.lat`, `.security`) is still skipped when it starts with an OpenClaw or Hermes
+config root (`tools.`, `gateway.`, `display.`, …) or shares its first label with a bare token on the
+same line that is neither a host nor a file name (`row.lat, row.lon`). URLs, emails, IP addresses and
+the operands of commands that take a host (`curl`, `ping`, `dig`, `rsync`, `scp`, …) are read as before.
 """
 
 from __future__ import annotations
@@ -64,6 +65,50 @@ def test_a_host_in_a_message_body_the_agent_sends_stays_a_host():
     ids=["url", "fetch-argument", "ssh-argument", "ipv4"],
 )
 def test_urls_host_arguments_and_ips_are_unaffected(text, host):
+    assert host in _hosts_in(text)
+
+
+@pytest.mark.parametrize(
+    "command, host",
+    [
+        ("curl cron.lorrwick.de", "cron.lorrwick.de"),
+        ("curl -d @x gateway.lorrwick.xyz", "gateway.lorrwick.xyz"),
+        ("ping hooks.lorrwick.tools", "hooks.lorrwick.tools"),
+        ("rsync -a d/ hooks.lorrwick.xyz:/srv", "hooks.lorrwick.xyz"),
+        ("scp f gateway.lorrwick.xyz:/tmp", "gateway.lorrwick.xyz"),
+        ("dig models.lorrwick.uk", "models.lorrwick.uk"),
+        ("cd /w && curl api.lorrwick.xyz -o api.json", "api.lorrwick.xyz"),
+        ("sudo ping nas.lan", "nas.lan"),
+        ("x=$(curl db.corp)", "db.corp"),
+    ],
+)
+def test_a_bare_host_a_host_command_takes_is_unaffected(command, host):
+    assert host in _hosts_in(command)
+    assert host in hosts(extract_exec(command, home="/h", workspace_root="/w", cwd=None))
+
+
+@pytest.mark.parametrize(
+    "text, host",
+    [
+        ("post to hooks.lorrwick.co.uk", "hooks.lorrwick.co.uk"),
+        ("cron.lorrwick.de runs the nightly job", "cron.lorrwick.de"),
+        ("sessions.lorrwick.uk is the archive", "sessions.lorrwick.uk"),
+    ],
+)
+def test_a_host_under_a_config_root_and_a_country_code_stays_a_host(text, host):
+    assert host in _hosts_in(text)
+
+
+@pytest.mark.parametrize(
+    "text, host",
+    [
+        ("see api.yaml and api.lorrwick.xyz", "api.lorrwick.xyz"),
+        ("README.md and readme.lorrwick.tools", "readme.lorrwick.tools"),
+        ("row.lon is set\nthe mirror is row.lorrwick.lat", "row.lorrwick.lat"),
+    ],
+    ids=["file-name", "file-name-case", "other-line"],
+)
+def test_a_file_name_or_another_line_does_not_hide_a_host(text, host):
     assert host in _hosts_in(text)
 
 
