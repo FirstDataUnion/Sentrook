@@ -693,6 +693,34 @@ def _allowed_path(start: str | None, end: str | None) -> bool:
     return True
 
 
+#: The calls the path reading takes as joining or expanding a path, and the library objects they must be.
+_PATH_CALL_NAMES = frozenset(
+    {"Path", "PurePath", "join", "expanduser", "abspath", "normpath", "joinpath"}
+)
+_PATH_CALLS = (
+    posixpath.join,
+    posixpath.expanduser,
+    posixpath.abspath,
+    posixpath.normpath,
+    pathlib.Path,
+    pathlib.PurePath,
+    pathlib.PurePosixPath,
+)
+#: Extensions of files Python imports, or runs when it starts (`.pth`).
+_MODULE_FILE = re.compile(r"\.(?:py[cdiw]?|so|pth)\Z", re.IGNORECASE)
+
+
+def _data_ending(text: str) -> bool:
+    """`text`, the known end of a path, ends in a written extension that is not a module file's (`/out.json`), and
+    names no package's `__init__`."""
+    name = text.rsplit("/", 1)[-1]
+    return (
+        bool(re.search(r"\.[A-Za-z0-9]+\Z", name))
+        and not _MODULE_FILE.search(name)
+        and not name.startswith("__init__")
+    )
+
+
 def _plain_data_file(path: str) -> bool:
     """A path written out in full that names a data file (`_DATA_EXTENSIONS`) and climbs nowhere (`..`)."""
     return _fold(path).endswith(_DATA_EXTENSIONS) and ".." not in path.split("/")
@@ -1608,8 +1636,8 @@ class _Reader:
             return
         if self.tolerant and path is not None and self._outside_import_path(path):
             return  # nothing written under /tmp or the tool's scratch space is imported later
-        if path is None or not self._data_path(path):
-            raise _Unfollowed
+        if path is None or not self._data_path(path) or not self._real_path_calls(path):
+            raise _Unfollowed  # `Path`, `join` of the program's own may return any path
         if self.tolerant:
             return  # a data file changes nothing later programs reach in the interpreter
         if not self._write_allowed(path):
@@ -1895,20 +1923,58 @@ class _Reader:
         return out or None
 
     def _outside_import_path(self, path: ast.expr) -> bool:
-        """The path's known start is under /tmp or the code tool's scratch space, with no `..` and no `%`
-        or `{` before the first computed part."""
+        """The path's known start is under the code tool's scratch space, or under /tmp with a name that ends in a
+        written extension other than a module file's, with no `..` and no `%` or `{` before the first computed
+        part. A code tool may stage its own module in a folder under /tmp and put that folder on the import path
+        (Hermes's kernel does), so a module file there loads instead of the library's."""
         prefixes = self._path_prefixes(path)
-        if not prefixes:
+        if not prefixes or not all(
+            ".." not in p and "%" not in p and "{" not in p for p in prefixes
+        ):
             return False
-        return all(
-            re.match(
-                r"\A(?:/tmp/|/var/tmp/|(?:~|/home/[^/]+|/root|/Users/[^/]+)/\.hermes/cache/)", p
-            )
-            and ".." not in p
-            and "%" not in p
-            and "{" not in p
-            for p in prefixes
-        )
+        if not self._real_path_calls(path):
+            return False
+        if all(
+            re.match(r"\A(?:~|/home/[^/]+|/root|/Users/[^/]+)/\.hermes/cache/", p) for p in prefixes
+        ):
+            return self._stays_under(path)
+        return self._temp_data_file(path, prefixes)
+
+    def _real_path_calls(self, path: ast.expr) -> bool:
+        """Every call the path reading takes as a path's join (`Path`, `join`, `expanduser`, …) is the library's
+        own, not a function of the program's or `str.join`."""
+        for node in ast.walk(path):
+            if isinstance(node, ast.Call) and _call_name(node.func) in _PATH_CALL_NAMES:
+                if self._resolve(node.func) not in _PATH_CALLS:
+                    return False
+        return True
+
+    def _stays_under(self, path: ast.expr) -> bool:
+        """No later part of the path can start over at the root: every part after the first that `Path`, `join` or
+        `/` add is a written-out relative string (`Path(cache, "/tmp/k/csv.py")` is `/tmp/k/csv.py`)."""
+        for node in ast.walk(path):
+            later: list[ast.expr] = []
+            if isinstance(node, ast.Call) and _call_name(node.func) in ("Path", "PurePath", "join"):
+                later = node.args[1:]
+            elif isinstance(node, ast.Call) and _call_name(node.func) == "joinpath":
+                later = list(node.args)
+            elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+                later = [node.right]
+            for part in later:
+                if not (
+                    isinstance(part, ast.Constant)
+                    and isinstance(part.value, str)
+                    and not part.value.startswith(("/", "~"))
+                ):
+                    return False
+        return True
+
+    def _temp_data_file(self, path: ast.expr, prefixes: list[str]) -> bool:
+        """The path is under /tmp or /var/tmp and every value it can take ends in a data file's name."""
+        if not all(re.match(r"\A(?:/tmp/|/var/tmp/)", p) for p in prefixes):
+            return False
+        suffixes = self._path_suffixes(path)
+        return bool(suffixes) and all(_data_ending(s) for s in suffixes)
 
     def _data_path(self, expr: ast.expr) -> bool:
         """`expr` is a path that ends in a data extension, however the rest of it is computed."""
