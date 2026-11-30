@@ -318,8 +318,10 @@ function assertShort(text: string): void {
   assert.ok(!text.includes(stateDir()), `no path in:\n${text}`);
   assert.ok(!text.includes("traffic.jsonl"), text);
   assert.ok(!text.includes(HOLD_ID), text);
-  assert.doesNotMatch(text, /^scan host:|firstdataunion\.org/m, text);
-  assert.doesNotMatch(text, /notices by|direct message on telegram|^held calls:/m, text);
+  assert.doesNotMatch(text, /^scan host:/m, text);
+  assert.ok(!text.includes("firstdataunion.org"), text);
+  assert.doesNotMatch(text, /^held calls:/m, text);
+  assert.ok(!text.includes("notices by") && !text.includes("direct message on telegram"), text);
   assert.match(text, /^mode: (enforce|observe)$/m);
   assert.match(text, /^scanner: /m);
   assert.match(text, /openclaw sentrook status/);
