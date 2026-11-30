@@ -99,3 +99,57 @@ def stage_runs_stdin(seg: ExecSegment, lists: Lists) -> bool:
             return inline(token, nxt)
         return not _looks_like_script(token)
     return True
+
+
+def inline_program(seg: ExecSegment, lists: Lists) -> str | None:
+    """The program text an interpreter stage brings inline (`python3 -c PROG`, `node -e PROG`,
+    `deno eval PROG`), or None: for a shell (whose `-c` program is shell, and read as such), for a
+    module or a script file, and for a stage with no inline program."""
+    if seg.head in set(lists.strings("installers", "shell_heads")):
+        return None
+    entry = _stage_program(seg.head, lists)
+    if entry is None:
+        return None
+    program = {str(f) for f in entry.get("program_flags") or ()} - {"-m"}
+    values = {str(f) for f in entry.get("value_flags") or ()}
+    bundle = str(entry.get("bundle_letters") or "")
+    subcommands = {str(s) for s in entry.get("subcommands") or ()}
+    program_subcommands = {str(s) for s in entry.get("program_subcommands") or ()}
+    program_letters = {f[1] for f in program if len(f) == 2 and f[0] == "-" and f[1] != "-"}
+    argv = seg.argv
+    i, first_positional = 0, True
+    while i < len(argv):
+        token = argv[i]
+        nxt = argv[i + 1] if i + 1 < len(argv) else None
+        if token == "--":
+            return None
+        if token in program:
+            return nxt
+        if token.startswith("--") and "=" in token:
+            name, value = token.split("=", 1)
+            if name in program:
+                return value
+            i += 1
+            continue
+        if token in values:
+            i += 2
+            continue
+        if token.startswith("-") and not token.startswith("--"):
+            for j, letter in enumerate(token[1:], start=1):
+                if letter in program_letters:
+                    return token[j + 1 :] or nxt
+                if letter not in bundle:
+                    break
+            i += 1
+            continue
+        if token.startswith(("-", "+")):
+            i += 1
+            continue
+        if first_positional and token in subcommands:
+            first_positional = False
+            i += 1
+            continue
+        if first_positional and token in program_subcommands:
+            return nxt
+        return None
+    return None
