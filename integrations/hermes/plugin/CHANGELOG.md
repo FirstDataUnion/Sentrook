@@ -6,6 +6,11 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A provider grant for a remote MCP server can no longer use a wildcard over a suffix many owners share, such as
+  `remote:*.com`, `remote:*.co.uk` or `remote:*.vercel.app`: it trusted every remote server there. `/sentrook grant`
+  refuses it, and one in the settings, or already in the grants file, is listed as too broad and never sent. The host
+  is held to the same rule as a destination's, so `remote:*.example.com` and exact hosts are still fine. Other
+  provider patterns (`npm:@yourteam/*`) are unchanged.
 - Setup is now remembered across chats. Once you set items from `/sentrook setup`, Sentrook records when, and
   `status` says `setup: done` (the agent's setup report says so too). The `sentrook-setup` skill and the agent's
   rules have the agent check `hermes sentrook status` before saying Sentrook still needs setting up, so setting up in

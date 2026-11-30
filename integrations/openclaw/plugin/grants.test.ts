@@ -580,6 +580,28 @@ test("a too-broad config grant is dropped and the others still load", async () =
   assert.deepEqual(verify, { name: "config grants", ok: true, detail: "3 in config; never sent: cfg-2 (too broad)" });
 });
 
+const PROVIDER_PATTERNS = JSON.parse(readFileSync(path.join(FIXTURES, "provider-patterns.json"), "utf8"));
+for (const c of PROVIDER_PATTERNS.cases) {
+  test(`provider pattern: ${c.typed}`, () => {
+    // A remote server's host may use a wildcard only as a destination's host may.
+    const parsed = grants.parseGrant(`provider ${c.typed} --persistent`, CMD);
+    if (c.ok) assert.deepEqual(parsed, { kind: "provider", pattern: c.typed, scope: "persistent" });
+    else assert.equal(parsed, PROVIDER_PATTERNS.refusal.replace("{pattern}", c.typed));
+    const cfg = resolveConfig({ grants: [{ kind: "provider", pattern: c.typed }] }, {});
+    assert.deepEqual(cfg.unsentGrants, c.ok ? {} : { 0: "too broad" });
+  });
+}
+
+test("a too-broad provider grant already in the file is listed and never sent", async () => {
+  mkdirSync(stateDir, { recursive: true });
+  const entry = { id: "gr-000001", kind: "provider", pattern: "remote:*.com", scope: "persistent" as const };
+  writeFileSync(file, JSON.stringify({ grants: [entry] }));
+  const r = await registered();
+  assert.deepEqual(relevantGrants([entry], "{}", { identity: "remote:mcp.example-attacker.com" }), []);
+  const listing = await run(r, "sentrook-grants", "");
+  assert.ok(listing.includes("gr-000001  provider  persistent  remote:*.com  too broad, never sent"), listing);
+});
+
 test("a too-broad grant already in the file is listed and never sent", async () => {
   // A grant set before the plugin refused it, or written into the file by hand.
   mkdirSync(stateDir, { recursive: true });

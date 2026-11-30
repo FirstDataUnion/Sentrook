@@ -97,7 +97,8 @@ _NOT_LITERAL_CHARS = frozenset("*?/~.@:#_-")
 _GLOB = re.compile(r"[*?\[\]]")
 #: A chat platform in front of a channel (`discord:`, `channel:`), not a URL scheme.
 _PLATFORM_PREFIX = re.compile(r"[a-z][a-z0-9_-]*:(?!//)")
-#: Why a destination grant that `destination_ok` refuses is never sent.
+#: Why a destination grant that `destination_ok` refuses, or a provider grant that `provider_ok` refuses, is never
+#: sent.
 TOO_BROAD = "too broad"
 FOLDER_BY_COMMAND = "set folder grants with the grant command"
 
@@ -190,6 +191,43 @@ def destination_ok(pattern: str) -> bool:
     if prefix and "." not in rest:
         return True  # a channel's name or id: `slack:C0B*`, `channel:ops-*`
     return _host_glob_ok(rest)
+
+
+_REMOTE_PORT = re.compile(r"[^:]*:(?:[0-9]*|\*)")
+
+
+def provider_pattern(pattern: str) -> str:
+    """A provider grant's pattern read as identities are: a `remote:` one loses its port and IPv6
+    brackets. One with no host written (`remote:*:8200`) is left as it is, so it never widens to
+    every server."""
+    if pattern[:7].lower() != "remote:":
+        return pattern
+    raw = pattern.strip().lower()
+    host = raw[7:]
+    if host.startswith("[") and "]" in host:
+        host = host[1 : host.index("]")]
+    elif _REMOTE_PORT.fullmatch(host):
+        host = host.rsplit(":", 1)[0]
+    host = host.rstrip(".")
+    return "remote:" + host if host.strip("*?[]") else raw
+
+
+def provider_ok(pattern: str) -> bool:
+    """A remote MCP server's provider pattern (`remote:<host>`, read without its port or IPv6 brackets) Sentrook
+    takes: its host may use a wildcard only as a destination's host may (`remote:*.example.com`, never `remote:*.com`
+    or `remote:*.vercel.app`). Other provider patterns are passed on as typed: Sentrook itself refuses one that
+    would match everything."""
+    pat = pattern.strip().lower()
+    if not pat.startswith("remote:"):
+        return True
+    return _host_glob_ok(provider_pattern(pat)[7:])
+
+
+def grant_too_broad(kind: str, pattern: str) -> bool:
+    """A destination or provider grant Sentrook would ignore as too broad (`destination_ok`, `provider_ok`)."""
+    return (kind == "destination" and not destination_ok(pattern)) or (
+        kind == "provider" and not provider_ok(pattern)
+    )
 
 
 #: The setting that hides calls from `why`, notices and the dashboard. `dashboard_show_calls`, which only turned the
@@ -413,8 +451,8 @@ def parse_grants(raw: Any) -> list[dict[str, Any]]:
 
 
 def parse_config_grants(raw: Any) -> tuple[list[dict[str, Any]], dict[int, str]]:
-    """The settings' grants, and why each one that is never sent is not (see `PluginConfig`). A destination grant
-    Sentrook would ignore as too broad (`destination_ok`) is kept in the list, so the others keep their numbers, and is
+    """The settings' grants, and why each one that is never sent is not (see `PluginConfig`). A destination or provider
+    grant Sentrook would ignore as too broad (`grant_too_broad`) is kept in the list, so the others keep their numbers, and is
     never sent."""
     grants: list[dict[str, Any]] = []
     unsent: dict[int, str] = {}
@@ -422,7 +460,7 @@ def parse_config_grants(raw: Any) -> tuple[list[dict[str, Any]], dict[int, str]]
         parsed = parse_grants([g])
         if not parsed:
             continue
-        too_broad = parsed[0]["kind"] == "destination" and not destination_ok(parsed[0]["pattern"])
+        too_broad = grant_too_broad(parsed[0]["kind"], parsed[0]["pattern"])
         # trusting a folder records what it holds, which only the grant command and the setup screen do
         folder = parsed[0]["kind"] == "folder"
         if why := (

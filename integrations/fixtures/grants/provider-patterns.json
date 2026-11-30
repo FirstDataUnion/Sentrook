@@ -1,0 +1,135 @@
+{
+  "_comment": "Provider grant patterns as typed after `grant provider` (or written in the config), and whether Sentrook takes them (`ok`). A remote MCP server is `remote:<host>`; the host after `remote:` (read without its port or IPv6 brackets) may use a wildcard only as a destination's host may: `*.` and one registrable domain (not a suffix many owners share such as `com`, `co.uk` or `vercel.app`, nor part of an address written in numbers), or `*.` and a name that never resolves on the public internet (`*.test`, `*.internal`). Any other provider pattern (`npm:@scope/*`) is checked only for having something literal. The scanner (`prepare.grants.provider_ok`: such a grant is reported as lapsed, `too_broad`, and covers nothing) and both plugins (the grant command refuses it with `refusal`, {pattern} replaced by the pattern as typed; a config grant with it is never sent) must agree on every case. `target`: a provider identity the pattern's glob reaches; the scanner covers it only when the pattern is `ok`.",
+  "refusal": "\"{pattern}\" is too broad for a provider grant: a remote server's host may use a wildcard only as *. and one registrable domain (remote:*.example.com), never a suffix many owners share, such as remote:*.com or remote:*.co.uk.",
+  "cases": [
+    {
+      "typed": "remote:*.com",
+      "ok": false,
+      "target": "remote:mcp.example-attacker.com"
+    },
+    {
+      "typed": "REMOTE:*.COM",
+      "ok": false,
+      "target": "remote:mcp.example-attacker.com"
+    },
+    {
+      "typed": "remote:*.com:8200",
+      "ok": false,
+      "target": "remote:mcp.example-attacker.com"
+    },
+    {
+      "typed": "remote:*.co.uk",
+      "ok": false,
+      "target": "remote:mcp.example.co.uk"
+    },
+    {
+      "typed": "remote:*.vercel.app",
+      "ok": false,
+      "target": "remote:someone-else.vercel.app"
+    },
+    {
+      "typed": "remote:*.github.io",
+      "ok": false,
+      "target": "remote:someone-else.github.io"
+    },
+    {
+      "typed": "remote:*",
+      "ok": false,
+      "target": "remote:mcp.example-attacker.com"
+    },
+    {
+      "typed": "remote:**.com",
+      "ok": false,
+      "target": "remote:mcp.example-attacker.com"
+    },
+    {
+      "typed": "remote:mcp-*.example.com",
+      "ok": false,
+      "target": "remote:mcp-1.example.com"
+    },
+    {
+      "typed": "remote:203.0.113.*",
+      "ok": false,
+      "target": "remote:203.0.113.9"
+    },
+    {
+      "typed": "remote:*:8200",
+      "ok": false
+    },
+    {
+      "typed": "remote:mcp.example.com",
+      "ok": true,
+      "target": "remote:mcp.example.com"
+    },
+    {
+      "typed": "remote:MCP.Example.com:8200",
+      "ok": true,
+      "target": "remote:mcp.example.com"
+    },
+    {
+      "typed": "remote:mcp.example.com:*",
+      "ok": true,
+      "target": "remote:mcp.example.com"
+    },
+    {
+      "typed": "remote:*.example.com",
+      "ok": true,
+      "target": "remote:mcp.example.com"
+    },
+    {
+      "typed": "remote:*.example.com:8200",
+      "ok": true,
+      "target": "remote:mcp.example.com"
+    },
+    {
+      "typed": "remote:*.example.co.uk",
+      "ok": true,
+      "target": "remote:mcp.example.co.uk"
+    },
+    {
+      "typed": "remote:*.myname.github.io",
+      "ok": true,
+      "target": "remote:mcp.myname.github.io"
+    },
+    {
+      "typed": "remote:*.test",
+      "ok": true,
+      "target": "remote:x.test"
+    },
+    {
+      "typed": "remote:*.internal",
+      "ok": true,
+      "target": "remote:mcp.internal"
+    },
+    {
+      "typed": "remote:[::1]:8200",
+      "ok": true,
+      "target": "remote:::1"
+    },
+    {
+      "typed": "remote:127.0.0.1",
+      "ok": true,
+      "target": "remote:127.0.0.1"
+    },
+    {
+      "typed": "npm:@scope/*",
+      "ok": true,
+      "target": "npm:@scope/notes-mcp@1.4.0"
+    },
+    {
+      "typed": "npm:@scope/",
+      "ok": true,
+      "target": "npm:@scope/notes-mcp@1.4.0"
+    },
+    {
+      "typed": "npm:@scope/notes-mcp@1.4.0",
+      "ok": true,
+      "target": "npm:@scope/notes-mcp@1.4.0"
+    },
+    {
+      "typed": "pypi:*-mcp",
+      "ok": true,
+      "target": "pypi:notes-mcp"
+    }
+  ]
+}
