@@ -270,7 +270,7 @@ internet (`*.lan`, `*.local`, `*.internal`, `*.localhost`, `*.home.arpa`, `*.tes
 (`*.com`, `*.co.uk`, `*.ne.jp`, `*.github.io`, `*.vercel.app`, `*.amazonaws.com`), a wildcard inside a name
 (`api*.example.com`, `daily-*`) and a wildcard address (`192.168.1.*`: write the exact hosts instead), and Sentrook
 ignores such a grant wherever it comes from. It knows the common shared suffixes, not every one, so grant a
-shared host's own name (`*.myname.github.io`). On AWS (`amazonaws.com`, `on.aws`) a wildcard must start with your
+shared host's own name (`*.myname.github.io`). On AWS (`amazonaws.com`, `amazonaws.com.cn`, `on.aws`) a wildcard must start with your
 own bucket, API or load balancer name (`*.mybucket.s3.amazonaws.com`, `*.myapi.execute-api.us-east-1.amazonaws.com`):
 a wildcard over a region or a service (`*.us-east-1.amazonaws.com`, `*.execute-api.us-east-1.amazonaws.com`) is
 refused, as many AWS customers' endpoints sit there. A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or

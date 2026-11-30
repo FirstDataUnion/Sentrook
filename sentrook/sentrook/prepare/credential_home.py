@@ -187,7 +187,7 @@ SHARED_HOSTING = frozenset(
 )
 #: Domains under which AWS names each customer's endpoint inside a service and a region
 #: (`<bucket>.s3.amazonaws.com`, `<id>.execute-api.us-east-1.amazonaws.com`, `<id>.lambda-url.us-east-1.on.aws`).
-AWS_DOMAINS = ("amazonaws.com", "on.aws")
+AWS_DOMAINS = ("amazonaws.com", "amazonaws.com.cn", "on.aws")
 #: An AWS region label (`us-east-1`, `eu-west-2`, `us-gov-west-1`).
 _AWS_REGION = re.compile(r"[a-z]{2}(?:-gov|-iso[a-z]?)?-[a-z]+-[0-9]+")
 #: Labels that name an AWS service in a customer's endpoint; a label starting `s3-` (`s3-website-us-east-1`) is one
