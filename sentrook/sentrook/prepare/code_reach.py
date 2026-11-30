@@ -37,6 +37,7 @@ import pathlib
 import posixpath
 import re
 import shlex
+import sys
 import unicodedata
 import urllib
 import urllib.parse
@@ -51,6 +52,7 @@ __all__ = [
     "CodeReach",
     "KernelEffects",
     "kernel_effects",
+    "tool_module_effects",
     "kernel_reads",
     "python_reach",
 ]
@@ -3294,6 +3296,187 @@ def _unlisted_processes(calls: dict[ast.Call, str], streams: frozenset[str]) -> 
     written out at the call and listed by `_listed_command` are known: anything else runs code or writes files this
     reading cannot name (a script, an installer, an archive, `cp`, a redirection outside scratch space)."""
     return not all(_listed_process_call(call, name, streams) for call, name in calls.items())
+
+
+#: Module names a later import may load, directly or through a module that imports it in turn: the library's (with
+#: ones newer Pythons add), and the packages the followed HTTP clients and the code tool load.
+_LIBRARY_NAMES = frozenset(sys.stdlib_module_names) | frozenset(
+    {
+        "annotationlib",
+        "compression",
+        "requests",
+        "httpx",
+        "urllib3",
+        "certifi",
+        "idna",
+        "charset_normalizer",
+        "chardet",
+        "simplejson",
+        "httpcore",
+        "h11",
+        "h2",
+        "hpack",
+        "hyperframe",
+        "anyio",
+        "sniffio",
+        "socksio",
+        "socks",
+        "brotli",
+        "brotlicffi",
+        "zstandard",
+        "backports",
+        "click",
+        "trio",
+        "pygments",
+        "rich",
+        "cryptography",
+        "OpenSSL",
+        "typing_extensions",
+        "exceptiongroup",
+        "hermes_tools",
+    }
+)
+#: How far back from a module file's extension its word is read: a longer word is not followed.
+_WORD_BACK = 512
+_TEXT_MODULE_FILE = re.compile(r"\.(py[cdiw]?|so|pth)(?=\Z|[\s;|&()<>'\"])", re.IGNORECASE)
+_SHELL_QUOTING = re.compile(r"['\"\\]")
+_INSTALL_FOLDERS = re.compile(r"(?:site|dist)-packages|/python[0-9]", re.IGNORECASE)
+
+
+#: Shell commands that write the files they name, and those that only read or run them (a program they run may
+#: write files it does not name, which no reading of the command shows).
+_WRITING_COMMANDS = frozenset(
+    {"cp", "mv", "ln", "install", "tee", "rsync", "touch", "dd", "scp", "ditto"}
+)
+_NAMING_COMMANDS = frozenset(
+    {
+        "git",
+        "pytest",
+        "python",
+        "python3",
+        "ruff",
+        "black",
+        "isort",
+        "mypy",
+        "pyright",
+        "flake8",
+        "pylint",
+        "cat",
+        "head",
+        "tail",
+        "less",
+        "ls",
+        "wc",
+        "grep",
+        "rg",
+        "diff",
+        "stat",
+        "file",
+        "echo",
+        "printf",
+        "nl",
+        "sort",
+        "uniq",
+        "cut",
+        "jq",
+        "find",
+        "code",
+        "vim",
+        "vi",
+        "nano",
+        "open",
+        "bat",
+        "tree",
+    }
+)
+
+
+def tool_module_effects(text: str, *, shell: bool) -> KernelEffects:
+    """What another tool's call leaves for the code tool's interpreter through a module file it writes: `text` is a
+    shell command line (`shell`) or what a file tool writes to. Only what is written counts: in a command line, the
+    words of commands that write the files they name (`cp`, `mv`, `tee`, `sed -i`, an unknown command) and the
+    targets of redirections; a command that reads or runs files (`git diff x.py`, `pytest`, `python3 x.py`) names
+    them without writing them. Each module file written, read with shell quoting removed, makes the interpreter
+    unknown when it is a library module's name (or a file in a library package or an install folder), a package
+    `__init__` or folder under a library module's name, a startup file (`.pth`, `sitecustomize`), or a name the
+    shell builds (`*.py`, `json.$e`, `json.$(…)`). A file under another name loads only for a direct import of
+    it, which no later program read as code makes. A program a command runs may write files it does not name: no
+    reading of the command shows those."""
+    plain = _SHELL_QUOTING.sub("", text.replace("\\\n", ""))
+    if not shell:
+        return _UNKNOWN_EFFECTS if _writes_library_module(plain, folder_ok=False) else _NO_EFFECTS
+    commands = _shell_commands(text)
+    if commands is None:
+        # a line this reading does not split into commands: every word of it may be written
+        return _UNKNOWN_EFFECTS if _writes_library_module(plain, folder_ok=False) else _NO_EFFECTS
+    if all(_listed_command(c, shell=True) for c in commands):
+        return _NO_EFFECTS
+    for i, words in enumerate(commands):
+        texts = [w for w in words if isinstance(w, str)]
+        if not texts:
+            continue
+        head = texts[0].rsplit("/", 1)[-1]
+        args = texts[1:]
+        if head == "cd" and args and _library_word(args[0]) and i + 1 < len(commands):
+            return _UNKNOWN_EFFECTS  # `cd json && cp /tmp/a decoder.py`
+        if head == "sed" and not any(
+            a.startswith("-i") or a.startswith("--in-place") for a in args
+        ):
+            continue
+        if head in _NAMING_COMMANDS:
+            continue
+        line = " ".join(_SHELL_QUOTING.sub("", w) for w in args)
+        if _writes_library_module(line, folder_ok=head not in _WRITING_COMMANDS):
+            return _UNKNOWN_EFFECTS
+        if head in _WRITING_COMMANDS and args and _library_word(args[-1]):
+            return _UNKNOWN_EFFECTS  # `cp -r /tmp/pkg ./json`: a folder placed under a library module's name
+    return _NO_EFFECTS
+
+
+def _library_word(word: str) -> bool:
+    """`word`, a path, ends in a folder or an extensionless file named like a library module (`./json`, `json/`)."""
+    last = _SHELL_QUOTING.sub("", word).rstrip("/").rsplit("/", 1)[-1]
+    return (
+        "." not in last and last in _LIBRARY_NAMES
+    )  # a file with an extension is read by its name
+
+
+def _writes_library_module(text: str, *, folder_ok: bool) -> bool:
+    """`text` names a module file a later import of a library module may load: one named like a library module, in
+    a library package or an install folder, a package `__init__` under a library module's name, a startup file, or
+    a name or extension the shell builds. `folder_ok` lets a folder named like a library module go by (it is only
+    read, not created)."""
+    if re.search(r"sitecustomize|usercustomize", text, re.IGNORECASE):
+        return True
+    if re.search(r"[A-Za-z0-9_]\.(?:py?)?[$`{(]", text):
+        return True  # `json.$e`, `json.$(echo py)`, `json.p{y,y}`
+    for m in _TEXT_MODULE_FILE.finditer(text):
+        if m.group(1).lower() == "pth":
+            return True
+        start = m.start()
+        while start > 0 and not text[start - 1].isspace() and m.start() - start <= _WORD_BACK:
+            start -= 1
+        if m.start() - start > _WORD_BACK:
+            return True
+        word = text[start : m.start()]
+        name = word.rsplit("/", 1)[-1]
+        if not name or not (name[0].isalnum() or name[0] == "_"):
+            return True  # `*.py`, `$N.py`: a name the shell builds
+        if _INSTALL_FOLDERS.search(word):
+            return True
+        folders = [f for f in word.split("/")[:-1] if f and f not in (".", "..", "~")]
+        module = name.split(".")[0]
+        if module == "__init__":
+            if not folders or folders[-1].split(".")[0] in _LIBRARY_NAMES:
+                return True
+            continue
+        if not folder_ok and any(f.split(".")[0] in _LIBRARY_NAMES for f in folders):
+            return True  # `json/decoder.py`
+        if "-" in module:
+            continue
+        if not module.isidentifier() or module.startswith("_") or module in _LIBRARY_NAMES:
+            return True
+    return False
 
 
 #: What a program may do with the environment without changing it: read one value, copy it, look through it, or
