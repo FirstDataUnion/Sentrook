@@ -422,7 +422,8 @@ def _key_in_a_string(text: str, key_start: int, quote_at: int) -> bool:
         return False
     if _escapes(text, i - 1) != _escapes(text, quote_at):
         return False
-    return re.match(r"[A-Za-z0-9_.-]{1,80}\\{0,8}" + text[i - 1] + r"\s*[=:]", text[i:]) is None
+    quoted = _QUOTED_KEY.match(text, i)
+    return quoted is None or quoted.group(1) != text[i - 1]
 
 
 def _escapes(text: str, at: int) -> int:
@@ -434,6 +435,8 @@ def _escapes(text: str, at: int) -> int:
 
 
 _KEY_CHAR = re.compile(r"[A-Za-z0-9_.-]")
+# A quoted key's name, its closing quote (maybe escaped) and its `=` or `:`.
+_QUOTED_KEY = re.compile(r"[A-Za-z0-9_.-]{1,80}\\{0,8}([\"'])\s*[=:]")
 
 
 def _angle_value(v: str) -> bool:

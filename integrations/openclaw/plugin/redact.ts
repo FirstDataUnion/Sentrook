@@ -316,6 +316,8 @@ const innerQuotedValue = (v: string) => v.length >= 12 && textKeyValue(v);
 const phraseKeyValue = (v: string) => textKeyValue(v);
 /** A quoted value with spaces after an upper-case name with a credential word inside it: as `innerQuotedValue`. */
 const innerPhraseValue = (v: string) => innerQuotedValue(v);
+/** A quoted key's name, its closing quote (maybe escaped) and its `=` or `:`. */
+const QUOTED_KEY = /^[A-Za-z0-9_.-]{1,80}\\{0,8}(["'])\s*[=:]/;
 /** How many backslashes, up to eight, come straight before `at`. */
 const escapesBefore = (text: string, at: number): number => {
   let n = 0;
@@ -332,7 +334,8 @@ const keyInAString = (text: string, keyStart: number, quoteAt: number): boolean 
   while (i > 0 && keyStart - i < 80 && /[A-Za-z0-9_.-]/.test(text[i - 1])) i--;
   if (i === 0 || !`"'`.includes(text[i - 1]) || text[quoteAt] !== text[i - 1]) return false;
   if (escapesBefore(text, i - 1) !== escapesBefore(text, quoteAt)) return false;
-  return !new RegExp(`^[A-Za-z0-9_.-]{1,80}\\\\{0,8}${text[i - 1]}\\s*[=:]`).test(text.slice(i, i + 120));
+  const quoted = QUOTED_KEY.exec(text.slice(i, i + 120));
+  return quoted === null || quoted[1] !== text[i - 1];
 };
 /** The inside of `"<…>"` after a credential key: a key's value that is not plain words or a token cut short. */
 const angleValue = (v: string) => textKeyValue(v) && !ANGLE_WORDS.test(v) && !ELIDED.test(v);
