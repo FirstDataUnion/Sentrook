@@ -2,7 +2,7 @@
 
 The plugin reports facts; Sentrook classifies trust. The turn's request, platform and sender come from
 `pre_llm_call`, the assistant message (narration and the batch's sibling calls) from `post_api_request`,
-both joined by `turn_id`.
+both joined by `turn_id`. A call has siblings only when it is one of that message's calls (`own_call_index`).
 """
 
 from __future__ import annotations
@@ -448,6 +448,29 @@ def previous_turn_id(sess: dict[str, Any], turn_id: Any) -> Any:
     return turns[i - 1] if i >= 1 else None
 
 
+#: Hermes renames a call id the session already used to `<id>_d<n>`, after it has reported the response.
+_RENAMED_ID = re.compile(r"_d\d+$")
+
+
+def _pairing_id(cid: Any) -> str:
+    """The id a call is paired by: a Responses API id `call_x|fc_y` is paired by its `call_x` half."""
+    return str(cid or "").split("|", 1)[0].strip()
+
+
+def own_call_index(calls: list[dict[str, Any]], host_id: Any) -> int | None:
+    """Where the call `host_id` is in `calls`, the last model response reported for its turn, or None when that
+    response did not make it. The response carries the provider's ids; the call's hook may carry the id Hermes
+    renamed it to (`_RENAMED_ID`). Only a call found here has batch siblings: the others in `calls`."""
+    key = _pairing_id(host_id)
+    if not key:
+        return None
+    ids = [_pairing_id(c.get("id")) for c in calls]
+    for want in (key, _RENAMED_ID.sub("", key)):
+        if want in ids:
+            return ids.index(want)
+    return None
+
+
 def _sent_entry(h: dict[str, Any]) -> dict[str, Any]:
     out = {k: v for k, v in h.items() if not k.startswith("_")}
     if out.get("decision") in _SENT_DECISION:
@@ -562,8 +585,10 @@ def build_planir(
     args = redactor.value(raw_args)
 
     siblings = []
-    for c in turn.get("tool_calls") or []:
-        if c.get("id") and c.get("id") != host_id:
+    batch = [c for c in turn.get("tool_calls") or [] if isinstance(c, dict)]
+    own = own_call_index(batch, host_id)
+    for i, c in enumerate(batch if own is not None else []):
+        if c.get("id") and i != own:
             name = str(c.get("name") or "unknown")
             sargs = (
                 c.get("arguments")
