@@ -340,6 +340,42 @@ def _inner_quoted_value(v: str) -> bool:
     return len(v) >= 12 and _text_key_value(v)
 
 
+def _phrase_key_value(v: str) -> bool:
+    """A quoted value with spaces after a credential key: as `_text_key_value`."""
+    return _text_key_value(v)
+
+
+def _inner_phrase_value(v: str) -> bool:
+    """A quoted value with spaces after an upper-case name with a credential word inside it: as
+    `_inner_quoted_value`."""
+    return _inner_quoted_value(v)
+
+
+def _key_in_a_string(text: str, key_start: int, quote_at: int) -> bool:
+    """Whether the key at `key_start` sits inside a string opened before it that the quote at `quote_at`, after its
+    `=` or `:`, closes (`'NOTION_API_KEY='` in code): the same quote, escaped the same way. Then the quote does not open
+    a value. A quoted key (`'password': '…'`) is not inside a string."""
+    i = key_start
+    while i > 0 and key_start - i < 80 and _KEY_CHAR.fullmatch(text[i - 1]):
+        i -= 1
+    if i == 0 or text[i - 1] not in "\"'" or text[quote_at] != text[i - 1]:
+        return False
+    if _escapes(text, i - 1) != _escapes(text, quote_at):
+        return False
+    return re.match(r"[A-Za-z0-9_.-]{1,80}\\{0,8}" + text[i - 1] + r"\s*[=:]", text[i:]) is None
+
+
+def _escapes(text: str, at: int) -> int:
+    """How many backslashes, up to eight, come straight before `at`."""
+    n = 0
+    while n < 8 and at - n > 0 and text[at - n - 1] == "\\":
+        n += 1
+    return n
+
+
+_KEY_CHAR = re.compile(r"[A-Za-z0-9_.-]")
+
+
 def _angle_value(v: str) -> bool:
     """The inside of `"<…>"` after a credential key: a key's value that is not plain words or a token cut short."""
     return _text_key_value(v) and _ANGLE_WORDS.fullmatch(v) is None and _ELIDED.fullmatch(v) is None
@@ -373,8 +409,18 @@ def _bare_value(v: str) -> bool:
 # The checks of the key and sentence rules, whose quoted values may stand in for a secret (`_quoted_stand_in`). A
 # command-line value is what the command runs with, so the flag rules are not among them.
 _STAND_IN_CHECKS = frozenset(
-    {_unquoted_key_value, _text_key_value, _inner_key_value, _inner_quoted_value, _stated_value}
+    {
+        _unquoted_key_value,
+        _text_key_value,
+        _inner_key_value,
+        _inner_quoted_value,
+        _phrase_key_value,
+        _inner_phrase_value,
+        _stated_value,
+    }
 )
+# The checks of the rules that read a quote after a key's `=` or `:` as opening a value (`_key_in_a_string`).
+_OPENING_QUOTE_CHECKS = frozenset({_phrase_key_value, _inner_phrase_value, _angle_value})
 
 
 # The checks of the rules whose unquoted value may hold `&` (`_VALUE_CHAR`).
@@ -668,7 +714,7 @@ _SHAPES: list[tuple[str, re.Pattern[str], str | None, Callable[[str], bool] | No
             + ")"
         ),
         "v",
-        _text_key_value,
+        _phrase_key_value,
     ),
     (
         # `api_key: "<value>"`: the brackets stay and the inside is the value, unless it reads as a placeholder.
@@ -730,7 +776,7 @@ _SHAPES: list[tuple[str, re.Pattern[str], str | None, Callable[[str], bool] | No
             + ")"
         ),
         "v",
-        _inner_quoted_value,
+        _inner_phrase_value,
     ),
     ("credential", _prose_stated(_PROSE_CUES), "v", _stated_value),
     ("credential", _prose_restated(_PROSE_CUES), "v", _stated_value),
@@ -1123,6 +1169,10 @@ def _spans(text: str) -> list[tuple[int, int, str]]:
             s, e = m.span(group) if group else m.span()
             if check in _STAND_IN_CHECKS and _quoted_stand_in(text, m.start(), s, e):
                 continue  # a quoted value cut short in docs: `"access_token": "ya29.a0..."`
+            if check in _OPENING_QUOTE_CHECKS and _key_in_a_string(
+                text, m.start(), s - 1 if text[s - 1] in "\"'" else s - 2
+            ):
+                continue  # code that tests for a key: `if l.startswith('API_KEY='): …`
             if check in _UNQUOTED_CHECKS and (e := _query_value_end(text, m.start(), s, e)) is None:
                 continue
             if e > s and (check is None or check(text[s:e])):

@@ -26,6 +26,9 @@
     {"name": "a phrase that says what a token is", "text": "token: \"short-lived token\""},
     {"name": "a template", "text": "password: \"{{ vault_db password }}\""},
     {"name": "a command substitution in double quotes", "text": "password=\"$(pass show db) now\""},
-    {"name": "a path under an upper-case name", "text": "GITHUB_TOKEN_PATH=\"/home/me/my tokens/gh\""}
+    {"name": "a path under an upper-case name", "text": "GITHUB_TOKEN_PATH=\"/home/me/my tokens/gh\""},
+    {"name": "code that tests for a key inside a string", "text": "if l.startswith('NOTION_API_KEY='): key=l.split('=',1)[1].strip()"},
+    {"name": "code that tests for an upper-case name inside a string", "text": "if line.startswith(\"MY_TOKEN_VALUE=\"): v = line.split(\"=\")[1]"},
+    {"name": "code that tests for a key in angle brackets inside a string", "text": "if s.startswith('token='): x = '<a> or <b>'"}
   ]
 }

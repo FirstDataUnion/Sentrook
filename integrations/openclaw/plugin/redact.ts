@@ -312,6 +312,28 @@ const unquotedKeyValue = (v: string) => textKeyValue(v) && !isCodeRead(v);
 const innerKeyValue = (v: string) => v.length >= 12 && textKeyValue(v) && !isCodeRead(v);
 /** The same name with a quoted value: a quoted value is whole, so one shaped like code is still a value. */
 const innerQuotedValue = (v: string) => v.length >= 12 && textKeyValue(v);
+/** A quoted value with spaces after a credential key: as `textKeyValue`. */
+const phraseKeyValue = (v: string) => textKeyValue(v);
+/** A quoted value with spaces after an upper-case name with a credential word inside it: as `innerQuotedValue`. */
+const innerPhraseValue = (v: string) => innerQuotedValue(v);
+/** How many backslashes, up to eight, come straight before `at`. */
+const escapesBefore = (text: string, at: number): number => {
+  let n = 0;
+  while (n < 8 && at - n > 0 && text[at - n - 1] === "\\") n++;
+  return n;
+};
+/**
+ * Whether the key at `keyStart` sits inside a string opened before it that the quote at `quoteAt`, after its `=` or
+ * `:`, closes (`'NOTION_API_KEY='` in code): the same quote, escaped the same way. Then the quote does not open a
+ * value. A quoted key (`'password': '…'`) is not inside a string.
+ */
+const keyInAString = (text: string, keyStart: number, quoteAt: number): boolean => {
+  let i = keyStart;
+  while (i > 0 && keyStart - i < 80 && /[A-Za-z0-9_.-]/.test(text[i - 1])) i--;
+  if (i === 0 || !`"'`.includes(text[i - 1]) || text[quoteAt] !== text[i - 1]) return false;
+  if (escapesBefore(text, i - 1) !== escapesBefore(text, quoteAt)) return false;
+  return !new RegExp(`^[A-Za-z0-9_.-]{1,80}\\\\{0,8}${text[i - 1]}\\s*[=:]`).test(text.slice(i, i + 120));
+};
 /** The inside of `"<…>"` after a credential key: a key's value that is not plain words or a token cut short. */
 const angleValue = (v: string) => textKeyValue(v) && !ANGLE_WORDS.test(v) && !ELIDED.test(v);
 /** After "password is" or "token:": six or more characters that are not words, a number or code that reads one. */
@@ -324,7 +346,17 @@ const bareValue = (v: string) =>
  * The checks of the key and sentence rules, whose quoted values may stand in for a secret (`quotedStandIn`). A
  * command-line value is what the command runs with, so the flag rules are not among them.
  */
-const STAND_IN_CHECKS = new Set<(v: string) => boolean>([unquotedKeyValue, textKeyValue, innerKeyValue, innerQuotedValue, statedValue]);
+const STAND_IN_CHECKS = new Set<(v: string) => boolean>([
+  unquotedKeyValue,
+  textKeyValue,
+  innerKeyValue,
+  innerQuotedValue,
+  phraseKeyValue,
+  innerPhraseValue,
+  statedValue,
+]);
+/** The checks of the rules that read a quote after a key's `=` or `:` as opening a value (`keyInAString`). */
+const OPENING_QUOTE_CHECKS = new Set<(v: string) => boolean>([phraseKeyValue, innerPhraseValue, angleValue]);
 /** The checks of the rules whose unquoted value may hold `&` (`VALUE_CHAR`). */
 const UNQUOTED_CHECKS = new Set<(v: string) => boolean>([unquotedKeyValue, innerKeyValue]);
 /**
@@ -503,7 +535,7 @@ const SHAPES: Shape[] = [
     kind: "credential",
     re: new RegExp(`${CREDENTIAL_KEY}\\\\?["']?\\s*[=:]\\s*\\\\{0,8}["'](?<v>${quotedPhrase(`[^\\s"'⟦$*{[<%\`\\\\]`)})`, "gi"),
     group: "v",
-    check: textKeyValue,
+    check: phraseKeyValue,
   },
   {
     // `api_key: "<value>"`: the brackets stay and the inside is the value, unless it reads as a placeholder.
@@ -549,7 +581,7 @@ const SHAPES: Shape[] = [
       "g",
     ),
     group: "v",
-    check: innerQuotedValue,
+    check: innerPhraseValue,
   },
   { kind: "credential", re: proseStated(PROSE_CUES), group: "v", check: statedValue },
   { kind: "credential", re: proseRestated(PROSE_CUES), group: "v", check: statedValue },
@@ -890,6 +922,7 @@ function spansOf(text: string): Array<[number, number, string]> {
         const idx = m.indices?.groups?.[shape.group];
         // A quoted value cut short in docs: `"access_token": "ya29.a0..."`.
         if (idx && shape.check && STAND_IN_CHECKS.has(shape.check) && quotedStandIn(text, m.index, idx[0], idx[1])) continue;
+        if (idx && shape.check && OPENING_QUOTE_CHECKS.has(shape.check) && keyInAString(text, m.index, `"'`.includes(text[idx[0] - 1]) ? idx[0] - 1 : idx[0] - 2)) continue;
         let end = idx ? idx[1] : 0;
         if (idx && shape.check && UNQUOTED_CHECKS.has(shape.check)) {
           const queryEnd = queryValueEnd(text, m.index, idx[0], idx[1]);
