@@ -26,7 +26,8 @@ Every grant passes the same gates before its kind is consulted:
 Matching, by kind:
 
 - `destination`: a host, recipient or channel against a glob; `*.example.com` also covers
-  `example.com`, and a recipient is matched by its domain when the pattern has no `@`. A host, or a
+  `example.com`, and a recipient is matched by its domain when the pattern has no `@`; `@example.com`
+  reads as `*@example.com`, any address at that domain (`mail_domain_pattern`). A host, or a
   recipient's mail domain, is covered by a wildcard only in those forms, also when the pattern is read
   without the platform a send names. A recipient with no `@` (a chat name such as `general`) is read
   as a channel name. A channel is
@@ -284,6 +285,23 @@ def host_glob_ok(host: str) -> bool:
     return host.startswith("*.") and (host[2:] in PRIVATE_USE or host_pattern_ok(host))
 
 
+def mail_domain_pattern(pattern: str) -> str:
+    """A destination pattern written as `@` and a mail domain (`@example.com`) read as `*@example.com`,
+    any address at that domain (the domain's wildcard rules are the same: `@*.com` is too broad). A
+    domain has a dot and no `:` or `/`: `@ops` and `@alice:matrix.org` are chat handles, kept as
+    written. Any other pattern is returned stripped."""
+    pat = pattern.strip()
+    domain = pat[1:]
+    if (
+        pat.startswith("@")
+        and "." in domain
+        and not any(c in domain for c in "@:/")
+        and not any(c.isspace() for c in domain)
+    ):
+        return "*" + pat
+    return pat
+
+
 def destination_ok(pattern: str) -> bool:
     """A destination pattern that is not too broad (see the module notes): something literal, and a
     wildcard that can reach a host or a mail domain only as `*.` and one registrable domain. A channel's
@@ -478,7 +496,7 @@ def grant_matches(
     if over_broad(pattern) or (kind == "destination" and not destination_ok(pattern)):
         return False
     if matcher is _destination:
-        return _destination(pattern.strip(), entity, OS(host_os), platform)
+        return _destination(mail_domain_pattern(pattern), entity, OS(host_os), platform)
     return matcher(pattern.strip(), entity, OS(host_os))
 
 

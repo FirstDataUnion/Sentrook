@@ -40,7 +40,14 @@ import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { credentialPatternOk, destinationOk, type GrantConfig, parseGrants, type PluginConfig } from "./config.ts";
+import {
+  credentialPatternOk,
+  destinationOk,
+  type GrantConfig,
+  mailDomainPattern,
+  parseGrants,
+  type PluginConfig,
+} from "./config.ts";
 import * as folders from "./folders.ts";
 import { bindingProblem, HOST_TASK_KINDS } from "./planir.ts";
 import { type GrantsFile, readTime, Store, withFileLock } from "./store.ts";
@@ -339,6 +346,7 @@ export function parseGrant(rest: string, cmd: Cmd): ParsedGrant | string {
     }
   }
   if (kind === "destination" && !destinationOk(pattern)) return TOO_BROAD.replace("{pattern}", clean(pattern, 80));
+  if (kind === "destination") pattern = mailDomainPattern(pattern); // `@example.com`: any address at that domain
   if (opts.follow !== undefined) {
     if (kind !== "folder") return "--follow applies to folder grants only.";
     try {

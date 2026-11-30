@@ -47,7 +47,13 @@ from pathlib import Path
 from typing import Any
 
 from . import folders
-from .config import PluginConfig, credential_pattern_ok, destination_ok, parse_grants
+from .config import (
+    PluginConfig,
+    credential_pattern_ok,
+    destination_ok,
+    mail_domain_pattern,
+    parse_grants,
+)
 from .planir import binding_problem
 from .store import Store, file_lock, read_time
 
@@ -346,6 +352,8 @@ def parse_grant(rest: str, cmd: Cmd) -> dict[str, Any] | str:
             )
     if kind == "destination" and not destination_ok(pattern):
         return TOO_BROAD.format(pattern=_clean(pattern, 80))
+    if kind == "destination":
+        pattern = mail_domain_pattern(pattern)  # `@example.com`: any address at that domain
     if "follow" in opts:
         if kind != "folder":
             return "--follow applies to folder grants only."

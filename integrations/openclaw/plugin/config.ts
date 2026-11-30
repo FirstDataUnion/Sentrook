@@ -362,6 +362,18 @@ function hostGlobOk(host: string): boolean {
 }
 
 /**
+ * A destination pattern written as `@` and a mail domain (`@example.com`) as Sentrook reads it, `*@example.com`: any
+ * address at that domain. A domain has a dot and no `:` or `/`: `@ops` and `@alice:matrix.org` are chat handles, kept
+ * as written, as is any other pattern.
+ */
+export function mailDomainPattern(pattern: string): string {
+  const pat = pattern.trim();
+  const domain = pat.slice(1);
+  if (pat.startsWith("@") && domain.includes(".") && !/[@:/\s]/.test(domain)) return `*${pat}`;
+  return pattern;
+}
+
+/**
  * A destination pattern Sentrook takes: something literal, and a wildcard that can reach a host or a mail domain only
  * as `*.` and one registrable domain (`wildcardDomainOk`), never over a suffix many owners share (`*.com`,
  * `*.co.uk`, `*.github.io`), or as `*.` and a name that never resolves on the public internet (`PRIVATE_USE`). A channel's name or id after a platform prefix or `#` (`discord:#ops-*`), and the name before an `@`
