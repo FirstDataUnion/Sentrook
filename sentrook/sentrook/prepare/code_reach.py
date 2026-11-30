@@ -3574,6 +3574,151 @@ _SHARED_CODECS = frozenset(
 )
 
 
+#: How many attributes into what a library call hands back a change may reach: past it, the object may be the
+#: library's own shared state rather than the one the call made (`s.headers.update(…)` is one in).
+_OWN_STATE_HOPS = 1
+
+
+#: Calls that hand back state shared by every later program, already past any object of the program's own.
+_SHARED_GETTERS = frozenset({"getcontext"})
+#: Builtins that hand back what they are given, or a container of it (`next(iter(t.values()))`).
+_PASSING_BUILTINS = frozenset(
+    {"next", "iter", "list", "tuple", "set", "dict", "sorted", "reversed", "min", "max"}
+)
+#: Names whose methods change their first argument (`dict.update(t, …)`, `operator.setitem(t, k, v)`).
+_UNBOUND_CHANGERS = frozenset({"dict", "list", "set", "operator", "collections"})
+_CHANGING_CALLS = frozenset(
+    {"setitem", "delitem", "__setitem__", "__delitem__", "__iadd__", "__ior__"}
+)
+#: In-place operators: `m |= {…}` and `m += […]` change a dict or a list where it is.
+_IN_PLACE_OPS = (ast.BitOr, ast.Add, ast.Sub, ast.BitAnd, ast.BitXor)
+
+
+def _library_hops(expr: ast.expr, modules: set[str], held: dict[str, int]) -> int | None:
+    """How many attributes `expr` reaches past the object a call on a library value made: a value from an imported
+    module (`modules`) or a name known to hold one (`held`). None when it is no such value. Subscripts are data and
+    add none; a method called on what is already inside such an object hands back more of the same."""
+    while isinstance(expr, ast.Subscript):
+        expr = expr.value
+    if isinstance(expr, ast.Name):
+        if expr.id in held:
+            return held[expr.id]
+        return 0 if expr.id in modules else None
+    if isinstance(expr, ast.Attribute):
+        inner = _library_hops(expr.value, modules, held)
+        return None if inner is None else inner + 1
+    if isinstance(expr, ast.Call):
+        func = expr.func
+        if isinstance(func, ast.Name) and func.id in _PASSING_BUILTINS:
+            found = [h for a in expr.args if (h := _library_hops(a, modules, held)) is not None]
+            return max(found) if found else None
+        if _library_hops(func, modules, held) is None:
+            return None
+        if isinstance(func, ast.Attribute) and func.attr in _SHARED_GETTERS:
+            return _OWN_STATE_HOPS + 1
+        if isinstance(func, ast.Attribute) and not _module_path(func.value, modules):
+            receiver = _library_hops(func.value, modules, held)
+            if receiver is not None and receiver >= 1:
+                return receiver  # `t.get("https")` on a table already inside the object
+        return 0  # a function or class of the library itself (`requests.sessions.Session()`) makes a new value
+    parts: list[ast.expr] = []
+    if isinstance(expr, ast.BoolOp):
+        parts = list(expr.values)
+    elif isinstance(expr, ast.IfExp):
+        parts = [expr.body, expr.orelse]
+    elif isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+        parts = list(expr.elts)
+    elif isinstance(expr, ast.Dict):
+        parts = [v for v in expr.values if v is not None]
+    found = [h for p in parts if (h := _library_hops(p, modules, held)) is not None]
+    return max(found) if found else None
+
+
+def _module_path(expr: ast.expr, modules: set[str]) -> bool:
+    """`expr` is an imported module or a chain of attributes from one, with no call or subscript between."""
+    while isinstance(expr, ast.Attribute):
+        expr = expr.value
+    return isinstance(expr, ast.Name) and expr.id in modules
+
+
+def _changes_library_internals(tree: ast.Module, modules: set[str]) -> bool:
+    """A store, a delete, an in-place operator or a changing method reaches more than `_OWN_STATE_HOPS` attributes
+    into a value a library call handed back, directly or through the names that hold it. The names' values are
+    followed through assignments, walrus, tuples, `with … as` and `for` loops, to a fixed point: a name's count only
+    grows, and is capped just past the limit, so each name is worked out a few times at most."""
+    pairs: list[tuple[ast.expr, ast.expr]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            pairs += [(t, node.value) for t in node.targets]
+        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+            pairs.append((node.target, node.value))
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            pairs.append((node.target, node.iter))
+        elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+            pairs.append((node.optional_vars, node.context_expr))
+    by_name: dict[str, list[ast.expr]] = {}
+    readers: dict[str, set[str]] = {}
+    for target, value in pairs:
+        if isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)):
+            bound = list(zip(target.elts, value.elts, strict=False))
+        else:
+            bound = [(target, value)]
+        for t, v in bound:
+            used = {n.id for n in ast.walk(v) if isinstance(n, ast.Name)}
+            for name in _target_names(t):
+                by_name.setdefault(name, []).append(v)
+                for u in used:
+                    readers.setdefault(u, set()).add(name)
+    cap = _OWN_STATE_HOPS + 1
+    held: dict[str, int] = {}
+    work = list(by_name)
+    while work:
+        name = work.pop()
+        found = [h for v in by_name[name] if (h := _library_hops(v, modules, held)) is not None]
+        if not found:
+            continue
+        hops = min(max(found), cap)
+        if held.get(name, -1) < hops:
+            held[name] = hops
+            work.extend(readers.get(name, ()))
+    for node in ast.walk(tree):
+        containers: list[ast.expr] = []
+        if isinstance(node, (ast.Subscript, ast.Attribute)) and isinstance(
+            node.ctx, (ast.Store, ast.Del)
+        ):
+            containers.append(node.value)
+        elif isinstance(node, ast.AugAssign):
+            if isinstance(node.target, (ast.Subscript, ast.Attribute)):
+                containers.append(node.target.value)
+            elif isinstance(node.op, _IN_PLACE_OPS):
+                containers.append(node.target)  # `m |= {…}` changes the dict `m` holds
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            method = node.func.attr
+            if method in _CHANGING_METHODS or method in _CHANGING_CALLS:
+                containers.append(node.func.value)
+                receiver = node.func.value
+                if (
+                    isinstance(receiver, ast.Name)
+                    and receiver.id in _UNBOUND_CHANGERS
+                    and node.args
+                ):
+                    containers.append(
+                        node.args[0]
+                    )  # `dict.update(t, …)`, `operator.setitem(t, k, v)`
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in _CHANGING_CALLS
+            and node.args
+        ):
+            containers.append(node.args[0])  # `from operator import setitem`
+        for container in containers:
+            hops = _library_hops(container, modules, held)
+            if hops is not None and hops > _OWN_STATE_HOPS:
+                return True
+    return False
+
+
 def _deep_root(node: ast.expr) -> ast.expr:
     """The name an expression starts from, through attributes, subscripts and calls (`a.b[0].c()`)."""
     while True:
@@ -3795,6 +3940,13 @@ def kernel_effects(source: str) -> KernelEffects:
         root = _deep_root(target)
         if not isinstance(root, ast.Name) or (root.id in module_names and target is not root):
             return _UNKNOWN_EFFECTS
+    # The same reached through what a library call hands back: `a = requests.Session().get_adapter(u)`, then
+    # `a.poolmanager.pool_classes_by_scheme["https"] = …` changes urllib3's own table.
+    try:
+        if _changes_library_internals(tree, module_names):
+            return _UNKNOWN_EFFECTS
+    except RecursionError:
+        return _UNKNOWN_EFFECTS  # an expression nested too deep to follow
     # Patching a module, or something taken from one, and registering a hook through one.
     handed_around = False
     loose_store = False
