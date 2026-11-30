@@ -6,6 +6,11 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A destination or credential grant can no longer use a wildcard over an AWS region or service, such as
+  `*.us-east-1.amazonaws.com`, `*.execute-api.us-east-1.amazonaws.com`, `*.compute-1.amazonaws.com` or
+  `*.lambda-url.us-east-1.on.aws`: many AWS customers' endpoints sit there. `/sentrook grant` refuses it, and one in the
+  settings is listed as too broad and never sent. A wildcard that starts with your own name is still fine
+  (`*.mybucket.s3.amazonaws.com`, `*.myapi.execute-api.us-east-1.amazonaws.com`), as is an exact host.
 - Setup is now remembered across chats. Once you set items from `/sentrook setup`, Sentrook records when, and
   `status` says `setup: done` (the agent's setup report says so too). The `sentrook-setup` skill and the agent's
   rules have the agent check `hermes sentrook status` before saying Sentrook still needs setting up, so setting up in

@@ -185,6 +185,56 @@ SHARED_HOSTING = frozenset(
         "eu.com",
     }
 )
+#: Domains under which AWS names each customer's endpoint inside a service and a region
+#: (`<bucket>.s3.amazonaws.com`, `<id>.execute-api.us-east-1.amazonaws.com`, `<id>.lambda-url.us-east-1.on.aws`).
+AWS_DOMAINS = ("amazonaws.com", "on.aws")
+#: An AWS region label (`us-east-1`, `eu-west-2`, `us-gov-west-1`).
+_AWS_REGION = re.compile(r"[a-z]{2}(?:-gov|-iso[a-z]?)?-[a-z]+-[0-9]+")
+#: Labels that name an AWS service in a customer's endpoint; a label starting `s3-` (`s3-website-us-east-1`) is one
+#: too. Not every service: a wildcard under one missing here is refused, never taken.
+AWS_SERVICES = frozenset(
+    {
+        "s3",
+        "dualstack",
+        "elb",
+        "execute-api",
+        "compute",
+        "compute-1",
+        "rds",
+        "redshift",
+        "es",
+        "ecr",
+        "dkr",
+        "lambda-url",
+    }
+)
+
+
+def _aws_service(label: str) -> bool:
+    return label in AWS_SERVICES or label.startswith("s3-")
+
+
+def _aws_shared_label(label: str) -> bool:
+    return _aws_service(label) or _AWS_REGION.fullmatch(label) is not None
+
+
+def _aws_wildcard_too_broad(base: str) -> bool:
+    """`base` (what follows `*.`) is on an AWS domain and does not name one customer: one name must come first that
+    is not a service or region, then only service and region labels, at least one of them a service
+    (`example-bucket.s3.amazonaws.com`, `example-api.execute-api.us-east-1.amazonaws.com`). A region or service with
+    nothing in front (`us-east-1.amazonaws.com`, `execute-api.us-east-1.amazonaws.com`, `compute-1.amazonaws.com`)
+    holds many customers' endpoints."""
+    for domain in AWS_DOMAINS:
+        if base == domain or base.endswith("." + domain):
+            head = base[: -len(domain)].rstrip(".")
+            labels = head.split(".") if head else []
+            if not labels or _aws_shared_label(labels[0]):
+                return True
+            rest = labels[1:]
+            return not (
+                all(_aws_shared_label(lb) for lb in rest) and any(_aws_service(lb) for lb in rest)
+            )
+    return False
 
 
 def _wildcard_too_broad(base: str) -> bool:
@@ -195,15 +245,16 @@ def _wildcard_too_broad(base: str) -> bool:
         return True
     if any(s == base or s.endswith("." + base) for s in SHARED_HOSTING):
         return True
-    # an S3 endpoint in a region or another form (`s3.eu-west-1.amazonaws.com`, `s3-website-us-east-1.amazonaws.com`)
-    return base.startswith(("s3.", "s3-")) and base.endswith(".amazonaws.com")
+    # a region or service on AWS (`us-east-1.amazonaws.com`, `s3.eu-west-1.amazonaws.com`, `lambda-url.us-east-1.on.aws`)
+    return _aws_wildcard_too_broad(base)
 
 
 def host_pattern_ok(host: str) -> bool:
     """A host as a grant may name it (lower-cased, no scheme, port or path): exact, or `*.` and one registrable domain,
     with at least two labels after the wildcard and not a shared suffix such as `co.uk`, a common shared-hosting suffix
-    such as `github.io` (`SHARED_HOSTING`) or an address written in numbers. Destination grants read a wildcard host
-    the same way."""
+    such as `github.io` (`SHARED_HOSTING`), an AWS region or service with no customer's name in front
+    (`*.us-east-1.amazonaws.com`) or an address written in numbers. Destination grants read a wildcard host the same
+    way."""
     if not _GRANT_HOST_RE.fullmatch(host):
         return False
     return not (host.startswith("*.") and _wildcard_too_broad(host[2:]))
