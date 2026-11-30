@@ -155,6 +155,22 @@ def _host_glob_ok(host: str) -> bool:
     return host.startswith("*.") and (host[2:] in PRIVATE_USE or wildcard_domain_ok(host))
 
 
+def mail_domain_pattern(pattern: str) -> str:
+    """A destination pattern written as `@` and a mail domain (`@example.com`) as Sentrook reads it,
+    `*@example.com`: any address at that domain. A domain has a dot and no `:` or `/`: `@ops` and
+    `@alice:matrix.org` are chat handles, kept as written, as is any other pattern."""
+    pat = pattern.strip()
+    domain = pat[1:]
+    if (
+        pat.startswith("@")
+        and "." in domain
+        and not any(c in domain for c in "@:/")
+        and not any(c.isspace() for c in domain)
+    ):
+        return "*" + pat
+    return pattern
+
+
 def destination_ok(pattern: str) -> bool:
     """A destination pattern Sentrook takes: something literal, and a wildcard that can reach a host or a mail domain
     only as `*.` and one registrable domain (`wildcard_domain_ok`), never over a suffix many owners share (`*.com`,

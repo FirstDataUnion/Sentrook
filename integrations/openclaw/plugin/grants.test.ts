@@ -470,10 +470,10 @@ test("an over-broad pattern of another kind is stored as typed: whether it relie
 const DESTINATION_PATTERNS = JSON.parse(readFileSync(path.join(FIXTURES, "destination-patterns.json"), "utf8"));
 for (const c of DESTINATION_PATTERNS.cases) {
   test(`destination pattern: ${c.typed}`, () => {
-    // A scanner-only case is taken as typed.
+    // A scanner-only case is taken as typed; `@domain` is stored as `*@domain`.
     const ok = c.ok || c.scanner_only === true;
     const parsed = grants.parseGrant(`destination ${c.typed} --persistent`, CMD);
-    if (ok) assert.deepEqual(parsed, { kind: "destination", pattern: c.typed, scope: "persistent" });
+    if (ok) assert.deepEqual(parsed, { kind: "destination", pattern: c.stored ?? c.typed, scope: "persistent" });
     else assert.equal(parsed, DESTINATION_PATTERNS.refusal.replace("{pattern}", c.typed));
     const cfg = resolveConfig({ grants: [{ kind: "destination", pattern: c.typed }] }, {});
     assert.deepEqual(cfg.unsentGrants, ok ? {} : { 0: "too broad" });

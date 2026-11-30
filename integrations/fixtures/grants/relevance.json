@@ -256,6 +256,20 @@
       "sent": false
     },
     {
+      "case": "@domain grant on a send to an address at that domain",
+      "grant": { "kind": "destination", "pattern": "@example.com", "scope": "persistent" },
+      "identity": null,
+      "arguments": { "to": "bob@example.com", "subject": "Report" },
+      "sent": true
+    },
+    {
+      "case": "@domain grant on a send to an address at another domain",
+      "grant": { "kind": "destination", "pattern": "@example.com", "scope": "persistent" },
+      "identity": null,
+      "arguments": { "to": "bob@example.org", "subject": "Report" },
+      "sent": false
+    },
+    {
       "case": "pattern too short to be worth sending",
       "grant": { "kind": "destination", "pattern": "*.io", "scope": "persistent" },
       "identity": null,

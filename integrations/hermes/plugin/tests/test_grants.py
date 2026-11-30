@@ -491,11 +491,13 @@ DESTINATION_PATTERNS = json.loads((FIXTURES / "destination-patterns.json").read_
 @pytest.mark.parametrize("c", DESTINATION_PATTERNS["cases"], ids=lambda c: c["typed"])
 def test_a_destination_pattern_is_taken_as_sentrook_takes_it(c):
     """Shared with the OpenClaw plugin's tests and the scanner's: a wildcard over a whole public suffix is
-    refused, and one in the settings is never sent. A scanner-only case is taken as typed."""
+    refused, and one in the settings is never sent. A scanner-only case is taken as typed; `@domain` is
+    stored as `*@domain`."""
     ok = c["ok"] or c.get("scanner_only", False)
     parsed = grants.parse_grant(f"destination {c['typed']} --persistent", CMD)
     if ok:
-        assert parsed == {"kind": "destination", "pattern": c["typed"], "scope": "persistent"}
+        pattern = c.get("stored", c["typed"])
+        assert parsed == {"kind": "destination", "pattern": pattern, "scope": "persistent"}
     else:
         assert parsed == DESTINATION_PATTERNS["refusal"].format(pattern=c["typed"])
     cfg = resolve_config({"grants": [{"kind": "destination", "pattern": c["typed"]}]}, {})

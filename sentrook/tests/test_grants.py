@@ -161,6 +161,35 @@ def test_a_wildcard_over_a_public_suffix_is_lapsed_and_relieves_nothing(twin_cas
     assert [r for r in relief if r.grant_ref is not None] == []
 
 
+def _recipient(value):
+    return Entity(id="E1", kind=EntityKind.RECIPIENT, value=value, display=value)
+
+
+@pytest.mark.parametrize("pattern", ["@example.com", "@EXAMPLE.com", " @example.com "])
+def test_an_at_domain_grant_covers_any_address_at_that_domain(pattern):
+    assert grant_matches("destination", pattern, _recipient("bob@example.com"))
+
+
+@pytest.mark.parametrize(
+    "address", ["bob@evil.example.com", "bob@example.com.evil.test", "bob@notexample.com"]
+)
+def test_an_at_domain_grant_covers_no_other_domain(address):
+    assert not grant_matches("destination", "@example.com", _recipient(address))
+
+
+def test_an_at_domain_grant_on_a_public_suffix_covers_no_address_under_it():
+    assert not grant_matches("destination", "@com", _recipient("bob@example.com"))
+    assert not destination_ok("@*.com")
+    assert not grant_matches("destination", "@*.com", _recipient("bob@example.com"))
+
+
+def test_an_at_handle_is_not_read_as_a_mail_domain():
+    """`@ops` (no dot) and `@alice:matrix.org` are chat handles as written, not every address at a host."""
+    assert grant_matches("destination", "@ops", _recipient("@ops"))
+    assert not grant_matches("destination", "@ops", _recipient("bob@ops"))
+    assert not grant_matches("destination", "@alice:matrix.org", _recipient("x@alice:matrix.org"))
+
+
 def test_too_broad_is_reported_before_an_expiry(twin_case):
     p, _ = run(twin_case, [dest(pattern="*.com", expires_at="2026-09-01T00:00:00Z")], SEND)
     assert p.grants_lapsed == {"g0": "too_broad"}
