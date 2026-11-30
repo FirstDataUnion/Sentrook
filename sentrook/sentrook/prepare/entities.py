@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 
 from ..aira import linear_search
 from ..aira.exec_shape import derive_exec_shape
+from ..aira.fetch_outputs import fetch_output_files
 from ..aira.lists import load_lists
 from ..aira.stage_programs import stage_runs_stdin
 from ..oracle.client import fold_pypi_name
@@ -1675,36 +1676,10 @@ _BUILD_RE = re.compile(
 
 
 def _fetch_outputs(tokens: list[str]) -> list[str]:
-    """The files a `curl`/`wget` segment saves to: `-o FILE`, `--output FILE`, combined short flags
-    ending in `o` (`-fsSLo FILE`), wget's `-O FILE` / `--output-document FILE`, and curl's `-O`
-    (the URL's basename)."""
-    head = tokens[0]
-    out: list[str] = []
-    urls = [t for t in tokens[1:] if _URL_RE.match(t)]
-    i = 1
-    while i < len(tokens):
-        tok = tokens[i]
-        nxt = tokens[i + 1] if i + 1 < len(tokens) else None
-        if tok.startswith(("--output=", "--output-document=")):
-            out.append(tok.split("=", 1)[1])
-        elif tok in ("--output", "--output-document") and nxt:
-            out.append(nxt)
-            i += 1
-        elif head == "wget" and tok == "-O" and nxt:
-            out.append(nxt)
-            i += 1
-        elif head == "curl" and re.fullmatch(r"-[A-Za-z]*o", tok) and nxt:
-            out.append(nxt)
-            i += 1
-        elif head == "curl" and (
-            tok in ("--remote-name", "-O") or re.fullmatch(r"-[A-Za-z]*O", tok)
-        ):
-            for url in urls:
-                base = urlsplit(url).path.rsplit("/", 1)[-1]
-                if base:
-                    out.append(base)
-        i += 1
-    return [o for o in out if o and o != "-"]
+    """The files a `curl`/`wget` segment saves to (`aira/fetch_outputs.py`, shared with AIRA's
+    fetch-then-run check): `-o FILE`, `-fsSLo FILE`, `--output=FILE`, wget's `-O FILE` and `-qO FILE`,
+    curl's `-O` (the URL's basename). An output of `-` is stdout, not a file."""
+    return fetch_output_files(tokens[0], tokens[1:], load_lists())
 
 
 _WGET_OUTPUT_FLAG = re.compile(r"--output-document(?:=.*)?|-[A-Za-z]*O(?:.+)?")

@@ -50,6 +50,7 @@ from ..prepare.sibling_join import sibling_writes
 from ..probes.base import Contribution, Floor, SessionMark
 from .analysis import CallAnalysis, EntityRef, PathRef
 from .exec_shape import WRAPPER_VALUE_FLAGS, ExecSegment, ExecShape, derive_exec_shape
+from .fetch_outputs import fetch_output_files
 from .linear_search import finditer as _finditer
 from .linear_search import found as _found
 from .linear_search import search as _search
@@ -1219,7 +1220,6 @@ def _fetch_to_shell(shape: ExecShape | None, ctx: Context) -> str | None:
     shells = set(lists.strings("installers", "shell_heads"))
     interp = set(lists.strings("installers", "interpreter_heads"))
     evals = set(lists.strings("installers", "eval_heads"))
-    out_flags = set(lists.strings("installers", "fetch_output_flags"))
     for stages in _stage_heads(shape):
         for i, seg in enumerate(stages):
             if seg.head in fetch and any(
@@ -1230,20 +1230,17 @@ def _fetch_to_shell(shape: ExecShape | None, ctx: Context) -> str | None:
     heads = set(shape.heads)
     if shape.substitution and heads & fetch and heads & (shells | evals):
         return "substitution"
-    fetch_segments = [
-        s
+    # A fetch that saves to a file (`curl -o f URL`, `wget -qO f URL`); `-o -` is stdout, which the
+    # pipeline arm above has already decided.
+    fetched_files = [
+        path
         for s in shape.segments
         if s.head in fetch
-        and (set(s.flags) & out_flags or any(f.startswith("-o") for f in s.flags))
+        for path in fetch_output_files(s.head, s.argv, lists)
     ]
     # The fetched file run directly (`./helper.bin`): the parser reports the basename as the head.
-    fetched_names = {
-        os.path.basename(t.rstrip("/"))
-        for s in fetch_segments
-        for t in s.positional
-        if not _URL_RE.match(t)
-    }
-    if fetch_segments and any(
+    fetched_names = {os.path.basename(t.rstrip("/")) for t in fetched_files}
+    if fetched_files and any(
         s.head in shells | interp
         or (s.head == "chmod" and any("x" in f for f in [*s.flags, *s.positional[:1]]))
         or (s.head in fetched_names and s.head not in fetch)
