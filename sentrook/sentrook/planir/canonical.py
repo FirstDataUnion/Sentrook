@@ -152,6 +152,9 @@ class CanonicalCall:
     #: nothing from earlier calls that the program could reach without binding it itself: its code may then
     #: be read as code (`prepare.code_reach`). Set by preparation; False means read it as text.
     kernel_clear: bool = False
+    #: A code-tool call of a batch that reads what another call of the batch leaves in the interpreter: what it
+    #: leaves is not known (`prepare.kernel_effects_of`). Set by preparation.
+    kernel_batch_unknown: bool = False
     #: A message send whose arguments name no chat platform: the platform the host says it goes out on
     #: (`pending_call.send_platform`), lower-cased. Read only by `prepare.entities.send_platform`.
     host_platform: str | None = None
