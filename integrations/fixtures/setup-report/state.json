@@ -10,6 +10,7 @@
   "unsent_grants": 1,
   "shadowed_skills": ["sentrook-setup"],
   "traffic_log": true,
+  "setup_applied_at": "2026-11-20T08:30:00Z",
   "trusted": {"chats": {"discord:111": false, "telegram:-100333": true}, "users": 2},
   "approval_routes": [
     {"app": "discord", "ok": true, "text": "cards reach the owner (approval cards on, approver set)."},

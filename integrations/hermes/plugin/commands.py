@@ -121,6 +121,7 @@ def run_status(
             "traffic log: " + (f"on, {cfg.traffic_log_path}" if cfg.traffic_log_enabled else "off"),
             f"grants: {grant_count}",
             f"channel bindings: {binding_count}",
+            f"setup: {setup.status_line(setup.applied_at(cfg.state_dir), CMD)}",
             f"snooze: {snooze.status_line(snooze.load(cfg.state_dir), datetime.now(UTC))}",
             # Plain sentences, the same wherever shown: "Notices: ..." and "Attended platforms: ...".
             owner_settings.notify_line(notify, CMD),

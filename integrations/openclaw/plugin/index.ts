@@ -423,6 +423,7 @@ const plugin = {
         shadowed_skills: [...new Set(shadowed)],
         traffic_log: cfg.trafficLog.enabled,
         held_waiting: hold.waiting(cfg.stateDir, now),
+        setup_applied_at: setup.appliedAt(cfg.stateDir)?.toISOString() ?? null,
         trusted: (() => {
           const t = trustOf(cfg);
           return { chats: Object.fromEntries(t.chats), users: trust.userCount(t) };

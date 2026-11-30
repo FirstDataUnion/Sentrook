@@ -1076,14 +1076,32 @@ export function showScreen(cfg: PluginConfig, now: Date, cmd: Cmd, src: Sources,
   const code = items.length ? (src.code ?? newCode)() : null;
   withFileLock(path.join(cfg.stateDir, "setup.json"), () => {
     beforeWrite();
-    new Store(cfg.stateDir).saveSetup({
+    const store = new Store(cfg.stateDir);
+    const applied = readTime(store.loadSetup().applied_at);
+    store.saveSetup({
       version: 1,
       code,
       shown_at: iso(now),
       items: items.map(({ lines: _lines, ...rest }) => rest),
+      ...(applied ? { applied_at: iso(applied) } : {}),
     });
   });
   return render(items, [...before, ...notes], ev, code, cmd);
+}
+
+/**
+ * When the owner last set items from the setup screen (`apply` with the screen's code), from `setup.json`; null when
+ * never, or when the file cannot be read. This is how the agent knows setup was done in another chat.
+ */
+export function appliedAt(stateDir: string): Date | null {
+  return readTime(new Store(stateDir).loadSetup().applied_at);
+}
+
+/** The `setup:` line of status. */
+export function statusLine(applied: Date | null, cmd: Cmd): string {
+  return applied
+    ? `done, last applied from ${cmd("setup")} ${show(applied)}`
+    : `not done yet (nothing applied from ${cmd("setup")})`;
 }
 
 // ---- apply and discard --------------------------------------------------------------------------------------------
@@ -1239,7 +1257,7 @@ export function apply(
           store.saveGrants(data);
         }
         if (closed !== null) store.saveProposals(rawProps);
-        store.saveSetup({ ...kept, code: null });
+        store.saveSetup({ ...kept, code: null, applied_at: iso(now) });
         return { reply: lines.join("\n"), changes, trusts, chosen, closed: closed ?? [] };
       }),
     ),
