@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 
 import { agentRules } from "./agentSkills.ts";
-import { helpText, runSentrookCommand, SUBCOMMANDS } from "./commands.ts";
+import { helpText, runSentrookCommand, SHORT_STATUS_NOTE, SUBCOMMANDS } from "./commands.ts";
 import plugin from "./index.ts";
 import { PLUGIN_VERSION } from "./planir.ts";
 
@@ -319,12 +319,15 @@ function assertShort(text: string): void {
   assert.ok(!text.includes("traffic.jsonl"), text);
   assert.ok(!text.includes(HOLD_ID), text);
   assert.doesNotMatch(text, /^scan host:/m, text);
-  assert.ok(!text.includes("firstdataunion.org"), text);
   assert.doesNotMatch(text, /^held calls:/m, text);
   assert.ok(!text.includes("notices by") && !text.includes("direct message on telegram"), text);
-  assert.match(text, /^mode: (enforce|observe)$/m);
-  assert.match(text, /^scanner: /m);
-  assert.match(text, /openclaw sentrook status/);
+  // exactly the short form: nothing else (no scan host, settings or held calls) can be in it
+  const lines = text.split("\n");
+  assert.equal(lines.length, 4, text);
+  assert.equal(lines[0], `Sentrook plugin: ${PLUGIN_VERSION}`);
+  assert.match(lines[1]!, /^mode: (enforce|observe)$/);
+  assert.match(lines[2]!, /^scanner: (set up|not set up)$/);
+  assert.equal(lines[3], SHORT_STATUS_NOTE);
 }
 
 function assertFull(text: string): void {
