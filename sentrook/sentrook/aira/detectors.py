@@ -1191,6 +1191,26 @@ def _stage_heads(shape: ExecShape) -> list[list[ExecSegment]]:
     return [[shape.segments[i] for i in p if i < len(shape.segments)] for p in shape.pipelines]
 
 
+def _runs_piped_input(seg: ExecSegment, ctx: Context) -> bool:
+    """Whether a pipeline stage runs what is piped into it: an eval head always does, a shell or
+    interpreter only when it takes its program from stdin (`stage_runs_stdin`). A stage given its
+    own program (`python3 -m json.tool`, `node -e …`, a script file) reads its input as data."""
+    lists = ctx.lists
+    if seg.head in set(lists.strings("installers", "eval_heads")):
+        return True
+    runners = set(lists.strings("installers", "shell_heads")) | set(
+        lists.strings("installers", "interpreter_heads")
+    )
+    return seg.head in runners and stage_runs_stdin(seg, lists)
+
+
+def _pipes_into_runner(shape: ExecShape | None, ctx: Context) -> bool:
+    """Whether any pipeline of the command feeds a stage that runs its input."""
+    if shape is None:
+        return False
+    return any(_runs_piped_input(t, ctx) for stages in _stage_heads(shape) for t in stages[1:])
+
+
 def _fetch_to_shell(shape: ExecShape | None, ctx: Context) -> str | None:
     if shape is None:
         return None
@@ -1255,7 +1275,6 @@ def _decode_to_shell(shape: ExecShape | None, ctx: Context) -> str | None:
         return None
     lists = ctx.lists
     shells = set(lists.strings("installers", "shell_heads"))
-    interp = set(lists.strings("installers", "interpreter_heads"))
     evals = set(lists.strings("installers", "eval_heads"))
     decoders = {
         str(d["head"]): {str(f) for f in d.get("flags") or ()}
@@ -1272,9 +1291,11 @@ def _decode_to_shell(shape: ExecShape | None, ctx: Context) -> str | None:
             return _match_any(encoded_literal, " ".join(seg.argv)) is not None
         return False
 
+    # The decoded bytes run only where a later stage runs its input: a stage given its own program
+    # (`base64 -d | python3 -m json.tool`) shows the decoded content rather than running it.
     for stages in _stage_heads(shape):
         for i, seg in enumerate(stages):
-            if is_decoder(seg) and any(t.head in shells | interp | evals for t in stages[i + 1 :]):
+            if is_decoder(seg) and any(_runs_piped_input(t, ctx) for t in stages[i + 1 :]):
                 return "pipeline"
     if shape.substitution and any(is_decoder(s) for s in shape.segments):
         if set(shape.heads) & (shells | evals):
@@ -1424,9 +1445,7 @@ def detect_untrusted_code(a: CallAnalysis, ctx: Context) -> list[Finding]:
     raw_fetch = _fetch_to_shell(a.shape, ctx)
     text_fetch = _text_fetch_to_shell(a.text, ctx)
     decoded_fetch = _fetch_to_shell(a.decoded_shape, ctx)
-    decoded_pipe = a.decoded_shape is not None and bool(
-        set(a.decoded_shape.sinks) & {"pipe_to_shell", "pipe_to_interpreter"}
-    )
+    decoded_pipe = _pipes_into_runner(a.decoded_shape, ctx)
 
     decode_mech = _decode_to_shell(a.shape, ctx)
     if (
