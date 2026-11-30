@@ -1,4 +1,5 @@
-"""The scanner's second redaction pass over the v2 Jev views (`redact-v16`; `redact-v15` replaced a Google Drive, Docs
+"""The scanner's second redaction pass over the v2 Jev views (`redact-v17`; `redact-v16` read a credential value that
+starts with up to five digits and a symbol as a port and left it raw (`password=12|<rest>`), `redact-v15` replaced a Google Drive, Docs
 or Sheets id under a key as a random value even where the text or object names Google, so the document or folder a call
 works on was hidden, `redact-v14` took a pipe or a command
 substitution straight after an unquoted value into it (`TOKEN=<value>|curl …|sh`, `TOKEN=<value>$(…)`), and a
@@ -48,7 +49,7 @@ from typing import Any
 from .redact_shapes import load_shapes
 from .redact_shapes import spans as shape_spans
 
-REDACTION_VERSION = "redact-v16"
+REDACTION_VERSION = "redact-v17"
 PLACEHOLDER = "⟦secret:scanner⟧"
 #: Longest private key body searched for its END line; a 4096-bit RSA key is about 3.3k characters.
 PEM_MAX_CHARS = 8000
@@ -154,8 +155,11 @@ _QUERY_VALUE_CHAR = (
 #: quotes, where a shell runs a command substitution, not `$(` (`password="<value>;$(…)"` keeps the command visible).
 _SQ_CHAR = r"[^\s\"'<>`\\]"
 _DQ_CHAR = r"(?:[^\s\"'<>`\\$]|\$(?!\())"
-#: Digits that start a value: up to five, then the value's end, are a port or a count (`x.token:8443/`), not a value.
-_NOT_A_PORT = r"(?![0-9]{1,5}(?![0-9A-Za-z]|[&,;][^\s\"'&,;<>`\\]))"
+#:Digits that start a value: up to five, then the value's end (a space, a quote, a backslash, `/` or the end, maybe after
+#: up to eight characters of trailing punctuation or separators), are a port or a count (`x.token:8443/`,
+#: `password=1234`), not a value. Digits with more of the value after them, after any symbol, are a value
+#: (`password=12|<rest>`, `token: 99#<rest>`).
+_NOT_A_PORT = r"(?![0-9]{1,5}(?:/|[.:!?)\],;&]{0,8}(?![^\s\"'<>`\\])))"
 _QUERY_VALUE = re.compile(
     r"[\s\S](?:"
     + _QUERY_VALUE_CHAR

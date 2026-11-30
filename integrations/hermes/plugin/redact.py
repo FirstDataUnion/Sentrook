@@ -104,8 +104,11 @@ _QUERY_VALUE_CHAR = (
 # quotes, where a shell runs a command substitution, not `$(` (`password="<value>;$(…)"` keeps the command visible).
 _SQ_CHAR = r"[^\s\"'<>`\\]"
 _DQ_CHAR = r"(?:[^\s\"'<>`\\$]|\$(?!\())"
-# Digits that start a value: up to five, then the value's end, are a port or a count (`x.token:8443/`), not a value.
-_NOT_A_PORT = r"(?![0-9]{1,5}(?![0-9A-Za-z]|[&,;][^\s\"'&,;<>`\\]))"
+# Digits that start a value: up to five, then the value's end (a space, a quote, a backslash, `/` or the end, maybe after
+# up to eight characters of trailing punctuation or separators), are a port or a count (`x.token:8443/`,
+# `password=1234`), not a value. Digits with more of the value after them, after any symbol, are a value
+# (`password=12|<rest>`, `token: 99#<rest>`).
+_NOT_A_PORT = r"(?![0-9]{1,5}(?:/|[.:!?)\],;&]{0,8}(?![^\s\"'<>`\\])))"
 _QUERY_VALUE = re.compile(
     r"[\s\S](?:"
     + _QUERY_VALUE_CHAR
