@@ -36,6 +36,7 @@ import inspect
 import pathlib
 import posixpath
 import re
+import shlex
 import unicodedata
 import urllib
 import urllib.parse
@@ -860,11 +861,11 @@ class _Pending:
     node: ast.AST
 
 
-def _check_module(obj: object) -> None:
+def _check_module(obj: object, restricted: dict[str, frozenset[str]] = _RESTRICTED) -> None:
     if inspect.ismodule(obj) and not (
         obj.__name__ in _LOCAL_MODULES
         or obj.__name__ in _PATH_MODULES
-        or obj.__name__ in _RESTRICTED
+        or obj.__name__ in restricted
     ):
         raise _Unfollowed
 
@@ -904,12 +905,49 @@ def _frozen(item: ast.expr | None) -> bool:
     return isinstance(item, ast.Tuple) and all(isinstance(e, ast.Constant) for e in item.elts)
 
 
-def _allowed_attrs(obj: object) -> frozenset[str] | None:
+def _allowed_attrs(
+    obj: object, restricted: dict[str, frozenset[str]] = _RESTRICTED
+) -> frozenset[str] | None:
     """The attributes allowed through `obj` when it is a restricted module (however it was reached), else
     None."""
     if inspect.ismodule(obj):
-        return _RESTRICTED.get(obj.__name__)
+        return restricted.get(obj.__name__)
     return None
+
+
+#: What a program may also use when the reading is of what it leaves in the interpreter (`kernel_effects`): running
+#: another process (a subprocess, a shell command, the Hermes `terminal` tool) changes nothing in the interpreter.
+#: Which commands such a program may run is read from its calls (`_unlisted_processes`).
+_PROCESS_ATTRS: dict[str, frozenset[str]] = {
+    "subprocess": frozenset(
+        {
+            "run",
+            "call",
+            "check_call",
+            "check_output",
+            "getoutput",
+            "getstatusoutput",
+            "list2cmdline",
+            "PIPE",
+            "STDOUT",
+            "DEVNULL",
+            "CompletedProcess",
+            "CalledProcessError",
+            "TimeoutExpired",
+            "SubprocessError",
+        }
+    ),
+    "os": frozenset({"system", "popen"}),
+    "hermes_tools": frozenset({"terminal"}),
+}
+
+
+def _tolerant_restricted() -> dict[str, frozenset[str]]:
+    out = dict(_RESTRICTED)
+    for module, attrs in _PROCESS_ATTRS.items():
+        out[module] = out.get(module, frozenset()) | attrs
+    out["hermes_tools"] = out["hermes_tools"] | _WEB_READ_TOOLS
+    return out
 
 
 class _Reader:
@@ -917,6 +955,9 @@ class _Reader:
         #: Reading what a program leaves in the interpreter (`kernel_effects`): the web-read tools and the
         #: followed HTTP clients are allowed, and so are names an earlier program bound.
         self.tolerant = tolerant
+        #: The modules local only through some attributes, with those attributes (`_RESTRICTED`, and when
+        #: tolerant also the web-read tools and what runs another process, `_PROCESS_ATTRS`).
+        self.restricted_map = _tolerant_restricted() if tolerant else _RESTRICTED
         self.tree = tree
         self.parents: dict[ast.AST, ast.AST] = {}
         for node in ast.walk(tree):
@@ -1007,15 +1048,15 @@ class _Reader:
             if a.name in _HTTP_MODULES:
                 self.http = True
                 self.http_modules.add(bound)
-                if module in _RESTRICTED:  # `import urllib.request` binds `urllib`
-                    self.restricted.setdefault(bound, set(_RESTRICTED[module])).add(
+                if module in self.restricted_map:  # `import urllib.request` binds `urllib`
+                    self.restricted.setdefault(bound, set(self.restricted_map[module])).add(
                         a.name.split(".", 1)[1]
                     )
                 continue
-            if a.name not in _LOCAL_MODULES and a.name not in _RESTRICTED:
+            if a.name not in _LOCAL_MODULES and a.name not in self.restricted_map:
                 raise _Unfollowed
-            if module in _RESTRICTED:
-                self.restricted.setdefault(bound, set()).update(_RESTRICTED[module])
+            if module in self.restricted_map:
+                self.restricted.setdefault(bound, set()).update(self.restricted_map[module])
             elif module not in _LOCAL_MODULES:
                 raise _Unfollowed
             self._object(bound, module, None)
@@ -1057,10 +1098,8 @@ class _Reader:
                 elif a.name in _REQUEST_CALLS:
                     self.http_funcs[bound] = a.name
             return
-        if module in _RESTRICTED:
-            allowed = _RESTRICTED[module]
-            if self.tolerant and module == "hermes_tools":
-                allowed = allowed | _WEB_READ_TOOLS
+        if module in self.restricted_map:
+            allowed = self.restricted_map[module]
             if any(n not in allowed for n in names):
                 raise _Unfollowed
         elif module not in _LOCAL_MODULES:
@@ -1082,7 +1121,9 @@ class _Reader:
             if not hasattr(obj, name):
                 return
             obj = getattr(obj, name)
-            _check_module(obj)
+            _check_module(obj, self.restricted_map)
+            if self.tolerant and inspect.ismodule(obj) and obj.__name__ in _PROCESS_ATTRS:
+                raise _Unfollowed  # `from glob import os`
             if inspect.ismodule(obj) and obj.__name__ in _DIRECT_ONLY:
                 raise _Unfollowed  # `from zipfile import shutil`
         self.objects[bound] = obj
@@ -1546,6 +1587,15 @@ class _Reader:
                 path = node.args[0] if node.args else None
             else:
                 path = receiver
+        elif self.tolerant and name in ("urlretrieve", "retrieve"):
+            if any(k.arg is None for k in node.keywords) or any(
+                isinstance(a, ast.Starred) for a in node.args
+            ):
+                raise _Unfollowed  # `urlretrieve(u, **kw)`: where it writes is not seen
+            kw = next((k.value for k in node.keywords if k.arg == "filename"), None)
+            path = kw if kw is not None else (node.args[1] if len(node.args) > 1 else None)
+            if path is None:
+                return  # a temporary file
         elif name in ("rename", "replace") and len(node.args) == 1 and not node.keywords:
             raise _Unfollowed  # `Path.rename(target)`; `str.replace` takes two
         elif name in _WRITE_CALLS:
@@ -1958,7 +2008,7 @@ class _Reader:
         child: ast.AST = node
         for _ in range(_CHAIN_DEPTH):
             parent = self.parents.get(child)
-            allowed = _allowed_attrs(obj)
+            allowed = _allowed_attrs(obj, self.restricted_map)
             if not (isinstance(parent, ast.Attribute) and parent.value is child):
                 if inspect.ismodule(obj):
                     raise _Unfollowed  # a module used as a value (`g = glob`, `f(glob)`): its attributes are not followed
@@ -1973,7 +2023,9 @@ class _Reader:
             if not hasattr(obj, parent.attr):
                 return
             obj = getattr(obj, parent.attr)
-            _check_module(obj)
+            _check_module(obj, self.restricted_map)
+            if self.tolerant and inspect.ismodule(obj) and obj.__name__ in _PROCESS_ATTRS:
+                raise _Unfollowed  # `os.path.os.system`: a process run where its call is not read
             if inspect.ismodule(obj) and obj.__name__ in _DIRECT_ONLY:
                 raise _Unfollowed  # `zipfile.shutil.copy(…)`: not seen as a `shutil` call
             child = parent
@@ -2486,7 +2538,10 @@ class _Flow:
     never rebinds). A code tool may keep one interpreter for a whole conversation, so a name read first
     and bound later (`terminal(cmd)` before `def terminal`) is whatever an earlier call left there."""
 
-    def __init__(self, tree: ast.Module) -> None:
+    def __init__(self, tree: ast.Module, *, collect: bool = False) -> None:
+        #: Record the names read before they are bound (`unbound`) rather than stop at the first.
+        self.collect = collect
+        self.unbound: set[str] = set()
         self.stored = {
             n.id
             for n in ast.walk(tree)
@@ -2517,6 +2572,9 @@ class _Flow:
         if (name in _BUILTINS or name in _SAFE_DUNDER_NAMES) and name not in self.stored:
             self.builtin_reads.add(name)
             return True
+        if self.collect:
+            self.unbound.add(name)
+            return True
         return False
 
     def expr(self, node: ast.AST, bound: set[str], enclosing: frozenset[str]) -> None:
@@ -2535,6 +2593,7 @@ class _Flow:
                 for gen in n.generators:
                     self.expr(gen.iter, inner, enclosing)
                     inner |= _target_names(gen.target)
+                    self.expr(gen.target, inner, enclosing)  # `for json.loads in …` reads `json`
                     for cond in gen.ifs:
                         self.expr(cond, inner, enclosing)
                 parts = [n.key, n.value] if isinstance(n, ast.DictComp) else [n.elt]
@@ -2565,7 +2624,20 @@ class _Flow:
         for stmt in stmts:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 a = stmt.args
-                for d in [*stmt.decorator_list, *a.defaults, *(d for d in a.kw_defaults if d)]:
+                # decorators, defaults and annotations run where the function is defined
+                annotations = [
+                    arg.annotation
+                    for arg in (*a.posonlyargs, *a.args, a.vararg, *a.kwonlyargs, a.kwarg)
+                    if arg is not None and arg.annotation is not None
+                ]
+                if stmt.returns is not None:
+                    annotations.append(stmt.returns)
+                for d in [
+                    *stmt.decorator_list,
+                    *a.defaults,
+                    *(d for d in a.kw_defaults if d),
+                    *annotations,
+                ]:
                     self.expr(d, bound, enclosing)
                 if stmt.decorator_list:
                     settle()
@@ -2596,6 +2668,7 @@ class _Flow:
                 bound |= then & other
             elif isinstance(stmt, (ast.For, ast.AsyncFor)):
                 self.expr(stmt.iter, bound, enclosing)
+                self.expr(stmt.target, bound | _target_names(stmt.target), enclosing)
                 self.block(stmt.body, bound | _target_names(stmt.target), enclosing)
                 self.block(stmt.orelse, set(bound), enclosing)
             elif isinstance(stmt, ast.While):
@@ -2607,6 +2680,7 @@ class _Flow:
                     self.expr(item.context_expr, bound, enclosing)
                     if item.optional_vars is not None:
                         bound |= _target_names(item.optional_vars)
+                        self.expr(item.optional_vars, bound, enclosing)
                 # a context manager may swallow an exception, so what the body binds is not definite
                 self.block(stmt.body, set(bound), enclosing)
             elif isinstance(stmt, ast.Try) or type(stmt).__name__ == "TryStar":
@@ -2621,6 +2695,9 @@ class _Flow:
             elif isinstance(stmt, ast.Match):
                 self.expr(stmt.subject, bound, enclosing)
                 for case in stmt.cases:
+                    self.expr(
+                        case.pattern, bound, enclosing
+                    )  # a value or class pattern reads names
                     names = {
                         n.name
                         for n in ast.walk(case.pattern)
@@ -2671,11 +2748,14 @@ _KERNEL_OPAQUE_MODULES = frozenset({"builtins", "importlib", "ctypes", "gc", "in
 
 @dataclass(frozen=True)
 class KernelEffects:
-    #: What the program leaves for later programs: `n:<builtin>` rebound to something that reaches a
-    #: network sink, `m:<module>` whose attributes it patched.
+    #: What the program leaves for later programs: `n:<builtin>` it rebound, `p:<global>` holding a module or
+    #: anything imported.
     names: frozenset[str]
     #: It changed the interpreter in a way that cannot be listed (`exec`, `setattr`, `sys.modules`).
     unknown: bool
+    #: What it reads from the interpreter without binding it (`n:<builtin>`, `p:<global>`): when an earlier
+    #: program left something there under one of these names, what this one does is not known either.
+    reads: frozenset[str] = frozenset()
 
 
 _NO_EFFECTS = KernelEffects(frozenset(), False)
@@ -2746,18 +2826,608 @@ def _runs_unasked(tree: ast.Module) -> bool:
     return False
 
 
-def _clean_effects(tree: ast.Module) -> bool:
+def _clean_effects(tree: ast.Module) -> _Reader | None:
     """The program does nothing to the interpreter that a listing of rebound builtins could miss: it passes the
-    local reading (`_Reader`) but for its use of the web-read tools, the followed HTTP clients and names an
-    earlier program bound, and nothing of it runs unasked later (`_runs_unasked`). A thread, a subprocess, the
-    terminal tool, an import hook, a redirected stdout or a module's private state all fail it."""
+    local reading (`_Reader`) but for its use of the web-read tools, the followed HTTP clients, what runs another
+    process (`_PROCESS_ATTRS`: a subprocess, `os.system`, the terminal tool) and names an earlier program bound,
+    and nothing of it runs unasked later (`_runs_unasked`). A thread, an import hook, a redirected stdout, a
+    module's private state, `os.fork` or `os.chdir` all fail it. Returns the reading, None when it fails."""
     if _runs_unasked(tree):
-        return False
+        return None
+    reader = _Reader(tree, tolerant=True)
     try:
-        _Reader(tree, tolerant=True).scan()
+        reader.scan()
     except (_Unfollowed, RecursionError):
+        return None
+    return reader
+
+
+#: The calls that run another process, by module, and those that always run their command through a shell.
+_PROCESS_CALLS: dict[str, frozenset[str]] = {
+    "subprocess": frozenset(
+        {"run", "call", "check_call", "check_output", "getoutput", "getstatusoutput"}
+    ),
+    "os": frozenset({"system", "popen"}),
+    "hermes_tools": frozenset({"terminal"}),
+}
+_SHELL_CALLS = frozenset({"getoutput", "getstatusoutput", "system", "popen", "terminal"})
+#: Commands that run no code but their own, write no file, and take no option that does: any word may follow.
+_READING_COMMANDS = frozenset(
+    {
+        "cat",
+        "head",
+        "tail",
+        "ls",
+        "wc",
+        "grep",
+        "egrep",
+        "fgrep",
+        "stat",
+        "echo",
+        "md5sum",
+        "sha1sum",
+        "sha256sum",
+        "shasum",
+        "du",
+        "df",
+        "pwd",
+        "whoami",
+        "id",
+        "uname",
+        "printenv",
+        "which",
+        "true",
+        "basename",
+        "dirname",
+        "realpath",
+        "readlink",
+        "nproc",
+        "uptime",
+        "ps",
+        "cut",
+        "nl",
+        "diff",
+        "cmp",
+        "comm",
+        "jq",
+        "cd",
+    }
+)
+#: `find` actions that run a program, delete or write a file.
+_FIND_ACTIONS = frozenset(
+    {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}
+)
+_PYTHON_VERSION = re.compile(r"python(?:\d+(?:\.\d+)*)?\Z")
+_FIND_PATTERNS = frozenset({"-name", "-iname", "-path", "-ipath", "-wholename"})
+#: `curl` options that neither write a file nor read settings that may: flags, and options that take a value.
+_CURL_FLAGS = frozenset(
+    {
+        "--silent",
+        "--show-error",
+        "--fail",
+        "--fail-with-body",
+        "--location",
+        "--include",
+        "--head",
+        "--insecure",
+        "--verbose",
+        "--get",
+        "--compressed",
+        "--no-buffer",
+        "--http1.1",
+        "--http2",
+        "-4",
+        "-6",
+    }
+)
+_CURL_SHORT_FLAGS = frozenset("sSfLiIkvGN")
+_CURL_VALUES = frozenset(
+    {
+        "-X",
+        "--request",
+        "-H",
+        "--header",
+        "-d",
+        "--data",
+        "--data-raw",
+        "--data-binary",
+        "--data-urlencode",
+        "--json",
+        "-u",
+        "--user",
+        "-A",
+        "--user-agent",
+        "-e",
+        "--referer",
+        "-m",
+        "--max-time",
+        "--connect-timeout",
+        "--retry",
+        "-w",
+        "--write-out",
+        "-F",
+        "--form",
+        "-b",
+        "--cookie",
+        "--url",
+    }
+)
+#: Shell operators that end one command and start the next, and redirections.
+_SHELL_BREAKS = frozenset({";", "&&", "||", "|", "&"})
+#: Not `&>`: to bash a redirection, to `/bin/sh` (dash) a background `&` and then another command.
+_SHELL_WRITES = frozenset({">", ">>", ">|", ">&"})
+#: `<` only: `n<&m` copies any descriptor onto stream n, as `stdout=m` would.
+_SHELL_READS = frozenset({"<"})
+#: Module files under these folders are never imported by a later program (as `_Reader._outside_import_path`).
+_SCRATCH_PATH = re.compile(
+    r"\A(?:/tmp/|/var/tmp/|(?:~|/home/[^/]+|/root|/Users/[^/]+)/\.hermes/cache/)"
+)
+
+
+def _scratch(path: str) -> bool:
+    """`path` is under scratch space, written out: no `..`, and no glob a shell may expand out of it."""
+    return (
+        bool(_SCRATCH_PATH.match(path))
+        and ".." not in path.split("/")
+        and not any(c in path for c in "*?[]{}")
+    )
+
+
+def _listed_command(words: list[str | None], shell: bool = False) -> bool:
+    """One command, as its words (None for a word the program computes), that runs no code but its own and writes
+    no file: a reading command (`_READING_COMMANDS`), `find` without actions, `sort` and `uniq` without an output
+    file, `date` showing the time, `python --version`, or `curl` with options that only shape the request. Its name is
+    written out (not a path, not computed). `shell`: the words come from a shell command line, where a glob expands to
+    file names. Not `git`: a repository's own settings name programs it runs (`core.fsmonitor`, `diff.external`)."""
+    if not words or not isinstance(words[0], str):
         return False
+    head, args = words[0], words[1:]
+    if head in _READING_COMMANDS:
+        return True
+    if any(a is None for a in args):
+        return False  # a computed word may be an option that writes (`--output=…`)
+    texts = [a for a in args if a is not None]
+    patterns = set()
+    if head == "find":
+        # a name pattern ending in a written extension: whatever it expands to ends so, never as an action
+        patterns = {
+            i + 1
+            for i, a in enumerate(texts[:-1])
+            if a in _FIND_PATTERNS and re.search(r"\.[A-Za-z0-9]+\Z", texts[i + 1])
+        }
+    if shell and any(c in a for i, a in enumerate(texts) if i not in patterns for c in "*?[{"):
+        return False  # a glob may expand to a file named like an option
+    if head == "find":
+        return not any(a in _FIND_ACTIONS for a in texts)
+    if head == "date":
+        return all(a.startswith("+") for a in texts)  # any other argument may set the clock
+    if head == "sort":
+        # `-o` writes its output to a file, `-T` its temporary files to a folder, `--compress-program` runs one
+        return not any(
+            (a.startswith("--") and a != "--") or (a.startswith("-") and ("o" in a or "T" in a))
+            for a in texts
+        )
+    if head == "uniq":
+        # `uniq in out` writes `out`. Its files start at the first word that is no option (`-` is standard input,
+        # `--` ends the options), and every word from there on is one: BSD `uniq` reads no option after a file.
+        start = next(
+            (i for i, a in enumerate(texts) if a == "-" or a == "--" or not a.startswith("-")),
+            len(texts),
+        )
+        files = texts[start + 1 :] if texts[start : start + 1] == ["--"] else texts[start:]
+        return len(files) <= 1
+    if _PYTHON_VERSION.match(head):
+        return texts in (["--version"], ["-V"])
+    if head == "curl":
+        return _listed_curl(texts)
+    return False
+
+
+def _listed_curl(args: list[str]) -> bool:
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in _CURL_VALUES:
+            if i + 1 >= len(args) or (
+                a in ("-w", "--write-out")
+                and ("%output" in args[i + 1] or args[i + 1].startswith("@"))
+            ):
+                return False
+            i += 2
+            continue
+        if a.startswith("--"):
+            if a not in _CURL_FLAGS:
+                return False
+        elif a.startswith("-") and not (len(a) > 1 and set(a[1:]) <= _CURL_SHORT_FLAGS):
+            return False
+        i += 1
     return True
+
+
+def _shell_commands(text: str) -> list[list[str | None]] | None:
+    """The commands of a shell command line, each as its words; None when the line expands or substitutes text
+    (`$`, backticks), takes a here-document, groups commands, or writes a file outside scratch space."""
+    if any(c in text for c in "$`") or "<<" in text or "<(" in text or ">(" in text:
+        return None
+    if any(not (" " <= c <= "~" or c in "\t\n") for c in text):
+        return None  # `\r`, other spaces, unicode: the shell splits words on space and tab only
+    if re.search(r"[0-9](?:\s+|\s*&)\s*[<>]", text):
+        return (
+            None  # `-m 7 >/dev/null`: the shell passes 7 on as a word, not as the stream redirected
+        )
+    if re.search(r"[\'\"\\]", text) and re.search(r"[<>|;&]", text):
+        return None  # `'<'` or `\<` is a word to the shell: the reading here would take it as an operator
+    out: list[list[str | None]] = []
+    for line in text.split("\n"):
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""  # a shell starts a comment only at a word's start: `a#;b` runs `b`
+        try:
+            tokens = list(lexer)
+        except ValueError:
+            return None
+        cmd: list[str | None] = []
+        i = 0
+        while i < len(tokens):
+            t = tokens[i]
+            nxt = tokens[i + 1] if i + 1 < len(tokens) else None
+            if (
+                re.fullmatch(r"[0-9]+", t)  # only ASCII digits name a stream to the shell
+                and nxt is not None
+                and (nxt in _SHELL_WRITES or nxt in _SHELL_READS)
+            ):
+                # Only `0<`, `1>` and `2>` (and `>>`, `>&`) name a stream for every shell: `00>&2` is stream 0,
+                # `7&>` passes 7 on as a word, a number past an int's range is a word to bash.
+                if nxt in _SHELL_READS:
+                    if t != "0":
+                        return None
+                elif t not in ("1", "2") or nxt.startswith("&"):
+                    return None
+                i += 1  # the stream a redirection names (`2>&1`)
+                continue
+            if t in _SHELL_BREAKS:
+                out.append(cmd)
+                cmd = []
+            elif t in _SHELL_WRITES:
+                stream = t == ">&" and nxt in ("1", "2")
+                if (
+                    nxt is None
+                    or set(nxt) <= set(";&|()<>")
+                    or not (
+                        stream
+                        or nxt == "/dev/null"
+                        # a module file in scratch space loads if that folder is where the tool's own module lives
+                        or (
+                            _scratch(nxt)
+                            and not re.search(r"\.(?:py[cdiw]?|so|pth)\Z", nxt, re.IGNORECASE)
+                        )
+                    )
+                ):
+                    return None
+                i += 1
+            elif t in _SHELL_READS:
+                if nxt is None or set(nxt) <= set(";&|()<>") or nxt.startswith(("/dev/", "/proc/")):
+                    return None  # `/dev/fd/5` is the interpreter's descriptor 5, with its mode, on BSD and macOS
+                i += 1
+            elif t and set(t) <= set(";&|()<>"):
+                return None
+            else:
+                cmd.append(t)
+            i += 1
+        out.append(cmd)
+    return [c for c in out if c]
+
+
+def _command_words(expr: ast.expr) -> list[str | None] | None:
+    """The argument list `expr` is when written out at the call as a list or tuple (a computed item is None). A
+    name is not followed: a later program, or another binding, may change what it holds."""
+    if not isinstance(expr, (ast.List, ast.Tuple)) or any(
+        isinstance(e, ast.Starred) for e in expr.elts
+    ):
+        return None
+    return [
+        e.value if isinstance(e, ast.Constant) and isinstance(e.value, str) else None
+        for e in expr.elts
+    ]
+
+
+#: Keywords a process call may take: none changes what runs or where it writes. Not `env`: what it holds is read
+#: when the call runs, from names a later program may bind (`os`, `dict`).
+_PROCESS_KEYWORDS = frozenset(
+    {
+        "args",
+        "command",
+        "cmd",
+        "capture_output",
+        "text",
+        "universal_newlines",
+        "check",
+        "timeout",
+        "cwd",
+        "workdir",
+        "stdout",
+        "stderr",
+        "stdin",
+        "input",
+        "encoding",
+        "errors",
+        "shell",
+        "close_fds",
+        "start_new_session",
+        "background",
+        "mode",
+    }
+)
+
+
+#: The stream keywords a process call may take, and the values they may hold: an int (or any other value) is a file
+#: descriptor of the interpreter's own, which the command then writes to or reads from (`stdout=5`).
+_STREAM_KEYWORDS = frozenset({"stdin", "stdout", "stderr"})
+_STREAM_VALUES = frozenset({"PIPE", "DEVNULL", "STDOUT"})
+
+
+def _stream_value(expr: ast.expr, streams: frozenset[str]) -> bool:
+    """`None`, or `subprocess.PIPE`, `DEVNULL` or `STDOUT` through a name bound only to the module, or imported
+    from it (`streams`)."""
+    if isinstance(expr, ast.Constant) and expr.value is None:
+        return True
+    if isinstance(expr, ast.Attribute):
+        return (
+            expr.attr in _STREAM_VALUES
+            and isinstance(expr.value, ast.Name)
+            and expr.value.id in streams
+        )
+    return isinstance(expr, ast.Name) and expr.id in streams and expr.id in _STREAM_VALUES
+
+
+def _listed_process_call(call: ast.Call, name: str, streams: frozenset[str]) -> bool:
+    """A call that runs another process (`_PROCESS_CALLS`) whose command is written out at the call and listed
+    (`_listed_command`): a shell command line as one string, or an argument list whose computed words go only to a
+    command that takes any word."""
+    if any(isinstance(a, ast.Starred) for a in call.args) or any(
+        k.arg is None for k in call.keywords
+    ):
+        return False
+    kws = {k.arg: k.value for k in call.keywords}
+    if any(k not in _PROCESS_KEYWORDS for k in kws):
+        return False  # `env`, `preexec_fn`, `executable`: other code runs, or another program
+    if any(not _stream_value(v, streams) for k, v in kws.items() if k in _STREAM_KEYWORDS):
+        return False
+    if name in _SHELL_CALLS:
+        # beyond the command, only `os.popen`'s mode and buffer size, written out
+        extra = call.args[1:]
+        if extra and not (
+            name == "popen"
+            and len(extra) <= 2
+            and all(isinstance(a, ast.Constant) and isinstance(a.value, (str, int)) for a in extra)
+        ):
+            return False
+        cmd = call.args[0] if call.args else kws.get("command", kws.get("cmd"))
+        shell = True
+    else:
+        if len(call.args) > 1:
+            return (
+                False  # `Popen(args, bufsize, executable)`: another program under the listed name
+            )
+        cmd = call.args[0] if call.args else kws.get("args")
+        flag = kws.get("shell")
+        if flag is None:
+            shell = False
+        elif isinstance(flag, ast.Constant) and isinstance(flag.value, bool):
+            shell = flag.value
+        else:
+            return False
+    if cmd is None:
+        return False
+    if isinstance(cmd, ast.Constant) and isinstance(cmd.value, str):
+        text: str | None = cmd.value
+        if not shell:
+            return _listed_command([text])
+    else:
+        words = _command_words(cmd)
+        if words is None:
+            return False
+        if not shell:
+            return _listed_command(words)
+        # with a shell, the first item is the command line and the rest its arguments
+        if len(words) != 1:
+            return False
+        text = words[0]
+    if text is None:
+        return False
+    commands = _shell_commands(text)
+    return commands is not None and all(_listed_command(c, shell=True) for c in commands)
+
+
+def _process_calls(
+    reader: _Reader, tree: ast.Module, parents: dict[ast.AST, ast.AST]
+) -> tuple[dict[ast.Call, str], frozenset[str]] | None:
+    """The program's calls that run another process, each with the function it calls, and the names a stream
+    keyword may take its value through (`_stream_value`: the `subprocess` module's, and `PIPE`, `DEVNULL`, `STDOUT`
+    imported from it). None when a process function is taken other than to call it (`run = subprocess.run`,
+    `map(os.system, …)`) or its name is bound again: which call it reaches is not seen."""
+    modules: dict[str, str] = {}
+    functions: dict[str, str] = {}
+    streams: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                top = a.name.split(".")[0]
+                if top in _PROCESS_CALLS and (a.asname is None or a.name == top):
+                    modules[a.asname or top] = top
+        elif isinstance(node, ast.ImportFrom) and node.module in _PROCESS_CALLS and not node.level:
+            for a in node.names:
+                if a.name in _PROCESS_CALLS[node.module]:
+                    functions[a.asname or a.name] = a.name
+                elif node.module == "subprocess" and a.name in _STREAM_VALUES and a.asname is None:
+                    streams.add(a.name)
+    streams |= {b for b, m in modules.items() if m == "subprocess"}
+    for bound in [*modules, *functions, *streams]:
+        if bound in reader.declared or len(reader.bindings.get(bound) or []) != 1:
+            return None
+    calls: dict[ast.Call, str] = {}
+    for node in ast.walk(tree):
+        name: str | None = None
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id in modules
+            and node.attr in _PROCESS_CALLS[modules[node.value.id]]
+        ):
+            name = node.attr
+        elif isinstance(node, ast.Name) and node.id in functions:
+            name = functions[node.id]
+            if not isinstance(node.ctx, ast.Load):
+                continue
+        if name is None:
+            continue
+        call = parents.get(node)
+        if not (isinstance(call, ast.Call) and call.func is node):
+            return None
+        calls[call] = name
+    return calls, frozenset(streams)
+
+
+def _unlisted_processes(calls: dict[ast.Call, str], streams: frozenset[str]) -> bool:
+    """The program runs another process that may write a file a later program imports (a module file next to it
+    shadows a library module for any later import, direct or made by another module in turn). Only commands
+    written out at the call and listed by `_listed_command` are known: anything else runs code or writes files this
+    reading cannot name (a script, an installer, an archive, `cp`, a redirection outside scratch space)."""
+    return not all(_listed_process_call(call, name, streams) for call, name in calls.items())
+
+
+#: What a program may do with the environment without changing it: read one value, copy it, look through it, or
+#: hand it to a process (`env=os.environ`).
+_ENVIRON_READS = frozenset({"get", "items", "keys", "values", "copy"})
+_ENVIRON_COPIES = frozenset(
+    {"dict", "list", "sorted", "len", "print", "str", "repr", "set", "tuple"}
+)
+
+
+def _environ_changed(
+    node: ast.AST,
+    parents: dict[ast.AST, ast.AST],
+    names: set[str],
+    bound: set[str],
+) -> bool:
+    """`node` is the environment (`os.environ`, or `environ` imported from `os` under any name, in `names`) used
+    in a way that may change it: a key set or deleted, a changing method (`update`, `setdefault`, `pop`), or the
+    mapping bound to another name or handed to a function that may change it (a builtin that copies it counts only
+    when the program binds no name of that builtin's, in `bound`)."""
+    if not (
+        (isinstance(node, ast.Attribute) and node.attr == "environ")
+        or (isinstance(node, ast.Name) and node.id in names)
+    ):
+        return False
+    parent = parents.get(node)
+    if isinstance(parent, ast.Subscript) and parent.value is node:
+        return not isinstance(parent.ctx, ast.Load)
+    if isinstance(parent, ast.Attribute) and parent.value is node:
+        return parent.attr not in _ENVIRON_READS
+    if isinstance(parent, ast.Dict) and any(
+        k is None and v is node for k, v in zip(parent.keys, parent.values, strict=True)
+    ):
+        return False  # `{**os.environ, "K": "v"}`: a copy
+    if isinstance(parent, (ast.Compare, ast.For, ast.comprehension, ast.FormattedValue)):
+        return False
+    if isinstance(parent, ast.ImportFrom):
+        return False
+    return not (
+        isinstance(parent, ast.Call)
+        and node in parent.args
+        and isinstance(parent.func, ast.Name)
+        and parent.func.id in _ENVIRON_COPIES
+        and parent.func.id not in bound  # `def sorted(e): e[…] = …`
+    )
+
+
+#: Names a program may use as the module of that name: a later program that reads one without importing it is
+#: read as if it did (`kernel_effects`).
+_MODULE_TOPS = (
+    frozenset(m.split(".")[0] for m in _LOCAL_MODULES)
+    | frozenset(_RESTRICTED)
+    | frozenset({"requests", "httpx", "subprocess"})
+)
+#: A named tuple's own methods, public though they start with `_`.
+_TUPLE_METHODS = frozenset({"_asdict", "_replace", "_fields", "_make", "_field_defaults"})
+
+
+#: Names that evaluate the annotations of the functions given to them (`singledispatch(…).register(f)`).
+_EVALUATES_ANNOTATIONS = frozenset(
+    {"singledispatch", "singledispatchmethod", "get_type_hints", "get_annotations"}
+)
+
+
+#: Attributes that hand back a module which runs other code or processes (`Path(…).parser.os`): taken from anything
+#: but a module the program imports, the module is not followed.
+_MODULE_ATTRS = frozenset(
+    {
+        "os",
+        "sys",
+        "subprocess",
+        "builtins",
+        "bltns",
+        "posix",
+        "nt",
+        "importlib",
+        "shutil",
+        "pty",
+        "ctypes",
+        "socket",
+        "multiprocessing",
+        "runpy",
+        "platform",
+        "threading",
+        "signal",
+        "atexit",
+        "gc",
+        "inspect",
+        "types",
+        "parser",
+        "pdb",
+    }
+)
+
+
+#: Methods that change a container in place, and the `codecs` calls that hand back an object every later text
+#: read or write shares.
+_CHANGING_METHODS = frozenset(
+    {
+        "update",
+        "setdefault",
+        "pop",
+        "popitem",
+        "clear",
+        "append",
+        "extend",
+        "insert",
+        "remove",
+        "add",
+        "discard",
+    }
+)
+_SHARED_CODECS = frozenset(
+    {
+        "lookup",
+        "getincrementaldecoder",
+        "getincrementalencoder",
+        "getreader",
+        "getwriter",
+        "getdecoder",
+        "getencoder",
+    }
+)
+
+
+def _deep_root(node: ast.expr) -> ast.expr:
+    """The name an expression starts from, through attributes, subscripts and calls (`a.b[0].c()`)."""
+    while True:
+        if isinstance(node, (ast.Attribute, ast.Subscript)):
+            node = node.value
+        elif isinstance(node, ast.Call):
+            node = node.func
+        else:
+            return node
 
 
 #: Calls through a module that register something every later program goes through (`codecs.register`,
@@ -2775,7 +3445,12 @@ def kernel_effects(source: str) -> KernelEffects:
     any form and to anything (`print = terminal`, `print = open`, `for print in …`, an import under that name),
     is tracked. Changing a module, or anything taken from one, by setting an attribute or registering a hook,
     makes the set unknown, as do `exec`, `setattr`, `sys.modules`, frames, a module handed around where a
-    patch may follow it, and a program the scanner cannot parse (it may still run on a newer Python)."""
+    patch may follow it, and a program the scanner cannot parse (it may still run on a newer Python).
+
+    Running another process (a subprocess, `os.system`, the terminal tool) or making a request changes nothing
+    in the interpreter. What a process can leave is a module file a later program imports, directly or through
+    another module: one it may write makes the set unknown (`_unlisted_processes`). So does a change to the
+    environment (`os.environ["HTTPS_PROXY"] = …`), which every later request reads."""
     try:
         tree = _parse(source)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
@@ -2810,10 +3485,13 @@ def kernel_effects(source: str) -> KernelEffects:
 
     names: set[str] = set()
     module_names: set[str] = set()
+    #: Globals bound other than by a plain `import name`: one named like a module may then hold anything.
+    nonplain: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and node.id in _KERNEL_OPAQUE_NAMES:
             if node.id == "globals" and (key := _plain_globals_key(node, parents)) is not None:
                 names.add(key)
+                nonplain.add(key)
                 continue
             harmless = _harmless_opaque(node, parents)
             if harmless is None:
@@ -2839,11 +3517,9 @@ def kernel_effects(source: str) -> KernelEffects:
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
             and node.func.id == "type"
-            and len(node.args) == 1
         ):
-            return (
-                _UNKNOWN_EFFECTS  # `type(obj).attr = …` patches a class shared with later programs
-            )
+            # `type(obj).attr = …` patches a class shared with later programs; `type(p, *[])` is `type(p)`
+            return _UNKNOWN_EFFECTS
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             if isinstance(node, ast.ImportFrom) and node.level:
                 continue
@@ -2859,24 +3535,111 @@ def kernel_effects(source: str) -> KernelEffects:
                 module_names.add(bound)
                 if global_binding(bound, node):
                     names.add(bound)
+                    if a.asname or isinstance(node, ast.ImportFrom):
+                        nonplain.add(bound)
         elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
             walrus = isinstance(parents.get(node), ast.NamedExpr)
             if global_binding(node.id, node, walrus):
                 names.add(node.id)
+                nonplain.add(node.id)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             if global_binding(node.name, node):
                 names.add(node.name)
+                nonplain.add(node.name)
         elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
             if global_binding(node.name, node):
                 names.add(node.name)
+                nonplain.add(node.name)
         elif isinstance(node, ast.MatchMapping) and node.rest:
             if global_binding(node.rest, node):
                 names.add(node.rest)
+                nonplain.add(node.rest)
         elif isinstance(node, ast.Assign):
             root = chain_root(node.value)
             if isinstance(root, ast.Name) and root.id in module_names:
                 for t in node.targets:
                     module_names |= _target_names(t)  # `E = json.JSONEncoder`
+    bound = _bound_names(tree)
+    for node in ast.walk(tree):
+        name = (
+            node.id
+            if isinstance(node, ast.Name)
+            else node.attr
+            if isinstance(node, ast.Attribute)
+            else None
+        )
+        if name in _EVALUATES_ANNOTATIONS:
+            return (
+                _UNKNOWN_EFFECTS  # it evaluates a function's annotations, whatever names they hold
+            )
+    # A string annotation is code a later call may evaluate (`singledispatch(…).register` reads them).
+    for node in ast.walk(tree):
+        annotations: list[ast.expr | None] = []
+        if isinstance(node, ast.arg):
+            annotations.append(node.annotation)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            annotations.append(node.returns)
+        elif isinstance(node, ast.AnnAssign):
+            annotations.append(node.annotation)
+        for a in annotations:
+            if a is not None and any(
+                isinstance(c, ast.Constant) and isinstance(c.value, str) for c in ast.walk(a)
+            ):
+                return _UNKNOWN_EFFECTS
+    # `type` taken as a value hands back the class of anything (`t = type; t(obj)(…)`).
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "type" and isinstance(node.ctx, ast.Load):
+            call = parents.get(node)
+            if isinstance(call, ast.Call) and call.func is node:
+                continue  # `type(x)` itself is refused above
+            if (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Name)
+                and call.func.id in ("isinstance", "issubclass")
+                and call.func.id not in bound  # `isinstance = lambda a, b: b(a)`
+                and call.args[1:2] == [node]
+            ):
+                continue
+            return _UNKNOWN_EFFECTS
+    # What an object hands back: `Popen(…).__init__([…])` runs another command, `Path(…)._flavour.os` and
+    # `Path(…).parser.os` reach a module. A module the program imports is followed by the reading itself.
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute):
+            continue
+        if node.attr in ("__init__", "mro") or (
+            node.attr.startswith("_") and not _dunder(node.attr) and node.attr not in _TUPLE_METHODS
+        ):
+            return _UNKNOWN_EFFECTS
+        root = chain_root(node.value)
+        if node.attr in _MODULE_ATTRS and not (
+            isinstance(root, ast.Name) and root.id in module_names
+        ):
+            return _UNKNOWN_EFFECTS
+    # A key set or a container changed in place behind a module: `requests.utils.DEFAULT_PORTS["https"] = …`,
+    # `warnings.filters.insert(…)`; and the shared codec objects `codecs` hands back.
+    for node in ast.walk(tree):
+        target: ast.expr | None = None
+        if isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            target = node.value
+        elif isinstance(node, ast.AugAssign) and not isinstance(node.target, ast.Name):
+            target = node.target
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in _CHANGING_METHODS
+        ):
+            target = node.func.value
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in _SHARED_CODECS
+        ):
+            target = node.func
+        if target is None:
+            continue
+        root = _deep_root(target)
+        if not isinstance(root, ast.Name) or (root.id in module_names and target is not root):
+            return _UNKNOWN_EFFECTS
     # Patching a module, or something taken from one, and registering a hook through one.
     handed_around = False
     loose_store = False
@@ -2912,10 +3675,132 @@ def kernel_effects(source: str) -> KernelEffects:
             handed_around = True  # `[json.JSONEncoder]`, `f(json)`: a patch may follow it anywhere
     if handed_around and loose_store:
         return _UNKNOWN_EFFECTS
-    if not _clean_effects(tree):
+    reader = _clean_effects(tree)
+    if reader is None:
         return _UNKNOWN_EFFECTS
     kernelish = _BUILTINS | _SAFE_DUNDER_NAMES
-    return KernelEffects(frozenset("n:" + n for n in names if n in kernelish), False)
+    out = {"n:" + n for n in names if n in kernelish}
+    # A module (or anything imported) left in a global: a later program that reads it without importing it reaches
+    # through it where this reading cannot follow (`os.system`, `json.decoder.re.enum.bltns.exec`).
+    out |= {"p:" + n for n in names & nonplain if n in module_names or n in _MODULE_TOPS}
+    found = _process_calls(reader, tree, parents)
+    if found is None:
+        return _UNKNOWN_EFFECTS  # a process function taken other than to call it
+    calls, streams = found
+    if _unlisted_processes(calls, streams):
+        return _UNKNOWN_EFFECTS  # another process may write a module file a later program imports
+    environ = {"environ"} | {
+        a.asname or a.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "os"
+        for a in node.names
+        if a.name == "environ"
+    }
+    if any(_environ_changed(node, parents, environ, bound) for node in ast.walk(tree)):
+        return _UNKNOWN_EFFECTS  # a proxy or certificate setting every later request reads
+    reads = _free_reads(tree)
+    if reads is None:
+        return _UNKNOWN_EFFECTS
+    # What a function reads from the globals is read when it is called, maybe by a later program after another
+    # one bound the name to a process function (`def f(x): return run(x)`, then `from os import system as run`).
+    lazy: set[ast.AST] = set()  # read when a generator is advanced, maybe by a later program
+    for gen in ast.walk(tree):
+        if isinstance(gen, ast.GeneratorExp):
+            parts: list[ast.AST] = [gen.elt, *gen.generators[0].ifs]
+            for later in gen.generators[1:]:
+                parts += [later.iter, *later.ifs]
+            lazy.update(n for part in parts for n in ast.walk(part))
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Name)
+            and isinstance(node.ctx, ast.Load)
+            and (reader.scope_of.get(node) is not None or node in lazy)
+        ):
+            continue
+        key, _ = reader._scope_binds(node)
+        if key[0] is not None and key[0] != "*":
+            continue  # a name of the function's own, or of a function around it
+        g = node.id
+        if g in _STREAM_VALUES:
+            return _UNKNOWN_EFFECTS  # `stdout=PIPE` read when called: a later `PIPE = 5` makes it a descriptor
+        if g not in bound:
+            if g in _BUILTINS:
+                continue  # a builtin a later rebinding of is tracked (`n:`)
+            if g not in _MODULE_TOPS:
+                return _UNKNOWN_EFFECTS  # a global another program binds: what it holds when called is not read
+        elif g in _MODULE_TOPS and g in nonplain:
+            return _UNKNOWN_EFFECTS  # `subprocess = None`, a later `import subprocess`, then the function runs
+        out.add("d:" + g)
+    # Binding a process function, or a process module under another name: an earlier function that reads the name
+    # would now run it (`d:` marks).
+    bindings = _process_bindings(tree)
+    if bindings & _BUILTINS:
+        return _UNKNOWN_EFFECTS  # `from os import system as print`: every function that prints would run it
+    reads = reads | {"d:" + n for n in bindings}
+    # Something imported, or a module's name, bound over a name an earlier function reads (`from os import environ
+    # as json`, where `def f(d): return json.update(d)`): the function now reaches it.
+    reads = reads | {"d:" + n[2:] for n in out if n.startswith("p:")}
+    # A module an earlier step imported, used here without importing it again (`os.path.join(…)` after
+    # `import os`): read as if this program imported it, so what it reaches through the module is read too. The
+    # read stays listed: an earlier step that bound the name to anything else makes this one unknown.
+    modules = sorted(r[2:] for r in reads if r.startswith("p:") and r[2:] in _MODULE_TOPS)
+    if modules:
+        again = kernel_effects("import " + ", ".join(modules) + "\n" + source)
+        if again.unknown:
+            return _UNKNOWN_EFFECTS
+        out |= again.names
+    return KernelEffects(frozenset(out), False, reads)
+
+
+def _process_bindings(tree: ast.Module) -> set[str]:
+    """The names the program binds to a process function or module other than by a plain `import os`:
+    `from os import system as run`, `import subprocess as sp`, `from subprocess import run`."""
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name.split(".")[0] in _PROCESS_CALLS and a.asname:
+                    out.add(a.asname)
+        elif isinstance(node, ast.ImportFrom) and node.module in _PROCESS_CALLS:
+            out.update(
+                a.asname or a.name for a in node.names if a.name in _PROCESS_CALLS[node.module]
+            )
+    return out
+
+
+def _bound_names(tree: ast.Module) -> set[str]:
+    """Every name the program binds, in any scope."""
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            out.add(node.id)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out.add(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            out.update((a.asname or a.name).split(".")[0] for a in node.names)
+        elif isinstance(node, ast.arg):
+            out.add(node.arg)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            out.add(node.name)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            out.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            out.add(node.rest)
+    return out
+
+
+def _free_reads(tree: ast.Module) -> frozenset[str] | None:
+    """What the program reads from the interpreter without binding it first (`_Flow`): `n:<builtin>` and
+    `p:<global>`. One an earlier program rebound (`print = os.system`) or left a module in (`import os`) runs what
+    this reading did not see (`prepare.kernel_effects_of`). None when the reading does not finish."""
+    flow = _Flow(tree, collect=True)
+    try:
+        flow.run(tree)
+    except (_Unfollowed, RecursionError):
+        return None
+    reads = {"n:" + n for n in flow.builtin_reads}
+    reads |= {("n:" if n in _BUILTINS else "p:") + n for n in flow.unbound}
+    return frozenset(reads)
 
 
 def _plain_globals_key(node: ast.Name, parents: dict[ast.AST, ast.AST]) -> str | None:

@@ -107,6 +107,9 @@ class PendingMarks:
     #: What the call leaves in a code tool's interpreter (`SessionState.kernel`).
     kernel: list[str] = field(default_factory=list)
     kernel_unknown: bool = False
+    #: What the call reads from the interpreter without binding it (`code_reach.KernelEffects.reads`): a call
+    #: scanned while this one waits may bind one of them before this one runs (`prepare.kernel_effects_of`).
+    kernel_reads: list[str] = field(default_factory=list)
     #: Job texts the call writes as the agent's own (`SessionState.own_jobs`).
     jobs: list[str] = field(default_factory=list)
     #: A later scan saw the call waiting for the owner: once it leaves the history it is dropped, not applied.
@@ -124,6 +127,7 @@ class PendingMarks:
             or self.tainted
             or self.kernel
             or self.kernel_unknown
+            or self.kernel_reads
             or self.jobs
         )
 
@@ -221,6 +225,10 @@ class SessionState:
             unknown = unknown or p.kernel_unknown
         return names, unknown
 
+    def pending_kernel_reads(self) -> set[str]:
+        """What calls still waiting for the owner read from the interpreter: they may run after later calls."""
+        return {h for p in self.pending for h in p.kernel_reads}
+
     def add_pending(self, marks: PendingMarks) -> None:
         if marks.empty():
             return
@@ -228,7 +236,7 @@ class SessionState:
         if len(self.pending) > PENDING_CAP:
             # A dropped call may have run: what it left in the interpreter is no longer known.
             for p in self.pending[: len(self.pending) - PENDING_CAP]:
-                if p.kernel or p.kernel_unknown:
+                if p.kernel or p.kernel_unknown or p.kernel_reads:
                     self.kernel_unknown = True
             del self.pending[: len(self.pending) - PENDING_CAP]
 
@@ -282,12 +290,20 @@ def settle_pending(
         decision = latest.get(marks.call)
         if marks.call in shown_run:
             state.apply(marks, clean=clean.get(marks.call, frozenset()))
-        elif decision in NOT_RUN or (decision is None and marks.waiting):
+        elif decision in NOT_RUN:
+            continue
+        elif decision is None and marks.waiting:
+            # it left the history still waiting: it may yet run, so what it leaves or reads is no longer known
+            if marks.kernel or marks.kernel_unknown or marks.kernel_reads:
+                state.kernel_unknown = True
             continue
         elif decision in WAITING:
             marks.waiting = True
             keep.append(marks)
         else:
+            if decision not in RAN and marks.kernel_reads:
+                # nothing says it ran yet: it may run after calls scanned since, so its reads can no longer be checked
+                state.kernel_unknown = True
             state.apply(marks)
     state.pending = keep
 
@@ -425,6 +441,8 @@ def _encode_pending(marks: PendingMarks) -> dict:
         out["krn"] = list(marks.kernel[:KERNEL_CAP])
     if marks.kernel_unknown:
         out["kru"] = True
+    if marks.kernel_reads:
+        out["krr"] = list(marks.kernel_reads[:KERNEL_CAP])
     if marks.jobs:
         out["job"] = list(marks.jobs[-OWN_JOBS_CAP:])
     if marks.waiting:
@@ -452,6 +470,7 @@ def _decode_pending(raw: object) -> list[PendingMarks]:
                 tainted=_strings(entry.get("tnt"))[-TAINTED_CAP:],
                 kernel=_strings(entry.get("krn"))[:KERNEL_CAP],
                 kernel_unknown=entry.get("kru") is True,
+                kernel_reads=_strings(entry.get("krr"))[:KERNEL_CAP],
                 jobs=_strings(entry.get("job"))[-OWN_JOBS_CAP:],
                 waiting=entry.get("w") is True,
                 output_only=entry["oo"] if entry.get("oo") in OUTPUT_KINDS else "",

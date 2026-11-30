@@ -1458,12 +1458,23 @@ def kernel_hashes(state: SessionState, names: Iterable[str]) -> set[str]:
 
 def kernel_effects_of(state: SessionState, call: CanonicalCall) -> KernelEffects | None:
     """What a code tool's call leaves in the conversation's interpreter (`code_reach.kernel_effects`); None
-    for any other call. A call cut to its head and tail (`too_large`) may leave anything."""
+    for any other call. A call cut to its head and tail (`too_large`) may leave anything, and so may a program that
+    reads, without binding it, a name an earlier call left a module in or rebound (`os.system(…)` after `import os`,
+    `print(…)` after `print = os.system`): what it runs there is not read."""
     if not is_code_call(call):
         return None
-    if call.too_large:
+    if call.too_large or call.kernel_batch_unknown:
         return KernelEffects(frozenset(), True)
-    return kernel_effects(call.command or "")
+    effects = kernel_effects(call.command or "")
+    if effects.reads and not effects.unknown:
+        tracked, _ = state.kernel_marks()
+        if kernel_hashes(state, effects.reads) & tracked:
+            return KernelEffects(frozenset(), True)
+    if effects.names and not effects.unknown:
+        # a call still waiting for the owner may run after this one, and read what this one binds
+        if kernel_hashes(state, effects.names) & state.pending_kernel_reads():
+            return KernelEffects(frozenset(), True)
+    return effects
 
 
 #: The name before a `.py` (or `/__init__.py`) a call writes or names: `csv.py` next to a program loads
@@ -1504,6 +1515,19 @@ def mark_kernel_clear(
     if not code:
         return
     effects = {id(c): kernel_effects_of(state, c) for c in code}
+    # A call that reads what another call of the batch leaves (`from os import system as run`, then `run(…)`):
+    # the calls may run in either order, so what it leaves is not known.
+    for c in code:
+        eff = effects[id(c)]
+        if eff is None or eff.unknown or not eff.reads:
+            continue
+        reads = kernel_hashes(state, eff.reads)
+        for o in code:
+            other = effects[id(o)]
+            if o is not c and other is not None and reads & kernel_hashes(state, other.names):
+                c.kernel_batch_unknown = True
+                effects[id(c)] = KernelEffects(frozenset(), True)
+                break
     written = [(c, _module_files(c.text or "")) for c in [*history, *calls]]
     for c in code:
         reads = kernel_reads(c.command or "")

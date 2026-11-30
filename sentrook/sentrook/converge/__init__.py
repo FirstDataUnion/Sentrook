@@ -34,7 +34,7 @@ from ..response.models import (
     RiskTree,
     SuspicionTier,
 )
-from ..state.token import OUTPUT_KINDS, PendingMarks, call_hash, encode_state
+from ..state.token import KERNEL_CAP, OUTPUT_KINDS, PendingMarks, call_hash, encode_state
 from .attended import DEFAULT_BLOCK_LINE, relaxable, withheld
 from .attended import check as attended_check
 from .describe import describe, entity_table
@@ -141,7 +141,13 @@ def _mint_session_sets(
     effects = kernel_effects_of(state, prepared.pending)
     if effects is not None:
         marks.kernel = sorted(kernel_hashes(state, effects.names))
-        marks.kernel_unknown = effects.unknown
+        marks.kernel_reads = sorted(kernel_hashes(state, effects.reads))
+        # past the cap the token keeps only some of them: what the call leaves is no longer known
+        marks.kernel_unknown = (
+            effects.unknown
+            or len(marks.kernel) > KERNEL_CAP
+            or len(marks.kernel_reads) > KERNEL_CAP
+        )
     for env in envelopes:
         if env.status is not ProbeStatus.OK:
             continue
