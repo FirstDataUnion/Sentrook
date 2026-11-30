@@ -1191,12 +1191,12 @@ export function whyText(
     const grant = grants.hintGrant(waiting.hint);
     const trig = (found[0] as Entry)?.planir?.trigger ?? {};
     if (waiting.v !== 2) {
-      lines.push(`suggested grant: ${grant ? `${grants.describeGrant(grant)} (persistent, 30 days)` : "none"}`);
+      lines.push(`suggested grant: ${grant ? `${grants.describeGrant(grant, true)} (persistent, 30 days)` : "none"}`);
     } else {
       const offered: string[] = Array.isArray(waiting.offers) ? waiting.offers : [];
       lines.push(`answers: ${offered.length ? offered.join(", ") : "none offered"}`);
       // an answer never sets a wider grant: the owner may set it by hand
-      if (grant) lines.push(`suggested grant: ${grants.describeGrant(grant)}; to set it yourself: ${grants.grantCommand(grant, cmd)}`);
+      if (grant) lines.push(`suggested grant: ${grants.describeGrant(grant, true)}; to set it yourself: ${grants.code(grants.grantCommand(grant, cmd), 400)}`);
     }
     if (grant && grants.HOST_TASK_KINDS.has(trig.kind)) {
       // nobody asked for this in a chat: say which run did, before the owner approves it

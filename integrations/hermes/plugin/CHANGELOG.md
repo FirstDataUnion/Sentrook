@@ -8,8 +8,9 @@ since the version the catalog pins.
 
 - Grant and binding replies show patterns as you typed them on platforms that render replies as Markdown, such as
   Telegram: `grant`, `revoke`, `grants`, `bind` and the refusals for a too-broad destination or a credential pattern
-  put each pattern (and the example patterns) in a code span. Before, two `*` in one reply turned the text between
-  them into italics, so `*.com` and its examples lost their stars.
+  put each pattern (and the example patterns) in a code span, and `why` on a held call shows its suggested grant and
+  the command to set it the same way. Before, two `*` in one reply turned the text between them into italics, so
+  `*.com` and its examples lost their stars.
 - Setup is now remembered across chats. Once you set items from `/sentrook setup`, Sentrook records when, and
   `status` says `setup: done` (the agent's setup report says so too). The `sentrook-setup` skill and the agent's
   rules have the agent check `hermes sentrook status` before saying Sentrook still needs setting up, so setting up in

@@ -314,7 +314,7 @@ def test_a_hold_from_before_v2_is_approved_as_before_with_its_suggested_grant(h,
     # The suggestion is for the owner's eyes: in `why`, never in the notice the agent may see.
     assert "discord:#ops-reports" not in h.sent[0]["args"]["message"].split("Tool:")[0]
     assert "grant" not in h.sent[0]["args"]["message"]
-    assert "suggested grant: destination discord:#ops-reports (persistent, 30 days)" in slash(
+    assert "suggested grant: destination `discord:#ops-reports` (persistent, 30 days)" in slash(
         h, f"why {hid}"
     )
     # Only allow (or approve) answers it: a standing pass or a denial needs what a v2 hold keeps.
@@ -372,8 +372,8 @@ def test_approve_is_allow_and_sets_a_one_use_pass_not_a_grant(h, monkeypatch):
     why = slash(h, f"why {hid}")
     assert "answers: allow" in why
     assert (
-        "suggested grant: destination discord:#ops-reports; to set it yourself: /sentrook grant "
-        "destination discord:#ops-reports --persistent --expires 30d"
+        "suggested grant: destination `discord:#ops-reports`; to set it yourself: `/sentrook grant "
+        "destination discord:#ops-reports --persistent --expires 30d`"
     ) in why
     reply = slash(h, f"approve {hid}")
     assert reply.startswith("The next identical call from an unattended run may go through once")
