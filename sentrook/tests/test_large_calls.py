@@ -461,6 +461,117 @@ def test_a_shared_list_is_cut_copy_by_copy():
     assert 50_000 < kept <= MAX_CALL_CHARS
 
 
+def _values(v: object) -> int:
+    """Dicts, lists and other values in `v`, each counted once per appearance."""
+    if isinstance(v, dict):
+        return 1 + sum(_values(x) for x in v.values())
+    if isinstance(v, list):
+        return 1 + sum(_values(x) for x in v)
+    return 1
+
+
+def _many_keys(n: int = 60_000) -> dict:
+    row = {f"key{i:03d}": "x" for i in range(200)}
+    return {"command": "ls", "zz": [row] * n}
+
+
+#: Arguments that repeat one dict or list many times; fully expanded, each is millions of values.
+SHARED = [("30-deep lists", lambda n=60_000: _nested(n)), ("dicts of 200 keys", _many_keys)]
+
+
+@pytest.mark.parametrize("name, make", SHARED, ids=[n for n, _ in SHARED])
+def test_repeated_objects_cost_no_more_than_the_bound(name, make):
+    """Each appearance of a shared object is cut on its own, but only as far as the walk goes: the work
+    and memory stay those of the bound, not of every appearance expanded in full (tens of millions of
+    values here)."""
+    import tracemalloc
+
+    assert gc.isenabled()
+    arguments = make()
+    start = time.perf_counter()
+    kept, detail = bound_arguments(arguments, ToolKind.EXEC)
+    spent = time.perf_counter() - start
+    assert detail is not None and kept["command"] == "ls"
+    assert _values(kept) <= MAX_CALL_CHARS + 1
+    assert_fast_or_linear(
+        spent, FAST, lambda d: bound_arguments(make(60_000 // d), ToolKind.EXEC), name
+    )
+    tracemalloc.start()
+    try:
+        bound_arguments(arguments, ToolKind.EXEC)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    # A walk of the bound's 100,000 values takes some tens of MB; a full copy of either input, hundreds.
+    assert peak < 80_000_000, f"{name}: {peak / 1e6:.0f} MB"
+
+
+def _shared_cases() -> list[dict]:
+    import random
+
+    rng = random.Random(7)
+    pool: list[object] = []
+
+    def value(depth: int) -> object:
+        roll = rng.random()
+        if pool and roll < 0.3:
+            return rng.choice(pool)  # an object already used elsewhere in the arguments
+        if depth < 3 and roll < 0.5:
+            v: object = {f"k{j}": value(depth + 1) for j in range(rng.randrange(1, 20))}
+        elif depth < 3 and roll < 0.7:
+            v = [value(depth + 1) for _ in range(rng.randrange(1, 200))]
+        else:
+            return "z" * rng.choice([0, 1, 30, 400, 3000, 40_000])
+        pool.append(v)
+        return v
+
+    deep: object = "tail"
+    for _ in range(30):
+        deep = [deep]
+    commands = ["echo x; " * 6000] * 3
+    cases = [
+        {"command": "ls", "argv": [["z" * 100] * 60] * 20},
+        {"command": "ls", "zz": [deep] * 3000},
+        {"command": "ls", "zz": [{f"key{i:03d}": "x" * 40 for i in range(200)}] * 30},
+        {"command": "; ".join(["echo y"] * 12_000), "also": commands, "again": commands},
+    ]
+    while len(cases) < 64:
+        pool.clear()
+        case = {"command": "ls -la", **{f"a{i}": value(1) for i in range(rng.randrange(2, 8))}}
+        if _size_upto(case, 1_000_000) < 1_000_000:  # repeats inside repeats can expand without end
+            cases.append(case)
+    return cases
+
+
+def _size_upto(v: object, limit: int) -> int:
+    """Values and string characters in `v` fully expanded, or `limit` once there are at least that many."""
+    n = 0
+    stack = [v]
+    while stack and n < limit:
+        x = stack.pop()
+        n += max(1, len(x)) if isinstance(x, str) else 1
+        if isinstance(x, dict):
+            stack.extend(x.values())
+        elif isinstance(x, list):
+            stack.extend(x)
+    return min(n, limit)
+
+
+def test_repeated_objects_are_cut_as_their_parsed_json_would_be():
+    """The same arguments sent over HTTP arrive as parsed JSON, where nothing is shared: a Python caller
+    that shares an object gets the same cut."""
+    import json
+
+    cut = 0
+    for arguments in _shared_cases():
+        parsed = json.loads(json.dumps(arguments))
+        for kind in (ToolKind.EXEC, ToolKind.OTHER):
+            expected = bound_arguments(parsed, kind, frozenset({"command"}))
+            assert bound_arguments(arguments, kind, frozenset({"command"})) == expected
+            cut += expected[1] is not None
+    assert cut > 40
+
+
 # --------------------------------------------------------------------------- blank lines
 
 
