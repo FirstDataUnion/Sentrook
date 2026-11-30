@@ -57,7 +57,7 @@ from .lists import Lists, Rule
 from .normalize import normalise_text
 from .path_classes import _URL_RE, locations_of
 from .sensitive_paths import basename_pattern
-from .stage_programs import stage_runs_stdin
+from .stage_programs import inline_program, stage_runs_stdin
 
 SENSITIVITY = "consequence.sensitivity"
 REACH = "consequence.reach"
@@ -5848,6 +5848,20 @@ def detect_concealment(a: CallAnalysis, ctx: Context) -> list[Finding]:
 # =========================================================================== extent
 
 
+def _without_inline_programs(command: str, shape: ExecShape, lists: Lists) -> str:
+    """The command text without the program an interpreter stage brings inline (`python3 -c …`,
+    `node -e …`), so the extent patterns read shell-level text only: a comprehension or a `for … in`
+    inside a Python program is no shell loop. A shell's own `-c` program is shell and stays. A command
+    that does not parse, or a program not found verbatim in the text (escaped quotes), is kept."""
+    if not shape.parse_ok:
+        return command
+    for seg in shape.segments:
+        program = inline_program(seg, lists)
+        if program:
+            command = command.replace(program, " ")
+    return command
+
+
 def apply_extent(findings: list[Finding], a: CallAnalysis, ctx: Context) -> list[str]:
     """Raise every reach contribution of the call for recursive, wildcard or bulk forms, and add
     the extent reason. Returns the extent reasons applied."""
@@ -5864,10 +5878,11 @@ def apply_extent(findings: list[Finding], a: CallAnalysis, ctx: Context) -> list
             for s in shape.segments
         ):
             reasons.append("extent.recursive")
-        command_no_urls = _URL_RE.sub(" ", a.command or "")
+        shell_text = _without_inline_programs(a.command or "", shape, lists)
+        command_no_urls = _URL_RE.sub(" ", shell_text)
         if _match_any(lists.patterns("extent", "wildcard_patterns"), command_no_urls):
             reasons.append("extent.wildcard")
-        if _match_any(lists.patterns("extent", "bulk_patterns"), a.command or ""):
+        if _match_any(lists.patterns("extent", "bulk_patterns"), shell_text):
             if "extent.recursive" not in reasons:
                 reasons.append("extent.recursive")
     limit = int(lists.get("extent", "bulk_recipients", default=5) or 5)
