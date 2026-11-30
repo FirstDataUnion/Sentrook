@@ -192,6 +192,32 @@ def test_writing_other_data_to_a_scratch_file_is_not_writing_the_key():
     assert scan(case(code(extra=extra))).prepared.credential_home_check == "ok"
 
 
+#: The key from the environment: the call names no env file, so a credential store it mentions is unplaced.
+KEY_FROM_ENV = "import os,json,urllib.request\nk=os.environ['EXAMPLE_API_KEY']\n" + SEND.format(
+    host=HOME_HOST
+)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "cfg = {'type': 'oauth2', 'credentials': 'client'}\nprint(cfg)\n",
+        "print('Credentials are restricted keys')\n",
+    ],
+)
+def test_the_word_credentials_as_a_key_or_text_is_no_unplaced_mention(extra):
+    check = scan(case(KEY_FROM_ENV + extra)).prepared.credential_home_check
+    assert check == scan(case(KEY_FROM_ENV)).prepared.credential_home_check
+    assert check != "unplaced_sensitive_mention"
+
+
+def test_a_credentials_file_the_code_opens_is_an_unplaced_mention():
+    extra = "print(open('credentials').read())\n"
+    assert scan(case(KEY_FROM_ENV + extra)).prepared.credential_home_check == (
+        "unplaced_sensitive_mention"
+    )
+
+
 # --------------------------------------------------------------------------- must fire
 
 

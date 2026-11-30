@@ -175,7 +175,7 @@ def classify_path_detail(
 
 
 def derive_path_roles(
-    text: str, groups: Mapping[str, PathList], tokens: Iterable[str] = ()
+    text: str, groups: Mapping[str, PathList], file_args: Iterable[str] = ()
 ) -> list[str]:
     """Groups referenced **anywhere in the text**, in declared order.
 
@@ -185,17 +185,18 @@ def derive_path_roles(
     string, or a mechanism name rather than a path (`crontab`). URLs are removed first: a URL path
     is not a filesystem path, and `https://x/mail/` must not read as a mail store.
 
-    `tokens` are the command's parsed arguments. Each is also tested on its own, for the groups
-    that carry word basenames (`PathList.words`): a word counts in free text only where it reads as
-    a file name, and a whole argument (`cat credentials`) is one, while the same word in prose is
-    not.
+    A word basename (`PathList.words`: `credentials`, `shadow`) is also an ordinary word, so the text
+    is read with `PathList.search_text`, where it counts only after a directory, as an input redirect
+    target or as a string code opens. `file_args` are the shell arguments the command takes as files
+    (`file_args.file_arguments`); each is tested on its own, so `cat credentials` counts while
+    `grep credentials` and `jq '.credentials'` do not.
     """
     stripped = _URL_RE.sub(" ", text)
-    words = [_URL_RE.sub(" ", t.strip("'\"")) for t in tokens]
+    words = [_URL_RE.sub(" ", t.strip("'\"")) for t in file_args]
     return [
         name
         for name, group in groups.items()
-        if group.search(stripped) or (group.words and any(group.search(w) for w in words))
+        if group.search_text(stripped) or (group.words and any(group.search(w) for w in words))
     ]
 
 
