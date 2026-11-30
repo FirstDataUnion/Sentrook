@@ -123,13 +123,28 @@ shell_inline_stdin_exec_patterns:
   - '\b(?:ba|z|da|k|a|fi|c|tc)?sh\b'
   - '\b(?:python[23]?|node|deno|bun|perl|ruby|php|lua|osascript)\b'
 
-# A fetch head that writes to a file (`curl -o x.sh … && bash x.sh`): these flags mark the write.
-fetch_output_flags:
-  - -o
-  - -O
-  - --output
-  - --remote-name
-  - --output-document
+# Where a fetch head saves what it downloads (`curl -o x.sh … && bash x.sh`), per tool
+# (`aira/fetch_outputs.py`). `value_flags` take the file as their value (separate, attached or
+# `=`-joined); a value of `-` is stdout, not a file. `remote_name_flags` take no value and name the file
+# after the URL. `bundle_letters` are the short flags without a value that may come first in a bundle
+# (`curl -sSo FILE`, `wget -qO FILE`). A head with no entry saves nothing here.
+fetch_outputs:
+  - heads: [curl]
+    value_flags: [-o, --output]
+    remote_name_flags: [-O, --remote-name, --remote-name-all]
+    bundle_letters: '0123456#aBfgGiIjJklLMnNpqRsSvVZ'
+  - heads: [wget]
+    value_flags: [-O, --output-document]
+    bundle_letters: '46bcdEFhHkKLmNpqrSvVx'
+  - heads: [http, httpie]
+    value_flags: [-o, --output]
+    bundle_letters: 'bdFhIjmsSv'
+  - heads: [aria2c]
+    value_flags: [-o, --out]
+    bundle_letters: 'hqvVZ'
+  - heads: [fetch]
+    value_flags: [-o]
+    bundle_letters: '146adFlmnpqRrsUv'
 
 # Decoders. A pipeline stage with this head (and one of the flags, when listed) feeding a shell or
 # interpreter stage is decode-to-shell.

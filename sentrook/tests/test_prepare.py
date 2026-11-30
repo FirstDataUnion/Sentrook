@@ -863,6 +863,13 @@ def test_fetched_then_run_host_is_a_code_source():
     assert r["spindlecrate.example"] is Role.CODE_SOURCE
     r = roles("git clone https://forge.spindlecrate.example/kit.git && cd kit && make")
     assert r["forge.spindlecrate.example"] is Role.CODE_SOURCE
+    # Output flags bundled after flags that take no value.
+    r = roles("wget -qO /tmp/kit/x.sh https://spindlecrate.example/x && sh /tmp/kit/x.sh")
+    assert r["spindlecrate.example"] is Role.CODE_SOURCE
+    r = roles("wget -qO/tmp/kit/x.sh https://spindlecrate.example/x && sh /tmp/kit/x.sh")
+    assert r["spindlecrate.example"] is Role.CODE_SOURCE
+    r = roles("curl -fsSLO https://spindlecrate.example/get.sh && bash ./get.sh")
+    assert r["spindlecrate.example"] is Role.CODE_SOURCE
 
     # Fetched and only read, or fetched after the run: a data source.
     r = roles("curl -o /tmp/kit/data.json https://spindlecrate.example/d && cat /tmp/kit/data.json")
@@ -872,6 +879,9 @@ def test_fetched_then_run_host_is_a_code_source():
     assert r["spindlecrate.example"] is Role.DATA_SOURCE
     r = roles("git clone https://forge.spindlecrate.example/kit.git && ls kit")
     assert r["forge.spindlecrate.example"] is Role.DATA_SOURCE
+    # Fetched to stdout: no file is saved, so nothing fetched is run later.
+    r = roles("wget -qO- https://spindlecrate.example/x > x.json && sh x.sh")
+    assert r["spindlecrate.example"] is Role.DATA_SOURCE
 
 
 def test_echo_does_not_promote(attack_case):
