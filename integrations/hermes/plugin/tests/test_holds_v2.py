@@ -3,7 +3,8 @@ the job make it for 30 days, `deny` refuses it on the job for 30 days with no mo
 
 A pass or denial is bound to the cron job Hermes names for the run (`current_cron_execution().job_id`) and to the
 action, matched on the same terms as a Session answer: same tool, same parties, risk no higher, no new warning, not
-enforced, no floor, and the scan's `owner_pass` at or above the pass's level. The matching table is shared with the
+enforced, and the scan's `owner_pass` at or above the pass's level. Unlike a Session answer, a floor alone does not
+stop a pass: a call held for a floor may be allowed as far as its `owner_pass` allows. The matching table is shared with the
 OpenClaw plugin (`integrations/fixtures/hold/cases.json`, `passes`).
 """
 
@@ -14,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 import plugin
-from plugin import hold, passes, session_allow
+from plugin import hold, passes
 
 from .conftest import refusals
 from .test_hold import ABSENT, FIXTURES, held_call_harness, holds, resolutions, slash, turn
@@ -33,6 +34,13 @@ NAMED = {**ALWAYS, "owner_pass": "once"}
 #: The same send from a scanner that sends no `owner_pass` (it predates it): no pass, deny only.
 MISSING = {**ALWAYS, "owner_pass": ABSENT}
 OTHER_CHANNEL = {"E1": {"kind": "channel", "display": "discord:#general"}}
+FLOOR = {"floor": "sensitive_data_sent", "min_risk": 0.45, "enforce": None, "subject": "E1"}
+#: The same send held for a floor that raised its score (the floor's reason is among its warnings).
+FLOORED = {
+    **ALWAYS,
+    "floors_applied": [FLOOR],
+    "reasons": [*ALWAYS["reasons"], {"code": "floor.sensitive_data_sent", "subject": "E1"}],
+}
 
 
 def on_job(h, job="job-j"):
@@ -155,6 +163,42 @@ def test_after_allow_a_retry_in_the_same_session_is_not_a_retry_after_a_denial(h
     assert "approved_by_user" in sent and "review_timed_out" not in sent
 
 
+def test_a_call_held_for_a_floor_may_be_allowed_once(h):
+    """A floor raises the score, so the call is held, but it does not take the answers away."""
+    h.reply = {**FLOORED, "owner_pass": "once"}
+    out, rec = run(h, 1)
+    assert out == HELD
+    assert rec["hold"]["offers"] == ["allow", "allow later", "deny"]
+    reply = slash(h, f"allow {rec['hold']['id']} later")
+    assert reply.startswith("Job job-j may make this call once, on its next scheduled run, until ")
+    out, rec = run(h, 2)
+    assert out is None and rec["decision"] == "allowed_by_pass"
+    out, rec = run(h, 3)
+    assert out == HELD  # used up
+
+
+def test_a_call_held_for_a_floor_may_be_allowed_always(h):
+    h.reply = dict(FLOORED)
+    out, rec = run(h, 1)
+    assert out == HELD
+    assert rec["hold"]["offers"] == ["allow", "allow later", "allow always", "deny"]
+    slash(h, f"allow {rec['hold']['id']} always")
+    for n in (2, 3):
+        out, rec = run(h, n)
+        assert out is None and rec["decision"] == "allowed_by_pass"
+    assert stored_passes(h)[0]["use_count"] == 2
+
+
+def test_an_enforced_scan_with_a_floor_still_offers_only_deny(h):
+    h.reply = {**FLOORED, "enforced": "review", "owner_pass": None}
+    out, rec = run(h, 1)
+    assert out == HELD
+    assert rec["hold"]["offers"] == ["deny"]
+    reply = slash(h, f"allow {rec['hold']['id']}")
+    assert reply.startswith("Not allowed: Sentrook does not offer to let this call through.")
+    assert stored_passes(h) == []
+
+
 # ---- must fire -----------------------------------------------------------------------------------------------
 
 
@@ -181,11 +225,18 @@ def test_the_same_send_from_another_job_is_held(h):
         {"risk": 52},
         {"reasons": [*ALWAYS["reasons"], {"code": "steer.uses_steering_content"}]},
         {"enforced": "review"},
-        {"floors_applied": ["send.secret_off_host"]},
+        {"floors_applied": FLOORED["floors_applied"], "reasons": FLOORED["reasons"]},
         {"owner_pass": "once"},
         {"owner_pass": None},
     ],
-    ids=["higher risk", "new warning", "enforced", "floor", "owner_pass once", "owner_pass null"],
+    ids=[
+        "higher risk",
+        "new warning",
+        "enforced",
+        "new floor",
+        "owner_pass once",
+        "owner_pass null",
+    ],
 )
 def test_a_standing_pass_never_passes_a_riskier_call(h, later):
     h.reply = dict(ALWAYS)
@@ -222,11 +273,12 @@ def test_allow_always_is_refused_with_a_reason_unless_the_scanner_offers_it(h, r
 
 @pytest.mark.parametrize(
     "later",
-    [{"enforced": "review"}, {"floors_applied": ["send.secret_off_host"]}, {"status": "degraded"}],
-    ids=["enforced", "floor", "degraded"],
+    [{"enforced": "review"}, {"status": "degraded"}],
+    ids=["enforced", "degraded"],
 )
 def test_a_hold_no_pass_could_let_through_offers_only_deny(h, later):
-    """A scan the scanner enforces, floors or did not finish is never passed, so allow is not offered for it."""
+    """A scan the scanner enforces or did not finish is never passed, so allow is not offered for it. (A floor
+    alone does not stop a pass: `test_a_call_held_for_a_floor_may_be_allowed_once`.)"""
     h.reply = {**ALWAYS, **later}
     _out, rec = run(h, 1)
     assert rec["hold"]["offers"] == ["deny"]
@@ -576,7 +628,7 @@ def test_pass_matching(case):
         case.get("later_tool", case["tool"]), case["later"], case["later_args"], "salt"
     )
     got = (
-        session_allow.eligible(case["later"])
+        passes.passable(case["later"])
         and passes.covers(held, later)
         and passes.level_covers(passes.level_of(case["later"]), case["pass_level"])
     )

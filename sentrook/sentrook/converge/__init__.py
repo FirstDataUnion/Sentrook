@@ -642,18 +642,7 @@ def converge(
         exposure_unjudged=unjudged,
         flags=flags,
     )
-    passable = owner_pass(
-        prepared,
-        claims,
-        [c for kept in merged.claims.values() for c in kept],
-        [(r.subject, r.reason) for r in relief],
-        [f.floor for f in floors],
-        params,
-        enforced=enforced,
-        held_back=not_informed,
-        flags=flags,
-        unanswered_retry=retry_unanswered,
-    )
+    passable = owner_pass(prepared, claims, enforced=enforced, held_back=not_informed, flags=flags)
     # make sure every entity a reason or a hint names is displayable
     for r in [*reasons, *hints]:
         if r.subject and r.subject not in entities:

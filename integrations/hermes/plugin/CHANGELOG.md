@@ -6,6 +6,13 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A call held on an unattended run because of a floor (a rule that sets a minimum risk, such as for sensitive data
+  sent off the machine) can now be allowed: `/sentrook allow <id>` once, or `allow <id> always` where the notice
+  offers it, like any other held call. Before, a floor left only `deny`, so a floor raised by mistake had no way
+  through. The floor still raises the score, so the call is still held, and `/sentrook why <id>` names it. A later
+  call that picks up a floor the held call did not have is held again, and a call Sentrook enforces still offers no
+  allow. Session answers in a chat and **Always** on an MCP tool call still never cover a call with a floor. Needs the
+  current scan service, which now offers a pass for such calls.
 - The setup report the agent reads (`sentrook_setup_report`) has a new "Approval cards in chat apps" section: one
   line per platform Hermes's gateway connects, saying whether Sentrook's approval buttons reach you there (chat
   platforms need nothing; Feishu needs its card callback; the API server and webhooks hold reviews for you).

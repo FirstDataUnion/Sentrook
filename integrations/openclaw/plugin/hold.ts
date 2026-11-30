@@ -25,6 +25,8 @@
  *   - `/sentrook-deny <id>`: a standing denial for this job and action, for 30 days. A matching call is refused with a
  *     plain declined result and no notice.
  *   - `/sentrook-approve <id>` is the same as `/sentrook-allow <id>`, kept for one release.
+ *   A floor raises the score but does not take these answers away: a call held for a floor offers allow (and allow
+ *   always) as far as its `owner_pass` allows. Only a scan the scanner enforced offers no allow.
  *   A hold on another unattended run is bound to where the run came from, when OpenClaw names it (`passes.Source`: a
  *   heartbeat's agent, a webhook's hook, a subagent's parent session): allow is a one-use pass for the next matching
  *   call from that source within 7 days, with nothing started, and allow always and deny are bound to the source. A

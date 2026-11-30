@@ -22,6 +22,8 @@ process with no terminal. There the plugin holds the call:
   - `allow <id> later`: the same pass, for the job's next run; nothing is started.
   - `allow <id> always`: a standing pass for this job and action, for 30 days. Offered only when the scan's
     `owner_pass` is `always` and the call names its parties.
+  A floor raises the score but does not take these answers away: a call held for a floor offers `allow` (and
+  `allow always`) as far as its `owner_pass` allows. Only a scan the scanner enforced offers no allow.
   - `deny <id>`: a standing denial for this job and action, for 30 days. A matching call is refused with a
     plain declined result and no notice.
   - `approve <id>` is the same as `allow <id>`, kept for one release.
