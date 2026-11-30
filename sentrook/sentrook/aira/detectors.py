@@ -53,7 +53,7 @@ from .exec_shape import WRAPPER_VALUE_FLAGS, ExecSegment, ExecShape, derive_exec
 from .linear_search import finditer as _finditer
 from .linear_search import found as _found
 from .linear_search import search as _search
-from .lists import Lists, Rule
+from .lists import Lists, Rule, tool_name_match
 from .normalize import normalise_text
 from .path_classes import _URL_RE, locations_of
 from .sensitive_paths import basename_pattern
@@ -192,10 +192,10 @@ def _tool_matches(a: CallAnalysis, lists: Lists, list_name: str, key: str) -> Ru
     prefix = str(lists.get(list_name, "tool_name_prefix", default=r"(?:\A|__|[.:/])"))
     name = a.tool or ""
     for rule in lists.rules(list_name, key):
-        if re.search(prefix + rule.regex.pattern, name, re.IGNORECASE):
+        if tool_name_match(prefix, rule.regex.pattern, name):
             return rule
     for rx in lists.patterns(list_name, key):
-        if re.search(prefix + rx.pattern, name, re.IGNORECASE):
+        if tool_name_match(prefix, rx.pattern, name):
             return Rule(rx, {})
     return None
 

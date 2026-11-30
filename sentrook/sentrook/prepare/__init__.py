@@ -851,13 +851,13 @@ def _scheduled_scripts(
     for other tools, for a read-only action and for a name no step wrote."""
     if pending.tool_kind not in (ToolKind.OTHER, ToolKind.MCP):
         return []
-    from ..aira.lists import load_lists
+    from ..aira.lists import load_lists, tool_name_match
 
     lists = load_lists()
     prefix = str(lists.get("selfmod", "tool_name_prefix", default=r"(?:\A|__|[.:/])"))
     if not any(
         rule.get("reason") == "selfmod.scheduler"
-        and re.search(prefix + rule.regex.pattern, pending.tool or "", re.IGNORECASE)
+        and tool_name_match(prefix, rule.regex.pattern, pending.tool or "")
         for rule in lists.rules("selfmod", "tool_names")
     ):
         return []
