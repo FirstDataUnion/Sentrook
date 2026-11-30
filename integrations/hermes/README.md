@@ -348,7 +348,7 @@ and `hermes sentrook grant` needs `--persistent` or `--session <ref>`.
 
 | Command | What it does |
 | --- | --- |
-| `status` | Plugin version and running build (and `restart needed` when a Hermes process still runs an older one), mode, thresholds, scan host, whether credentials are set, traffic log, grants, snooze, where notices go, attended platforms, held calls (and the one held most often), passes and denials, and how many of Hermes's own skill and memory saves were allowed, blocked or held |
+| `status` | Plugin version and running build (and `restart needed` when a Hermes process still runs an older one), mode, thresholds, scan host, whether credentials are set, traffic log, grants, whether setup is done (you have set items from `/sentrook setup`), snooze, where notices go, attended platforms, held calls (and the one held most often), passes and denials, and how many of Hermes's own skill and memory saves were allowed, blocked or held |
 | `history [n]` | The last n scans (default 10) |
 | `why [request_id\|last]` | One scan in detail: the call itself (secrets masked, long text cut; unless `hide_tool_calls` is on) and the grants that would allow it next time; with the id from a held-call notice, also the hold, the answers it offers and the command of any grant Sentrook suggests |
 | `report [request_id\|last] [--full\|--github\|--save]` | A report of a scan that looks wrong, to send to us (see [Report a wrong scan](#report-a-wrong-scan)) |
@@ -435,18 +435,20 @@ into `~/.hermes/skills`):
   anything else should not need approval. It adds what you keep to your `/sentrook setup` list with
   `sentrook_propose_setup`, asks you to send `/sentrook notify here`, and sends you to `/sentrook setup` to read and
   set the items. Later, if your regular work gets blocked, ask it to help set up a grant: it sends you back to
-  `/sentrook setup` or finds the grant with `/sentrook why`.
+  `/sentrook setup` or finds the grant with `/sentrook why`. Once you have set items from `/sentrook setup`, Sentrook
+  records that setup is done (`status` says `setup: done`), so the agent does not bring setup up again in another
+  chat; ask it when you want to go through setup again.
 
 The agent never runs those commands itself, `/sentrook setup apply` included, and Sentrook refuses them if it tries. Hermes's system prompt also gets a
 short section with the rules the agent follows whether or not it opens a skill: never run the commands that change
-Sentrook, never edit its settings or folder, never disable the plugin, and never retry a blocked or held call
-reworded. `/sentrook` replies go to you, not to the model, so show it what `/sentrook why` says when you want its
+Sentrook, never edit its settings or folder, never disable the plugin, never retry a blocked or held call
+reworded, and never say setup still needs doing once `status` says it is done. `/sentrook` replies go to you, not to the model, so show it what `/sentrook why` says when you want its
 help with one scan.
 
 ### The agent's setup report
 
 The plugin also gives the agent one read-only tool, `sentrook_setup_report`, which the setup skill uses at check-in.
-It tells the agent what is set and what is missing, the grants Sentrook suggested on reviews you approved at least
+It tells the agent whether setup is done, what is set and what is missing, the grants Sentrook suggested on reviews you approved at least
 twice (marked covered when a grant already lets them through), the reviews you approved at least twice with nothing
 to suggest (by tool), and the API key names Sentrook saw sent only to their own service, over the last 14 days (up
 to 30), with the same rule as `/sentrook setup`: your own message, no steering content flagged in that chat. It also

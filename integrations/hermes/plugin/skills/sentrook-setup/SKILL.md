@@ -1,6 +1,6 @@
 ---
 name: sentrook-setup
-description: Step-by-step help for the owner to set up the Sentrook security plugin, by setting the grants and channel bindings that stop routine work asking for approval. Use when asked to set up Sentrook, right after it is installed, or when the owner says Sentrook asks or blocks too often.
+description: Step-by-step help for the owner to set up the Sentrook security plugin, by setting the grants and channel bindings that stop routine work asking for approval. Use when asked to set up Sentrook, right after it is installed (not once Sentrook's status says setup is done), or when the owner says Sentrook asks or blocks too often.
 user-invocable: false
 ---
 
@@ -19,6 +19,12 @@ There are two entry points:
 
 - **Just installed**, or the owner asks you to set Sentrook up: follow "Just installed".
 - **Check-in**, a few days later or when the owner says Sentrook asks too often: follow "Check-in".
+
+**Is setup already done?** Before you tell the owner Sentrook needs setting up, run `hermes sentrook status`. Its `setup:`
+line says `done` once the owner has set items from `/sentrook setup`, in any chat: setup may have happened in another
+chat you do not remember (the setup report says the same in "Setup done"). When it is done, never tell the owner setup
+still needs doing and never start "Just installed" on your own: follow it only when the owner asks to set up again, and
+"Check-in" when they say Sentrook asks too often. If you cannot run `hermes sentrook status`, do not bring setup up unasked.
 
 ## How to talk to the owner
 

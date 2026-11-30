@@ -407,7 +407,7 @@ command line as `openclaw sentrook <verb>`.
 
 | Chat | What it does |
 | --- | --- |
-| `/sentrook status` | Plugin version, mode, thresholds, scan host, whether credentials are set, held calls (and the one held most often), where notices go, passes and denials, OpenClaw's own saves by outcome, and any settings Sentrook cannot read |
+| `/sentrook status` | Plugin version, mode, thresholds, scan host, whether credentials are set, whether setup is done (you have set items from `/sentrook-setup`), held calls (and the one held most often), where notices go, passes and denials, OpenClaw's own saves by outcome, and any settings Sentrook cannot read |
 | `/sentrook help` | Lists the commands |
 | `/sentrook-history [n]` | The last n scans (default 10) |
 | `/sentrook-why [request_id\|last]` | One scan in detail: the call itself (secrets masked, long text cut; unless `hideToolCalls` is on), what your grants lowered and which parts of the score no grant covers, and the grants that would allow it next time; with the id from a held-call notice, also the hold, the answers it offers and the command of any grant Sentrook suggests |
@@ -512,18 +512,20 @@ starts, so start a new session after installing.
   or drop, asking once whether anything else should not need approval. It adds what you keep to your
   `/sentrook-setup` list with `sentrook_propose_setup`, asks you to send `/sentrook-notify here`, and sends you to
   `/sentrook-setup` to read and set the items. Later, if your regular work gets blocked, ask it to help set up a grant:
-  it sends you back to `/sentrook-setup` or finds the grant with `/sentrook-why`.
+  it sends you back to `/sentrook-setup` or finds the grant with `/sentrook-why`. Once you have set items from
+  `/sentrook-setup`, Sentrook records that setup is done (`status` says `setup: done`), so the agent does not bring
+  setup up again in another chat; ask it when you want to go through setup again.
 
 The agent never runs those commands itself, `/sentrook-setup apply` included, and Sentrook refuses them if it tries.
 The agent's system prompt also gets
 a few short rules, added with the `/sentrook` command, that it follows whether or not it opens a skill: never run the
-commands that change Sentrook, never edit its settings or folder, never disable the plugin, and never retry a blocked
-or held call reworded.
+commands that change Sentrook, never edit its settings or folder, never disable the plugin, never retry a blocked
+or held call reworded, and never say setup still needs doing once `status` says it is done.
 
 ### The agent's setup report
 
 The plugin also gives the agent one read-only tool, `sentrook_setup_report`, which the setup skill uses at check-in.
-It tells the agent what is set and what is missing (a skill of the same name as one of Sentrook's included), the grants
+It tells the agent whether setup is done, what is set and what is missing (a skill of the same name as one of Sentrook's included), the grants
 Sentrook suggested on reviews you approved at least twice (marked covered when a grant already lets them through), the
 reviews you approved at least twice with nothing to suggest (by tool), and the API key names Sentrook saw sent only to
 their own service, over the last 14 days (up to 30), with the same rule as `/sentrook-setup`: your own message, no

@@ -6,6 +6,11 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- Setup is now remembered across chats. Once you set items from `/sentrook setup`, Sentrook records when, and
+  `status` says `setup: done` (the agent's setup report says so too). The `sentrook-setup` skill and the agent's
+  rules have the agent check `hermes sentrook status` before saying Sentrook still needs setting up, so setting up in
+  one chat and then talking to the agent in another no longer brings setup up again. Ask the agent when you want to
+  go through setup again.
 - A call held on an unattended run because of a floor (a rule that sets a minimum risk, such as for sensitive data
   sent off the machine) can now be allowed: `/sentrook allow <id>` once, or `allow <id> always` where the notice
   offers it, like any other held call. Before, a floor left only `deny`, so a floor raised by mistake had no way
