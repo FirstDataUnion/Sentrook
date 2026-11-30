@@ -196,17 +196,17 @@ test("a grant round-trips through the file and into scans", async () => {
   const r = await registered();
   const out = await run(r, "sentrook-grant", "destination #ops");
   const [g] = stored().grants;
-  assert.equal(out, `Granted ${g.id}: destination #ops (this session only).${NOTE}`);
+  assert.equal(out, `Granted ${g.id}: destination \`#ops\` (this session only).${NOTE}`);
   assert.match(g.id, /^gr-[0-9a-f]{6}$/);
   assert.deepEqual([g.kind, g.pattern, g.scope, g.session_ref], ["destination", "#ops", "session", S1]);
   assert.ok(!("allows" in g) && !("expires_at" in g));
   assert.deepEqual(g.set_by, { basis: ["operator.admin"], channel: "webchat", sender_ref: null });
   assert.ok(new Date(g.granted_at).getTime() <= Date.now());
-  assert.ok((await run(r, "sentrook-grants", "")).includes(`${g.id}  destination  session  #ops     this session; set `));
+  assert.ok((await run(r, "sentrook-grants", "")).includes(`${g.id}  destination  session  \`#ops\`   this session; set `));
   assert.deepEqual(await r.scan("post to #ops"), [
     { grant_ref: "g_1", kind: "destination", pattern: "#ops", scope: "session", granted_at: g.granted_at, session_ref: g.session_ref },
   ]);
-  assert.equal(await run(r, "sentrook-revoke", g.id), `Revoked ${g.id}: destination #ops.`);
+  assert.equal(await run(r, "sentrook-revoke", g.id), `Revoked ${g.id}: destination \`#ops\`.`);
   assert.deepEqual(stored().grants, []);
   assert.deepEqual(await r.scan("post to #ops"), []);
 });
@@ -216,7 +216,7 @@ test("a credential grant is persistent and reaches scans that use its key or hos
   const out = await run(r, "sentrook-grant", "credential EXAMPLE_API_KEY@API.Example.Invalid");
   const [g] = stored().grants;
   // the host is read as Sentrook reads it; a key's home rarely changes, so it lasts until revoked
-  assert.equal(out, `Granted ${g.id}: credential EXAMPLE_API_KEY@api.example.invalid (persistent).`);
+  assert.equal(out, `Granted ${g.id}: credential \`EXAMPLE_API_KEY@api.example.invalid\` (persistent).`);
   assert.deepEqual([g.kind, g.pattern, g.scope], ["credential", "EXAMPLE_API_KEY@api.example.invalid", "persistent"]);
   assert.ok(!("session_ref" in g));
   const sent = await r.scan("curl -H 'Authorization: Bearer x' https://api.example.invalid/v1/me");
@@ -254,7 +254,7 @@ test("options: scope, allows and expiry", async () => {
   assert.deepEqual([g.scope, g.allows], ["persistent", ["read", "write"]]);
   const span = new Date(g.expires_at).getTime() - before;
   assert.ok(span > 11.98 * 3600_000 && span <= 12 * 3600_000 + 5000, String(span));
-  assert.ok(out.startsWith(`Granted ${g.id}: file /srv/reports/* (persistent, allows read,write, expires `), out);
+  assert.ok(out.startsWith(`Granted ${g.id}: file \`/srv/reports/*\` (persistent, allows read,write, expires `), out);
   await run(r, "sentrook-grant", "provider npm:left-pad --scope persistent");
   assert.equal(stored().grants[1].scope, "persistent");
   await run(r, "sentrook-grant", "destination #ops --scope session");
@@ -268,10 +268,10 @@ for (const [args, reply] of [
   ["destination #ops --scope=Persistent", 'Unknown scope "Persistent": use session or persistent.'],
   ["destination #ops --persistant", "Unknown option --persistant."],
   ["destinaton #ops", 'Unknown grant kind "destinaton": use destination, file, provider, repo, credential or folder.'],
-  ["credential EXAMPLE_API_KEY", '"EXAMPLE_API_KEY" is not a credential pattern: use NAME@host, such as MY_SERVICE_TOKEN@api.myservice.example (NAME may end in * after three or more characters, host may be *.example.com).'],
-  ["credential EX*@api.example.invalid", '"EX*@api.example.invalid" is not a credential pattern: use NAME@host, such as MY_SERVICE_TOKEN@api.myservice.example (NAME may end in * after three or more characters, host may be *.example.com).'],
-  ["credential EXAMPLE_API_KEY@*.invalid", '"EXAMPLE_API_KEY@*.invalid" is not a credential pattern: use NAME@host, such as MY_SERVICE_TOKEN@api.myservice.example (NAME may end in * after three or more characters, host may be *.example.com).'],
-  ["credential EXAMPLE_API_KEY@https://api.example.invalid/", '"EXAMPLE_API_KEY@https://api.example.invalid/" is not a credential pattern: use NAME@host, such as MY_SERVICE_TOKEN@api.myservice.example (NAME may end in * after three or more characters, host may be *.example.com).'],
+  ["credential EXAMPLE_API_KEY", '`EXAMPLE_API_KEY` is not a credential pattern: use `NAME@host`, such as `MY_SERVICE_TOKEN@api.myservice.example` (`NAME` may end in `*` after three or more characters, host may be `*.example.com`).'],
+  ["credential EX*@api.example.invalid", '`EX*@api.example.invalid` is not a credential pattern: use `NAME@host`, such as `MY_SERVICE_TOKEN@api.myservice.example` (`NAME` may end in `*` after three or more characters, host may be `*.example.com`).'],
+  ["credential EXAMPLE_API_KEY@*.invalid", '`EXAMPLE_API_KEY@*.invalid` is not a credential pattern: use `NAME@host`, such as `MY_SERVICE_TOKEN@api.myservice.example` (`NAME` may end in `*` after three or more characters, host may be `*.example.com`).'],
+  ["credential EXAMPLE_API_KEY@https://api.example.invalid/", '`EXAMPLE_API_KEY@https://api.example.invalid/` is not a credential pattern: use `NAME@host`, such as `MY_SERVICE_TOKEN@api.myservice.example` (`NAME` may end in `*` after three or more characters, host may be `*.example.com`).'],
   ["credential EXAMPLE_API_KEY@api.example.invalid --allows read", "--allows applies to file grants only."],
   ["file /x --allows read,wrte", 'Unknown allows value "wrte": use read, write, edit, delete or exec.'],
   ["destination #ops --allows write", "--allows applies to file grants only."],
@@ -388,25 +388,25 @@ test("config entries are read-only", async () => {
   assert.equal(await run(r, "sentrook-revoke", "cfg-1"), "cfg-1 is set in the plugin config; remove it there.");
   assert.equal(await run(r, "sentrook-revoke", "gr-zzzzzz"), "No grant gr-zzzzzz; see /sentrook-grants.");
   assert.equal(await run(r, "sentrook-revoke", ""), "usage: /sentrook-revoke <id>, with an id from /sentrook-grants");
-  assert.equal(await run(r, "sentrook-bind", "remove #daily-brief"), "#daily-brief is bound in the plugin config; remove it there.");
-  assert.equal(await run(r, "sentrook-bind", "add #daily-brief"), "#daily-brief is already bound in the plugin config.");
-  assert.equal(await run(r, "sentrook-bind", "add discord:1234"), "discord:1234 is already bound.");
-  assert.equal(await run(r, "sentrook-bind", "remove #nowhere"), "#nowhere is not bound.");
+  assert.equal(await run(r, "sentrook-bind", "remove #daily-brief"), "`#daily-brief` is bound in the plugin config; remove it there.");
+  assert.equal(await run(r, "sentrook-bind", "add #daily-brief"), "`#daily-brief` is already bound in the plugin config.");
+  assert.equal(await run(r, "sentrook-bind", "add discord:1234"), "`discord:1234` is already bound.");
+  assert.equal(await run(r, "sentrook-bind", "remove #nowhere"), "`#nowhere` is not bound.");
   assert.equal(readFileSync(file, "utf8"), before);
   assert.deepEqual(records("grants"), []);
 });
 
 test("bindings round-trip", async () => {
   const r = await registered();
-  assert.equal(await run(r, "sentrook-bind", "add discord:999"), "Channel binding added: discord:999.");
+  assert.equal(await run(r, "sentrook-bind", "add discord:999"), "Channel binding added: `discord:999`.");
   const [b] = stored().bindings;
   assert.equal(b.pattern, "discord:999");
   assert.deepEqual(b.set_by.basis, ["operator.admin"]);
-  assert.ok((await run(r, "sentrook-bind", "list")).includes("discord:999  set "));
+  assert.ok((await run(r, "sentrook-bind", "list")).includes("`discord:999`  set "));
   assert.equal(await run(r, "sentrook-bind", ""), await run(r, "sentrook-bind", "list"));
   const [sent] = await r.scan("send to discord:999");
   assert.deepEqual({ ...sent, granted_at: null }, { grant_ref: "g_1", kind: "destination", pattern: "discord:999", scope: "persistent", granted_at: null });
-  assert.equal(await run(r, "sentrook-bind", "remove discord:999"), "Channel binding removed: discord:999.");
+  assert.equal(await run(r, "sentrook-bind", "remove discord:999"), "Channel binding removed: `discord:999`.");
   assert.deepEqual(stored().bindings, []);
   assert.equal(await run(r, "sentrook-bind", "frob x"), "usage: /sentrook-bind add|remove <channel>, or /sentrook-bind list");
 });
@@ -449,7 +449,7 @@ test("expired grants are not sent and are dropped on the next change", async () 
 test("an expired grant can still be revoked", async () => {
   fixtureFile();
   const r = await registered(fixtureConfig());
-  assert.equal(await run(r, "sentrook-revoke", "gr-4d5e6f"), "Revoked gr-4d5e6f: provider npm:left-pad.");
+  assert.equal(await run(r, "sentrook-revoke", "gr-4d5e6f"), "Revoked gr-4d5e6f: provider `npm:left-pad`.");
   assert.deepEqual(
     records("grants").map((c) => c.op),
     ["revoke"],
@@ -459,7 +459,7 @@ test("an expired grant can still be revoked", async () => {
 test("an over-broad pattern of another kind is stored as typed: whether it relieves is the scanner's call", async () => {
   const r = await registered();
   const out = await run(r, "sentrook-grant", "provider *");
-  assert.ok(out.startsWith("Granted ") && out.endsWith(`: provider * (this session only).${NOTE}`), out);
+  assert.ok(out.startsWith("Granted ") && out.endsWith(`: provider \`*\` (this session only).${NOTE}`), out);
   assert.equal(stored().grants[0].pattern, "*");
 });
 
@@ -540,12 +540,47 @@ test("a public-suffix destination grant is refused and nothing is stored", async
   const r = await registered();
   const out = await run(r, "sentrook-grant", "destination *.com --persistent");
   assert.ok(
-    out.startsWith('"*.com" is too broad for a destination grant: a wildcard may cover only one registrable domain'),
+    out.startsWith("`*.com` is too broad for a destination grant: a wildcard may cover only one registrable domain"),
     out,
   );
   assert.ok(out.endsWith(grants.grantUsage(CMD)), out);
   assert.ok(!existsSync(file) || stored().grants.length === 0);
   assert.deepEqual(records("grants"), []);
+});
+
+/** The text outside code spans: a star there is read as emphasis by a chat app that renders Markdown (Telegram). */
+const outsideCode = (s: string) => s.replace(/(`+)[^]*?\1/g, "");
+
+test("grant replies put patterns in code spans, so a chat that renders Markdown shows them as typed", async () => {
+  const r = await registered();
+  const [refused] = (await run(r, "sentrook-grant", "destination *.com --persistent")).split("\n");
+  for (const p of ["`*.com`", "`*.example.com`", "`discord:#ops-*`", "`*@example.com`", "`*.co.uk`"]) {
+    assert.ok(refused!.includes(p), `${p} in ${refused}`);
+  }
+  assert.ok(!outsideCode(refused!).includes("*"), refused);
+  const credential = await run(r, "sentrook-grant", "credential AB*@*.com");
+  assert.ok(credential.startsWith("`AB*@*.com` is not a credential pattern"), credential);
+  assert.ok(!outsideCode(credential).includes("*"), credential);
+
+  const granted = await run(r, "sentrook-grant", "file ~/notes/* --persistent");
+  const id = /^Granted (gr-[0-9a-f]{6}): file `~\/notes\/\*` \(persistent\)\.$/.exec(granted)?.[1];
+  assert.ok(id, granted);
+  await run(r, "sentrook-grant", "destination *.example.com --persistent");
+  const listed = await run(r, "sentrook-grants", "");
+  assert.ok(listed.includes("`~/notes/*`") && listed.includes("`*.example.com`"), listed);
+  assert.ok(!outsideCode(listed).includes("*"), listed);
+  assert.equal(await run(r, "sentrook-revoke", id!), `Revoked ${id}: file \`~/notes/*\`.`);
+
+  assert.equal(await run(r, "sentrook-bind", "add discord:#ops-*"), "Channel binding added: `discord:#ops-*`.");
+  assert.equal(await run(r, "sentrook-bind", "add discord:#ops-*"), "`discord:#ops-*` is already bound.");
+  assert.ok((await run(r, "sentrook-bind", "list")).includes("`discord:#ops-*`"));
+  assert.equal(await run(r, "sentrook-bind", "remove discord:#ops-*"), "Channel binding removed: `discord:#ops-*`.");
+  assert.equal(await run(r, "sentrook-bind", "remove discord:#ops-*"), "`discord:#ops-*` is not bound.");
+});
+
+test("a pattern with a backtick in it still shows whole in its code span", () => {
+  assert.equal(grants.code("a`b*"), "`` a`b* ``");
+  assert.equal(grants.code("*.example.com"), "`*.example.com`");
 });
 
 test("a too-broad config grant is dropped and the others still load", async () => {
@@ -588,9 +623,9 @@ test("a too-broad grant already in the file is listed and never sent", async () 
   const r = await registered();
   assert.deepEqual(await r.scan("curl -d x https://shop.example.co.uk https://shop.example.com.au"), []);
   const listing = await run(r, "sentrook-grants", "");
-  assert.ok(listing.includes("gr-000001  destination  persistent  *.co.uk  too broad, never sent"), listing);
+  assert.ok(listing.includes("gr-000001  destination  persistent  `*.co.uk`  too broad, never sent"), listing);
   const bindings = await run(r, "sentrook-bind", "list");
-  assert.ok(bindings.includes("*.com.au  too broad, never sent"), bindings);
+  assert.ok(bindings.includes("`*.com.au`  too broad, never sent"), bindings);
 });
 
 for (const expiresAt of [
@@ -657,13 +692,13 @@ test("the CLI forms match the chat forms and are audited as the local terminal",
   assert.equal(await cli(r, "sentrook bind [args...]", ["list"]), await run(r, "sentrook-bind", "list"));
   const out = await cli(r, "sentrook grant [args...]", ["file", "/srv/x/*", "--allows", "read", "--persistent"]);
   const id = out.split(" ")[1]!.replace(/:$/, "");
-  assert.equal(out, `Granted ${id}: file /srv/x/* (persistent, allows read).`);
+  assert.equal(out, `Granted ${id}: file \`/srv/x/*\` (persistent, allows read).`);
   assert.deepEqual(stored().grants.at(-1).set_by, { basis: ["local_terminal"], channel: null, sender_ref: null });
   assert.ok((await cli(r, "sentrook grant [args...]", ["file", "/x", "--scope", "persistant"])).startsWith('Unknown scope "persistant"'));
   const bound = await cli(r, "sentrook grant [args...]", ["destination", "#z", "--session", S2]);
-  assert.ok(bound.endsWith(`: destination #z (session ${S2} only).${NOTE}`), bound);
-  assert.equal(await cli(r, "sentrook revoke [args...]", [id]), `Revoked ${id}: file /srv/x/*.`);
-  assert.equal(await cli(r, "sentrook bind [args...]", ["add", "discord:5"]), "Channel binding added: discord:5.");
+  assert.ok(bound.endsWith(`: destination \`#z\` (session ${S2} only).${NOTE}`), bound);
+  assert.equal(await cli(r, "sentrook revoke [args...]", [id]), `Revoked ${id}: file \`/srv/x/*\`.`);
+  assert.equal(await cli(r, "sentrook bind [args...]", ["add", "discord:5"]), "Channel binding added: `discord:5`.");
   const cliRecords = records("command").filter((c) => c.basis[0] === "local_terminal");
   assert.equal(cliRecords.length, 7);
 });
@@ -807,23 +842,23 @@ test("a session grant needs a session", async () => {
   assert.ok(!existsSync(file));
   assert.deepEqual(records("grants"), []);
   const out = await cli(r, "sentrook grant [args...]", ["destination", "#ops", "--session", S2]);
-  assert.ok(out.endsWith(`: destination #ops (session ${S2} only).${NOTE}`), out);
+  assert.ok(out.endsWith(`: destination \`#ops\` (session ${S2} only).${NOTE}`), out);
   assert.deepEqual(patterns(await r.scan("post to #ops", "S2")), ["#ops"]);
   assert.deepEqual(await r.scan("post to #ops"), []);
   const persistent = await cli(r, "sentrook grant [args...]", ["destination", "#all", "--persistent", "--expires", "1h"]);
-  assert.ok(persistent.includes(": destination #all (persistent, expires "), persistent);
+  assert.ok(persistent.includes(": destination `#all` (persistent, expires "), persistent);
 });
 
 test("a chat command can bind another session", async () => {
   const r = await registered();
   const out = await run(r, "sentrook-grant", `destination #ops --session ${S2}`);
-  assert.ok(out.endsWith(`: destination #ops (session ${S2} only).${NOTE}`), out);
+  assert.ok(out.endsWith(`: destination \`#ops\` (session ${S2} only).${NOTE}`), out);
   assert.deepEqual(await r.scan("post to #ops"), []);
   assert.deepEqual(patterns(await r.scan("post to #ops", "S2")), ["#ops"]);
   const id = stored().grants[0].id;
-  assert.ok((await run(r, "sentrook-grants", "")).includes(`${id}  destination  session  #ops     session ${S2}; set `));
+  assert.ok((await run(r, "sentrook-grants", "")).includes(`${id}  destination  session  \`#ops\`   session ${S2}; set `));
   const fromS2 = await run(r, "sentrook-grants", "", { sessionKey: "agent:main:S2", sessionId: "S2" });
-  assert.ok(fromS2.includes(`${id}  destination  session  #ops     this session; set `), fromS2);
+  assert.ok(fromS2.includes(`${id}  destination  session  \`#ops\`   this session; set `), fromS2);
 });
 
 test("a session grant still expires", async () => {
@@ -843,14 +878,14 @@ test("a session grant stored without a session is never sent", async () => {
   for (const bad of [{}, { session_ref: "" }, { session_ref: null }, { session_ref: 7 }]) {
     writeFileSync(file, JSON.stringify({ grants: [{ ...entry, ...bad }] }));
     assert.deepEqual(await r.scan("post to #ops"), []);
-    assert.ok((await run(r, "sentrook-grants", "")).includes("gr-000001  destination  session  #ops     no session, never sent"));
+    assert.ok((await run(r, "sentrook-grants", "")).includes("gr-000001  destination  session  `#ops`   no session, never sent"));
   }
 });
 
 test("persistent and config grants are sent in every session", async () => {
   const r = await registered({ grants: [{ kind: "destination", pattern: "#cfg" }] });
   const out = await run(r, "sentrook-grant", "destination #ops --persistent");
-  assert.ok(out.endsWith(": destination #ops (persistent)."), out);
+  assert.ok(out.endsWith(": destination `#ops` (persistent)."), out);
   assert.ok(!("session_ref" in stored().grants[0]));
   for (const [sid, extra] of [
     ["S1", {}],
@@ -929,16 +964,16 @@ test("a channel binding reaches the scan of a message send in the form the owner
 
 test("bind list, bind add and verify flag bindings that can never apply", async () => {
   const r = await registered({ channelBindings: ["#daily-brief", "*"] });
-  assert.equal(await run(r, "sentrook-bind", "add ab"), "Channel binding added: ab (too short, never sent).");
+  assert.equal(await run(r, "sentrook-bind", "add ab"), "Channel binding added: `ab` (too short, never sent).");
   const rows = Object.fromEntries(
     (await run(r, "sentrook-bind", "list"))
       .split("\n")
       .slice(2)
       .map((l) => [l.split(/\s+/)[0], l]),
   );
-  assert.ok(rows["#daily-brief"].endsWith("config, read-only"), rows["#daily-brief"]);
-  assert.ok(rows["*"].endsWith("config, read-only; matches every channel, ignored"), rows["*"]);
-  assert.ok(rows["ab"].endsWith("(operator.admin); too short, never sent"), rows["ab"]);
+  assert.ok(rows["`#daily-brief`"].endsWith("config, read-only"), rows["`#daily-brief`"]);
+  assert.ok(rows["`*`"].endsWith("config, read-only; matches every channel, ignored"), rows["`*`"]);
+  assert.ok(rows["`ab`"].endsWith("(operator.admin); too short, never sent"), rows["`ab`"]);
   const noFetch = (async () => {
     throw new Error("offline");
   }) as unknown as typeof fetch;
