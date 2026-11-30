@@ -568,6 +568,8 @@ def test_c3_other_decode_shapes_take_the_floor(command):
         # A data stage first does not cover a later stage that runs what it is given.
         "echo eyJhIjogMX0= | base64 -d | python3 -m json.tool | sh",
         'echo ZWNobyBoaQ== | base64 -d | bash -c "$(cat)"',
+        # A module that hands its input to a shell (`pty` spawns one) runs the decoded bytes.
+        "echo ZWNobyBoaQ== | base64 -d | python3 -m pty",
     ],
 )
 def test_c3_decoded_bytes_that_run_take_the_floor(command):
