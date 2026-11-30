@@ -68,7 +68,7 @@ from ..state.token import (
     settle_pending,
 )
 from . import views
-from .code_reach import KernelEffects, kernel_effects, kernel_reads
+from .code_reach import KernelEffects, kernel_effects, kernel_reads, tool_module_effects
 from .copies import CopyHistory, copy_history
 from .entities import (
     Entity,
@@ -1462,7 +1462,7 @@ def kernel_effects_of(state: SessionState, call: CanonicalCall) -> KernelEffects
     reads, without binding it, a name an earlier call left a module in or rebound (`os.system(…)` after `import os`,
     `print(…)` after `print = os.system`): what it runs there is not read."""
     if not is_code_call(call):
-        return None
+        return _tool_kernel_effects(call)
     if call.too_large or call.kernel_batch_unknown:
         return KernelEffects(frozenset(), True)
     effects = kernel_effects(call.command or "")
@@ -1475,6 +1475,33 @@ def kernel_effects_of(state: SessionState, call: CanonicalCall) -> KernelEffects
         if kernel_hashes(state, effects.names) & state.pending_kernel_reads():
             return KernelEffects(frozenset(), True)
     return effects
+
+
+#: Quoting a shell takes out of a word (`js''on.py` is `json.py`).
+_SHELL_QUOTES = re.compile(r"['\"\\]")
+
+
+def _tool_kernel_effects(call: CanonicalCall) -> KernelEffects | None:
+    """What another tool's call leaves for a code tool's interpreter through a module file it writes
+    (`code_reach.tool_module_effects`): a shell command's line, or the path a file tool writes. None for a call that
+    writes no file. A call cut to its head and tail may write anything."""
+    if call.code_cell:
+        return None
+    if call.tool_kind is ToolKind.EXEC:
+        # a command line; a call that feeds a running process (`process` with `data`) is read whole
+        text, shell = (
+            (call.command, True) if isinstance(call.command, str) else (call.text or "", False)
+        )
+    elif call.tool_kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT):
+        # the path written; a patch that names its files in its body (`*** Add File: x.py`) is read whole
+        text, shell = (call.path, False) if isinstance(call.path, str) else (call.text or "", False)
+    elif call.tool_kind in (ToolKind.MCP, ToolKind.OTHER) and isinstance(call.path, str):
+        text, shell = call.path, False
+    else:
+        return None
+    if call.too_large:
+        return KernelEffects(frozenset(), True)
+    return tool_module_effects(text, shell=shell)
 
 
 #: The name before a `.py` (or `/__init__.py`) a call writes or names: `csv.py` next to a program loads
@@ -1514,7 +1541,7 @@ def mark_kernel_clear(
     code = [c for c in calls if is_code_call(c)]
     if not code:
         return
-    effects = {id(c): kernel_effects_of(state, c) for c in code}
+    effects = {id(c): kernel_effects_of(state, c) for c in calls}
     # A call that reads what another call of the batch leaves (`from os import system as run`, then `run(…)`):
     # the calls may run in either order, so what it leaves is not known.
     for c in code:
@@ -1528,14 +1555,30 @@ def mark_kernel_clear(
                 c.kernel_batch_unknown = True
                 effects[id(c)] = KernelEffects(frozenset(), True)
                 break
-    written = [(c, _module_files(c.text or "")) for c in [*history, *calls]]
+    # What each call in the request names as a module file it writes: a code program by its text; another tool by
+    # what its command or path writes (a command line that only reads writes none).
+    written: list[tuple[CanonicalCall, set[str]]] = []
+    for c in [*history, *calls]:
+        if is_code_call(c):
+            written.append((c, _module_files(c.text or "")))
+            continue
+        tool = _tool_kernel_effects(c)
+        if tool is not None and tool.unknown:
+            return  # it may have left a module file under any name a later import loads
+        precise = (c.tool_kind is ToolKind.EXEC and isinstance(c.command, str)) or (
+            c.tool_kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT) and isinstance(c.path, str)
+        )
+        # a call read by what it writes names no other module; any other call by every name in its text
+        written.append(
+            (c, set() if precise else _module_files(_SHELL_QUOTES.sub("", c.text or "")))
+        )
     for c in code:
         reads = kernel_reads(c.command or "")
         if unknown or reads is None:
             continue
         others = set(tracked)
         batch_unknown = False
-        for o in code:
+        for o in calls:  # another tool in the batch may write a module file too
             eff = effects[id(o)]
             if o is c or eff is None:
                 continue
