@@ -717,6 +717,15 @@ test("the result middleware names the runtimes the manifest declares", () => {
   assert.deepEqual(MIDDLEWARE_RUNTIMES, manifest.contracts.agentToolResultMiddleware);
 });
 
+test("the manifest declares the CLI command the plugin registers, so `openclaw sentrook` loads only this plugin", () => {
+  const seen: any[] = [];
+  setup({}, {}, { registerCli: (_registrar: unknown, opts: any) => seen.push(opts) });
+  const manifest = JSON.parse(readFileSync(new URL("./openclaw.plugin.json", import.meta.url), "utf8"));
+  const registered = seen.flatMap((opts) => opts.descriptors);
+  assert.deepEqual(registered.map((d: any) => d.name), ["sentrook"]);
+  assert.deepEqual(manifest.cliCommands, registered);
+});
+
 const MCP_CONFIG = { tools: { exec: { mode: "full" } }, mcp: { servers: { notes: { command: "npx", args: ["-y", "@acme/notes-mcp"] } } } };
 /** A wrapper call as OpenClaw's tool search dispatches it: `{id, args}`, the id a tool name or a catalog id. */
 const wrapper = (id: string, params: Record<string, unknown>) => ({ toolName: "tool_call", toolCallId: id, runId: "r1", params });
