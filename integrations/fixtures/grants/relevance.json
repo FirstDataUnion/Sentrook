@@ -263,6 +263,77 @@
       "sent": false
     },
     {
+      "case": "short tool grant on a command it names",
+      "grant": { "kind": "tool", "pattern": "gh", "scope": "persistent" },
+      "tool_kind": "exec",
+      "identity": null,
+      "arguments": { "command": "gh pr list" },
+      "sent": true
+    },
+    {
+      "case": "short tool grant with a glob on a command it names",
+      "grant": { "kind": "tool", "pattern": "gh-*", "scope": "persistent" },
+      "tool_kind": "exec",
+      "identity": null,
+      "arguments": { "command": "gh-dash --config ~/.config/gh-dash.yml" },
+      "sent": true
+    },
+    {
+      "case": "short tool grant on a command later in a pipeline",
+      "grant": { "kind": "tool", "pattern": "jq", "scope": "persistent" },
+      "tool_kind": "exec",
+      "identity": null,
+      "arguments": { "command": "cat a | jq ." },
+      "sent": true
+    },
+    {
+      "case": "short tool grant on a command run by its path after another",
+      "grant": { "kind": "tool", "pattern": "rg", "scope": "persistent" },
+      "tool_kind": "exec",
+      "identity": null,
+      "arguments": { "command": "cd src && /usr/bin/rg -n TODO" },
+      "sent": true
+    },
+    {
+      "case": "short tool grant with a subcommand on that subcommand",
+      "grant": { "kind": "tool", "pattern": "gh pr *", "scope": "persistent" },
+      "tool_kind": "exec",
+      "identity": null,
+      "arguments": { "command": "gh pr view 12\ngh pr list" },
+      "sent": true
+    },
+    {
+      "case": "short tool grant on a command whose argument starts with its name",
+      "grant": { "kind": "tool", "pattern": "gh", "scope": "persistent" },
+      "tool_kind": "exec",
+      "identity": null,
+      "arguments": { "command": "ls ghost/" },
+      "sent": false
+    },
+    {
+      "case": "short tool grant on another command that contains its name",
+      "grant": { "kind": "tool", "pattern": "go", "scope": "persistent" },
+      "tool_kind": "exec",
+      "identity": null,
+      "arguments": { "command": "cargo build" },
+      "sent": false
+    },
+    {
+      "case": "short tool grant with a subcommand on another subcommand",
+      "grant": { "kind": "tool", "pattern": "gh pr *", "scope": "persistent" },
+      "tool_kind": "exec",
+      "identity": null,
+      "arguments": { "command": "gh repo clone a/b" },
+      "sent": false
+    },
+    {
+      "case": "short tool grant on a call that is not a command",
+      "grant": { "kind": "tool", "pattern": "gh", "scope": "persistent" },
+      "identity": null,
+      "arguments": { "command": "gh pr list" },
+      "sent": false
+    },
+    {
       "case": "#name binding on a send to that channel written as channel:<name>",
       "grant": { "kind": "destination", "pattern": "#ops-yard", "scope": "persistent" },
       "tool_kind": "message_send",
