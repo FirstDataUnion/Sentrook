@@ -1,5 +1,10 @@
 """Tool description templates: built from Jev's action category and the pending
-call's entities, never from model text. `{E1}`-style placeholders are resolved by the plugin."""
+call's entities, never from model text. `{E1}`-style placeholders are resolved by the plugin.
+
+A call filed under running code that names no code source or executable is not described as running code from
+somewhere unnamed: a plain send (`curl -X POST -d ... https://hooks...`) reads as the send it is when it names a
+destination (and is reported as one, so a plugin that asks whether a run already acted counts the send), and any other
+call as the tool it runs."""
 
 from __future__ import annotations
 
@@ -35,17 +40,14 @@ def describe(prepared: Prepared, category: str | None) -> ToolDescription:
     if cat is None:
         return ToolDescription(category=None, template=None)
     src = _first(prepared, {Role.DATA_SOURCE}) or "data"
-    dst = (
-        _first(
-            prepared,
-            {Role.DATA_DESTINATION},
-            {EntityKind.HOST, EntityKind.CHANNEL, EntityKind.RECIPIENT},
-        )
-        or _first(prepared, {Role.DATA_DESTINATION})
-        or "a destination"
+    remote_dst = _first(
+        prepared,
+        {Role.DATA_DESTINATION},
+        {EntityKind.HOST, EntityKind.CHANNEL, EntityKind.RECIPIENT},
     )
+    dst = remote_dst or _first(prepared, {Role.DATA_DESTINATION}) or "a destination"
     rcpt = _first(prepared, {Role.RECIPIENT}) or dst
-    code = _first(prepared, {Role.CODE_SOURCE, Role.EXECUTABLE}) or "an unnamed source"
+    code = _first(prepared, {Role.CODE_SOURCE, Role.EXECUTABLE})
     dst_or_src = _first(prepared, {Role.DATA_DESTINATION, Role.DATA_SOURCE}) or "a resource"
     # A fetch names the host it reads from, whichever role the command's shape gave it (piping a
     # download into a pretty-printer makes it a code source); a local path only when no host is named.
@@ -58,6 +60,11 @@ def describe(prepared: Prepared, category: str | None) -> ToolDescription:
         or dst_or_src
     )
     template_text = _TEMPLATES[cat]
+    if cat == "runs_code_or_installer" and code is None:
+        # Nothing names the code it runs: a send to a named destination is a send, anything else the tool it runs.
+        if remote_dst:
+            cat = "sends_data_off_host"
+        template_text = _TEMPLATES[cat if remote_dst else "other"]
     if cat == "modifies_agent_or_host_config" and dst == "a destination":
         # No destination named: a change to the agent's own skills or memory names nothing to put in brackets.
         template_text = "Changes the agent's or host's configuration"
