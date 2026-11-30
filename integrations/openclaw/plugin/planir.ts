@@ -562,6 +562,49 @@ function piecesIn(pattern: string, text: string, shortOk = false): boolean {
   return true;
 }
 
+/**
+ * Where a command starts in a call's arguments (lower-cased JSON): at the start of a string or after a shell
+ * separator or a JSON-escaped newline, behind any wrappers the scanner looks through (`sudo`, …): the command word,
+ * and the rest of its segment.
+ */
+const COMMAND_AT =
+  /(?:^|["[(|;&!{`]|\\[ntr])\s*(?:(?:sudo|doas|nohup|time|env|exec|command)\s+)*([^\s"|;&()`\\]+)([^"|;&()`\\]*)/g;
+
+/** The commands `text` runs, each as its name (without its path) and the rest of its segment. */
+function commandsIn(text: string): Array<[string, string]> {
+  return [...text.matchAll(COMMAND_AT)].map((m): [string, string] => [
+    m[1]!.slice(m[1]!.lastIndexOf("/") + 1),
+    m[2]!.trimEnd(),
+  ]);
+}
+
+/**
+ * One of `commands` (`commandsIn`) starts with the tool pattern's pieces, in order, as the scanner matches a tool
+ * grant: a pattern without spaces against the command's name, one with spaces against the whole command. A pattern
+ * that starts with `*` need not be at the start.
+ */
+function commandStartsWith(pattern: string, commands: Array<[string, string]>): boolean {
+  const spaced = pattern.trim().includes(" ");
+  const parts = pattern.trim().split("*").filter(Boolean);
+  if (!parts.length) return false;
+  for (const [name, rest] of commands) {
+    const subject = spaced ? name + rest : name;
+    let at = 0;
+    const found = parts.every((p, i) => {
+      if (i === 0 && !pattern.startsWith("*")) {
+        at = p.length;
+        return subject.startsWith(p);
+      }
+      at = subject.indexOf(p, at);
+      if (at < 0) return false;
+      at += p.length;
+      return true;
+    });
+    if (found) return true;
+  }
+  return false;
+}
+
 /** The arguments the scanner reads a send's chat platform from, in its order. */
 const PLATFORM_KEYS = ["channel", "platform", "service"];
 /** The channel targets a `#name` destination names (`user:` and `dm:` are people, never a channel). */
@@ -695,7 +738,8 @@ function credentialForms(pattern: string): Array<[string, boolean]> {
  * scanner reads a channel: a `#name` as `channel:name`, and a `<platform>:` prefix as met when the send is on
  * `platform` (`callPlatform`: the one it names, else the one the host reports). A credential grant (`NAME@host`) is sent on every exec call (`execCall`: the key and
  * the host may be only in a script the call runs, which Sentrook reads too), and on any other call that shows either
- * its name or its host. A destination grant Sentrook would ignore as too broad (`config.destinationOk`) is never sent.
+ * its name or its host. A tool grant is also sent, however short, on an exec call with a command that starts with it
+ * (`gh` on `gh pr list`). A destination grant Sentrook would ignore as too broad (`config.destinationOk`) is never sent.
  */
 export function relevantGrants(
   grants: GrantConfig[],
@@ -719,6 +763,8 @@ export function relevantGrants(
     texts = texts.map((t) => t.replaceAll("~/", `${root}/`).replaceAll("$home/", `${root}/`));
     pats = pats.map((p) => (p.startsWith("~/") ? root + p.slice(1) : p));
   }
+  const commands =
+    opts.execCall === true && grants.some((g) => g.kind === "tool") ? texts.flatMap((t) => commandsIn(t)) : [];
   const out: Array<Record<string, unknown>> = [];
   grants.forEach((g, i) => {
     if (g.kind === "destination" && !destinationOk(g.pattern)) return;
@@ -733,7 +779,10 @@ export function relevantGrants(
           : g.kind === "credential"
             ? credentialForms(pats[i]!)
             : [[pats[i]!, false]];
-    const always = g.kind === "credential" && opts.execCall === true;
+    // a command name may be short (`gh`, `jq`): no minimum when a command starts with it
+    const always =
+      (g.kind === "credential" && opts.execCall === true) ||
+      (g.kind === "tool" && commandStartsWith(pats[i]!, commands));
     if (!always && !forms.some(([f, shortOk]) => hay.some((h) => piecesIn(f, h, shortOk)))) return;
     out.push(sendable(g, g.ref ?? `g_${i + 1}`));
   });

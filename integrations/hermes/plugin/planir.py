@@ -194,6 +194,48 @@ def _pieces_in(pattern: str, text: str, *, short_ok: bool = False) -> bool:
     return True
 
 
+#: Where a command starts in a call's arguments (lower-cased JSON): at the start of a string or after a
+#: shell separator or a JSON-escaped newline, behind any wrappers the scanner looks through (`sudo`, …):
+#: the command word, and the rest of its segment.
+_COMMAND_AT = re.compile(
+    r"(?:^|[\"\[(|;&!{`]|\\[ntr])\s*(?:(?:sudo|doas|nohup|time|env|exec|command)\s+)*"
+    r"([^\s\"|;&()`\\]+)([^\"|;&()`\\]*)"
+)
+
+
+def _commands(text: str) -> list[tuple[str, str]]:
+    """The commands `text` runs, each as its name (without its path) and the rest of its segment."""
+    return [
+        (m.group(1).rsplit("/", 1)[-1], m.group(2).rstrip()) for m in _COMMAND_AT.finditer(text)
+    ]
+
+
+def _command_starts_with(pattern: str, commands: list[tuple[str, str]]) -> bool:
+    """One of `commands` (`_commands`) starts with the tool pattern's pieces, in order, as the scanner
+    matches a tool grant: a pattern without spaces against the command's name, one with spaces against
+    the whole command. A pattern that starts with `*` need not be at the start."""
+    pieces = [p for p in pattern.strip().split("*") if p]
+    if not pieces:
+        return False
+    spaced = " " in pattern.strip()
+    for name, rest in commands:
+        subject = name + rest if spaced else name
+        at = 0
+        for i, p in enumerate(pieces):
+            if i == 0 and not pattern.startswith("*"):
+                if not subject.startswith(p):
+                    break
+                at = len(p)
+                continue
+            at = subject.find(p, at)
+            if at < 0:
+                break
+            at += len(p)
+        else:
+            return True
+    return False
+
+
 #: The arguments the scanner reads a command's working directory from, in its order.
 _CWD_KEYS = ("cwd", "dir", "working_directory", "workdir")
 #: A path that starts with `./`, where the scanner finds one (also after a JSON-escaped newline or tab).
@@ -333,7 +375,8 @@ def relevant_grants(
     A destination is read the way the scanner reads a channel: a `#name` as `channel:name`, and a
     `<platform>:` prefix as met when the send names `platform` (`call_platform`). A credential grant
     (`NAME@host`) is sent on every exec call (`exec_call`: the key and the host may be only in a script the
-    call runs, which Sentrook reads too), and on any other call that shows either its name or its host. A destination
+    call runs, which Sentrook reads too), and on any other call that shows either its name or its host. A tool grant
+    is also sent, however short, on an exec call with a command that starts with it (`gh` on `gh pr list`). A destination
     grant Sentrook would ignore as too broad (`config.destination_ok`) is never sent."""
     text = args_text.lower()
     texts = [text]
@@ -347,6 +390,11 @@ def relevant_grants(
         root = home.rstrip("/").lower()
         texts = [t.replace("~/", root + "/").replace("$home/", root + "/") for t in texts]
         pats = [root + p[1:] if p.startswith("~/") else p for p in pats]
+    commands = (
+        [c for t in texts for c in _commands(t)]
+        if exec_call and any(g["kind"] == "tool" for g in grants)
+        else []
+    )
     out = []
     for i, (g, pat) in enumerate(zip(grants, pats, strict=True)):
         if g["kind"] == "destination" and not destination_ok(g["pattern"]):
@@ -367,6 +415,10 @@ def relevant_grants(
             # the key's name or the host it is meant for: either may be all the arguments show
             name, _, host = pat.partition("@")
             forms = [(name, False), (host, False)]
+        elif g["kind"] == "tool" and _command_starts_with(pat, commands):
+            # a command name may be short (`gh`, `jq`): no minimum when a command starts with it
+            out.append({"grant_ref": f"g_{i + 1}", **_sendable(g)})
+            continue
         else:
             forms = [(pat, False)]
         if any(_pieces_in(f, h, short_ok=ok) for f, ok in forms for h in hay):
