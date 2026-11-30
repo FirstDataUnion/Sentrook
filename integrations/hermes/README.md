@@ -611,7 +611,9 @@ that record.
 
 A subagent you start from your own direct message on a chat platform, the TUI or the desktop app is attended too:
 Hermes shows its approval prompt in that chat (on a chat platform also after your turn has ended, while the
-subagent still runs), and you answer it there as you would any other. A prompt nobody answers in time, one Hermes cannot show or withdraws,
+subagent still runs), and you answer it there as you would any other. So is a subagent started in a turn Hermes
+starts in that chat itself, for example when a background process you started there finishes, as long as your own
+last message there was one whose subagents ask. A prompt nobody answers in time, one Hermes cannot show or withdraws,
 or one the subagent's own thread answers because no chat could show it, holds the call instead, bound to the chat
 that started the subagent. In the local terminal and over ACP Hermes answers a subagent's prompts itself, so there a
 subagent's reviews are held, and so they are everywhere while `delegation.subagent_auto_approve` is on (Hermes would
