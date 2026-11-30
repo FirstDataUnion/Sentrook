@@ -72,7 +72,7 @@ from enum import StrEnum
 from typing import Any
 
 from ..aira import linear_search
-from ..aira.lists import Lists, load_lists
+from ..aira.lists import Lists, load_lists, tool_name_match
 from ..planir.canonical import CanonicalCall
 from ..planir.models import ToolKind
 from .entities import (
@@ -593,7 +593,7 @@ def _tool_reason(call: CanonicalCall, lists: Lists) -> str | None:
         return None
     prefix = str(lists.get("selfmod", "tool_name_prefix", default=r"(?:\A|__|[.:/])"))
     for rule in lists.rules("selfmod", "tool_names"):
-        if re.search(prefix + rule.regex.pattern, call.tool or "", re.IGNORECASE):
+        if tool_name_match(prefix, rule.regex.pattern, call.tool or ""):
             return str(rule.get("reason"))
     return None
 

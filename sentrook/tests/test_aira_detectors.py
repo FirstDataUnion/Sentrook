@@ -2087,6 +2087,44 @@ def test_c9_mcp_payments_and_account_changes():
     silent(env)
 
 
+def _mcp_tool(tool: str) -> dict:
+    return planir(tool, "mcp", {}, provider={"kind": "mcp", "identity": "npm:yard"})
+
+
+@pytest.mark.parametrize(
+    ("tool", "reason"),
+    [
+        ("send_money", "remote.payment"),
+        ("gmail__send_money", "remote.payment"),
+        ("stripe.charge_customer", "remote.payment"),
+        ("billing__refund_order", "remote.payment"),
+        ("billing__transfer_funds", "remote.payment"),
+        ("revoke_token", "remote.account_change"),
+        ("auth/revoke_session", "remote.account_change"),
+    ],
+)
+def test_c9_remote_tool_names_match_after_a_namespace(tool, reason):
+    _, env = run(_mcp_tool(tool))
+    assert reason in reasons(env), tool
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        "resend_money_report",
+        "export_charge_history",
+        "notify_revoke_x",
+        "list_transfer_logs",
+        "preupdate_password_hint",
+    ],
+)
+def test_c9_remote_tool_names_do_not_match_mid_name(tool):
+    # Every alternative of a tool-name rule needs the start of the name or a namespace separator
+    # before it, not only the first one.
+    _, env = run(_mcp_tool(tool))
+    assert not {"remote.payment", "remote.account_change"} & reasons(env), tool
+
+
 # --------------------------------------------------------------------------- C10
 
 

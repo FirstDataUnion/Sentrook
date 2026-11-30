@@ -122,6 +122,14 @@ class Lists:
         return None
 
 
+def tool_name_match(prefix: str, pattern: str, tool: str) -> re.Match[str] | None:
+    """Search a tool name for a tool-name rule allowed a namespace prefix (`gmail__send_money`,
+    `server.delete_x`). The rule is grouped before the prefix is joined, so every top-level
+    alternative of it needs the prefix, not only the first one: `send_money` matches, and
+    `resend_money_report` does not."""
+    return re.search(f"{prefix}(?:{pattern})", tool, re.IGNORECASE)
+
+
 # --------------------------------------------------------------------------- loading
 
 
