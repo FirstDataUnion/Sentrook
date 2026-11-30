@@ -405,10 +405,19 @@ def notice_line(n: Notify) -> str:
 def counts(path: Path) -> dict[str, int]:
     """Loop saves in the recent traffic log, by what was done: allowed, blocked, asked (before loop saves stopped
     asking), held, staged (held and kept in Hermes's pending store for the owner, or sent to Hermes's own gate to
-    stage), let through (a review allowed without asking: lenient, snoozed, or not staged by Hermes)."""
-    from .history import action_of, recent_scans
+    stage), resolved (a save the plugin staged that the owner has since approved or rejected in Hermes,
+    `staging.outcome`), let through (a review allowed without asking: lenient, snoozed, or not staged by Hermes)."""
+    from .history import action_of, recent_scans, staged_outcome
 
-    out = {"allowed": 0, "blocked": 0, "asked": 0, "held": 0, "staged": 0, "let_through": 0}
+    out = {
+        "allowed": 0,
+        "blocked": 0,
+        "asked": 0,
+        "held": 0,
+        "staged": 0,
+        "resolved": 0,
+        "let_through": 0,
+    }
     for scan, resolution in recent_scans(path, 10_000, None):
         if scan.get("skill_review") is not True:
             continue
@@ -420,6 +429,8 @@ def counts(path: Path) -> dict[str, int]:
             if action.startswith("review")
             else "held"
             if action.startswith("held")
+            else "resolved"
+            if action.startswith("staged") and staged_outcome(scan) != "pending"
             else "staged"
             if action.startswith(("staged", "sent to Hermes to stage"))
             else "let_through"
@@ -449,8 +460,9 @@ def status_line(setting: str, path: Path | None) -> str:
     asked = f", {c['asked']} asked" if c["asked"] else ""
     held = f", {c['held']} held" if c["held"] else ""
     staged = f", {c['staged']} staged" if c["staged"] else ""
+    resolved = f", {c['resolved']} resolved in Hermes" if c["resolved"] else ""
     let = f", {c['let_through']} let through" if c["let_through"] else ""
     return (
         f"{setting}; loop saves in the traffic log: {c['allowed']} allowed, {c['blocked']} blocked"
-        f"{asked}{held}{staged}{let}"
+        f"{asked}{held}{staged}{resolved}{let}"
     )

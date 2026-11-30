@@ -1973,7 +1973,14 @@ def _stage_background(
         if reason != "over_cap":
             logger.warning("sentrook could not stage a held background save: %s", reason)
         return {"status": "held", "reason": reason}
-    return {"status": "staged", "store": p.store, "id": pending_id, "by": "sentrook"}
+    return {
+        "status": "staged",
+        "store": p.store,
+        "id": pending_id,
+        "by": "sentrook",
+        # a new skill only: one already there says nothing about the owner's answer
+        **({"creates": creates} if (creates := staging.creates_new(p.creates)) else {}),
+    }
 
 
 def _background_info(built: dict[str, Any], resp: dict[str, Any]) -> dict[str, Any] | None:

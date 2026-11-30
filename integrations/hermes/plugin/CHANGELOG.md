@@ -6,6 +6,10 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A background save Sentrook staged in Hermes's pending list no longer shows as "pending in Hermes" for good. Once
+  you approve or reject it with Hermes's commands, history, `status` and the dashboard show it as approved or
+  rejected in Hermes for a new skill (whether the skill now exists), and as resolved in Hermes for any other save;
+  `status` counts it as resolved, not staged. Sentrook reads Hermes's pending list only, never changes it.
 - Setup is now remembered across chats. Once you set items from `/sentrook setup`, Sentrook records when, and
   `status` says `setup: done` (the agent's setup report says so too). The `sentrook-setup` skill and the agent's
   rules have the agent check `hermes sentrook status` before saying Sentrook still needs setting up, so setting up in
