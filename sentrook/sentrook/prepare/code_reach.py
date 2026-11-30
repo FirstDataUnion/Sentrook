@@ -310,6 +310,9 @@ _FILE_CLASSES = frozenset({"FileIO", "ZipFile", "TarFile", "GzipFile", "BZ2File"
 _FILE_FACTORIES = frozenset(
     {"NamedTemporaryFile", "TemporaryFile", "SpooledTemporaryFile", "mkstemp", "FileType"}
 )
+#: Environment keys that hold the code tool's own settings (`HERMES_RPC_DIR`, `HERMES_RPC_TOKEN`): a path built
+#: from one may be the folder a program run by the tool calls tools through.
+_TOOL_KEY = re.compile(r"HERMES|RPC", re.IGNORECASE)
 #: The dot-directories a program may write data files in: the code tool's own scratch space, and the folder
 #: Hermes keeps files shared in chat in. Not the rest of `~/.hermes` (skills, memories, plugins, config, env). A
 #: write in one of them is followed only when its whole path is written out in full (`_Reader._exact_paths`), with
@@ -1012,6 +1015,8 @@ class _Reader:
         self._name_hosts: dict[_Key, set[str] | None] = {}
         self._name_keys: dict[_Key, bool] = {}
         self._name_own: dict[_Key, bool] = {}
+        #: The program reads the code tool's settings from the environment somewhere (`_reads_tool_env`).
+        self._tool_env_any: bool | None = None
 
     # ------------------------------------------------------------------ imports and sinks
 
@@ -1538,6 +1543,8 @@ class _Reader:
         src, dst = given.get("src"), given.get("dst")
         if src is None or dst is None:
             raise _Unfollowed
+        if self._request_path(dst, 0):
+            raise _Unfollowed  # a copy into the code tool's tool-call folder: a tool call
         sources, targets = self._exact_paths(src), self._exact_paths(dst)
         if not sources or not targets:
             raise _Unfollowed
@@ -1606,6 +1613,8 @@ class _Reader:
                 path = kw if kw is not None else (node.args[0] if node.args else None)
         else:
             return
+        if path is not None and self._request_path(path, 0):
+            raise _Unfollowed  # a request file in the code tool's tool-call folder: a tool call
         if self.tolerant and path is not None and self._outside_import_path(path):
             return  # nothing written under /tmp or the tool's scratch space is imported later
         if path is None or not self._data_path(path):
@@ -1893,6 +1902,86 @@ class _Reader:
             if len(out) > _MAX_VALUES:
                 raise _Unfollowed  # too many to follow; doubling at every name would not end
         return out or None
+
+    def _request_path(self, expr: ast.expr, depth: int) -> bool:
+        """`expr` may be a path into the code tool's tool-call folder: it names that folder (`hermes_rpc`, in a
+        written part or in the text the parts join to), it is built from what the environment holds for the tool
+        (`HERMES_RPC_DIR`, a computed key, the environment used whole), or it names a request file (`req_…`) in a
+        folder that is not written out away from the temp folder."""
+        texts = [
+            *(self._exact_paths(expr) or []),
+            *(self._path_prefixes(expr) or []),
+            *(self._path_suffixes(expr) or []),
+            *(
+                n.value
+                for n in ast.walk(expr)
+                if isinstance(n, ast.Constant) and isinstance(n.value, str)
+            ),
+        ]
+        if any("hermes_rpc" in t.lower() for t in texts):
+            return True
+        if self._tool_environment(expr, depth):
+            return True
+        if not any(re.search(r"(?:\A|/)req_", t, re.IGNORECASE) for t in texts):
+            return False
+        prefixes = self._path_prefixes(expr) or []
+        away = bool(prefixes) and all(
+            re.match(r"\A(?:~|/home/|/Users/|/root/|/srv/|/opt/|/data/)", p) for p in prefixes
+        )
+        return not away
+
+    def _tool_environment(self, expr: ast.expr, depth: int) -> bool:
+        """`expr` is built from what the environment holds for the code tool, directly or through the names it
+        reads; a name this reading cannot follow counts when the program reads such a value anywhere."""
+        if depth > _CHAIN_DEPTH:
+            return True
+        for node in ast.walk(expr):
+            if self._tool_env_read(node):
+                return True
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                binds = self._binds_of(node.id)
+                if binds is None:
+                    if node.id in self.bindings and self._reads_tool_env():
+                        return (
+                            True  # a loop target, a parameter, `+=`: what it holds is not followed
+                        )
+                    continue
+                if any(self._tool_environment(b, depth + 1) for b in binds):
+                    return True
+        return False
+
+    def _reads_tool_env(self) -> bool:
+        if self._tool_env_any is None:
+            self._tool_env_any = any(self._tool_env_read(n) for n in ast.walk(self.tree))
+        return self._tool_env_any
+
+    def _tool_env_read(self, node: ast.AST) -> bool:
+        """`node` is the environment (or `getenv`) read for the code tool's own settings: a written key naming
+        the tool (`HERMES_RPC_DIR`), a computed key, or the environment used whole (`os.environ.items()`)."""
+        if not (
+            (isinstance(node, ast.Attribute) and node.attr in ("environ", "getenv", "environb"))
+            or (isinstance(node, ast.Name) and node.id in ("environ", "getenv"))
+        ):
+            return False
+        key = self._environment_key(node)
+        if key is None:
+            return True
+        return not (isinstance(key, ast.Constant) and isinstance(key.value, str)) or bool(
+            _TOOL_KEY.search(key.value)
+        )
+
+    def _environment_key(self, node: ast.AST) -> ast.expr | None:
+        """The key `node` (the environment, or `getenv`) is read for, or None when it is used whole."""
+        parent = self.parents.get(node)
+        if isinstance(parent, ast.Subscript) and parent.value is node:
+            return parent.slice
+        if isinstance(parent, ast.Call) and parent.func is node and parent.args:
+            return parent.args[0]  # `getenv("K")`
+        if isinstance(parent, ast.Attribute) and parent.value is node and parent.attr == "get":
+            call = self.parents.get(parent)
+            if isinstance(call, ast.Call) and call.func is parent and call.args:
+                return call.args[0]
+        return None
 
     def _outside_import_path(self, path: ast.expr) -> bool:
         """The path's known start is under /tmp or the code tool's scratch space, with no `..` and no `%`
