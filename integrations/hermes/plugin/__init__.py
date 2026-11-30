@@ -712,11 +712,22 @@ def _scan_one(
         or built["trusted_chat_hold"]
         or (not in_parent_chat and is_unattended(built["platform"], env, **attendance))
     )
+    # A turn Hermes starts in the owner's chat itself (a background process's notice, a heartbeat) is not the owner's
+    # message (`host_turns.trigger_for`), but the chat is still attended and the parent still asks here: its sub-agents
+    # keep asking where the chat's last owner turn recorded that they do.
+    owner_record = sess.get("children")
+    keeps_owner_record = (
+        (planir.get("trigger") or {}).get("kind") in ("system", "heartbeat")
+        and isinstance(owner_record, dict)
+        and owner_record.get("ask") is True
+        and owner_record.get("platform") == built["platform"]
+    )
     # Whether a sub-agent of this session asks in this chat, for its own scans (`_parent_chat`).
     sess["children"] = {
         "ask": not unattended
         and (
             in_parent_chat
+            or keeps_owner_record
             or asks_for_children(
                 built["platform"],
                 env,

@@ -108,6 +108,10 @@ since the version the catalog pins.
   Sentrook's own folders; it is persistent by default, set only by command or from `/sentrook setup` (never from the
   settings or a suggestion), and `grants` shows what each is pinned to. The setup skill now asks which repositories
   you maintain and can propose folder items (`sentrook_propose_setup` takes `kind: folder` and `follow`).
+- A subagent started while Hermes wakes your chat by itself (a background process you started there finishing, a
+  heartbeat) now asks in that chat, as its parent does, instead of being held for you. It follows
+  your own last message there: subagents of a cron job, a webhook, a chat you never wrote in, or with
+  `delegation.subagent_auto_approve` on are still held.
 
 ## 2.0.0-beta.18
 
