@@ -31,6 +31,7 @@ from ..oracle.client import fold_pypi_name
 from ..planir.canonical import CanonicalCall
 from ..planir.models import ProviderKind, ToolKind
 from .code_reach import CodeReach, python_reach
+from .tlds import RESERVED_TLDS, is_tld
 
 
 class EntityKind(StrEnum):
@@ -263,6 +264,20 @@ _FILE_EXTENSIONS = frozenset(
     jpeg gif svg zip tar gz tgz bz2 xz lock sqlite db bak tmp rst mjs cjs go rs java kt rb php sql
     key pem crt pub ps1 bat exe dll so dylib whl egg jar war txt~ old orig swp pid service timer
     example sample""".split()
+)
+# A bare dotted token is a host only when its last label is a top-level domain (`.profile`, `.utc`,
+# `.lon` are not). Many config keys and attribute names still end in a real one (`.tools`, `.skin`,
+# `.data`, `.lat`, `.security`), so two shape rules apply to a bare token whose last label is a TLD
+# but not one of the common hosting TLDs below: it is skipped when it starts with a root of the
+# OpenClaw or Hermes config (`tools.`, `gateway.`, `display.`, …), and when another bare token in the
+# same text with the same first label is not a host (`row.lat, row.lon`: `row` is an object). A real
+# host under a common TLD (`hooks.slack.com`) is kept either way.
+_CONFIG_ROOTS = frozenset(
+    "tools agents channels gateway plugins models hooks cron session sessions display".split()
+)
+_COMMON_HOST_TLDS = (
+    frozenset("com net org edu gov mil int info biz io ai co me dev app cloud".split())
+    | RESERVED_TLDS
 )
 # A dotted name used as code rather than a host: a call (`pathlib.Path(`) or a module in an import
 # statement (`import pathlib, urllib.request`, `from urllib.parse import quote`).
@@ -1000,7 +1015,7 @@ def _host_arg_hosts(text: str) -> list[str]:
 
 def _hosts_in(text: str, *, inline_program: bool = False, emails: bool = True) -> list[str]:
     """Hosts named in `text`: URLs, emails, host-taking arguments, IPv4 addresses, and bare dotted
-    tokens outside code and config-key positions. With `inline_program` the whole text is program
+    tokens under a top-level domain outside code and config-key positions (see `_CONFIG_ROOTS`). With `inline_program` the whole text is program
     source (a Hermes `execute_code` body). Without `emails`, the domains of email addresses are left
     to the caller."""
     hosts: list[str] = []
@@ -1023,7 +1038,14 @@ def _hosts_in(text: str, *, inline_program: bool = False, emails: bool = True) -
     stripped = _URL_RE.sub(_blank, _EMAIL_RE.sub(_blank, text))
     skip, programs = _non_host_spans(stripped, inline_program=inline_program)
     is_code_reference = _CodeReferences(stripped)
-    for m in _HOST_RE.finditer(stripped):
+    candidates = list(_HOST_RE.finditer(stripped))
+    # The first labels of bare tokens that cannot be hosts: objects whose attributes they name.
+    objects = {
+        m.group(1).split(".", 1)[0].lower()
+        for m in candidates
+        if not is_tld(m.group(1).rsplit(".", 1)[-1])
+    }
+    for m in candidates:
         cand = m.group(1)
         start, end = m.span(1)
         tld = cand.rsplit(".", 1)[-1].lower()
@@ -1031,6 +1053,12 @@ def _hosts_in(text: str, *, inline_program: bool = False, emails: bool = True) -
             continue
         if cand[0].isdigit() and cand.replace(".", "").isdigit():
             continue
+        if not is_tld(tld):
+            continue
+        if tld not in _COMMON_HOST_TLDS:
+            first = cand.split(".", 1)[0].lower()
+            if first in _CONFIG_ROOTS or first in objects:
+                continue
         if is_code_reference(start, end):
             continue
         if any(start < r.stop and end > r.start for r in skip):
