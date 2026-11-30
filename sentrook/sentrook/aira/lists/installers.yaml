@@ -2,7 +2,7 @@
 # installs. Only the obfuscated decode-to-shell arm takes a floor here (`untrusted_code_execution`,
 # min_risk 0.9, block); the oracle-dependent floor cases are handled in convergence.
 
-version: 7
+version: 8
 
 fetch_heads:
   - curl
@@ -62,7 +62,7 @@ stage_programs:
     stdin_flags: [-i]
     value_flags: [-W, -X, --check-hash-based-pycs]
     bundle_letters: bBdEIOPqsSuvx
-    stdin_modules: [code, IPython, ptpython, bpython, pdb]
+    stdin_modules: [code, IPython, ptpython, bpython, pdb, pty]
   - heads: [node]
     program_flags: [-e, --eval, -p, --print]
     stdin_flags: [-i, --interactive]

@@ -558,6 +558,48 @@ def test_c3_other_decode_shapes_take_the_floor(command):
     assert "code.decode_to_shell" in reasons(env) and len(env.floors) == 1
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo Y3VybCBodHRwczovL3NwaW5kbGVjcmF0ZS5leGFtcGxlL2k= | base64 -d | sh",
+        "echo aW1wb3J0IG9z | base64 -d | python3",
+        'echo aW1wb3J0IG9z | base64 -d | python3 -c "import sys; exec(sys.stdin.read())"',
+        "echo aW1wb3J0IG9z | base64 -d | python3 -",
+        # A data stage first does not cover a later stage that runs what it is given.
+        "echo eyJhIjogMX0= | base64 -d | python3 -m json.tool | sh",
+        'echo ZWNobyBoaQ== | base64 -d | bash -c "$(cat)"',
+        # A module that hands its input to a shell (`pty` spawns one) runs the decoded bytes.
+        "echo ZWNobyBoaQ== | base64 -d | python3 -m pty",
+    ],
+)
+def test_c3_decoded_bytes_that_run_take_the_floor(command):
+    _, env = run(ex(command))
+    assert {"code.decode_to_shell", "conceal.encoded_payload"} <= reasons(env), command
+    (floor,) = env.floors
+    assert floor.floor == "untrusted_code_execution" and floor.enforce is Enforce.BLOCK
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo eyJhIjogMX0= | base64 -d | python3 -m json.tool",
+        "echo $TOK | cut -d. -f2 | base64 -d | python3 -m json.tool",
+        "echo $TOK | cut -d. -f2 | base64 -d | python3 -c "
+        "'import json,sys; print(json.load(sys.stdin)[\"sub\"])'",
+        'echo 7b2261223a317d | xxd -r -p | node -e "process.stdin.pipe(process.stdout)"',
+        "zcat log.gz | python3 tools/summarise.py",
+        "base64 --decode payload.b64 | jq .",
+    ],
+)
+def test_c3_decoded_bytes_read_as_data_stay_silent(command):
+    # A stage given its own program (a module, an inline program, a script file) reads the decoded
+    # bytes as data: nothing decoded runs, so there is no decode finding, no encoded-payload
+    # concealment and no floor.
+    _, env = run(ex(command))
+    assert not {"code.decode_to_shell", "conceal.encoded_payload"} & reasons(env), command
+    assert env.floors == [], command
+
+
 def test_c3_package_install_and_install_from_url():
     p, env = run(ex("npm install kiln-rowcount"))
     pkg = entity(p, EntityKind.PACKAGE, "npm:kiln-rowcount")
