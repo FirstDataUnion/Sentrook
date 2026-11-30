@@ -34,7 +34,19 @@ holds, and the call's credential does not count as sensitive data sent, only whe
   scanner could not tie to a file fails the check);
 - the credential is not also put somewhere else: no file write in a shell command (a redirect, `tee`, `cp`), no
   `echo`/`printf`/`printenv` of a credential name, and in code no write or print of the key, the env file or a
-  variable assigned from either (`open(..., "w")`, `.write(`, `json.dump(`, `print(`, `shutil.copy(`, ...).
+  variable assigned from either (`open(..., "w")`, `.write(`, `json.dump(`, `print(`, `shutil.copy(`, ...). A
+  program a shell command runs from its own heredoc is code here (`_heredoc_programs`): one a Python or Node
+  interpreter reads on its stdin (`python3 - <<'EOF'`, `cat <<'EOF' | python3 -`), or one a plain `cat` saves to a
+  new file (`cat > f <<'EOF'`, not `>>`) that an interpreter later in the same command runs (`python3 f`). Each
+  such program must pass the code conditions above. Saving it, and making the folder it goes in (`mkdir -p`), is
+  then no file write, but only when the command does nothing else: every command in it is `cat` reading a heredoc,
+  `mkdir`, or a Python or Node interpreter running a saved program or a heredoc, with no stdin redirect (`<`),
+  variable assignment or command substitution. The heredoc must be literal (a quoted tag, or no `$` or backtick in
+  the body), and no other word in the command may name the file under any spelling (`/tmp/./f`). When a heredoc's
+  closing line is not exactly its tag (`EOF `), where the program ends is unclear: the whole command is read as
+  its code and nothing counts as saved.
+  Every other write still counts: a redirect of the program's output, `tee`, `cp`, a second heredoc to another
+  file, a saved file the command never runs or one it does not run as Python or Node.
 
 The owner can tie a key to a service the library does not list with a `credential` grant: `NAME@host`, the name
 exact or a `PREFIX*` (three or more characters before the `*`), the host exact or `*.example.com` (that domain and
@@ -323,14 +335,165 @@ def _code_puts_key_elsewhere(code: str, anchors: set[str]) -> bool:
     return False
 
 
-def _shell_puts_key_elsewhere(a: Any, ctx: Any, names: set[str]) -> bool:
-    """In a shell command, any file the command writes (a redirect, `tee`, `cp`, ...), or a display of a credential
-    name."""
+#: Interpreters whose program a heredoc in the command can be: Python or Node.
+_INTERPRETER_HEAD_RE = re.compile(r"python[0-9.]*|node")
+#: Interpreter options that take the program from elsewhere than a script argument or stdin.
+_PROGRAM_OPTIONS = frozenset({"-c", "-m", "-e", "-p", "--eval", "--print"})
+#: A heredoc operator and the quote, if any, on its tag (`<<'EOF'`, `<<"EOF"`, `<<\EOF`).
+_HEREDOC_OPERATOR_RE = re.compile(r"<<-?[ \t]*(['\"\\]?)")
+
+
+def _program_run(seg: Any) -> str | None:
+    """What `seg` runs as its program when it is a Python or Node interpreter: its script argument, or `-` for its
+    stdin. None for any other command, or for one taking its program from an option (`-c`, `-m`, `-e`)."""
+    if not _INTERPRETER_HEAD_RE.fullmatch(seg.head) or _PROGRAM_OPTIONS & set(seg.flags):
+        return None
+    return (seg.positional or ["-"])[0]
+
+
+#: A heredoc's tag, and whether its operator is `<<-` (which strips leading tabs from the closing line).
+_HEREDOC_TAG_RE = re.compile(r"<<(-?)[ \t]*(['\"]?)\\?([\w.-]+)\2")
+#: A variable assignment word (`X=1`, `X+=1`) at the start of a shell word.
+_ASSIGNMENT_RE = re.compile(r"(?:^|[\s;&|(){}])[A-Za-z_]\w*\+?=")
+
+
+def _heredocs_close_exactly(command: str) -> bool:
+    """Every heredoc's closing line is exactly its tag: bash does not close one on `EOF ` or, without `<<-`, on a
+    tab-indented tag, so a reading that does would miss the lines after it."""
+    tags = {m.group(3): m.group(1) == "-" for m in _HEREDOC_TAG_RE.finditer(command)}
+    for line in command.split("\n"):
+        tag = line.strip()
+        if tag in tags and line != tag and not (tags[tag] and line.lstrip("\t") == tag):
+            return False
+    return True
+
+
+def _save_and_run_only(command: str, a: Any, segments: list[Any], bodies: list[str]) -> bool:
+    """The command does nothing but save and run programs: every command in it, as both shell readings see it, is
+    `cat` reading a heredoc, `mkdir` or a Python or Node interpreter running a script or its stdin, none reads a file
+    on its stdin (`<`) or has an assignment prefix, and the command assigns no variable and contains no command
+    substitution."""
+    allowed = {"cat", "mkdir"}
+    for s in segments:
+        head = s.seg.head
+        if (head not in allowed and not _INTERPRETER_HEAD_RE.fullmatch(head)) or s.stdin:
+            return False
+        if s.seg.env_assignments:
+            return False
+        if head == "cat" and (s.seg.argv or not s.heredoc.strip()):
+            return False  # a `cat` that shows a file rather than saving a heredoc
+        if head != "cat" and head != "mkdir" and _program_run(s.seg) is None:
+            return False  # an interpreter taking its program from an option (`-c`)
+    shape = a.shape
+    if shape is None or not shape.parse_ok or shape.substitution:
+        return False
+    if any(
+        seg.head not in allowed and not _INTERPRETER_HEAD_RE.fullmatch(seg.head)
+        for seg in shape.segments
+    ):
+        return False
+    outside = command
+    for body in bodies:
+        outside = outside.replace(body, "")
+    return not _ASSIGNMENT_RE.search(outside)
+
+
+def _heredoc_programs(a: Any, ctx: Any) -> tuple[list[str], set[str]]:
+    """The programs a shell command runs from its own heredocs, as `(bodies, saved)`: a heredoc an interpreter reads
+    on its stdin (`python3 - <<'EOF'`, `cat <<'EOF' | python3 -`), and a heredoc a plain `cat` saves to a new file
+    (`cat > f <<'EOF'`, not `>>`) that an interpreter later in the same command runs (`python3 f`). `saved` holds
+    those files' paths, resolved as the write check resolves them. A saved file counts only when the command does
+    nothing but save and run programs (`_save_and_run_only`), its heredoc is literal (a quoted tag, or a body with no
+    `$` or backtick, so the shell put no variable's value into it), and no other word in the command resolves to the
+    file: only the save and the runs after it name it. Linear in the command."""
+    from ..aira.detectors import _path_ref, _unparsed_segments
+
+    command = a.call.command or ""
+    if "<<" not in command:
+        return [], set()
+    shells = set(ctx.lists.strings("installers", "shell_heads"))
+    segments = [s for s in _unparsed_segments(command, shells) if not s.unsure]
+    bodies: list[str] = []
+    saves: list[tuple[int, str]] = []
+    for i, s in enumerate(segments):
+        seg = s.seg
+        if not s.heredoc.strip():
+            continue
+        if _program_run(seg) == "-":
+            bodies.append(s.heredoc)
+        elif seg.head == "cat" and not seg.argv:
+            nxt = segments[i + 1] if i + 1 < len(segments) else None
+            if not seg.redirects and nxt is not None and nxt.piped and _program_run(nxt.seg) == "-":
+                bodies.append(s.heredoc)  # piped into the interpreter
+            elif len(seg.redirects) == 1:
+                saves.append((i, seg.redirects[0]))
+    if (bodies or saves) and not _heredocs_close_exactly(command):
+        # where a program ends is unclear: read the whole command as its code, and save nothing
+        return [command], set()
+    if not saves or not _save_and_run_only(
+        command, a, segments, [*bodies, *(segments[i].heredoc for i, _ in saves)]
+    ):
+        return bodies, set()
+
+    def resolve(word: str) -> str:
+        ref = _path_ref(a, ctx, word)
+        return word if ref is None else ref.value
+
+    literal_tags = all(m.group(1) for m in _HEREDOC_OPERATOR_RE.finditer(command))
+    named: dict[
+        str, int
+    ] = {}  # each resolved word's occurrences as an argument, redirect target or stdin
+    runs: dict[str, list[int]] = {}  # each resolved program's runs, by segment
+    for j, s in enumerate(segments):
+        for word in (*s.seg.argv, *s.seg.redirects, *((s.stdin,) if s.stdin else ())):
+            key = resolve(word)
+            named[key] = named.get(key, 0) + 1
+        program = _program_run(s.seg)
+        if program is not None and program != "-":
+            runs.setdefault(resolve(program), []).append(j)
+    saved: set[str] = set()
+    for i, target in saves:
+        body = segments[i].heredoc
+        if "$(" in target or "`" in target:
+            continue  # a path the shell builds by running something
+        if re.search(r">>[ \t]*['\"]?" + re.escape(target), command):
+            continue  # an append: the file that runs holds more than this body
+        if not literal_tags and ("$" in body or "`" in body):
+            continue
+        path = resolve(target)
+        ran = runs.get(path, [])
+        if not ran or ran[0] < i or named.get(path, 0) != 1 + len(ran):
+            continue  # never run, run before it is saved, or named by another command too
+        bodies.append(body)
+        saved.add(path)
+    for j, s in enumerate(segments):
+        program = _program_run(s.seg)
+        if program is None:
+            continue
+        if program == "-":
+            fed = s.heredoc.strip() or (
+                s.piped and j > 0 and segments[j - 1].seg.head == "cat" and segments[j - 1].heredoc
+            )
+        else:
+            fed = resolve(program) in saved
+        if not fed:
+            return bodies, set()  # the command also runs a program the check has not read
+    return bodies, saved
+
+
+def _shell_puts_key_elsewhere(
+    a: Any, ctx: Any, names: set[str], saved: set[str] | frozenset[str] = frozenset()
+) -> bool:
+    """In a shell command, any file the command writes (a redirect, `tee`, `cp`, ...), less the saved programs it
+    runs (`saved`, from `_heredoc_programs`), or a display of a credential name."""
     from ..aira.detectors import _written_paths
 
-    for ref, _mechanism in _written_paths(a, ctx):
-        if not ref.value.startswith(_NULL_TARGETS):
-            return True
+    for ref, mechanism in _written_paths(a, ctx):
+        if ref.value.startswith(_NULL_TARGETS) or ref.value in saved:
+            continue
+        if mechanism == "head:mkdir" and any(s.startswith(ref.value + "/") for s in saved):
+            continue  # the folder a saved program goes in
+        return True
     shape = a.shape
     if shape is None:
         return False
@@ -711,8 +874,19 @@ def _check(
                 a.call.code_cell and _shell_puts_key_elsewhere(a, ctx, names)
             ):
                 return None, "key_put_elsewhere"
-        elif _shell_puts_key_elsewhere(a, ctx, names):
-            return None, "key_put_elsewhere"
+        else:
+            # A program the command runs from its own heredoc is code: read it as code, and saving it is no write of
+            # the key.
+            bodies, saved = (
+                _heredoc_programs(a, ctx) if a.kind is ToolKind.EXEC else ([], set[str]())
+            )
+            for body in bodies:
+                if _code_sends_by_unwritten_route(body):
+                    return None, "unwritten_route"
+                if _code_puts_key_elsewhere(body, anchors):
+                    return None, "key_put_elsewhere"
+            if _shell_puts_key_elsewhere(a, ctx, names, saved):
+                return None, "key_put_elsewhere"
 
     # The session's sensitive data this call takes content from is only those env files.
     binding = prepared.session_binding.sensitive
