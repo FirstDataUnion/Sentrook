@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -236,7 +236,8 @@ test("openclaw sentrook status prints exactly what /sentrook status returns", as
   process.env.SENTROOK_SCAN_CLIENT_SECRET = SECRET;
   const { commands, cliActions } = await registered({ mode: "observe", grants: [{ kind: "file", pattern: "/x" }] });
   assert.ok(cliActions["sentrook verify"], "verify stays registered");
-  const slash = (await commands[0].handler({ args: "status" })).text;
+  // as the owner's Control UI asks it (a gateway client with the admin scope); others get the short form
+  const slash = (await commands[0].handler({ args: "status", gatewayClientScopes: ["operator.admin"] })).text;
   const cli = await captureLog(() => cliActions["sentrook status"]!());
   assert.equal(cli, slash);
   assert.match(cli, /^mode: observe$/m);
@@ -284,4 +285,117 @@ test("openclaw sentrook verify names the memory writers that are on, from OpenCl
 
   const unread = await run(undefined, undefined);
   assert.doesNotMatch(unread.text, /dreaming:|session-memory hook:/);
+});
+
+// ---- who sees the full status --------------------------------------------------------------------------------
+
+const HOLD_ID = "h-0a1b2c";
+const NOTICE_TARGET = { channel: "telegram", to: "424242", set_at: "2026-11-20T09:00:00Z", set_by: { basis: ["sender_is_owner"] } };
+
+/** A state dir with a hold held three times (status names it by id) and a notice target. */
+function withHeldCall(): string {
+  const dir = path.join(stateDir(), "sentrook");
+  mkdirSync(dir, { recursive: true });
+  const soon = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+  writeFileSync(
+    path.join(dir, "holds.json"),
+    JSON.stringify({ version: 2, holds: [{ v: 2, id: HOLD_ID, count: 3, held_at: "2026-11-20T09:00:00Z", expires_at: soon }] }),
+  );
+  writeFileSync(path.join(dir, "notify.json"), JSON.stringify({ version: 1, target: NOTICE_TARGET }));
+  return dir;
+}
+
+const OWNER_CONFIG = { commands: { ownerAllowFrom: ["telegram:424242"] } };
+
+/** `/sentrook status` as the registered chat command answers it, for a turn with these host fields. */
+async function chatStatus(turn: Record<string, unknown>, hostConfig: unknown = OWNER_CONFIG): Promise<string> {
+  const { commands } = await registered({}, "full", undefined, hostConfig);
+  return (await commands[0].handler({ args: "status", ...turn })).text;
+}
+
+/** Nothing in the reply describes the owner's machine or answers a hold. */
+function assertShort(text: string): void {
+  assert.ok(!text.includes(stateDir()), `no path in:\n${text}`);
+  assert.ok(!text.includes("traffic.jsonl"), text);
+  assert.ok(!text.includes(HOLD_ID), text);
+  assert.doesNotMatch(text, /^scan host:|firstdataunion\.org/m, text);
+  assert.doesNotMatch(text, /notices by|direct message on telegram|^held calls:/m, text);
+  assert.match(text, /^mode: (enforce|observe)$/m);
+  assert.match(text, /^scanner: /m);
+  assert.match(text, /openclaw sentrook status/);
+}
+
+function assertFull(text: string): void {
+  assert.match(text, /^scan host: /m);
+  assert.match(text, /^traffic log: enabled, .*traffic\.jsonl$/m);
+  assert.ok(text.includes(`${HOLD_ID} held 3 times since`), text);
+  assert.match(text, /notices by a direct message on telegram/);
+}
+
+test("status in a group room, from someone who is not the owner, shows only the short form", async () => {
+  withHeldCall();
+  const text = await chatStatus({ channel: "telegram", senderId: "777", sessionKey: "agent:main:telegram:group:-100123" });
+  assertShort(text);
+});
+
+test("status in a group room is short for the owner too, and in a chat Sentrook cannot tell from a room", async () => {
+  withHeldCall();
+  assertShort(await chatStatus({ channel: "telegram", senderId: "424242", sessionKey: "agent:main:telegram:group:-100123" }));
+  assertShort(await chatStatus({ channel: "discord", senderId: "424242", sessionKey: "agent:main:discord:channel:99" }));
+  assertShort(await chatStatus({ channel: "telegram", senderId: "424242", to: "telegram:group:-100123" }));
+  // the main session while rooms are routed into it
+  assertShort(
+    await chatStatus(
+      { channel: "telegram", senderId: "424242", sessionKey: "agent:main:main" },
+      { ...OWNER_CONFIG, session: { groupScope: "main" } },
+    ),
+  );
+  // no session key on a chat channel
+  assertShort(await chatStatus({ channel: "telegram", senderId: "424242" }));
+});
+
+test("status in a direct message from someone who is not the owner is short", async () => {
+  withHeldCall();
+  assertShort(await chatStatus({ channel: "telegram", senderId: "777", sessionKey: "agent:main:telegram:direct:777" }));
+  // no owner list, or one that lets anyone in: Sentrook cannot tell who the owner is
+  assertShort(await chatStatus({ channel: "telegram", senderId: "424242", sessionKey: "agent:main:telegram:direct:424242" }, {}));
+  assertShort(
+    await chatStatus(
+      { channel: "telegram", senderId: "424242", sessionKey: "agent:main:telegram:direct:424242" },
+      { commands: { ownerAllowFrom: ["*"] } },
+    ),
+  );
+  // the owner's id on another channel is someone else
+  assertShort(await chatStatus({ channel: "discord", senderId: "424242", sessionKey: "agent:main:discord:direct:424242" }));
+});
+
+test("status in the owner's own direct message is the full text, as on the command line", async () => {
+  withHeldCall();
+  const dm = await chatStatus({ channel: "telegram", senderId: "424242", sessionKey: "agent:main:telegram:direct:424242" });
+  assertFull(dm);
+  // the default dmScope: a DM runs in the agent's main session
+  assertFull(await chatStatus({ channel: "telegram", senderId: "424242", sessionKey: "agent:main:main" }));
+  // an unprefixed owner entry counts on every channel, as OpenClaw reads it
+  assertFull(
+    await chatStatus(
+      { channel: "telegram", senderId: "424242", sessionKey: "agent:main:telegram:direct:424242" },
+      { commands: { ownerAllowFrom: ["424242"] } },
+    ),
+  );
+  // OpenClaw's own direct-message form on Discord
+  assertFull(
+    await chatStatus(
+      { channel: "discord", senderId: "251", sessionKey: "agent:main:discord:direct:251" },
+      { commands: { ownerAllowFrom: ["discord:user:251"] } },
+    ),
+  );
+  // the host's own owner flag, where it gives one
+  assertFull(await chatStatus({ channel: "telegram", senderId: "9", senderIsOwner: true, sessionKey: "agent:main:telegram:direct:9" }, {}));
+  // the Control UI: a gateway client with the admin scope
+  assertFull(await chatStatus({ channel: "webchat", gatewayClientScopes: ["operator.read", "operator.admin"] }, {}));
+});
+
+test("status on the command line is the full text", async () => {
+  withHeldCall();
+  assertFull(await runSentrookCommand("status", { pluginConfig: {}, env: { OPENCLAW_STATE_DIR: stateDir() } }));
 });

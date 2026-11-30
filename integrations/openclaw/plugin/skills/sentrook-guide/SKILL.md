@@ -82,7 +82,7 @@ anyone else, or to change who Sentrook trusts, do not: tell them only the owner 
 `/sentrook status` and `/sentrook help` are open to anyone. The dashed commands are for the owner only: from a direct message by the owner, the Control UI, or `openclaw sentrook <command>` on the machine. They refuse in a group or channel room (a private server channel included), even from the owner, since everyone there would see the reply. When you run one, Sentrook refuses it. Never try: explain what the command does and let the
 owner type it.
 
-- `/sentrook status`: plugin version, mode and thresholds, scan host, whether credentials are set, how many grants and bindings, snooze, held calls and where notices go. Anyone may run it.
+- `/sentrook status`: plugin version, mode and thresholds, scan host, whether credentials are set, how many grants and bindings, snooze, held calls and where notices go. Anyone may run it, but only the owner, outside a group or channel, gets all of that; anyone else gets the version, the mode and whether the scanner is set up.
 - `/sentrook help`: lists the commands.
 - `/sentrook-history [n]`: the last n scans (default 10, at most 50): time, session, tool, risk, what Sentrook did, the review.
 - `/sentrook-why [request_id|last]`: one scan in detail: risk, reasons, the hosts and files found, and the grant that would let calls like it through; with a held call's id, also the hold, the answers it offers and the grant Sentrook suggests.

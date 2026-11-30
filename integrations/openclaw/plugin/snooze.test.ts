@@ -243,7 +243,7 @@ test("an unreadable file relaxes nothing and refuses changes", async () => {
   assert.equal(rec.snoozed, undefined);
   assert.match(await run(r, ""), /could not be read/);
   assert.equal(readFileSync(file, "utf8"), "{not json");
-  assert.ok((await r.commands.sentrook.handler({ args: "status" })).text.split("\n").includes("snooze: unreadable, none applies"));
+  assert.ok((await r.commands.sentrook.handler({ args: "status", gatewayClientScopes: ["operator.admin"] })).text.split("\n").includes("snooze: unreadable, none applies"));
 });
 
 // ---- must relax: an attended review in a snoozed session -------------------------------------------
@@ -759,7 +759,7 @@ test("status and the traffic log", async () => {
     "Snooze: off",
     "Other sessions snoozed: 1",
   ]);
-  const status = async () => (await r.commands.sentrook.handler({ args: "status" })).text.split("\n");
+  const status = async () => (await r.commands.sentrook.handler({ args: "status", gatewayClientScopes: ["operator.admin"] })).text.split("\n");
   assert.ok((await status()).includes("snooze: 1 session"));
   await run(r, "off");
   assert.ok((await status()).includes("snooze: off"));

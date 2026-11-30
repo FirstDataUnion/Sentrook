@@ -6,6 +6,10 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- `/sentrook status` shows its full text only to the owner: in a direct message from a sender on Hermes's allowed
+  users, or on the machine (`hermes chat`, the desktop app, `hermes sentrook status`). Anyone else, and anyone in a
+  group chat or server channel (the owner included), gets the version, the mode and whether the scanner is set up,
+  with no traffic-log path, scan host, held-call ids or notice chat.
 - Setup is now remembered across chats. Once you set items from `/sentrook setup`, Sentrook records when, and
   `status` says `setup: done` (the agent's setup report says so too). The `sentrook-setup` skill and the agent's
   rules have the agent check `hermes sentrook status` before saying Sentrook still needs setting up, so setting up in

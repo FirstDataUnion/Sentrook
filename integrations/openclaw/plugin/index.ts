@@ -59,7 +59,7 @@ import { postScan, type ScanOk } from "./scanClient.ts";
 import { invalidEndpointEffect, type ScanFailure, scanErrorToHookResult } from "./scanErrorPolicy.ts";
 import * as scanFailure from "./scanFailureNotice.ts";
 import * as consent from "./consent.ts";
-import { ownerCommand, type OwnerContext, senderRef } from "./owner.ts";
+import { fullStatusFor, ownerCommand, type OwnerContext, senderRef } from "./owner.ts";
 import * as selfEdit from "./selfEdit.ts";
 import * as setup from "./setup.ts";
 import * as proposals from "./proposals.ts";
@@ -262,7 +262,11 @@ const plugin = {
         acceptsArgs: true,
         ...(rules.length ? { agentPromptGuidance: rules } : {}),
         handler: async (ctx) => ({
-          text: await runSentrookCommand(ctx?.args, { pluginConfig: api.pluginConfig ?? {}, env: process.env }),
+          text: await runSentrookCommand(ctx?.args, {
+            pluginConfig: api.pluginConfig ?? {},
+            env: process.env,
+            statusView: fullStatusFor(ctx ?? {}, hostConfig()) ? "full" : "short",
+          }),
         }),
       });
     } catch (err) {

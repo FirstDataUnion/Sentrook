@@ -11,7 +11,9 @@ unanswered, `passes` lists and revokes what those
 answers set (see `passes`), `notify` and `attended` set where notices go and which extra platforms have a person
 answering approvals (see `owner_settings`), and `setup` shows what would stop Sentrook asking about routine work and
 sets it with the screen's code (see `setup`), so only the owner may run them: both forms go through the owner check
-(`owner_command`), which audits every attempt. `status` and `help` stay open.
+(`owner_command`), which audits every attempt. `status` and `help` stay open, but status shows file paths, the scan
+host, held-call ids and where notices go only to the owner (in a direct message or on this machine); anyone else, and
+anyone in a group chat or server channel, gets a short form (`run_status`).
 
 `notify here` stores the chat the slash command was sent in: Hermes passes the handler that chat (`source`, a
 gateway SessionSource). The CLI has no chat, so there it takes `notify <platform>`.
@@ -84,6 +86,8 @@ class Subcommand:
     #: chat id and type the owner check judged as owner_chat_id and owner_chat_type; empty when there is none) and
     #: a way to send a notice (`send`, None when there is none).
     chat: bool = False
+    #: `run` also gets whether the full text may be shown in the chat the command came from (`full`; true on the CLI).
+    viewer: bool = False
 
 
 def _sign_in_route(env: dict[str, str]) -> str:
@@ -94,15 +98,38 @@ def _sign_in_route(env: dict[str, str]) -> str:
     return "run hermes sentrook login on the Hermes machine"
 
 
+#: Where the owner sees what the short status leaves out.
+SHORT_STATUS_NOTE = (
+    "The rest (settings, scan host, held calls, where notices go) is shown only to the owner, in a direct message "
+    "with the bot, or on this machine (`hermes chat`, the desktop app, or `hermes sentrook status`)."
+)
+
+
 def run_status(
-    rest: str, settings: dict[str, Any], env: dict[str, str] | None = None, who: Who | None = None
+    rest: str,
+    settings: dict[str, Any],
+    env: dict[str, str] | None = None,
+    who: Who | None = None,
+    *,
+    full: bool = True,
 ) -> str:
     """Config-derived facts and counts from the local traffic log only: no network calls, and
-    credentials as present or missing, never values."""
+    credentials as present or missing, never values. With `full` false (anyone but the owner, or a group chat or
+    server channel) only the version, mode and whether the scanner is set up: no file paths, scan host, held-call ids
+    or notice chat."""
     cfg = resolve_config(settings, env)
     ep = cfg.endpoints
-    scan = ep.scan.url + (" (dev endpoints)" if ep.dev else "") if ep.scan.ok else ""
     missing = missing_credentials()
+    if not full:
+        return "\n".join(
+            (
+                f"Sentrook plugin {PLUGIN_VERSION}",
+                f"mode: {cfg.mode}",
+                f"scanner: {'set up' if ep.scan.ok and not missing else 'not set up'}",
+                SHORT_STATUS_NOTE,
+            )
+        )
+    scan = ep.scan.url + (" (dev endpoints)" if ep.dev else "") if ep.scan.ok else ""
     grant_count, binding_count = grants.counts(cfg, grants.load(cfg.state_dir))
     notify = owner_settings.notify_of(cfg)
     return "\n".join(
@@ -470,9 +497,10 @@ def run_help(
 
 COMMANDS: dict[str, Subcommand] = {
     "status": Subcommand(
-        "plugin version, mode, thresholds, scan host, credentials present, traffic log, grants, "
-        "snooze, held calls, skill review",
+        "plugin version, mode and whether the scanner is set up; for the owner outside a group or channel, also "
+        "thresholds, scan host, credentials present, traffic log, grants, snooze, held calls, skill review",
         run_status,
+        viewer=True,
     ),
     "history": Subcommand(
         f"last n scans (default {history.HISTORY_DEFAULT}, at most {history.HISTORY_MAX}): "
@@ -640,17 +668,21 @@ def dispatch(
     session_id: str = "",
     chat: dict[str, str] | None = None,
     send: SendNotice | None = None,
+    full_status: Callable[[], bool] | None = None,
 ) -> str:
     """Run the named subcommand; empty or unknown input gets the help text. An owner-only
     subcommand runs through `gate`, and is refused without one. `session_id` is the session the
     command was sent from ("" for none); `chat` the chat (empty for none, as on the CLI); `send`
-    sends a notice from this process."""
+    sends a notice from this process; `full_status` says whether `status` may show its full text in this chat
+    (unset on the CLI, which shows it all)."""
     name, _, rest = (raw_args or "").strip().partition(" ")
     name = name.lower()
     cmd = COMMANDS.get(name)
     if cmd is None:
         return run_help(settings=settings, env=env)
     if not cmd.owner_only:
+        if cmd.viewer:
+            return cmd.run(rest.strip(), settings, env, full=full_status() if full_status else True)
         return cmd.run(rest.strip(), settings, env)
     if gate is None:
         return refusal(name)
@@ -691,15 +723,25 @@ def chat_of(source: Any) -> dict[str, str]:
     }
 
 
-def register_slash(ctx: Any, settings: Callable[[], dict[str, Any]], gate: OwnerGate) -> None:
+def register_slash(
+    ctx: Any,
+    settings: Callable[[], dict[str, Any]],
+    gate: OwnerGate,
+    full_status: Callable[..., bool] = lambda **_kw: False,
+) -> None:
+    """`full_status(platform=...)` says whether the sender may see the full status here (the owner check, without
+    its audit record); the short form when it is not given."""
+
     def handler(raw_args: str = "", **context: Any) -> str:
         try:
             sid = context.get("session_id")
             platform = context.get("platform")
             if isinstance(platform, str) and platform.strip():
                 gate_here: OwnerGate = functools.partial(gate, platform=platform.strip())
+                full_here = functools.partial(full_status, platform=platform.strip())
             else:
                 gate_here = gate
+                full_here = full_status
             return dispatch(
                 raw_args,
                 settings(),
@@ -707,6 +749,7 @@ def register_slash(ctx: Any, settings: Callable[[], dict[str, Any]], gate: Owner
                 session_id=sid if isinstance(sid, str) else "",
                 chat=chat_of(context.get("source")),
                 send=functools.partial(hold.deliver, ctx),
+                full_status=full_here,
             )
         except Exception as exc:  # noqa: BLE001 - a reply beats a stack trace in the chat
             logger.warning("/sentrook failed: %s", exc)

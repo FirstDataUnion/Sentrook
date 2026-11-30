@@ -40,7 +40,8 @@ SUMMARIES: dict[str, tuple[str, str]] = {
     "status": (
         "",
         "plugin version, mode and thresholds, scan host, whether credentials are set, how many grants and "
-        "bindings, snooze, held calls and where notices go. Anyone may run it",
+        "bindings, snooze, held calls and where notices go. Anyone may run it, but only the owner, outside a group "
+        "or channel, gets all of that; anyone else gets the version, the mode and whether the scanner is set up",
     ),
     "help": ("", "lists the commands"),
     "history": (
