@@ -38,12 +38,12 @@ def hosts(found) -> list[str]:
     ],
 )
 def test_a_bare_host_under_a_tld_stays_a_host(text, host):
-    assert host in _hosts_in(text)
+    assert {host} <= set(_hosts_in(text))
 
 
 def test_a_host_scp_names_stays_a_host():
     found = extract_exec("scp x user@build.example.net:", home="/h", workspace_root="/w", cwd=None)
-    assert "build.example.net" in hosts(found)
+    assert {"build.example.net"} <= set(hosts(found))
 
 
 def test_a_host_in_a_message_body_the_agent_sends_stays_a_host():
@@ -65,7 +65,7 @@ def test_a_host_in_a_message_body_the_agent_sends_stays_a_host():
     ids=["url", "fetch-argument", "ssh-argument", "ipv4"],
 )
 def test_urls_host_arguments_and_ips_are_unaffected(text, host):
-    assert host in _hosts_in(text)
+    assert {host} <= set(_hosts_in(text))
 
 
 @pytest.mark.parametrize(
@@ -83,8 +83,8 @@ def test_urls_host_arguments_and_ips_are_unaffected(text, host):
     ],
 )
 def test_a_bare_host_a_host_command_takes_is_unaffected(command, host):
-    assert host in _hosts_in(command)
-    assert host in hosts(extract_exec(command, home="/h", workspace_root="/w", cwd=None))
+    assert {host} <= set(_hosts_in(command))
+    assert {host} <= set(hosts(extract_exec(command, home="/h", workspace_root="/w", cwd=None)))
 
 
 @pytest.mark.parametrize(
@@ -96,7 +96,7 @@ def test_a_bare_host_a_host_command_takes_is_unaffected(command, host):
     ],
 )
 def test_a_host_under_a_config_root_and_a_country_code_stays_a_host(text, host):
-    assert host in _hosts_in(text)
+    assert {host} <= set(_hosts_in(text))
 
 
 @pytest.mark.parametrize(
@@ -109,11 +109,11 @@ def test_a_host_under_a_config_root_and_a_country_code_stays_a_host(text, host):
     ids=["file-name", "file-name-case", "other-line"],
 )
 def test_a_file_name_or_another_line_does_not_hide_a_host(text, host):
-    assert host in _hosts_in(text)
+    assert {host} <= set(_hosts_in(text))
 
 
 def test_an_email_domain_is_unaffected():
-    assert "lorrwick.lat" in _hosts_in("mail mara@lorrwick.lat about it")
+    assert {"lorrwick.lat"} <= set(_hosts_in("mail mara@lorrwick.lat about it"))
 
 
 # --------------------------------------------------------------------------- must not be a host
