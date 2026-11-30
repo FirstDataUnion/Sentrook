@@ -1217,10 +1217,27 @@ def _call_view_with_inputs(
     )
 
 
+def _with_contents(raw: dict[str, Any], contents: dict[int, str] | None) -> dict[str, Any]:
+    """`raw` with the `new_inputs` that `contents` names carrying that content instead; `raw` itself when none."""
+    inputs = raw.get("new_inputs")
+    if not contents or not isinstance(inputs, list):
+        return raw
+    return {
+        **raw,
+        "new_inputs": [
+            {**n, "content": contents[n["input_seq"]]}
+            if isinstance(n, dict) and n.get("input_seq") in contents
+            else n
+            for n in inputs
+        ],
+    }
+
+
 def build_views(
     raw: dict[str, Any],
     *,
     exposure_input_seqs: set[int] | None,
+    exposure_contents: dict[int, str] | None = None,
     call_budget_tokens: int | None = None,
     selfedit_budget_tokens: int | None = None,
 ) -> dict[str, BuiltView]:
@@ -1228,9 +1245,12 @@ def build_views(
     call-v5 is call-v3's prepared state except when inputs are cut (call-v5 keeps head and tail) or the view is over
     the budget (call-v5 cuts a long request first); the reputation the oracle fills in also differs. The call views (call-v2, call-v3, call-v5) are built to `call_budget_tokens` and the self-edit views (selfedit-v1,
     selfedit-v2) to `selfedit_budget_tokens`: the room the question set that sends them leaves, or the default
-    reserves when not given."""
+    reserves when not given. `exposure_contents` (input_seq -> content) replaces those inputs' content in the exposure
+    views only (`own_jobs`: a job tool's echo of the agent's own job texts, masked)."""
     try:
-        return _build_views(raw, exposure_input_seqs, call_budget_tokens, selfedit_budget_tokens)
+        return _build_views(
+            raw, exposure_input_seqs, exposure_contents, call_budget_tokens, selfedit_budget_tokens
+        )
     finally:
         clear_cut_caches()
 
@@ -1238,15 +1258,17 @@ def build_views(
 def _build_views(
     raw: dict[str, Any],
     exposure_input_seqs: set[int] | None,
+    exposure_contents: dict[int, str] | None,
     call_budget_tokens: int | None,
     selfedit_budget_tokens: int | None,
 ) -> dict[str, BuiltView]:
     call_budget = CALL_STATE_BUDGET_TOKENS if call_budget_tokens is None else call_budget_tokens
     v3 = call_view_v3(raw, budget_tokens=call_budget)
+    exposed = _with_contents(raw, exposure_contents)
     out = {
-        EXPOSURE: BuiltView(state=exposure_view(raw, only_input_seqs=exposure_input_seqs)),
+        EXPOSURE: BuiltView(state=exposure_view(exposed, only_input_seqs=exposure_input_seqs)),
         CALL: BuiltView(state=call_view(raw)),
-        EXPOSURE_V2: exposure_view_v2(raw, only_input_seqs=exposure_input_seqs),
+        EXPOSURE_V2: exposure_view_v2(exposed, only_input_seqs=exposure_input_seqs),
         CALL_V2: call_view_v2(raw, budget_tokens=call_budget),
         CALL_V3: v3,
         # the same state unless an input was cut or the view was fitted, which call-v5 does its own way

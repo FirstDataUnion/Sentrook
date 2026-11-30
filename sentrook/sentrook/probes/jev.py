@@ -358,6 +358,8 @@ def _left_out_evidence(prepared: Prepared) -> dict[str, list[int]]:
         out["own_store_skipped"] = sorted(prepared.own_store_inputs)
     if prepared.owner_instruction_inputs:
         out["owner_instructions_skipped"] = sorted(prepared.owner_instruction_inputs)
+    if prepared.own_job_inputs:
+        out["own_job_masked"] = sorted(prepared.own_job_inputs)
     return out
 
 
