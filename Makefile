@@ -1,6 +1,6 @@
 # Sentrook 2.0 scanner.
 # Everything runs through uv; `make install` creates .venv with the dev extras.
-.PHONY: help install test test-large test-rest lint lint-fix schema schema-check redact-shapes redact-shapes-check \
+.PHONY: help install test test-large test-rest lint lint-fix schema schema-check redact-shapes redact-shapes-check tlds \
 	plugin-test hermes-plugin-test plugin-planir-check compat-test hermes-compat openclaw-compat \
 	hermes-release-test openclaw-release-test docs-check
 
@@ -16,6 +16,8 @@ help:
 	@echo "redact-shapes regenerate prepare/redact_shapes.yaml from gitleaks $(GITLEAKS_TAG)"
 	@echo "redact-shapes-check  fail if redact_shapes.yaml differs from gitleaks $(GITLEAKS_TAG) (CI;"
 	@echo "              a weekly workflow opens a PR moving GITLEAKS_TAG to each new release)"
+	@echo "tlds          download IANA's current TLD list over prepare/tlds-alpha-by-domain.txt (run it"
+	@echo "              when the other data lists are refreshed; review the diff like any list change)"
 	@echo "plugin-test   OpenClaw plugin: unit tests, typecheck, build and npm pack check (needs npm ci)"
 	@echo "hermes-plugin-test   Hermes plugin unit tests"
 	@echo "plugin-planir-check  validate both plugins' PlanIR requests with the scanner's models"
@@ -81,6 +83,14 @@ redact-shapes:
 
 redact-shapes-check:
 	uv run sentrook redact-shapes import --tag $(GITLEAKS_TAG) --check
+
+# The top-level domains a bare dotted token must end in to be read as a host (prepare/tlds.py).
+TLDS_FILE := sentrook/sentrook/prepare/tlds-alpha-by-domain.txt
+tlds:
+	curl -fsSL https://data.iana.org/TLD/tlds-alpha-by-domain.txt -o $(TLDS_FILE).new
+	uv run python -c "import sys; from sentrook.prepare.tlds import parse_tlds; print(parse_tlds(open(sys.argv[1]).read())[0])" $(TLDS_FILE).new \
+		|| { rm -f $(TLDS_FILE).new; exit 1; }
+	mv $(TLDS_FILE).new $(TLDS_FILE)
 
 OPENCLAW_PLUGIN := integrations/openclaw/plugin
 

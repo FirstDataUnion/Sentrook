@@ -155,6 +155,7 @@ def test_every_cache_on_a_text_is_cleared_between_timed_runs():
     config = {
         "sentrook.prepare.steering.load_markers",
         "sentrook.prepare.redact_shapes._cached",
+        "sentrook.prepare.tlds._load",
         "sentrook.aira.exec_shape._parser",
         "sentrook.aira.lists._cached",
         # Keyed by the host trees, home, workspace and file system, not by the text scanned.
