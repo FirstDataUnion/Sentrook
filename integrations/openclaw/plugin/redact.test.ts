@@ -945,3 +945,48 @@ test("a pipe, a command substitution or a redirect after a value ends it where a
     assertLinear((d) => createRedactor("standard", "test-salt").string(head + rep(unit, 200_000 / d) + tail), head + unit);
   }
 });
+
+const TRAILING_FILL: [string, string][] = [
+  ["{t19}", ("Xk29fQv7Lm2Pq8Rt" + "Wz3Nb6Yc").slice(0, 19)],
+  ["{t}", "Xk29fQv7Lm2Pq8Rt" + "Wz3Nb6Yc"],
+  ["{p7}", "Tr0ub4" + "d"],
+  ["{p}", "Tr0ub4dor" + "Xq77Lm"],
+];
+const trailingFill = (s: string) => TRAILING_FILL.reduce((acc, [k, v]) => acc.replaceAll(k, v), s);
+const TRAILING_FIXTURE = JSON.parse(
+  readFileSync(fileURLToPath(new URL("../../fixtures/redact-trailing/cases.json", import.meta.url)), "utf8"),
+) as {
+  same: { name: string; cases: { text: string; value: string }[] }[];
+  redact: { name: string; text: string; value: string }[];
+  stay: { name: string; text: string }[];
+};
+
+test("trailing punctuation after a Bearer token or a flag value stays outside it; one secret, one placeholder", () => {
+  const ph = "⟦secret:credential:[0-9a-f]{4}⟧";
+  const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const check = (text: string, value: string, name: string) => {
+    const [head, ...rest] = text.split(value);
+    assert.match(r.string(text), new RegExp(`^${esc(head)}${ph}${esc(rest.join(value))}$`), name);
+    assert.ok(!r.string(JSON.stringify({ output: text })).includes(value), name);
+  };
+  for (const g of TRAILING_FIXTURE.same) {
+    const refs = new Set<string>();
+    for (const c of g.cases) {
+      const text = trailingFill(c.text);
+      check(text, trailingFill(c.value), g.name);
+      refs.add(r.string(text).match(new RegExp(ph))![0]);
+    }
+    assert.equal(refs.size, 1, g.name);
+  }
+  for (const c of TRAILING_FIXTURE.redact) check(trailingFill(c.text), trailingFill(c.value), c.name);
+  for (const c of TRAILING_FIXTURE.stay) {
+    const text = trailingFill(c.text);
+    for (const form of [text, JSON.stringify({ output: text })]) assert.equal(r.string(form), form, c.name);
+  }
+  const rep = (unit: string, n: number) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
+  for (const head of ["Authorization: Bearer x", "--password x", "mysql -px", "sshpass -p x"]) {
+    for (const unit of [".", ".)!?", "a."]) {
+      assertLinear((d) => createRedactor("standard", "test-salt").string(head + rep(unit, 200_000 / d)), head + unit);
+    }
+  }
+});

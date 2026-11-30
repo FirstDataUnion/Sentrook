@@ -340,9 +340,11 @@ const mysqlPassword = (v: string) => flagValue(v) && !isOrdinary(v) && !/^[0-9]{
 /**
  * A command-line value, without its quotes: quoted, up to 256 characters (plain, or with escaped quotes as in a
  * JSON-encoded result), or bare up to a quote or the end of the command. A bare value keeps an escaped
- * character but ends at an escaped quote, newline or tab, so the JSON around it stays.
+ * character but ends at an escaped quote, newline or tab, so the JSON around it stays, and its trailing punctuation is
+ * not part of it (`--password <value>.`), unless the value counts only with it (`mysql -pchangeme!`, a word that the
+ * punctuation makes a password); a quoted value keeps all of it.
  */
-const FLAG_VALUE = `(?:\\\\?["'])?(?<v>(?!⟦)(?:(?<=\\\\")[^"\\\\]{1,256}(?=\\\\")|(?<=")(?<!\\\\")(?:[^"\\\\]|\\\\.){1,256}(?=")|(?<=')(?:[^'\\\\]|\\\\.){1,256}(?=')|(?<![\\\\"'])[^\\s;|&⟦"'\\\\-](?:[^\\s;|&"'\\\\]|\\\\[^\\s"nrt])*))`;
+const FLAG_VALUE = `(?:\\\\?["'])?(?<v>(?!⟦)(?:(?<=\\\\")[^"\\\\]{1,256}(?=\\\\")|(?<=")(?<!\\\\")(?:[^"\\\\]|\\\\.){1,256}(?=")|(?<=')(?:[^'\\\\]|\\\\.){1,256}(?=')|(?<![\\\\"'])[^\\s;|&⟦"'\\\\-](?:(?:[^\\s;|&"'\\\\]|\\\\[^\\s"nrt])*(?:[^\\s;|&"'\\\\.:!?)\\]]|\\\\[^\\s"nrt]))?))(?=(?<t>[.:!?)\\]]*))`;
 
 /**
  * "password is X", "the password is now X", "the token for prod: X". The words between cue and value stay
@@ -398,7 +400,7 @@ const SHAPES: Shape[] = [
   { kind: "groq", re: /\bgsk_[A-Za-z0-9]{20,}/g },
   {
     kind: "credential",
-    re: /(?:authorization["']?[ \t]*[:=][ \t]*["']?)?bearer[ \t]+(?<v>[^\s"'⟦\\][^\s"'\\]{19,})/gi,
+    re: new RegExp(`(?:authorization["']?[ \\t]*[:=][ \\t]*["']?)?bearer[ \\t]+(?<v>(?=[^\\s"'⟦\\\\][^\\s"'\\\\]{19})[^\\s"'⟦\\\\](?:[^\\s"'\\\\]*${VALUE_END})?)`, "gi"),
     group: "v",
   },
   {
@@ -850,6 +852,11 @@ function spansOf(text: string): Array<[number, number, string]> {
           const queryEnd = queryValueEnd(text, m.index, idx[0], idx[1]);
           if (queryEnd === null) continue;
           end = queryEnd;
+        }
+        // A word is a password with its punctuation: `mysql -pchangeme!`.
+        const tail = m.indices?.groups?.t;
+        if (idx && tail && tail[1] > tail[0] && shape.check && !shape.check(text.slice(idx[0], end))) {
+          if (shape.check(text.slice(idx[0], tail[1]))) end = tail[1];
         }
         if (idx && end > idx[0] && (!shape.check || shape.check(text.slice(idx[0], end)))) spans.push([idx[0], end, shape.kind]);
       } else {
