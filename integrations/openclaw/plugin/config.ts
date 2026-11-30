@@ -402,7 +402,7 @@ export function providerPattern(pattern: string): string {
   const bracketed = /^\[([^\]]*)\]/.exec(host);
   if (bracketed) host = bracketed[1]!;
   else if (/^[^:]*:(?:[0-9]*|\*)$/.test(host)) host = host.slice(0, host.lastIndexOf(":"));
-  host = host.replace(/\.+$/, "");
+  host = trimDots(host);
   return /[^*?[\]]/.test(host) ? `remote:${host}` : raw;
 }
 

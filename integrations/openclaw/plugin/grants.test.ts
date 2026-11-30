@@ -7,7 +7,15 @@ import { afterEach, beforeEach, test } from "node:test";
 
 import { clearScanTokenCache } from "./auth.ts";
 import { helpText, OWNER_SUBCOMMANDS } from "./commands.ts";
-import { credentialPatternOk, destinationOk, nothingLiteral, resolveConfig, wildcardDomainOk } from "./config.ts";
+import {
+  credentialPatternOk,
+  destinationOk,
+  nothingLiteral,
+  providerOk,
+  providerPattern,
+  resolveConfig,
+  wildcardDomainOk,
+} from "./config.ts";
 import * as grants from "./grants.ts";
 import plugin from "./index.ts";
 import { refusal } from "./owner.ts";
@@ -533,6 +541,19 @@ test("pattern checks take linear time on long runs of . and [", () => {
       relevantGrants([{ kind: "destination", pattern: p, scope: "persistent" }], p);
     }
   }, "destination pattern checks");
+  assert.ok(full < 10_000, `${full} ms`);
+});
+
+test("provider pattern checks take linear time on long runs of . and [", () => {
+  // A generous ceiling guards against a hang.
+  const [, full] = assertLinear((divisor) => {
+    for (const p of longRuns(divisor)) {
+      const pattern = `remote:${p}`;
+      providerPattern(pattern);
+      providerOk(pattern);
+      relevantGrants([{ kind: "provider", pattern, scope: "persistent" }], p, { identity: pattern });
+    }
+  }, "provider pattern checks");
   assert.ok(full < 10_000, `${full} ms`);
 });
 
