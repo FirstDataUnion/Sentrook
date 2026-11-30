@@ -287,11 +287,11 @@
       "sent": true
     },
     {
-      "case": "short tool grant on a command run by its path, behind sudo",
+      "case": "short tool grant on a command run by its path after another",
       "grant": { "kind": "tool", "pattern": "rg", "scope": "persistent" },
       "tool_kind": "exec",
       "identity": null,
-      "arguments": { "command": "cd src && sudo /usr/bin/rg -n TODO" },
+      "arguments": { "command": "cd src && /usr/bin/rg -n TODO" },
       "sent": true
     },
     {

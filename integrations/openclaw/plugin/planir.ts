@@ -564,11 +564,9 @@ function piecesIn(pattern: string, text: string, shortOk = false): boolean {
 
 /**
  * Where a command starts in a call's arguments (lower-cased JSON): at the start of a string or after a shell
- * separator or a JSON-escaped newline, behind any wrappers the scanner looks through (`sudo`, …): the command word,
- * and the rest of its segment.
+ * separator or a JSON-escaped newline: the command word, and the rest of its segment.
  */
-const COMMAND_AT =
-  /(?:^|["[(|;&!{`]|\\[ntr])\s*(?:(?:sudo|doas|nohup|time|env|exec|command)\s+)*([^\s"|;&()`\\]+)([^"|;&()`\\]*)/g;
+const COMMAND_AT = /(?:^|["[(|;&!{`]|\\[ntr])\s*([^\s"|;&()`\\]+)([^"|;&()`\\]*)/g;
 
 /** The commands `text` runs, each as its name (without its path) and the rest of its segment. */
 function commandsIn(text: string): Array<[string, string]> {

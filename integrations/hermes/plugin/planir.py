@@ -195,12 +195,8 @@ def _pieces_in(pattern: str, text: str, *, short_ok: bool = False) -> bool:
 
 
 #: Where a command starts in a call's arguments (lower-cased JSON): at the start of a string or after a
-#: shell separator or a JSON-escaped newline, behind any wrappers the scanner looks through (`sudo`, …):
-#: the command word, and the rest of its segment.
-_COMMAND_AT = re.compile(
-    r"(?:^|[\"\[(|;&!{`]|\\[ntr])\s*(?:(?:sudo|doas|nohup|time|env|exec|command)\s+)*"
-    r"([^\s\"|;&()`\\]+)([^\"|;&()`\\]*)"
-)
+#: shell separator or a JSON-escaped newline: the command word, and the rest of its segment.
+_COMMAND_AT = re.compile(r"(?:^|[\"\[(|;&!{`]|\\[ntr])\s*([^\s\"|;&()`\\]+)([^\"|;&()`\\]*)")
 
 
 def _commands(text: str) -> list[tuple[str, str]]:
