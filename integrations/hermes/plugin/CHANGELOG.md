@@ -13,6 +13,25 @@ since the version the catalog pins.
   another service). `/sentrook me` shows what is sent and `/sentrook me remove <address>` stops one. The scanner only
   compares the hashes with the call's own arguments, so a look-alike address or another person is still judged as
   before.
+- A Telegram bot token inside the Bot API link (`https://api.telegram.org/bot<token>/sendMessage`, the way the API
+  is called) is now redacted. The token's digits come straight after `bot`, so the rule for a Telegram token never
+  matched there and the token was sent; on its own it was already redacted. The host, `/bot` and the method are kept,
+  so the scanner still sees where the call goes. A token that ends in `-`, or comes straight after an escaped newline
+  in a JSON-encoded tool result, is now redacted too.
+- Grant and binding replies show patterns as you typed them on platforms that render replies as Markdown, such as
+  Telegram: `grant`, `revoke`, `grants`, `bind` and the refusals for a too-broad destination or provider, or a credential
+  pattern put each pattern (and the example patterns) in a code span, and `why` on a held call shows its suggested grant and
+  the command to set it the same way. Before, two `*` in one reply turned the text between them into italics, so
+  `*.com` and its examples lost their stars.
+- A background save Sentrook staged in Hermes's pending list no longer shows as "pending in Hermes" for good. Once
+  you approve or reject it with Hermes's commands, history, `status` and the dashboard show it as approved or
+  rejected in Hermes for a new skill (whether the skill now exists), and as resolved in Hermes for any other save;
+  `status` counts it as resolved, not staged. Sentrook reads Hermes's pending list only, never changes it.
+- A provider grant for a remote MCP server can no longer use a wildcard over a suffix many owners share, such as
+  `remote:*.com`, `remote:*.co.uk` or `remote:*.vercel.app`: it trusted every remote server there. `/sentrook grant`
+  refuses it, and one in the settings, or already in the grants file, is listed as too broad and never sent. The host
+  is held to the same rule as a destination's, so `remote:*.example.com` and exact hosts are still fine. Other
+  provider patterns (`npm:@yourteam/*`) are unchanged.
 - A destination or credential grant can no longer use a wildcard over an AWS region or service, such as
   `*.us-east-1.amazonaws.com`, `*.execute-api.us-east-1.amazonaws.com`, `*.compute-1.amazonaws.com` or
   `*.lambda-url.us-east-1.on.aws`: many AWS customers' endpoints sit there. `/sentrook grant` refuses it, and one in the

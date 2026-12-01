@@ -324,7 +324,7 @@
         "pattern": "MY_SERVICE_TOKEN=abc123@api.example.com",
         "reason": "A value in it"
       },
-      "error": "\"MY_SERVICE_TOKEN=abc123@api.example.com\" is not a credential pattern: use NAME@host, such as MY_SERVICE_TOKEN@api.myservice.example (NAME may end in * after three or more characters, host may be *.example.com)."
+      "error": "`MY_SERVICE_TOKEN=abc123@api.example.com` is not a credential pattern: use `NAME@host`, such as `MY_SERVICE_TOKEN@api.myservice.example` (`NAME` may end in `*` after three or more characters, host may be `*.example.com`)."
     },
     {
       "item": {
@@ -332,7 +332,7 @@
         "pattern": "MY_SERVICE_TOKEN@*.co.uk",
         "reason": "Shared second level"
       },
-      "error": "\"MY_SERVICE_TOKEN@*.co.uk\" is not a credential pattern: use NAME@host, such as MY_SERVICE_TOKEN@api.myservice.example (NAME may end in * after three or more characters, host may be *.example.com)."
+      "error": "`MY_SERVICE_TOKEN@*.co.uk` is not a credential pattern: use `NAME@host`, such as `MY_SERVICE_TOKEN@api.myservice.example` (`NAME` may end in `*` after three or more characters, host may be `*.example.com`)."
     },
     {
       "item": {

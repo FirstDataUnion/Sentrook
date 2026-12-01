@@ -48,7 +48,7 @@ from pathlib import Path
 from typing import Any
 
 from . import folders, grants, history, hold, trust
-from .config import SHARED_SECOND_LEVEL, PluginConfig, destination_ok
+from .config import SHARED_SECOND_LEVEL, PluginConfig, grant_too_broad
 from .planir import binding_problem, call_platform, relevant_grants, server_identity
 from .store import Store, file_lock, read_time
 
@@ -622,7 +622,7 @@ def in_force(
         ("a channel binding", {"kind": "destination", "pattern": b["pattern"].strip()})
         for b in grants._file_bindings(data)
     ]
-    return [(k, g) for k, g in out if g["kind"] != "destination" or destination_ok(g["pattern"])]
+    return [(k, g) for k, g in out if not grant_too_broad(g["kind"], g["pattern"])]
 
 
 def covers(existing: dict[str, Any], cand: dict[str, Any]) -> bool:

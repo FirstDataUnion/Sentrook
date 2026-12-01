@@ -101,6 +101,12 @@ SHAPES = {
         _repeat("curl |", "flock -a x env A=1 -b|", "", size)
     ),
     "execute_code with many opens": lambda size: _code(_repeat("", "open(", "", size)),
+    "execute_code with many subprocess calls": lambda size: _code(
+        _repeat("", "subprocess.run(", "", size)
+    ),
+    "execute_code with many subprocess calls naming state": lambda size: _code(
+        _repeat("T='~/.hermes/sentrook/grants.json'\n", "subprocess.run(", "", size)
+    ),
     "mail to many addresses": lambda size: _write(
         AGENTS, "".join(f"send to u{i}@a.io " for i in range(size // 19))
     ),

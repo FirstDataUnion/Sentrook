@@ -249,6 +249,8 @@ def test_a_held_save_hermes_can_replay_is_staged(h, name):
         "store": store,
         "id": record["id"],
         "by": "sentrook",
+        # a skill create names its skill, so its outcome can be read once Hermes has answered it
+        **({"creates": "tidy"} if name == "skill-create" else {}),
     }
     # exactly the call, so approving makes the save the scan judged
     assert record["payload"] == payload

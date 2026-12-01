@@ -1403,7 +1403,7 @@ const plugin = {
         // One notice for the withdrawal, in either mode, instead of one per job or session.
         if (withdrawn) notice = consentNotice(cfg, oidc!.clientId);
         else if (hook?.block && unattended) {
-          notice = scanFailureCall(cfg, built, result, event.toolName, triggerKind, run, runKind);
+          notice = scanFailureCall(cfg, built, result, event.toolName, triggerKind, run, runKind, ctx);
         }
       }
 
@@ -1867,9 +1867,15 @@ const plugin = {
       triggerKind: string,
       run: any,
       kind: selfEdit.SelfEditKind | null,
+      ctx: any,
     ): Json {
       const sref: string = built.planir.session.session_ref;
-      const { where, jobId } = unattendedRun(sref, triggerKind, run, kind);
+      // The run as a hold from it names it: a sub-agent of a cron run as the job's (quieted with the job), another
+      // run with its source when OpenClaw names one.
+      const jobRun = kind === null && triggerKind === "subagent" && hold.cronJobId(ctx, run) === null ? jobRunOf(ctx) : null;
+      const { where, jobId } = jobRun
+        ? unattendedRun(sref, "scheduled", store.loadRun(jobRun.run_id), null, jobRun.job_id, null, true)
+        : unattendedRun(sref, triggerKind, run, kind, undefined, kind === null ? runSource(triggerKind, ctx, built) : null);
       return quietNotice(
         cfg,
         scanFailure.quietKey(jobId, sref),

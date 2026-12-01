@@ -1366,7 +1366,11 @@ def why_text(
         if waiting.get("v") != 2:
             lines.append(
                 "suggested grant: "
-                + (f"{grants.describe_grant(grant)} (persistent, 30 days)" if grant else "none")
+                + (
+                    f"{grants.describe_grant(grant, True)} (persistent, 30 days)"
+                    if grant
+                    else "none"
+                )
             )
         else:
             offered = waiting.get("offers") or []
@@ -1374,8 +1378,8 @@ def why_text(
             if grant:
                 # an answer never sets a wider grant: the owner may set it by hand
                 lines.append(
-                    f"suggested grant: {grants.describe_grant(grant)}; to set it yourself: "
-                    f"{grants.grant_command(grant, cmd)}"
+                    f"suggested grant: {grants.describe_grant(grant, True)}; to set it yourself: "
+                    f"{grants.code(grants.grant_command(grant, cmd), 400)}"
                 )
         if grant and trig.get("kind") in grants.HOST_TASK_KINDS:
             # nobody asked for this in a chat: say which run did, before the owner approves it
