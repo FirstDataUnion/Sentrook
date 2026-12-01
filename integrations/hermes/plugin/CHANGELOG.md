@@ -11,6 +11,13 @@ since the version the catalog pins.
   `*.lambda-url.us-east-1.on.aws`: many AWS customers' endpoints sit there. `/sentrook grant` refuses it, and one in the
   settings is listed as too broad and never sent. A wildcard that starts with your own name is still fine
   (`*.mybucket.s3.amazonaws.com`, `*.myapi.execute-api.us-east-1.amazonaws.com`), as is an exact host.
+- A quoted password or passphrase with spaces in it is now redacted whole. After a key (`password='<several words>'`,
+  `PASSWORD="<words>"`, `WIFI_PASSWORD_VALUE='<phrase>'`, YAML `passphrase: "<phrase>"`) a quoted value used to stop
+  at its first space, and its first word was then too short to count, so the whole phrase was sent. A quoted value now
+  runs to its matching quote, spaces included (up to 200 characters; in double quotes it still stops before `$(`). A
+  value in angle brackets after a key (`api_key: "<value>"`) keeps its brackets and its inside is redacted, unless it
+  reads as a placeholder: plain words, maybe with a short number (`"<your-password>"`, `"<api key here>"`,
+  `"<your_api_key_1>"`), or a token cut short (`"<sk-live-...>"`).
 - Setup is now remembered across chats. Once you set items from `/sentrook setup`, Sentrook records when, and
   `status` says `setup: done` (the agent's setup report says so too). The `sentrook-setup` skill and the agent's
   rules have the agent check `hermes sentrook status` before saying Sentrook still needs setting up, so setting up in
