@@ -37,6 +37,10 @@ from dataclasses import asdict, dataclass
 #: The sizes, as divisors of the full input: a 16x span.
 DIVISORS: tuple[int, ...] = (16, 4, 1)
 #: Above this growth exponent the work is super-linear. Linear work reads about 1.0, quadratic 2.0.
+#: Calibrated on ten CI runners (scaling-calibration.yml) over the 675 growth checks the tests had then,
+#: each read once per runner: the highest reading was 1.33 (a shape capped at a few thousand characters,
+#: read across its cap), only 3 checks read over 1.3, and a check's readings spread by 0.09 at most for
+#: 95% of them. Quadratic work read 2.00, and a capped quadratic shape 1.75-1.83.
 THRESHOLD = 1.5
 #: A sample repeats the call until it has spent this much CPU, so a small size is timed as reliably as a
 #: large one.
