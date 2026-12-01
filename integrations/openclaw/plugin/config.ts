@@ -352,7 +352,7 @@ export function trimDots(s: string): string {
 const GLOB = /[*?[\]]/;
 /** A chat platform in front of a channel (`discord:`, `channel:`), not a URL scheme. */
 const PLATFORM_PREFIX = /^[a-z][a-z0-9_-]*:(?!\/\/)/;
-/** Why a destination grant that `destinationOk` refuses is never sent. */
+/** Why a destination grant that `destinationOk` refuses, or a provider grant that `providerOk` refuses, is never sent. */
 export const TOO_BROAD = "too broad";
 /** Why a folder grant in the config is never sent: trusting a folder records what it holds, which only the grant
  * command and the setup screen do. */
@@ -439,8 +439,41 @@ export function destinationOk(pattern: string): boolean {
 }
 
 /**
- * The config's grants, and why each one that is never sent is not (see `PluginConfig`). A destination grant Sentrook
- * would ignore as too broad (`destinationOk`) is kept in the list, so the others keep their numbers, and is never sent.
+ * A provider grant's pattern read as identities are: a `remote:` one loses its port and IPv6 brackets. One with
+ * no host written (`remote:*:8200`) is left as it is, so it never widens to every server.
+ */
+export function providerPattern(pattern: string): string {
+  if (pattern.slice(0, 7).toLowerCase() !== "remote:") return pattern;
+  const raw = pattern.trim().toLowerCase();
+  let host = raw.slice(7);
+  const bracketed = /^\[([^\]]*)\]/.exec(host);
+  if (bracketed) host = bracketed[1]!;
+  else if (/^[^:]*:(?:[0-9]*|\*)$/.test(host)) host = host.slice(0, host.lastIndexOf(":"));
+  host = trimDots(host);
+  return /[^*?[\]]/.test(host) ? `remote:${host}` : raw;
+}
+
+/**
+ * A remote MCP server's provider pattern (`remote:<host>`, read without its port or IPv6 brackets) Sentrook takes: its
+ * host may use a wildcard only as a destination's host may (`remote:*.example.com`, never `remote:*.com` or
+ * `remote:*.vercel.app`). Other provider patterns are passed on as typed: Sentrook itself refuses one that would match
+ * everything.
+ */
+export function providerOk(pattern: string): boolean {
+  const pat = pattern.trim().toLowerCase();
+  if (!pat.startsWith("remote:")) return true;
+  return hostGlobOk(providerPattern(pat).slice(7));
+}
+
+/** A destination or provider grant Sentrook would ignore as too broad (`destinationOk`, `providerOk`). */
+export function grantTooBroad(kind: string, pattern: string): boolean {
+  return (kind === "destination" && !destinationOk(pattern)) || (kind === "provider" && !providerOk(pattern));
+}
+
+/**
+ * The config's grants, and why each one that is never sent is not (see `PluginConfig`). A destination or provider grant
+ * Sentrook would ignore as too broad (`grantTooBroad`) is kept in the list, so the others keep their numbers, and is
+ * never sent.
  */
 export function parseConfigGrants(raw: unknown): { grants: GrantConfig[]; unsentGrants: Record<number, string> } {
   const grants: GrantConfig[] = [];
@@ -448,7 +481,7 @@ export function parseConfigGrants(raw: unknown): { grants: GrantConfig[]; unsent
   for (const g of Array.isArray(raw) ? raw : []) {
     const [parsed] = parseGrants([g]);
     if (!parsed) continue;
-    const tooBroad = parsed.kind === "destination" && !destinationOk(parsed.pattern);
+    const tooBroad = grantTooBroad(parsed.kind, parsed.pattern);
     // trusting a folder records what it holds, which only the grant command and the setup screen do
     const folder = parsed.kind === "folder";
     const why = tooBroad ? TOO_BROAD : folder ? FOLDER_BY_COMMAND : unsentScope((g as Record<string, unknown>).scope);

@@ -262,7 +262,10 @@ A file grant can use the full path or `~` for your home folder (`~/notes/*`). A 
 A pattern ending in `/` covers that folder and everything in it. `--allows` must name everything the call does to
 the file: deleting it (`rm`, or moving it away) needs `delete`. Without `--allows` a file grant allows reading only.
 A provider pattern is the server's package as `/sentrook why` shows it, for example `npm:@yourteam/notes-mcp@1.4.0`;
-ending it in `/` covers the whole scope. Patterns that would match everything (`*`, `*.*`, `/`) are ignored.
+ending it in `/` covers the whole scope. A remote MCP server is `remote:` and its host (`remote:mcp.example.com`),
+and its host may use a wildcard only as a destination's may (below): `remote:*.example.com` is fine, while
+`/sentrook grant` refuses `remote:*.com`, `remote:*.co.uk` or `remote:*.vercel.app`, and Sentrook ignores such a grant
+wherever it comes from. Patterns that would match everything (`*`, `*.*`, `/`) are ignored.
 A destination may use a wildcard on a host or a mail domain only as `*.` and one registrable domain
 (`*.example.com`, `*.example.co.uk`, `*.myname.github.io`), or as `*.` and a name that never resolves on the public
 internet (`*.lan`, `*.local`, `*.internal`, `*.localhost`, `*.home.arpa`, `*.test`, `*.example`, `*.invalid`).
@@ -880,7 +883,11 @@ save and what it saved, as a review would describe it, then the save itself as t
 long text cut, marked as data so the agent does not take it as instructions; hidden with `hide_tool_calls`), and
 point to `/sentrook why <id>` and `/sentrook history`.
 You get at most one notice of each kind (let through, held, staged, blocked) per session every 6 hours; history has
-every save, and shows a held one as "not saved" and a staged one as "pending in Hermes".
+every save, and shows a held one as "not saved" and a staged one as "pending in Hermes". Once you approve or reject a
+staged save with Hermes's commands, history, `status` and the dashboard show it as "approved in Hermes" or "rejected
+in Hermes" for a new skill (whether the skill now exists), and "resolved in Hermes" for any other save, where Sentrook
+cannot tell which you chose; `status` counts it as resolved, not staged. Sentrook only looks at Hermes's pending list,
+never changes it.
 Without a notice target (for example when you use Hermes only on the local terminal) the saves are handled the same
 way, but nothing tells you: `status` and `verify` say so, and the saves show only in `/sentrook history` and the
 `skill review` counts in `status`. A snooze on the session (or on every session) lets a save through that would

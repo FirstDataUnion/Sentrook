@@ -246,8 +246,8 @@ def test_applied_grants_are_persistent_and_listed_by_grants(scene):
     listing = commands.grants.format_grants(
         cfg, commands.grants.load(cfg.state_dir), NOW, CMD, None
     )
-    assert re.search(r"gr-[0-9a-f]{6}\s+destination\s+persistent\s+api\.example\.com", listing)
-    assert re.search(r"gr-[0-9a-f]{6}\s+destination\s+persistent\s+files\.example\.org", listing)
+    assert re.search(r"gr-[0-9a-f]{6}\s+destination\s+persistent\s+`api\.example\.com`", listing)
+    assert re.search(r"gr-[0-9a-f]{6}\s+destination\s+persistent\s+`files\.example\.org`", listing)
 
 
 def test_applying_the_same_item_twice_changes_nothing(scene):

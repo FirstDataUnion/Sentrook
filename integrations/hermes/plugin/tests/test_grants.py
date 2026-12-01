@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import shutil
 import sys
 from datetime import UTC, datetime, timedelta
@@ -118,14 +119,14 @@ def test_the_fixture_renders(term):
 def test_a_grant_round_trips_through_the_file_and_into_scans(term):
     out = slash(term, "grant destination #ops")
     [g] = stored(term)["grants"]
-    assert out == f"Granted {g['id']}: destination #ops (this session only).{NOTE}"
+    assert out == f"Granted {g['id']}: destination `#ops` (this session only).{NOTE}"
     assert g["id"].startswith("gr-")
     assert (g["kind"], g["pattern"], g["scope"]) == ("destination", "#ops", "session")
     assert g["session_ref"] == S1
     assert "allows" not in g and "expires_at" not in g
     assert g["set_by"] == {"basis": ["local_terminal"], "platform": "", "sender_ref": None}
     assert datetime.fromisoformat(g["granted_at"].replace("Z", "+00:00")) <= datetime.now(UTC)
-    assert f"{g['id']}  destination  session  #ops     this session; set " in slash(term, "grants")
+    assert f"{g['id']}  destination  session  `#ops`   this session; set " in slash(term, "grants")
     sent = scan_grants(term, "post to #ops")
     assert sent == [
         {
@@ -137,7 +138,7 @@ def test_a_grant_round_trips_through_the_file_and_into_scans(term):
             "session_ref": S1,
         }
     ]
-    assert slash(term, f"revoke {g['id']}") == f"Revoked {g['id']}: destination #ops."
+    assert slash(term, f"revoke {g['id']}") == f"Revoked {g['id']}: destination `#ops`."
     assert stored(term)["grants"] == []
     assert scan_grants(term, "post to #ops") == []
 
@@ -146,7 +147,9 @@ def test_a_credential_grant_is_persistent_and_reaches_scans_that_use_its_key_or_
     out = slash(term, "grant credential EXAMPLE_API_KEY@API.Example.Invalid")
     [g] = stored(term)["grants"]
     # the host is read as Sentrook reads it; a key's home rarely changes, so it lasts until revoked
-    assert out == f"Granted {g['id']}: credential EXAMPLE_API_KEY@api.example.invalid (persistent)."
+    assert (
+        out == f"Granted {g['id']}: credential `EXAMPLE_API_KEY@api.example.invalid` (persistent)."
+    )
     assert (g["kind"], g["pattern"], g["scope"]) == (
         "credential",
         "EXAMPLE_API_KEY@api.example.invalid",
@@ -183,7 +186,7 @@ def test_options_scope_allows_and_expiry(term):
     expires = datetime.fromisoformat(g["expires_at"].replace("Z", "+00:00"))
     assert timedelta(hours=11, minutes=59) < expires - before <= timedelta(hours=12, seconds=5)
     assert out.startswith(
-        f"Granted {g['id']}: file /srv/reports/* (persistent, allows read,write, expires "
+        f"Granted {g['id']}: file `/srv/reports/*` (persistent, allows read,write, expires "
     )
     slash(term, "grant provider npm:left-pad --scope persistent")
     assert stored(term)["grants"][1]["scope"] == "persistent"
@@ -212,27 +215,27 @@ def test_options_scope_allows_and_expiry(term):
         ),
         (
             "grant credential EXAMPLE_API_KEY",
-            '"EXAMPLE_API_KEY" is not a credential pattern: use NAME@host, such as '
-            "MY_SERVICE_TOKEN@api.myservice.example (NAME may end in * after three or more characters, "
-            "host may be *.example.com).",
+            "`EXAMPLE_API_KEY` is not a credential pattern: use `NAME@host`, such as "
+            "`MY_SERVICE_TOKEN@api.myservice.example` (`NAME` may end in `*` after three or more "
+            "characters, host may be `*.example.com`).",
         ),
         (
             "grant credential EX*@api.example.invalid",
-            '"EX*@api.example.invalid" is not a credential pattern: use NAME@host, such as '
-            "MY_SERVICE_TOKEN@api.myservice.example (NAME may end in * after three or more characters, "
-            "host may be *.example.com).",
+            "`EX*@api.example.invalid` is not a credential pattern: use `NAME@host`, such as "
+            "`MY_SERVICE_TOKEN@api.myservice.example` (`NAME` may end in `*` after three or more "
+            "characters, host may be `*.example.com`).",
         ),
         (
             "grant credential EXAMPLE_API_KEY@*.invalid",
-            '"EXAMPLE_API_KEY@*.invalid" is not a credential pattern: use NAME@host, such as '
-            "MY_SERVICE_TOKEN@api.myservice.example (NAME may end in * after three or more characters, "
-            "host may be *.example.com).",
+            "`EXAMPLE_API_KEY@*.invalid` is not a credential pattern: use `NAME@host`, such as "
+            "`MY_SERVICE_TOKEN@api.myservice.example` (`NAME` may end in `*` after three or more "
+            "characters, host may be `*.example.com`).",
         ),
         (
             "grant credential EXAMPLE_API_KEY@https://api.example.invalid/",
-            '"EXAMPLE_API_KEY@https://api.example.invalid/" is not a credential pattern: use NAME@host, such as '
-            "MY_SERVICE_TOKEN@api.myservice.example (NAME may end in * after three or more characters, "
-            "host may be *.example.com).",
+            "`EXAMPLE_API_KEY@https://api.example.invalid/` is not a credential pattern: use `NAME@host`, such as "
+            "`MY_SERVICE_TOKEN@api.myservice.example` (`NAME` may end in `*` after three or more "
+            "characters, host may be `*.example.com`).",
         ),
         (
             "grant credential EXAMPLE_API_KEY@api.example.invalid --allows read",
@@ -416,23 +419,23 @@ def test_config_entries_are_read_only(term):
     assert slash(term, "revoke") == "usage: /sentrook revoke <id>, with an id from /sentrook grants"
     assert (
         slash(term, "bind remove #daily-brief")
-        == "#daily-brief is bound in the plugin config; remove it there."
+        == "`#daily-brief` is bound in the plugin config; remove it there."
     )
     assert (
         slash(term, "bind add #daily-brief")
-        == "#daily-brief is already bound in the plugin config."
+        == "`#daily-brief` is already bound in the plugin config."
     )
-    assert slash(term, "bind add discord:1234") == "discord:1234 is already bound."
-    assert slash(term, "bind remove #nowhere") == "#nowhere is not bound."
+    assert slash(term, "bind add discord:1234") == "`discord:1234` is already bound."
+    assert slash(term, "bind remove #nowhere") == "`#nowhere` is not bound."
     assert term.file.read_text() == before
     assert records(term, "grants") == []
 
 
 def test_bindings_round_trip(term):
-    assert slash(term, "bind add discord:999") == "Channel binding added: discord:999."
+    assert slash(term, "bind add discord:999") == "Channel binding added: `discord:999`."
     [b] = stored(term)["bindings"]
     assert b["pattern"] == "discord:999" and b["set_by"]["basis"] == ["local_terminal"]
-    assert "discord:999  set " in slash(term, "bind list")
+    assert "`discord:999`  set " in slash(term, "bind list")
     assert slash(term, "bind") == slash(term, "bind list")
     assert scan_grants(term, "send to discord:999")[0] | {"granted_at": None} == {
         "grant_ref": "g_1",
@@ -441,7 +444,7 @@ def test_bindings_round_trip(term):
         "scope": "persistent",
         "granted_at": None,
     }
-    assert slash(term, "bind remove discord:999") == "Channel binding removed: discord:999."
+    assert slash(term, "bind remove discord:999") == "Channel binding removed: `discord:999`."
     assert stored(term)["bindings"] == []
     assert (
         slash(term, "bind frob x")
@@ -474,14 +477,14 @@ def test_expired_grants_are_not_sent_and_are_dropped_on_the_next_change(term):
 
 def test_an_expired_grant_can_still_be_revoked(term):
     fixture_state(term)
-    assert slash(term, "revoke gr-4d5e6f") == "Revoked gr-4d5e6f: provider npm:left-pad."
+    assert slash(term, "revoke gr-4d5e6f") == "Revoked gr-4d5e6f: provider `npm:left-pad`."
     assert [r["op"] for r in records(term, "grants")] == ["revoke"]
 
 
 def test_an_over_broad_pattern_of_another_kind_is_stored_as_typed(term):
     """Whether a provider pattern is too broad to relieve on is the scanner's call, not the plugin's."""
     out = slash(term, "grant provider *")
-    assert out.startswith("Granted ") and out.endswith(f": provider * (this session only).{NOTE}")
+    assert out.startswith("Granted ") and out.endswith(f": provider `*` (this session only).{NOTE}")
     assert stored(term)["grants"][0]["pattern"] == "*"
 
 
@@ -540,11 +543,46 @@ def test_pattern_checks_take_linear_time_on_long_runs():
 def test_a_public_suffix_destination_grant_is_refused_and_nothing_is_stored(term):
     out = slash(term, "grant destination *.com --persistent")
     assert out.startswith(
-        '"*.com" is too broad for a destination grant: a wildcard may cover only one registrable domain'
+        "`*.com` is too broad for a destination grant: a wildcard may cover only one registrable domain"
     )
     assert out.endswith(grants.grant_usage(CMD))
     assert not term.file.exists() or stored(term)["grants"] == []
     assert records(term, "grants") == []
+
+
+def _outside_code(s):
+    """The text outside code spans: a star there is read as emphasis by a platform that renders Markdown."""
+    return re.sub(r"(`+).*?\1", "", s, flags=re.S)
+
+
+def test_grant_replies_put_patterns_in_code_spans(term):
+    refused = slash(term, "grant destination *.com --persistent").split("\n")[0]
+    for p in ("`*.com`", "`*.example.com`", "`discord:#ops-*`", "`*@example.com`", "`*.co.uk`"):
+        assert p in refused
+    assert "*" not in _outside_code(refused)
+    credential = slash(term, "grant credential AB*@*.com")
+    assert credential.startswith("`AB*@*.com` is not a credential pattern")
+    assert "*" not in _outside_code(credential)
+
+    granted = slash(term, "grant file ~/notes/* --persistent")
+    m = re.fullmatch(r"Granted (gr-[0-9a-f]{6}): file `~/notes/\*` \(persistent\)\.", granted)
+    assert m, granted
+    slash(term, "grant destination *.example.com --persistent")
+    listed = slash(term, "grants")
+    assert "`~/notes/*`" in listed and "`*.example.com`" in listed
+    assert "*" not in _outside_code(listed)
+    assert slash(term, f"revoke {m[1]}") == f"Revoked {m[1]}: file `~/notes/*`."
+
+    assert slash(term, "bind add discord:#ops-*") == "Channel binding added: `discord:#ops-*`."
+    assert slash(term, "bind add discord:#ops-*") == "`discord:#ops-*` is already bound."
+    assert "`discord:#ops-*`" in slash(term, "bind list")
+    assert slash(term, "bind remove discord:#ops-*") == "Channel binding removed: `discord:#ops-*`."
+    assert slash(term, "bind remove discord:#ops-*") == "`discord:#ops-*` is not bound."
+
+
+def test_a_pattern_with_a_backtick_in_it_still_shows_whole_in_its_code_span():
+    assert grants.code("a`b*") == "`` a`b* ``"
+    assert grants.code("*.example.com") == "`*.example.com`"
 
 
 def test_a_too_broad_config_grant_is_dropped_and_the_others_still_load(term, monkeypatch):
@@ -568,6 +606,38 @@ def test_a_too_broad_config_grant_is_dropped_and_the_others_still_load(term, mon
     assert report["config grants"] == (True, "3 in config; never sent: cfg-2 (too broad)")
 
 
+PROVIDER_PATTERNS = json.loads((FIXTURES / "provider-patterns.json").read_text())
+
+
+@pytest.mark.parametrize("c", PROVIDER_PATTERNS["cases"], ids=lambda c: c["typed"])
+def test_a_provider_pattern_is_taken_as_sentrook_takes_it(c):
+    """Shared with the OpenClaw plugin's tests and the scanner's: a remote server's host may use a wildcard
+    only as a destination's host may, and one in the settings that does not is never sent."""
+    parsed = grants.parse_grant(f"provider {c['typed']} --persistent", CMD)
+    if c["ok"]:
+        assert parsed == {"kind": "provider", "pattern": c["typed"], "scope": "persistent"}
+    else:
+        assert parsed == PROVIDER_PATTERNS["refusal"].format(pattern=c["typed"])
+    cfg = resolve_config({"grants": [{"kind": "provider", "pattern": c["typed"]}]}, {})
+    assert cfg.unsent_grants == ({} if c["ok"] else {0: "too broad"})
+
+
+def test_a_too_broad_provider_grant_already_in_the_file_is_listed_and_never_sent(term):
+    term.file.parent.mkdir(parents=True, exist_ok=True)
+    entry = {
+        "id": "gr-000001",
+        "kind": "provider",
+        "pattern": "remote:*.com",
+        "scope": "persistent",
+    }
+    term.file.write_text(json.dumps({"grants": [entry]}))
+    sent = relevant_grants([entry], "{}", identity="remote:mcp.example-attacker.com")
+    assert sent == []
+    assert "gr-000001  provider  persistent  `remote:*.com`  too broad, never sent" in slash(
+        term, "grants"
+    )
+
+
 def test_a_too_broad_grant_already_in_the_file_is_listed_and_never_sent(term):
     """A grant set before the plugin refused it, or written into the file by hand."""
     term.file.parent.mkdir(parents=True, exist_ok=True)
@@ -576,10 +646,10 @@ def test_a_too_broad_grant_already_in_the_file_is_listed_and_never_sent(term):
     assert (
         scan_grants(term, "curl -d x https://shop.example.co.uk https://shop.example.com.au") == []
     )
-    assert "gr-000001  destination  persistent  *.co.uk  too broad, never sent" in slash(
+    assert "gr-000001  destination  persistent  `*.co.uk`  too broad, never sent" in slash(
         term, "grants"
     )
-    assert "*.com.au  too broad, never sent" in slash(term, "bind list")
+    assert "`*.com.au`  too broad, never sent" in slash(term, "bind list")
 
 
 @pytest.mark.parametrize(
@@ -629,17 +699,17 @@ def test_the_cli_forms_match_the_slash_forms(term, capsys):
     assert cli(term, capsys, "bind", "list") == slash(term, "bind list")
     out = cli(term, capsys, "grant", "file", "/srv/x/*", "--allows", "read", "--persistent")
     gid = out.split()[1].rstrip(":")
-    assert out == f"Granted {gid}: file /srv/x/* (persistent, allows read)."
+    assert out == f"Granted {gid}: file `/srv/x/*` (persistent, allows read)."
     first = cli(term, capsys, "grant", "--persistent", "--expires=1h", "destination", "#y")
-    assert first.endswith(").") and ": destination #y (persistent, expires " in first
+    assert first.endswith(").") and ": destination `#y` (persistent, expires " in first
     slash(term, f"revoke {first.split()[1].rstrip(':')}")
     assert cli(term, capsys, "grant", "file", "/x", "--scope", "persistant").startswith(
         'Unknown scope "persistant"'
     )
     bound = cli(term, capsys, "grant", "destination", "#z", "--session", S2)
-    assert bound.endswith(f": destination #z (session {S2} only).{NOTE}")
-    assert cli(term, capsys, "revoke", gid) == f"Revoked {gid}: file /srv/x/*."
-    assert cli(term, capsys, "bind", "add", "discord:5") == "Channel binding added: discord:5."
+    assert bound.endswith(f": destination `#z` (session {S2} only).{NOTE}")
+    assert cli(term, capsys, "revoke", gid) == f"Revoked {gid}: file `/srv/x/*`."
+    assert cli(term, capsys, "bind", "add", "discord:5") == "Channel binding added: `discord:5`."
     assert {r["basis"][0] for r in records(term, "command")} == {"local_terminal"}
 
 
@@ -693,21 +763,21 @@ def test_a_session_grant_needs_a_session(term, capsys):
     assert not term.file.exists()
     assert records(term, "grants") == []
     out = cli(term, capsys, "grant", "destination", "#ops", "--session", S2)
-    assert out.endswith(f": destination #ops (session {S2} only).{NOTE}")
+    assert out.endswith(f": destination `#ops` (session {S2} only).{NOTE}")
     assert scan_grants(term, "post to #ops", sid="S2")[0]["pattern"] == "#ops"
     assert scan_grants(term, "post to #ops") == []
     out = cli(term, capsys, "grant", "destination", "#all", "--persistent", "--expires", "1h")
-    assert ": destination #all (persistent, expires " in out
+    assert ": destination `#all` (persistent, expires " in out
 
 
 def test_a_chat_command_can_bind_another_session(term):
     out = slash(term, f"grant destination #ops --session {S2}")
-    assert out.endswith(f": destination #ops (session {S2} only).{NOTE}")
+    assert out.endswith(f": destination `#ops` (session {S2} only).{NOTE}")
     assert scan_grants(term, "post to #ops") == []
     assert scan_grants(term, "post to #ops", sid="S2")[0]["pattern"] == "#ops"
     gid = stored(term)["grants"][0]["id"]
-    assert f"{gid}  destination  session  #ops     session {S2}; set " in slash(term, "grants")
-    assert f"{gid}  destination  session  #ops     this session; set " in slash(
+    assert f"{gid}  destination  session  `#ops`   session {S2}; set " in slash(term, "grants")
+    assert f"{gid}  destination  session  `#ops`   this session; set " in slash(
         term, "grants", session_id="S2"
     )
 
@@ -728,7 +798,7 @@ def test_a_session_grant_stored_without_a_session_is_never_sent(term):
     for bad in ({}, {"session_ref": ""}, {"session_ref": None}, {"session_ref": 7}):
         term.file.write_text(json.dumps({"grants": [{**entry, **bad}]}))
         assert scan_grants(term, "post to #ops") == []
-        assert "gr-000001  destination  session  #ops     no session, never sent" in slash(
+        assert "gr-000001  destination  session  `#ops`   no session, never sent" in slash(
             term, "grants"
         )
 
@@ -736,7 +806,7 @@ def test_a_session_grant_stored_without_a_session_is_never_sent(term):
 def test_persistent_and_config_grants_are_sent_in_every_session(term):
     term.ctx.settings["grants"] = [{"kind": "destination", "pattern": "#cfg"}]
     out = slash(term, "grant destination #ops --persistent")
-    assert out.endswith(": destination #ops (persistent).")
+    assert out.endswith(": destination `#ops` (persistent).")
     assert "session_ref" not in stored(term)["grants"][0]
     for sid, kw in (("S1", {}), ("S2", {}), ("sub-1", {"parent_session_id": "S1"})):
         assert [g["pattern"] for g in scan_grants(term, "post to #ops and #cfg", sid, **kw)] == [
@@ -807,11 +877,11 @@ def test_a_binding_that_can_never_apply_says_why(c):
 
 def test_bind_list_add_and_verify_flag_bindings_that_can_never_apply(term, monkeypatch):
     term.ctx.settings["channel_bindings"] = ["#daily-brief", "*"]
-    assert slash(term, "bind add ab") == "Channel binding added: ab (too short, never sent)."
+    assert slash(term, "bind add ab") == "Channel binding added: `ab` (too short, never sent)."
     rows = {line.split()[0]: line for line in slash(term, "bind list").splitlines()[2:]}
-    assert rows["#daily-brief"].endswith("config, read-only")
-    assert rows["*"].endswith("config, read-only; matches every channel, ignored")
-    assert rows["ab"].endswith("(local_terminal); too short, never sent")
+    assert rows["`#daily-brief`"].endswith("config, read-only")
+    assert rows["`*`"].endswith("config, read-only; matches every channel, ignored")
+    assert rows["`ab`"].endswith("(local_terminal); too short, never sent")
     monkeypatch.setattr(plugin.cli, "http_json", lambda *a, **k: (200, {"version": "t"}, {}))
     monkeypatch.setattr(plugin.cli, "get_scan_access_token", lambda *a, **k: "tok")
     report = {n: (ok, d) for n, ok, d in plugin.cli.run_verify(plugin._settings(), env={})}
