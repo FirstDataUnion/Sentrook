@@ -40,7 +40,9 @@ Matching, by kind:
   and everything under it. Letter case follows the host filesystem's default: it counts on Linux
   (and when the host OS is unknown), not on macOS or Windows.
 - `provider`: an MCP server or plugin identity against a glob; a pattern ending in `/` covers the scope.
-  A `remote:` pattern is read without its port or IPv6 brackets, as the identity is.
+  A `remote:` pattern is read without its port or IPv6 brackets, as the identity is, and its host may
+  hold a wildcard only as a destination's host may (`provider_ok`): `remote:*.example.com`, never
+  `remote:*.com`; any other `remote:` wildcard covers nothing and is reported as lapsed (`too_broad`).
 - `repo`: a repository on a host where any account publishes (`installers.multi_tenant_hosts`) against
   a glob written the way the scanner names it: `github.com/<owner>/<repo>` (a raw or archive host's URL
   form, `raw.githubusercontent.com/<owner>/<repo>`, reads as the same), `github.com/<owner>/*` for an
@@ -171,6 +173,8 @@ def lapse(grant: Grant, planir: PlanIR) -> str | None:
     """Why `grant` does not apply to this request (`too_broad`, `expired`, `unbound_session`,
     `other_session`), or None when it does."""
     if grant.kind == "destination" and not destination_ok(grant.pattern):
+        return "too_broad"
+    if grant.kind == "provider" and not provider_ok(grant.pattern):
         return "too_broad"
     if (
         grant.kind == "folder"
@@ -321,6 +325,19 @@ def destination_ok(pattern: str) -> bool:
     if prefix and "." not in rest:
         return True  # a channel's name or id: `slack:C0B*`, `channel:ops-*`
     return host_glob_ok(rest)
+
+
+def provider_ok(pattern: str) -> bool:
+    """A provider pattern that is not too broad: something literal, and for a remote MCP server
+    (`remote:<host>`, read without its port or IPv6 brackets as the identity is) a host that may use a
+    wildcard only as a destination's host may (`host_glob_ok`): `remote:*.example.com`, never
+    `remote:*.com` or `remote:*.vercel.app`."""
+    pat = pattern.strip().lower()
+    if over_broad(pat):
+        return False
+    if not pat.startswith("remote:"):
+        return True
+    return host_glob_ok(normalise_remote_identity(pat)[len("remote:") :])
 
 
 def sends_off_host(call: CanonicalCall, pending: Iterable[Entity]) -> bool:
@@ -489,12 +506,15 @@ def grant_matches(
 ) -> bool:
     """Does a grant of `kind` with `pattern` cover `entity` on a `host_os` host, before scope, expiry
     and `allows`? `platform` is the chat platform the send names in its own argument, if any. Over-broad
-    patterns, and destination patterns that are too broad (`destination_ok`), never match."""
+    patterns, and destination and provider patterns that are too broad (`destination_ok`,
+    `provider_ok`), never match."""
     spec = GRANT_KINDS.get(kind)
     matcher = _ENTITY_MATCHERS.get(kind)
     if spec is None or matcher is None or entity.kind not in spec.entity_kinds:
         return False
     if over_broad(pattern) or (kind == "destination" and not destination_ok(pattern)):
+        return False
+    if kind == "provider" and not provider_ok(pattern):
         return False
     if matcher is _destination:
         return _destination(mail_domain_pattern(pattern), entity, OS(host_os), platform)

@@ -262,7 +262,10 @@ A file grant can use the full path or `~` for your home folder (`~/notes/*`). A 
 A pattern ending in `/` covers that folder and everything in it. `--allows` must name everything the call does to
 the file: deleting it (`rm`, or moving it away) needs `delete`. Without `--allows` a file grant allows reading only.
 A provider pattern is the server's package as `/sentrook why` shows it, for example `npm:@yourteam/notes-mcp@1.4.0`;
-ending it in `/` covers the whole scope. Patterns that would match everything (`*`, `*.*`, `/`) are ignored.
+ending it in `/` covers the whole scope. A remote MCP server is `remote:` and its host (`remote:mcp.example.com`),
+and its host may use a wildcard only as a destination's may (below): `remote:*.example.com` is fine, while
+`/sentrook grant` refuses `remote:*.com`, `remote:*.co.uk` or `remote:*.vercel.app`, and Sentrook ignores such a grant
+wherever it comes from. Patterns that would match everything (`*`, `*.*`, `/`) are ignored.
 A destination may use a wildcard on a host or a mail domain only as `*.` and one registrable domain
 (`*.example.com`, `*.example.co.uk`, `*.myname.github.io`), or as `*.` and a name that never resolves on the public
 internet (`*.lan`, `*.local`, `*.internal`, `*.localhost`, `*.home.arpa`, `*.test`, `*.example`, `*.invalid`).
@@ -880,7 +883,11 @@ save and what it saved, as a review would describe it, then the save itself as t
 long text cut, marked as data so the agent does not take it as instructions; hidden with `hide_tool_calls`), and
 point to `/sentrook why <id>` and `/sentrook history`.
 You get at most one notice of each kind (let through, held, staged, blocked) per session every 6 hours; history has
-every save, and shows a held one as "not saved" and a staged one as "pending in Hermes".
+every save, and shows a held one as "not saved" and a staged one as "pending in Hermes". Once you approve or reject a
+staged save with Hermes's commands, history, `status` and the dashboard show it as "approved in Hermes" or "rejected
+in Hermes" for a new skill (whether the skill now exists), and "resolved in Hermes" for any other save, where Sentrook
+cannot tell which you chose; `status` counts it as resolved, not staged. Sentrook only looks at Hermes's pending list,
+never changes it.
 Without a notice target (for example when you use Hermes only on the local terminal) the saves are handled the same
 way, but nothing tells you: `status` and `verify` say so, and the saves show only in `/sentrook history` and the
 `skill review` counts in `status`. A snooze on the session (or on every session) lets a save through that would
@@ -1052,15 +1059,18 @@ Data Union Ltd:
 
 Secrets such as API keys, tokens and passwords are replaced with placeholders on your machine before anything is
 sent. This is best effort and can miss some. A secret becomes a placeholder such as `⟦secret:github:…⟧`, the whole
-value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`) and, quoted, up to its closing quote with
+value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`) or starts with digits and a symbol
+(`password=12|<rest>`; digits alone, such as a port, are kept) and, quoted, up to its closing quote with
 any spaces in it (`password='<several words>'`); a value in angle brackets keeps its brackets (`api_key: "<…>"`), and
 one that reads as a placeholder (`"<your-password>"`) is kept; in a link's query (`?password=…&page=2`) the
 next parameter is kept, and a command piped from, substituted or run after a value (`TOKEN=…|curl …`, `TOKEN=…$(…)`,
-`TOKEN=…;curl …`) is kept outside it; a lone word after `|` at the end of a line, or one with a glob or a
+`TOKEN=…;curl …`) is kept outside it, as is trailing punctuation after a value, a Bearer token or a command-line
+flag value (`--password …!`); a lone word after `|` at the end of a line, or one with a glob or a
 `$@`-style parameter in it (`TOKEN=…|sh`, `TOKEN=…|c*rl …`), is read as part of the value, as a password's tail
 would be. So are access codes and PINs named as such ("the gate code is …", `client_pin=…`), passport numbers
 (`⟦secret:identifier:…⟧`) and random-looking values under a key or header (`X-Desk: …`); a number with no such cue
-word, such as an order number or a status code, is kept. Recipients, hosts and email addresses are kept, because
+word, such as an order number or a status code, is kept. A Telegram bot token is replaced inside the Bot API link too
+(`api.telegram.org/bot<token>/sendMessage`), where the host and the method are kept. Recipients, hosts and email addresses are kept, because
 Sentrook needs them to judge where data is going, and so is a Google Drive, Docs or Sheets file or folder id where the
 call names Google (a Google API host or library, `documentId`, a Drive query, a Drive or Docs tool), as it says which
 document or folder the call works on. So is code that only reads a secret from where it is kept, such as

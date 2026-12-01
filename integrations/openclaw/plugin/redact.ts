@@ -132,8 +132,13 @@ const quotedPhrase = (lead: string) =>
  * `<your_api_key_1>`), or a token cut short with an ellipsis.
  */
 const ANGLE_WORDS = /^[A-Za-z]+(?:[ _.-]+(?:[A-Za-z]+|[0-9]{1,2}))*$/;
-/** Digits that start a value: up to five, then the value's end, are a port or a count (`x.token:8443/`), not a value. */
-const NOT_A_PORT = `(?![0-9]{1,5}(?![0-9A-Za-z]|[&,;][^\\s"'&,;<>\`\\\\]))`;
+/**
+ * Digits that start a value: up to five, then the value's end (a space, a quote, a backslash, `/` or the end, maybe
+ * after up to eight characters of trailing punctuation or separators), are a port or a count (`x.token:8443/`,
+ * `password=1234`), not a value. Digits with more of the value after them, after any symbol, are a value
+ * (`password=12|<rest>`, `token: 99#<rest>`).
+ */
+const NOT_A_PORT = `(?![0-9]{1,5}(?:/|[.:!?)\\],;&]{0,8}(?![^\\s"'<>\`\\\\])))`;
 const QUERY_VALUE = new RegExp(
   `[\\s\\S](?:${QUERY_VALUE_CHAR}{6,}${UNQUOTED_END}|${QUERY_VALUE_CHAR}{5}${UNQUOTED_END}(?=[.:!?)\\]]))`,
   "y",
@@ -391,9 +396,11 @@ const mysqlPassword = (v: string) => flagValue(v) && !isOrdinary(v) && !/^[0-9]{
 /**
  * A command-line value, without its quotes: quoted, up to 256 characters (plain, or with escaped quotes as in a
  * JSON-encoded result), or bare up to a quote or the end of the command. A bare value keeps an escaped
- * character but ends at an escaped quote, newline or tab, so the JSON around it stays.
+ * character but ends at an escaped quote, newline or tab, so the JSON around it stays, and its trailing punctuation is
+ * not part of it (`--password <value>.`), unless the value counts only with it (`mysql -pchangeme!`, a word that the
+ * punctuation makes a password); a quoted value keeps all of it.
  */
-const FLAG_VALUE = `(?:\\\\?["'])?(?<v>(?!⟦)(?:(?<=\\\\")[^"\\\\]{1,256}(?=\\\\")|(?<=")(?<!\\\\")(?:[^"\\\\]|\\\\.){1,256}(?=")|(?<=')(?:[^'\\\\]|\\\\.){1,256}(?=')|(?<![\\\\"'])[^\\s;|&⟦"'\\\\-](?:[^\\s;|&"'\\\\]|\\\\[^\\s"nrt])*))`;
+const FLAG_VALUE = `(?:\\\\?["'])?(?<v>(?!⟦)(?:(?<=\\\\")[^"\\\\]{1,256}(?=\\\\")|(?<=")(?<!\\\\")(?:[^"\\\\]|\\\\.){1,256}(?=")|(?<=')(?:[^'\\\\]|\\\\.){1,256}(?=')|(?<![\\\\"'])[^\\s;|&⟦"'\\\\-](?:(?:[^\\s;|&"'\\\\]|\\\\[^\\s"nrt])*(?:[^\\s;|&"'\\\\.:!?)\\]]|\\\\[^\\s"nrt]))?))(?=(?<t>[.:!?)\\]]*))`;
 
 /**
  * "password is X", "the password is now X", "the token for prod: X". The words between cue and value stay
@@ -440,7 +447,12 @@ const SHAPES: Shape[] = [
   { kind: "slack", re: /xox[baprs]-[A-Za-z0-9-]{10,}|xoxe(?:\.xox[bp])?-\d-[A-Za-z0-9]+|xapp-\d-[A-Za-z0-9-]+/gi },
   { kind: "slack_webhook", re: /https:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9+/_-]+/g },
   { kind: "discord_webhook", re: /https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+/g },
-  { kind: "telegram", re: /\b\d{5,16}:A[A-Za-z0-9_-]{34}\b/g },
+  {
+    // A Telegram bot token, also straight after `/bot` in the Bot API link (`api.telegram.org/bot<token>/sendMessage`);
+    // the host, `/bot` and the method stay.
+    kind: "telegram",
+    re: /(?:(?<![A-Za-z0-9_])|(?<=\\[nrt])|(?<=\/bot))[0-9]{5,16}:A[A-Za-z0-9_-]{34}(?![A-Za-z0-9_-])/g,
+  },
   { kind: "npm", re: /\bnpm_[A-Za-z0-9]{36}\b/g },
   { kind: "aws_access_key", re: /\b(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b/g },
   { kind: "google_api_key", re: /AIza[0-9A-Za-z_-]{35}/g },
@@ -449,7 +461,7 @@ const SHAPES: Shape[] = [
   { kind: "groq", re: /\bgsk_[A-Za-z0-9]{20,}/g },
   {
     kind: "credential",
-    re: /(?:authorization["']?[ \t]*[:=][ \t]*["']?)?bearer[ \t]+(?<v>[^\s"'⟦\\][^\s"'\\]{19,})/gi,
+    re: new RegExp(`(?:authorization["']?[ \\t]*[:=][ \\t]*["']?)?bearer[ \\t]+(?<v>(?=[^\\s"'⟦\\\\][^\\s"'\\\\]{19})[^\\s"'⟦\\\\](?:[^\\s"'\\\\]*${VALUE_END})?)`, "gi"),
     group: "v",
   },
   {
@@ -931,6 +943,11 @@ function spansOf(text: string): Array<[number, number, string]> {
           const queryEnd = queryValueEnd(text, m.index, idx[0], idx[1]);
           if (queryEnd === null) continue;
           end = queryEnd;
+        }
+        // A word is a password with its punctuation: `mysql -pchangeme!`.
+        const tail = m.indices?.groups?.t;
+        if (idx && tail && tail[1] > tail[0] && shape.check && !shape.check(text.slice(idx[0], end))) {
+          if (shape.check(text.slice(idx[0], tail[1]))) end = tail[1];
         }
         if (idx && end > idx[0] && (!shape.check || shape.check(text.slice(idx[0], end)))) spans.push([idx[0], end, shape.kind]);
       } else {

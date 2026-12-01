@@ -1,4 +1,4 @@
-"""The scanner's second redaction pass (`prepare.redact`, redact-v17): one positive per secret shape,
+"""The scanner's second redaction pass (`prepare.redact`, redact-v20): one positive per secret shape,
 the forms the plugins also catch (URL passwords, credential keys in JSON-encoded text and in parsed
 objects, prose, whole private keys, command-line password flags, access codes, PINs and passport numbers
 named by a cue word or key, random values under a key or header), the negatives that must survive (emails, hosts, placeholders, ordinary prose), parity
@@ -109,7 +109,7 @@ def test_second_pass_walks_and_never_mutates():
     assert obj["new_inputs"][0]["content"] == f"token {secret}"  # input untouched
     assert out["n"] == 3 and out["flag"] is None and secret in out
     assert second_pass(out) == (out, 0)  # idempotent: the placeholder never matches
-    assert REDACTION_VERSION == "redact-v17"
+    assert REDACTION_VERSION == "redact-v20"
 
 
 def test_two_shapes_on_one_value_count_once():
@@ -1202,3 +1202,160 @@ def test_quoted_phrases_take_linear_time(unit):
     assert_linear(
         lambda d: redact_text((unit * (200_000 // d // len(unit) + 1))[: 200_000 // d]), unit
     )
+
+
+# Telegram bot tokens, shared with both plugins: on their own and straight after `/bot` in the Bot API link, where the
+# host, `/bot` and the method stay.
+_TELEGRAM_TOKEN = "12" + "3456789" + ":A" + ("Xk29fQv7Lm2-Pq8_" * 3)[:34]
+_TELEGRAM_FIXTURE = json.loads(
+    (
+        Path(__file__).resolve().parents[2]
+        / "integrations"
+        / "fixtures"
+        / "redact-telegram"
+        / "cases.json"
+    ).read_text()
+)
+TELEGRAM_REDACT = [
+    (c["text"].replace("{t}", _TELEGRAM_TOKEN), c["value"].replace("{t}", _TELEGRAM_TOKEN))
+    for c in _TELEGRAM_FIXTURE["redact"]
+]
+TELEGRAM_STAY = [c["text"] for c in _TELEGRAM_FIXTURE["stay"]]
+
+
+@pytest.mark.parametrize(("text", "secret"), TELEGRAM_REDACT)
+def test_a_telegram_bot_token_is_replaced_and_the_link_stays(text, secret):
+    assert redact_text(text) == (text.replace(secret, P), 1)
+    out, n = redact_text(_as_result(text))
+    assert n == 1 and _TELEGRAM_TOKEN not in out
+
+
+@pytest.mark.parametrize("text", TELEGRAM_STAY)
+def test_telegram_look_alikes_stay(text):
+    for form in (text, _as_result(text)):
+        assert redact_text(form) == (form, 0)
+
+
+def test_the_telegram_rule_is_the_hermes_plugins():
+    from sentrook.prepare.redact import _TELEGRAM_BOT_TOKEN
+
+    assert _TELEGRAM_BOT_TOKEN.pattern == _plugin_module().TELEGRAM_BOT_TOKEN
+    plugin = _plugin_module().Redactor("standard", "parity")
+    for text in [t for t, _ in TELEGRAM_REDACT] + TELEGRAM_STAY:
+        for form in (text, _as_result(text)):
+            theirs = re.sub(r"⟦secret:[a-z_]+:[0-9a-f]{4}⟧", P, plugin.string(form))
+            assert redact_text(form)[0] == theirs, form
+
+
+# Digits at the start of a value after a credential key, shared with both plugins: up to five digits that end the value
+# are a port or a count; digits with more of the value after them, after any symbol, are part of the value.
+_PORT_V = "Tr0ub4" + "dorXq"
+_PORT_FIXTURE = json.loads(
+    (
+        Path(__file__).resolve().parents[2]
+        / "integrations"
+        / "fixtures"
+        / "redact-ports"
+        / "cases.json"
+    ).read_text()
+)
+PORT_REDACT = [
+    (c["text"].replace("{v}", _PORT_V), c["value"].replace("{v}", _PORT_V))
+    for c in _PORT_FIXTURE["redact"]
+]
+PORT_STAY = [c["text"] for c in _PORT_FIXTURE["stay"]]
+
+
+@pytest.mark.parametrize(("text", "secret"), PORT_REDACT)
+def test_a_value_led_by_digits_and_a_symbol_is_replaced_whole(text, secret):
+    assert redact_text(text) == (text.replace(secret, P), 1)
+    out, _ = redact_text(_as_result(text))
+    assert _PORT_V not in out
+
+
+@pytest.mark.parametrize("text", PORT_STAY)
+def test_ports_and_counts_after_a_credential_key_stay(text):
+    for form in (text, _as_result(text)):
+        assert redact_text(form) == (form, 0)
+
+
+def test_port_cases_match_the_hermes_plugin():
+    plugin = _plugin_module().Redactor("standard", "parity")
+    for text in [t for t, _ in PORT_REDACT] + PORT_STAY:
+        for form in (text, _as_result(text)):
+            theirs = re.sub(r"⟦secret:[a-z_]+:[0-9a-f]{4}⟧", P, plugin.string(form))
+            assert redact_text(form)[0] == theirs, form
+
+
+def test_the_port_guard_takes_linear_time():
+    for unit in ("password=12" + "." * 8, "token=1|", "password=12345!!!!!!!!!a "):
+        assert_linear(
+            lambda d, u=unit: redact_text((u * (200_000 // d // len(u) + 1))[: 200_000 // d]), unit
+        )
+
+
+# Trailing punctuation after a Bearer token or a command-line flag value, shared with both plugins: not part of the
+# value, so one secret is one span whichever rule found it; a quoted flag value keeps all of it.
+_TRAILING_FILL = {
+    "{t19}": ("Xk29fQv7Lm2Pq8Rt" + "Wz3Nb6Yc")[:19],
+    "{t}": "Xk29fQv7Lm2Pq8Rt" + "Wz3Nb6Yc",
+    "{p7}": "Tr0ub4" + "d",
+    "{p}": "Tr0ub4dor" + "Xq77Lm",
+}
+_TRAILING_FIXTURE = json.loads(
+    (
+        Path(__file__).resolve().parents[2]
+        / "integrations"
+        / "fixtures"
+        / "redact-trailing"
+        / "cases.json"
+    ).read_text()
+)
+
+
+def _trailing_fill(s: str) -> str:
+    for k, v in _TRAILING_FILL.items():
+        s = s.replace(k, v)
+    return s
+
+
+TRAILING_REDACT = [
+    (_trailing_fill(c["text"]), _trailing_fill(c["value"]))
+    for c in [c for g in _TRAILING_FIXTURE["same"] for c in g["cases"]]
+    + _TRAILING_FIXTURE["redact"]
+]
+TRAILING_STAY = [_trailing_fill(c["text"]) for c in _TRAILING_FIXTURE["stay"]]
+
+
+@pytest.mark.parametrize(("text", "secret"), TRAILING_REDACT)
+def test_trailing_punctuation_after_a_bearer_token_or_flag_value_stays(text, secret):
+    assert redact_text(text) == (text.replace(secret, P), 1)
+    out, _ = redact_text(_as_result(text))
+    assert secret not in out
+
+
+@pytest.mark.parametrize("text", TRAILING_STAY)
+def test_trailing_look_alikes_stay(text):
+    for form in (text, _as_result(text)):
+        assert redact_text(form) == (form, 0)
+
+
+def test_trailing_cases_match_the_hermes_plugin():
+    plugin = _plugin_module().Redactor("standard", "parity")
+    for text in [t for t, _ in TRAILING_REDACT] + TRAILING_STAY:
+        for form in (text, _as_result(text)):
+            theirs = re.sub(r"⟦secret:[a-z_]+:[0-9a-f]{4}⟧", P, plugin.string(form))
+            assert redact_text(form)[0] == theirs, form
+
+
+@pytest.mark.parametrize(
+    "head", ["Authorization: Bearer x", "--password x", "mysql -px", "sshpass -p x"]
+)
+def test_punctuation_runs_after_a_bearer_or_flag_take_linear_time(head):
+    for unit in (".", ".)!?", "a."):
+        assert_linear(
+            lambda d, u=unit: redact_text(
+                head + (u * (200_000 // d // len(u) + 1))[: 200_000 // d]
+            ),
+            head + unit,
+        )

@@ -328,7 +328,7 @@ test("a held call's hint is shown by why and never set by an answer", async () =
   const id = rec.hold.id;
   assert.equal(rec.hold.hint, true);
   const why = await r.command("sentrook-why", id);
-  assert.ok(why.includes("suggested grant: destination discord:#ops-reports; to set it yourself: /sentrook-grant destination discord:#ops-reports --persistent --expires 30d"), why);
+  assert.ok(why.includes("suggested grant: destination `discord:#ops-reports`; to set it yourself: `/sentrook-grant destination discord:#ops-reports --persistent --expires 30d`"), why);
   assert.ok(why.includes("  /sentrook-grant destination discord:#ops-reports --persistent --expires 30d"), why);
   const answer = await r.command("sentrook-approve", id);
   assert.ok(answer.includes("may go through once"), answer);
@@ -347,7 +347,7 @@ for (const kind of ["cron", "heartbeat"]) {
     assert.equal(rec.hold.hint, true);
     const id = rec.hold.id;
     const lines = (await r.command("sentrook-why", id)).split("\n");
-    const i = lines.indexOf("suggested grant: destination discord:#ops-reports; to set it yourself: /sentrook-grant destination discord:#ops-reports --persistent --expires 30d");
+    const i = lines.indexOf("suggested grant: destination `discord:#ops-reports`; to set it yourself: `/sentrook-grant destination discord:#ops-reports --persistent --expires 30d`");
     assert.ok(i > 0, lines.join("\n"));
     const where = JSON.parse(readFileSync(path.join(stateDir, "holds.json"), "utf8")).holds[0].where;
     assert.equal(lines[i + 1], CASES.hold_context.replace("{kind}", trig.kind).replace("{where}", where));

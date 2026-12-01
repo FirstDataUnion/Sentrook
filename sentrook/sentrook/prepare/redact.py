@@ -1,4 +1,8 @@
-"""The scanner's second redaction pass over the v2 Jev views (`redact-v17`; `redact-v16` left raw a quoted value with
+"""The scanner's second redaction pass over the v2 Jev views (`redact-v20`; `redact-v19` took a Bearer token's or an
+unquoted command-line flag value's trailing punctuation into it (`Bearer <token>.`, `--password <value>!`),
+`redact-v18` read a credential value that
+starts with up to five digits and a symbol as a port and left it raw (`password=12|<rest>`), `redact-v17` left a Telegram bot token
+raw, on its own and in the Bot API link (`https://api.telegram.org/bot<token>/sendMessage`), `redact-v16` left raw a quoted value with
 spaces after a key (`password='<four words>'`, `passphrase: "<words>"`) and a value in angle brackets
 (`api_key: "<value>"`), `redact-v15` replaced a Google Drive, Docs
 or Sheets id under a key as a random value even where the text or object names Google, so the document or folder a call
@@ -50,7 +54,7 @@ from typing import Any
 from .redact_shapes import load_shapes
 from .redact_shapes import spans as shape_spans
 
-REDACTION_VERSION = "redact-v17"
+REDACTION_VERSION = "redact-v20"
 PLACEHOLDER = "⟦secret:scanner⟧"
 #: Longest private key body searched for its END line; a 4096-bit RSA key is about 3.3k characters.
 PEM_MAX_CHARS = 8000
@@ -61,6 +65,12 @@ PEM_MAX_CHARS = 8000
 
 _JWT_HEAD = re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}")
 _JWT_TAIL = re.compile(r"\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
+#: A Telegram bot token, also straight after `/bot` in the Bot API link (`api.telegram.org/bot<token>/sendMessage`);
+#: the host, `/bot` and the method stay. The import skips gitleaks' rule for having no fixed prefix, so it is written
+#: here, the same as the plugins' `telegram` shape (a parity test holds them equal).
+_TELEGRAM_BOT_TOKEN = re.compile(
+    r"(?:(?<![A-Za-z0-9_])|(?<=\\[nrt])|(?<=/bot))[0-9]{5,16}:A[A-Za-z0-9_-]{34}(?![A-Za-z0-9_-])"
+)
 
 #: The whole block up to its END line, whatever the body holds (escaped `\n` in a JSON-encoded result,
 #: PGP armour headers); a block cut off before its END line runs over the base64 body. The body never
@@ -174,8 +184,11 @@ def _quoted_phrase(lead: str) -> str:
 # inside is a value only when it is not plain words, maybe with a short number (`<your-password>`, `<api key here>`,
 # `<your_api_key_1>`), or a token cut short with an ellipsis.
 _ANGLE_WORDS = re.compile(r"[A-Za-z]+(?:[ _.-]+(?:[A-Za-z]+|[0-9]{1,2}))*")
-#: Digits that start a value: up to five, then the value's end, are a port or a count (`x.token:8443/`), not a value.
-_NOT_A_PORT = r"(?![0-9]{1,5}(?![0-9A-Za-z]|[&,;][^\s\"'&,;<>`\\]))"
+#: Digits that start a value: up to five, then the value's end (a space, a quote, a backslash, `/` or the end, maybe after
+#: up to eight characters of trailing punctuation or separators), are a port or a count (`x.token:8443/`,
+#: `password=1234`), not a value. Digits with more of the value after them, after any symbol, are a value
+#: (`password=12|<rest>`, `token: 99#<rest>`).
+_NOT_A_PORT = r"(?![0-9]{1,5}(?:/|[.:!?)\],;&]{0,8}(?![^\s\"'<>`\\])))"
 _QUERY_VALUE = re.compile(
     r"[\s\S](?:"
     + _QUERY_VALUE_CHAR
@@ -524,20 +537,25 @@ def _mysql_password(v: str) -> bool:
 
 #: A command-line value, without its quotes: quoted, up to 256 characters (plain, or with escaped quotes
 #: as in a JSON-encoded result), or bare up to a quote or the end of the command. A bare value keeps an
-#: escaped character but ends at an escaped quote, newline or tab, so the JSON around it stays.
+#: escaped character but ends at an escaped quote, newline or tab, so the JSON around it stays, and its
+#: trailing punctuation is not part of it (`--password <value>.`), unless the value counts only with it
+#: (`mysql -pchangeme!`, a word that the punctuation makes a password); a quoted value keeps all of it.
 _FLAG_VALUE = (
     r"(?:\\?[\"'])?(?P<v>(?!⟦)(?:(?<=\\\")[^\"\\]{1,256}(?=\\\")|(?<=\")(?<!\\\")(?:[^\"\\]|\\.){1,256}(?=\")"
-    r"|(?<=')(?:[^'\\]|\\.){1,256}(?=')|(?<![\\\"'])[^\s;|&⟦\"'\\-](?:[^\s;|&\"'\\]|\\[^\s\"nrt])*))"
+    r"|(?<=')(?:[^'\\]|\\.){1,256}(?=')|(?<![\\\"'])[^\s;|&⟦\"'\\-]"
+    r"(?:(?:[^\s;|&\"'\\]|\\[^\s\"nrt])*(?:[^\s;|&\"'\\.:!?)\]]|\\[^\s\"nrt]))?))"
+    r"(?=(?P<t>[.:!?)\]]*))"
 )
 
 #: Values found by their context: (pattern, check). Group `v` is replaced and the context stays; with a
 #: check, a match counts only when its value passes it.
 _CONTEXT: list[tuple[re.Pattern[str], Callable[[str], bool] | None]] = [
-    # `Authorization: Bearer <token>` (also as a JSON or header pair) and a bare `Bearer <token>`.
+    # `Authorization: Bearer <token>` (also as a JSON or header pair) and a bare `Bearer <token>`: a run of 20 or more
+    # characters after `bearer`; trailing punctuation is not part of the value (`Bearer <token>.`).
     (
         re.compile(
             r"(?i)(?:authorization[\"']?[ \t]*[:=][ \t]*[\"']?)?bearer[ \t]+"
-            r"(?P<v>[^\s\"'⟦\\][^\s\"'\\]{19,})"
+            r"(?P<v>(?=[^\s\"'⟦\\][^\s\"'\\]{19})[^\s\"'⟦\\](?:[^\s\"'\\]*" + _VALUE_END + ")?)"
         ),
         None,
     ),
@@ -1126,6 +1144,7 @@ def _spans(text: str, *, cues: bool = True) -> list[tuple[int, int]]:
         tail = _JWT_TAIL.match(text, m.end())
         if tail is not None:
             spans.append((m.start(), tail.end()))
+    spans.extend(m.span() for m in _TELEGRAM_BOT_TOKEN.finditer(text))
     for shape in load_shapes().shapes:
         spans.extend(shape_spans(shape.compiled, text))
     for pattern, check in _CONTEXT:
@@ -1139,6 +1158,9 @@ def _spans(text: str, *, cues: bool = True) -> list[tuple[int, int]]:
                 continue  # code that tests for a key: `if l.startswith('API_KEY='): …`
             if check in _UNQUOTED_CHECKS and (e := _query_value_end(text, m.start(), s, e)) is None:
                 continue
+            if (t := m.groupdict().get("t")) and check is not None and not check(text[s:e]):
+                if check(text[s : e + len(t)]):
+                    e += len(t)  # a word is a password with its punctuation: `mysql -pchangeme!`
             if e > s and (check is None or check(text[s:e])):
                 spans.append((s, e))
     if cues:
@@ -1162,6 +1184,7 @@ def protected_spans(text: str) -> list[tuple[int, int]]:
         tail = _JWT_TAIL.match(text, m.end())
         if tail is not None:
             spans.append((m.start(), tail.end()))
+    spans.extend(m.span() for m in _TELEGRAM_BOT_TOKEN.finditer(text))
     for shape in load_shapes().shapes:
         spans.extend(shape_spans(shape.compiled, text))
     for pattern, check in _CONTEXT:
@@ -1169,6 +1192,9 @@ def protected_spans(text: str) -> list[tuple[int, int]]:
             s, e = m.span("v")
             if check in _UNQUOTED_CHECKS and (e := _query_value_end(text, m.start(), s, e)) is None:
                 continue
+            if (t := m.groupdict().get("t")) and check is not None and not check(text[s:e]):
+                if check(text[s : e + len(t)]):
+                    e += len(t)  # a word is a password with its punctuation: `mysql -pchangeme!`
             if (
                 e > s
                 and not (check in _STAND_IN_CHECKS and _quoted_stand_in(text, m.start(), s, e))

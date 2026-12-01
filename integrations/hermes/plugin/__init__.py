@@ -584,7 +584,14 @@ def on_post_api_request(**kw: Any) -> None:
         text = content if isinstance(content, str) else ""
         cfg, _ = _load()
         store = _state(cfg)[0]
-        store.merge_turn(kw.get("turn_id"), {"assistant_text": text, "tool_calls": calls})
+        # `assistant_text` and `tool_calls` are this message's own, so a message with calls and no text sends them
+        # with no narration, never an earlier message's (or another session's under a reused turn id).
+        # `last_assistant_text` is the turn's last text, which a short owner reply on the next turn answers.
+        store.merge_turn(
+            kw.get("turn_id"),
+            {"assistant_text": text, "tool_calls": calls, "last_assistant_text": text},
+            keep_empty=("assistant_text", "tool_calls"),
+        )
         # The review fork's own words are not the conversation it reviews.
         if _capturing(cfg, store) and text.strip() and not skill_review.in_background_review():
             sid = _sid(kw)
@@ -1987,7 +1994,14 @@ def _stage_background(
         if reason != "over_cap":
             logger.warning("sentrook could not stage a held background save: %s", reason)
         return {"status": "held", "reason": reason}
-    return {"status": "staged", "store": p.store, "id": pending_id, "by": "sentrook"}
+    return {
+        "status": "staged",
+        "store": p.store,
+        "id": pending_id,
+        "by": "sentrook",
+        # a new skill only: one already there says nothing about the owner's answer
+        **({"creates": creates} if (creates := staging.creates_new(p.creates)) else {}),
+    }
 
 
 def _background_info(built: dict[str, Any], resp: dict[str, Any]) -> dict[str, Any] | None:

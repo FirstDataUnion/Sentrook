@@ -6,6 +6,44 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A tool call now carries only the narration of the assistant message that issued it. When a message had tool calls
+  and no text, its calls used to be sent with the text of an earlier message in the same turn, and the scanner read
+  that mismatch (a narration that describes something other than the call) as the call hiding what it does, so a
+  plain call the owner asked for, such as adding a task to a service they granted, could be held for review. The
+  agent's last message beside a short owner reply ("yes", "go ahead") is unchanged: still the last text it wrote on
+  the previous turn.
+- One password or token now gets one placeholder whichever rule found it, and the punctuation after it stays in the
+  text. A Bearer token or an unquoted command-line flag value took the punctuation that followed it into its
+  placeholder: `Authorization: Bearer <token>.` and `the bearer is <token>.` gave two different placeholders for one
+  token, and `--password <value>!`, `mysql -p<value>.` and `sshpass -p <value>.` dropped the `!` or `.`. A Bearer
+  token or a bare flag value now ends before trailing `.`, `:`, `!`, `?`, `)` or `]`, as a key's value and a value in a
+  sentence already did; a quoted flag value (`--token "<value>!"`) keeps all of it, and so does a word that
+  only the punctuation makes a password (`mysql -pchangeme!`). The secret itself was always
+  replaced, and still is: a Bearer token counts on the same 20 characters after `bearer` as before.
+- A password or token that starts with a few digits and a symbol is now redacted whole. After a key, up to five digits
+  followed by anything but a letter, a digit or `&`, `,` or `;` were read as a port and the value was sent raw
+  (`password=12|<rest>`, `password=12$<rest>`, `token: 99#<rest>`). Digits are now read as a port or a count only when
+  they end the value: before a space, a quote, `/` or the end, maybe after trailing punctuation (`host.token:8443/`,
+  `password=1234`, as before). Digits with more of the value after them, after any symbol, are part of it.
+- A Telegram bot token inside the Bot API link (`https://api.telegram.org/bot<token>/sendMessage`, the way the API
+  is called) is now redacted. The token's digits come straight after `bot`, so the rule for a Telegram token never
+  matched there and the token was sent; on its own it was already redacted. The host, `/bot` and the method are kept,
+  so the scanner still sees where the call goes. A token that ends in `-`, or comes straight after an escaped newline
+  in a JSON-encoded tool result, is now redacted too.
+- Grant and binding replies show patterns as you typed them on platforms that render replies as Markdown, such as
+  Telegram: `grant`, `revoke`, `grants`, `bind` and the refusals for a too-broad destination or provider, or a credential
+  pattern put each pattern (and the example patterns) in a code span, and `why` on a held call shows its suggested grant and
+  the command to set it the same way. Before, two `*` in one reply turned the text between them into italics, so
+  `*.com` and its examples lost their stars.
+- A background save Sentrook staged in Hermes's pending list no longer shows as "pending in Hermes" for good. Once
+  you approve or reject it with Hermes's commands, history, `status` and the dashboard show it as approved or
+  rejected in Hermes for a new skill (whether the skill now exists), and as resolved in Hermes for any other save;
+  `status` counts it as resolved, not staged. Sentrook reads Hermes's pending list only, never changes it.
+- A provider grant for a remote MCP server can no longer use a wildcard over a suffix many owners share, such as
+  `remote:*.com`, `remote:*.co.uk` or `remote:*.vercel.app`: it trusted every remote server there. `/sentrook grant`
+  refuses it, and one in the settings, or already in the grants file, is listed as too broad and never sent. The host
+  is held to the same rule as a destination's, so `remote:*.example.com` and exact hosts are still fine. Other
+  provider patterns (`npm:@yourteam/*`) are unchanged.
 - A destination or credential grant can no longer use a wildcard over an AWS region or service, such as
   `*.us-east-1.amazonaws.com`, `*.execute-api.us-east-1.amazonaws.com`, `*.compute-1.amazonaws.com` or
   `*.lambda-url.us-east-1.on.aws`: many AWS customers' endpoints sit there. `/sentrook grant` refuses it, and one in the
