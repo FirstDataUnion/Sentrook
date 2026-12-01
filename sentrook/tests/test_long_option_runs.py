@@ -541,6 +541,8 @@ _PHRASES = [
     *"x a.b @ : = ( ) ' / . - -x".split(),
     *"|sudo -u -curl|sudo |sudo\t-E -sh |sh SUDO python3 node| -|bash -a\nb".split(),
     *"open( open\n( OPEN( ) 'w' \"a+\" 'x' 'r' 'w+\" \"wb\" f,".split(),
+    *"subprocess.run( subprocess.Popen( SUBPROCESS.call( subprocess. os.subprocess.run( rm mv".split(),
+    *"tee truncate rmdir xrm rm_ ['rm', \"mv\" (".split(),
     *"iam grant grant-role add-roles bind-role --role --roles= roles/ owner admin editor root".split(),
     *"administrator add-iam-policy-binding attach-user-policy put-role-policy poweruser".split(),
     *"az role assignment create contributor".split(),
@@ -580,6 +582,38 @@ def test_the_linear_searches_agree_with_their_patterns():
             assert [m.span() for m in linear_search.finditer(rx, text)] == [
                 m.span() for m in rx.finditer(text)
             ], (pattern, text)
+
+
+def test_the_subprocess_write_marker_fires_as_its_regex_does():
+    """Inline code that runs `rm`, `mv`, `tee` or `truncate` through `subprocess` is a write marker, searched
+    in linear time with the same answer."""
+    marker = next(
+        rx
+        for rx in load_lists().patterns("guardrail", "content_write_marker_patterns")
+        if "subprocess" in rx.pattern
+    )
+    assert linear_search._linear(marker) is not None
+    fire = [
+        "import subprocess\nsubprocess.run(['rm', '-rf', p])",
+        "subprocess.Popen('tee -a ' + p, shell=True)",
+        "SUBPROCESS.check_call(['mv', a, b])",
+        "subprocess.run(\n    ['truncate', '-s', '0', p],\n)",
+        "subprocess.run(" * 50 + "['rm', p])",
+    ]
+    silent = [
+        "subprocess.run(['ls', p]); rm(p)",
+        "subprocess.run(['rmdir', p])",
+        "subprocess.run(['xrm', p])",
+        "subprocess.run(['rm_all', p])",
+        "mysubprocess.run(['rm', p])",
+        "subprocess.run",
+        "subprocess.run(" * 50,
+    ]
+    for text in fire + silent:
+        want = re.compile(marker.pattern, re.IGNORECASE).search(text)
+        assert (want is not None) == (text in fire), text
+        got = detectors._match_any([marker], text)
+        assert (got is None) == (want is None) and (got is None or got.span() == want.span()), text
 
 
 _CHAINS = {
@@ -697,6 +731,7 @@ _SLOW_UNITS = {
     "add-iam-policy": ["add-iam-policy-binding ", "add-iam-policy-binding --role a "],
     "attach-": ["aws iam attach-user-policy ", "aws iam put-role-policy x ", "admin "],
     "open\\s": ["open(", "open (", "open('", "open(x, 'r'"],
+    "subprocess": ["subprocess.run(", "subprocess.run(x ", "subprocess.run(rm ", "subprocess.x("],
 }
 
 

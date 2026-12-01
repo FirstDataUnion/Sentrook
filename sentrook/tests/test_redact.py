@@ -1,4 +1,4 @@
-"""The scanner's second redaction pass (`prepare.redact`, redact-v17): one positive per secret shape,
+"""The scanner's second redaction pass (`prepare.redact`, redact-v18): one positive per secret shape,
 the forms the plugins also catch (URL passwords, credential keys in JSON-encoded text and in parsed
 objects, prose, whole private keys, command-line password flags, access codes, PINs and passport numbers
 named by a cue word or key, random values under a key or header), the negatives that must survive (emails, hosts, placeholders, ordinary prose), parity
@@ -109,7 +109,7 @@ def test_second_pass_walks_and_never_mutates():
     assert obj["new_inputs"][0]["content"] == f"token {secret}"  # input untouched
     assert out["n"] == 3 and out["flag"] is None and secret in out
     assert second_pass(out) == (out, 0)  # idempotent: the placeholder never matches
-    assert REDACTION_VERSION == "redact-v17"
+    assert REDACTION_VERSION == "redact-v18"
 
 
 def test_two_shapes_on_one_value_count_once():
@@ -1146,6 +1146,62 @@ def test_a_command_after_a_value_keeps_its_shape(command):
         before.url_hosts,
         before.pipelines,
     ), (raw, out)
+
+
+# Quoted values after a credential key, shared with both plugins: a quoted value with spaces is all of it up to the
+# matching quote, and a value in angle brackets keeps its brackets unless it reads as a placeholder.
+_QUOTED_FIXTURE = json.loads(
+    (
+        Path(__file__).resolve().parents[2]
+        / "integrations"
+        / "fixtures"
+        / "redact-quoted"
+        / "cases.json"
+    ).read_text()
+)
+QUOTED_REDACT = [
+    (c["text"].replace("{v}", _PIPE_V), c["value"].replace("{v}", _PIPE_V))
+    for c in _QUOTED_FIXTURE["redact"]
+]
+QUOTED_STAY = [c["text"].replace("{v}", _PIPE_V) for c in _QUOTED_FIXTURE["stay"]]
+
+
+@pytest.mark.parametrize(("text", "secret"), QUOTED_REDACT)
+def test_a_quoted_value_with_spaces_is_replaced_whole(text, secret):
+    assert redact_text(text) == (text.replace(secret, P), 1)
+    for form in (_as_result(text), json.dumps({"result": _as_result(text)})):
+        out, _ = redact_text(form)
+        assert all(w not in out for w in secret.split() if len(w) >= 4), out
+
+
+@pytest.mark.parametrize("text", QUOTED_STAY)
+def test_quoted_placeholders_and_look_alikes_stay(text):
+    for form in (text, _as_result(text)):
+        assert redact_text(form) == (form, 0)
+
+
+def test_quoted_values_match_the_hermes_plugin():
+    plugin = _plugin_module().Redactor("standard", "parity")
+    for text in [t for t, _ in QUOTED_REDACT] + QUOTED_STAY:
+        for form in (text, _as_result(text)):
+            theirs = re.sub(r"⟦secret:[a-z_]+:[0-9a-f]{4}⟧", P, plugin.string(form))
+            assert redact_text(form)[0] == theirs, form
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "password='a b ",
+        'password="a b ',
+        "password: '<a b ",
+        "PASSWORD_X='ab cd ",
+        "password='       ",
+    ],
+)
+def test_quoted_phrases_take_linear_time(unit):
+    assert_linear(
+        lambda d: redact_text((unit * (200_000 // d // len(unit) + 1))[: 200_000 // d]), unit
+    )
 
 
 # Trailing punctuation after a Bearer token or a command-line flag value, shared with both plugins: not part of the

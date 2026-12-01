@@ -353,6 +353,20 @@ def owner_command(
     return handler
 
 
+def full_status_here(*, platform: str = "") -> bool:
+    """Whether `/sentrook status` may show its full text (file paths, the scan host, held-call ids, where notices go)
+    to whoever sent it: the owner check of `owner_command`, without its audit record, since status stays open to
+    everyone. A group chat or server channel, anyone but the owner, and any failure reading the sender give the short
+    form."""
+    try:
+        _cfg, env = _load()
+        surface = session_surface() or platform
+        return owner.owner_of(session_facts(), env, surface=surface)["owner"] is True
+    except Exception as exc:  # noqa: BLE001 - the short form is always safe
+        logger.warning("status owner check failed: %s", exc)
+        return False
+
+
 # ---- context joins ---------------------------------------------------------------------------------
 
 
@@ -1973,7 +1987,14 @@ def _stage_background(
         if reason != "over_cap":
             logger.warning("sentrook could not stage a held background save: %s", reason)
         return {"status": "held", "reason": reason}
-    return {"status": "staged", "store": p.store, "id": pending_id, "by": "sentrook"}
+    return {
+        "status": "staged",
+        "store": p.store,
+        "id": pending_id,
+        "by": "sentrook",
+        # a new skill only: one already there says nothing about the owner's answer
+        **({"creates": creates} if (creates := staging.creates_new(p.creates)) else {}),
+    }
 
 
 def _background_info(built: dict[str, Any], resp: dict[str, Any]) -> dict[str, Any] | None:
@@ -2676,7 +2697,7 @@ def register(ctx: Any) -> None:
     except Exception as exc:  # noqa: BLE001 - older hosts without plugin CLI commands
         logger.info("sentrook CLI not registered: %s", exc)
     try:
-        commands.register_slash(ctx, _settings, owner_command)
+        commands.register_slash(ctx, _settings, owner_command, full_status_here)
     except Exception as exc:  # noqa: BLE001 - older hosts without plugin slash commands
         logger.info("/sentrook not registered: %s", exc)
     agent_skills.register(ctx)

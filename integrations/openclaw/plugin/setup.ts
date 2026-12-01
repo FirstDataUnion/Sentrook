@@ -42,7 +42,7 @@
 import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 
-import { destinationOk, type PluginConfig, SHARED_SECOND_LEVEL } from "./config.ts";
+import { grantTooBroad, type PluginConfig, SHARED_SECOND_LEVEL } from "./config.ts";
 import { listCronJobs, roomPattern } from "./cronDelivery.ts";
 import * as folders from "./folders.ts";
 import * as grants from "./grants.ts";
@@ -551,7 +551,7 @@ export function inForce(cfg: PluginConfig, data: GrantsFile | null, now: Date): 
     }
   }
   for (const b of grants.fileBindings(data)) out.push(["a channel binding", { kind: "destination", pattern: b.pattern.trim() }]);
-  return out.filter(([, g]) => g.kind !== "destination" || destinationOk(g.pattern));
+  return out.filter(([, g]) => !grantTooBroad(g.kind, g.pattern));
 }
 
 /**

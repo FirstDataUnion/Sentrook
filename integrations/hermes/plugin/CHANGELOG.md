@@ -14,6 +14,36 @@ since the version the catalog pins.
   sentence already did; a quoted flag value (`--token "<value>!"`) keeps all of it, and so does a word that
   only the punctuation makes a password (`mysql -pchangeme!`). The secret itself was always
   replaced, and still is: a Bearer token counts on the same 20 characters after `bearer` as before.
+- Grant and binding replies show patterns as you typed them on platforms that render replies as Markdown, such as
+  Telegram: `grant`, `revoke`, `grants`, `bind` and the refusals for a too-broad destination or provider, or a credential
+  pattern put each pattern (and the example patterns) in a code span, and `why` on a held call shows its suggested grant and
+  the command to set it the same way. Before, two `*` in one reply turned the text between them into italics, so
+  `*.com` and its examples lost their stars.
+- A background save Sentrook staged in Hermes's pending list no longer shows as "pending in Hermes" for good. Once
+  you approve or reject it with Hermes's commands, history, `status` and the dashboard show it as approved or
+  rejected in Hermes for a new skill (whether the skill now exists), and as resolved in Hermes for any other save;
+  `status` counts it as resolved, not staged. Sentrook reads Hermes's pending list only, never changes it.
+- A provider grant for a remote MCP server can no longer use a wildcard over a suffix many owners share, such as
+  `remote:*.com`, `remote:*.co.uk` or `remote:*.vercel.app`: it trusted every remote server there. `/sentrook grant`
+  refuses it, and one in the settings, or already in the grants file, is listed as too broad and never sent. The host
+  is held to the same rule as a destination's, so `remote:*.example.com` and exact hosts are still fine. Other
+  provider patterns (`npm:@yourteam/*`) are unchanged.
+- A destination or credential grant can no longer use a wildcard over an AWS region or service, such as
+  `*.us-east-1.amazonaws.com`, `*.execute-api.us-east-1.amazonaws.com`, `*.compute-1.amazonaws.com` or
+  `*.lambda-url.us-east-1.on.aws`: many AWS customers' endpoints sit there. `/sentrook grant` refuses it, and one in the
+  settings is listed as too broad and never sent. A wildcard that starts with your own name is still fine
+  (`*.mybucket.s3.amazonaws.com`, `*.myapi.execute-api.us-east-1.amazonaws.com`), as is an exact host.
+- `/sentrook status` shows its full text only to the owner: in a direct message from a sender on Hermes's allowed
+  users, or on the machine (`hermes chat`, the desktop app, `hermes sentrook status`). Anyone else, and anyone in a
+  group chat or server channel (the owner included), gets the version, the mode and whether the scanner is set up,
+  with no traffic-log path, scan host, held-call ids or notice chat.
+- A quoted password or passphrase with spaces in it is now redacted whole. After a key (`password='<several words>'`,
+  `PASSWORD="<words>"`, `WIFI_PASSWORD_VALUE='<phrase>'`, YAML `passphrase: "<phrase>"`) a quoted value used to stop
+  at its first space, and its first word was then too short to count, so the whole phrase was sent. A quoted value now
+  runs to its matching quote, spaces included (up to 200 characters; in double quotes it still stops before `$(`). A
+  value in angle brackets after a key (`api_key: "<value>"`) keeps its brackets and its inside is redacted, unless it
+  reads as a placeholder: plain words, maybe with a short number (`"<your-password>"`, `"<api key here>"`,
+  `"<your_api_key_1>"`), or a token cut short (`"<sk-live-...>"`).
 - Setup is now remembered across chats. Once you set items from `/sentrook setup`, Sentrook records when, and
   `status` says `setup: done` (the agent's setup report says so too). The `sentrook-setup` skill and the agent's
   rules have the agent check `hermes sentrook status` before saying Sentrook still needs setting up, so setting up in

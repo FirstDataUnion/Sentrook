@@ -16,14 +16,12 @@ owner's review, since nobody read all of it.
 from __future__ import annotations
 
 import gc
-import json
 import re
 import threading
 from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from itertools import islice
 from typing import Any
 
 from .models import ToolKind
@@ -155,43 +153,50 @@ def _children(c: dict[str, Any] | list[Any] | tuple[Any, ...]) -> Iterator[tuple
     return iter(c.items()) if isinstance(c, dict) else enumerate(c)
 
 
+class _Branch:
+    """One appearance of a non-empty dict or list: what the walk reached of it."""
+
+    __slots__ = ("container", "items", "walked")
+
+    def __init__(self, container: dict[str, Any] | list[Any] | tuple[Any, ...]):
+        self.container = container
+        #: (key or position, its value's `_Leaf` or `_Branch`) for each child walked, in order.
+        self.items: list[tuple[Any, _Leaf | _Branch]] = []
+        #: The walk reached this appearance (one it stopped before is left out whole).
+        self.walked = False
+
+
 @dataclass
 class _Walk:
     """The values of a call's arguments: strings, scalars and empty containers. Walked breadth first,
     so a call's own top-level values come before the items of a long list, and stopped once more values
-    were seen than the bound could ever keep."""
+    were seen than the bound could ever keep. Each appearance of a dict or list is its own `_Branch`, so
+    one object passed more than once (only from a Python caller; JSON never shares) is cut appearance by
+    appearance, as its parsed JSON would be, and walked no further than the bound."""
 
+    root: _Branch
     order: list[_Leaf] = field(default_factory=list)
-    #: (id of the containing dict or list, child position) → the value there.
-    at: dict[tuple[int, int], _Leaf] = field(default_factory=dict)
-    #: id of each container walked → how many of its children were walked.
-    walked: dict[int, int] = field(default_factory=dict)
     key_chars: int = 0
     #: Non-empty dicts and lists below the top level: each counts one toward the bound.
     branches: int = 0
     complete: bool = True
-    #: The same dict or list object appears more than once (only from a Python caller; JSON never
-    #: shares): each appearance needs its own copy to be cut on its own.
-    shared: bool = False
 
 
 def _walk(
     arguments: dict[str, Any], taken: frozenset[str], own: frozenset[str], read: frozenset[str]
 ) -> _Walk:
-    w = _Walk()
-    # container, depth, tier of its values, key characters its first value carries
-    queue: deque[tuple[Any, int, int, int]] = deque([(arguments, 0, _OTHER, 0)])
+    w = _Walk(_Branch(arguments))
+    # appearance, depth, tier of its values, key characters its first value carries
+    queue: deque[tuple[_Branch, int, int, int]] = deque([(w.root, 0, _OTHER, 0)])
     while queue and w.complete:
-        c, depth, tier, carry = queue.popleft()
-        if id(c) in w.walked:
-            w.shared = True
-        n = 0
-        for i, (k, v) in enumerate(_children(c)):
+        b, depth, tier, carry = queue.popleft()
+        b.walked = True
+        c = b.container
+        for k, v in _children(c):
             if len(w.order) + w.branches > MAX_CALL_CHARS:
                 w.complete = False
                 break
-            key_cost = carry if n == 0 else 0
-            n += 1
+            key_cost = carry if not b.items else 0
             if isinstance(c, dict):
                 w.key_chars += len(str(k))
                 key_cost += len(str(k))
@@ -209,30 +214,30 @@ def _walk(
                 )
             if _is_branch(v):
                 w.branches += 1
-                queue.append((v, depth + 1, child_tier, key_cost + 1))
+                child = _Branch(v)
+                b.items.append((k, child))
+                queue.append((child, depth + 1, child_tier, key_cost + 1))
                 continue
             leaf = _Leaf(v, depth + 1, key_cost, child_tier)
-            w.at[(id(c), i)] = leaf
+            b.items.append((k, leaf))
             w.order.append(leaf)
-        w.walked[id(c)] = max(w.walked.get(id(c), 0), n)
     w.complete = w.complete and not queue
     return w
 
 
-def _rebuild(c: Any, w: _Walk) -> Any:
-    """Container `c` with each value replaced by what is kept of it; a dropped value, one the walk never
+def _rebuild(b: _Branch) -> Any:
+    """Appearance `b` with each value replaced by what is kept of it; a dropped value, one the walk never
     reached, or a container left with nothing in it, is left out of its dict or list."""
-    n = w.walked.get(id(c))
-    if n is None:
+    if not b.walked:
         return _DROP
     kept: list[tuple[Any, Any]] = []
-    for i, (k, v) in enumerate(islice(_children(c), n)):
-        value = _rebuild(v, w) if _is_branch(v) else w.at[(id(c), i)].keep
+    for k, item in b.items:
+        value = _rebuild(item) if isinstance(item, _Branch) else item.keep
         if value is not _DROP:
             kept.append((k, value))
     if not kept:
         return _DROP
-    if isinstance(c, dict):
+    if isinstance(b.container, dict):
         return dict(kept)
     return [v for _, v in kept]
 
@@ -285,7 +290,7 @@ _paused_lock = threading.Lock()
 @contextmanager
 def _cycle_collector_paused() -> Iterator[None]:
     """The cycle collector paused while arguments are walked, then put back as it was. The walk allocates as it
-    goes (a queue entry per list or dict, a record per value, a copy of arguments that share an object), which sets
+    goes (a queue entry and a record per list or dict, a record per value), which sets
     the collector off, and each run goes over the call's own arguments: a large call can hold millions of lists or
     dicts, so the collector, not the walk, took most of a large call's time. Reference counting still frees
     everything; only the search for reference cycles waits. Walks overlapping in other threads keep it paused until
@@ -353,12 +358,6 @@ def _bound_arguments(
         over.append(f"{most:,} simple commands")
     detail = ", ".join(over)
 
-    if w.shared:
-        copy = json.loads(json.dumps(arguments, ensure_ascii=False, default=str))
-        w = _walk(copy, taken, own, read)
-        leaves = w.order
-        arguments = copy
-
     if over_segments:
         for leaf in leaves:
             if isinstance(leaf.value, str) and segments_over(leaf.value):
@@ -369,5 +368,5 @@ def _bound_arguments(
         group = [leaf for leaf in leaves if leaf.tier == tier]
         _fit(group, budget)
         budget -= sum(leaf.kept_size for leaf in group)
-    kept = _rebuild(arguments, w)
+    kept = _rebuild(w.root)
     return (kept if isinstance(kept, dict) else {}), detail

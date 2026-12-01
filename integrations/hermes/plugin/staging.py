@@ -11,6 +11,10 @@ What is staged (`plan`): `skill_manage` create, edit, patch, write_file and remo
 `memory` add, and a batch of only adds. The payload is the call's own arguments, so approving makes exactly the save
 the scan judged.
 
+What became of a staged save (`outcome`): Hermes's approve and reject remove its record from the pending store and
+tell the plugin nothing, so history, status and the dashboard look the record up when they are read. Reading never
+changes the store.
+
 What is never staged, and stays held as before (`refusal`, `plan`):
 - a block, and a score at the block line that a retry rule capped at review;
 - a save the plugin did not declare with its `self_edit` block (`skill_review: review`);
@@ -97,6 +101,9 @@ class Plan:
     what: str
     by: str = "sentrook"
     payload: dict[str, Any] = field(default_factory=dict)
+    #: The skill a single `create` makes, when its summary shows the name: after the record is gone, the skill
+    #: being there tells approve from reject (`outcome`). None for any other save.
+    creates: str | None = None
 
 
 # ---- what may be staged ------------------------------------------------------------------------------
@@ -204,7 +211,13 @@ def _skill_plan(args: dict[str, Any], redactor: Redactor) -> Plan | str:
         "name": default,
         **{k: args[k] for k in SKILL_KEYS if args.get(k) is not None},
     }
-    return Plan(SKILLS, _skill_what(action, _skill_name(default, redactor)), payload=payload)
+    shown = _skill_name(default, redactor)
+    return Plan(
+        SKILLS,
+        _skill_what(action, shown),
+        payload=payload,
+        creates=shown if action == "create" else None,
+    )
 
 
 def _memory_text(op: dict[str, Any]) -> str | None:
@@ -493,6 +506,62 @@ def stage(p: Plan, text: str, state_dir: Path) -> tuple[str | None, str]:
         _discard(wa, p.store, pending_id)
         return None, "not_written"
     return pending_id, "staged"
+
+
+# ---- what became of a staged save ------------------------------------------------------------------------
+
+PENDING = "pending"
+APPROVED = "approved"
+REJECTED = "rejected"
+RESOLVED = "resolved"
+
+
+def outcome(record: Any) -> str | None:
+    """What became of a save the plugin staged, from its scan's `staging` record: `pending` while its record is in
+    Hermes's pending store (or when that cannot be read), else `approved` or `rejected` for a skill create (the skill
+    is there or not) and `resolved` for anything else, where approve and reject cannot be told apart. None for a
+    record the plugin did not stage (held, or staged by Hermes's own gate). Only reads; never raises."""
+    if (
+        not isinstance(record, dict)
+        or record.get("status") != "staged"
+        or record.get("by") != "sentrook"
+    ):
+        return None
+    store, pending_id = record.get("store"), record.get("id")
+    if store not in (SKILLS, MEMORY) or not isinstance(pending_id, str):
+        return None
+    if not _PENDING_ID.fullmatch(pending_id):
+        return None
+    try:
+        if os.path.lexists(_pending_file(store, pending_id)):
+            return PENDING
+        creates = record.get("creates")
+        if store != SKILLS or not isinstance(creates, str) or not _SHOWN_NAME.fullmatch(creates):
+            return RESOLVED
+        return APPROVED if skill_exists(creates) else REJECTED
+    except Exception:  # noqa: BLE001 - cannot tell: shown as it was
+        return PENDING
+
+
+def skill_exists(name: str) -> bool:
+    """Whether Hermes's skills folder has a skill of this name (`skill_turn.installed_skills`). Raises when the
+    Hermes home cannot be read."""
+    from hermes_constants import get_hermes_home
+
+    from .skill_turn import installed_skills
+
+    return bool(installed_skills(Path(get_hermes_home()), name))
+
+
+def creates_new(name: str | None) -> str | None:
+    """`name` when no skill of that name exists yet, so its being there later means the create was approved; None
+    otherwise (or when that cannot be read): the outcome is then only resolved."""
+    if not name:
+        return None
+    try:
+        return None if skill_exists(name) else name
+    except Exception:  # noqa: BLE001
+        return None
 
 
 # ---- what Hermes's own gate did ------------------------------------------------------------------------

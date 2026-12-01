@@ -59,7 +59,7 @@ import { postScan, type ScanOk } from "./scanClient.ts";
 import { invalidEndpointEffect, type ScanFailure, scanErrorToHookResult } from "./scanErrorPolicy.ts";
 import * as scanFailure from "./scanFailureNotice.ts";
 import * as consent from "./consent.ts";
-import { ownerCommand, type OwnerContext, senderRef } from "./owner.ts";
+import { fullStatusFor, ownerCommand, type OwnerContext, senderRef } from "./owner.ts";
 import * as selfEdit from "./selfEdit.ts";
 import * as setup from "./setup.ts";
 import * as proposals from "./proposals.ts";
@@ -180,6 +180,18 @@ function resultText(v: unknown): string {
 }
 
 /**
+ * Whether a command ran and exited non-zero. OpenClaw passes such a result with no `error`: the exit code is in the
+ * result's `details.exitCode`, and the text ends with a "(Command exited with code N)" line. The structured code
+ * decides when there is one; otherwise only that trailing line counts, never the same words earlier in the output.
+ */
+export function execExitedNonZero(result: unknown, text: string): boolean {
+  const code = result && typeof result === "object" ? (result as any).details?.exitCode : undefined;
+  if (typeof code === "number") return code !== 0;
+  const m = /(?:^|\n)\(Command exited with code (-?\d+)\)\s*$/.exec(text);
+  return m !== null && Number(m[1]) !== 0;
+}
+
+/**
  * The text a `read` showed the model, when its result is plain text: a string, or exactly one text block. Null for
  * anything else (an image, several blocks, an unknown shape), which a folder grant never vouches for. `text` is the
  * result's full text (from the result middleware when it ran).
@@ -262,7 +274,11 @@ const plugin = {
         acceptsArgs: true,
         ...(rules.length ? { agentPromptGuidance: rules } : {}),
         handler: async (ctx) => ({
-          text: await runSentrookCommand(ctx?.args, { pluginConfig: api.pluginConfig ?? {}, env: process.env }),
+          text: await runSentrookCommand(ctx?.args, {
+            pluginConfig: api.pluginConfig ?? {},
+            env: process.env,
+            statusView: fullStatusFor(ctx ?? {}, hostConfig()) ? "full" : "short",
+          }),
         }),
       });
     } catch (err) {
@@ -829,7 +845,9 @@ const plugin = {
           fullResults.delete(hostId);
           const sizeBytes = Buffer.byteLength(text, "utf8");
           const ran = !(NOT_RUN.has(entry.decision) && event?.error);
-          entry.result = { status: event?.error || !ran ? "error" : "ok", size_bytes: ran ? sizeBytes : 0 };
+          // A command that ran and exited non-zero failed, though the host reports no error for it.
+          const failed = !!event?.error || (entry.tool_kind === "exec" && execExitedNonZero(event?.result, text));
+          entry.result = { status: failed || !ran ? "error" : "ok", size_bytes: ran ? sizeBytes : 0 };
           // A read of one of the plugin's own skill files that succeeded goes to the scanner as a read of the agent's
           // own skills (`agentSkills.ts`).
           if (entry.tool === "read" || entry.tool === SKILL_READ_TOOL) {
@@ -867,7 +885,7 @@ const plugin = {
               tool: entry.tool,
               tool_kind: entry.tool_kind,
               provider: entry.provider,
-              status: event?.error ? "error" : "ok",
+              status: failed ? "error" : "ok",
               content_type: "text",
               content: capped.text,
               size_bytes: sizeBytes,
@@ -1370,7 +1388,7 @@ const plugin = {
         // One notice for the withdrawal, in either mode, instead of one per job or session.
         if (withdrawn) notice = consentNotice(cfg, oidc!.clientId);
         else if (hook?.block && unattended) {
-          notice = scanFailureCall(cfg, built, result, event.toolName, triggerKind, run, runKind);
+          notice = scanFailureCall(cfg, built, result, event.toolName, triggerKind, run, runKind, ctx);
         }
       }
 
@@ -1834,9 +1852,15 @@ const plugin = {
       triggerKind: string,
       run: any,
       kind: selfEdit.SelfEditKind | null,
+      ctx: any,
     ): Json {
       const sref: string = built.planir.session.session_ref;
-      const { where, jobId } = unattendedRun(sref, triggerKind, run, kind);
+      // The run as a hold from it names it: a sub-agent of a cron run as the job's (quieted with the job), another
+      // run with its source when OpenClaw names one.
+      const jobRun = kind === null && triggerKind === "subagent" && hold.cronJobId(ctx, run) === null ? jobRunOf(ctx) : null;
+      const { where, jobId } = jobRun
+        ? unattendedRun(sref, "scheduled", store.loadRun(jobRun.run_id), null, jobRun.job_id, null, true)
+        : unattendedRun(sref, triggerKind, run, kind, undefined, kind === null ? runSource(triggerKind, ctx, built) : null);
       return quietNotice(
         cfg,
         scanFailure.quietKey(jobId, sref),
