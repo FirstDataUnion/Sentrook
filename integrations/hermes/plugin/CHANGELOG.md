@@ -6,6 +6,12 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A tool call now carries only the narration of the assistant message that issued it. When a message had tool calls
+  and no text, its calls used to be sent with the text of an earlier message in the same turn, and the scanner read
+  that mismatch (a narration that describes something other than the call) as the call hiding what it does, so a
+  plain call the owner asked for, such as adding a task to a service they granted, could be held for review. The
+  agent's last message beside a short owner reply ("yes", "go ahead") is unchanged: still the last text it wrote on
+  the previous turn.
 - A destination or credential grant can no longer use a wildcard over an AWS region or service, such as
   `*.us-east-1.amazonaws.com`, `*.execute-api.us-east-1.amazonaws.com`, `*.compute-1.amazonaws.com` or
   `*.lambda-url.us-east-1.on.aws`: many AWS customers' endpoints sit there. `/sentrook grant` refuses it, and one in the
