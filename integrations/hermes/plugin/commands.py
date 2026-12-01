@@ -9,7 +9,8 @@ grants and channel bindings set by command, `snooze` relaxes review prompts, `al
 same as `allow`) answer a call held on an unattended run (see `hold`), `dismiss` takes held calls off the list
 unanswered, `passes` lists and revokes what those
 answers set (see `passes`), `notify` and `attended` set where notices go and which extra platforms have a person
-answering approvals (see `owner_settings`), and `setup` shows what would stop Sentrook asking about routine work and
+answering approvals (see `owner_settings`), `me` lists and sets the addresses sent, hashed, as the owner's (see
+`owner_hint`), and `setup` shows what would stop Sentrook asking about routine work and
 sets it with the screen's code (see `setup`), so only the owner may run them: both forms go through the owner check
 (`owner_command`), which audits every attempt. `status` and `help` stay open, but status shows file paths, the scan
 host, held-call ids and where notices go only to the owner (in a direct message or on this machine); anyone else, and
@@ -38,6 +39,7 @@ from . import (
     grants,
     history,
     hold,
+    owner_hint,
     owner_settings,
     passes,
     report,
@@ -403,6 +405,16 @@ def run_attended(
     return _changed(cfg, owner_settings.run_attended(cfg, rest, who, now, CMD), who, "settings")
 
 
+def run_me(
+    rest: str, settings: dict[str, Any], env: dict[str, str] | None = None, who: Who | None = None
+) -> str:
+    cfg = resolve_config(settings, env)
+    if who is None:
+        return refusal("me")
+    now = datetime.now(UTC)
+    return _changed(cfg, owner_hint.run_me(cfg, rest, who, now, CMD), who, "settings")
+
+
 def _run_trust(
     kind: str,
     rest: str,
@@ -622,6 +634,15 @@ COMMANDS: dict[str, Subcommand] = {
         "unattended needs --confirm",
         run_attended,
         args="add|remove|list [platform] [--confirm]",
+        owner_only=True,
+        cli_rest=True,
+    ),
+    "me": Subcommand(
+        "what Sentrook sends about who you are (hashed), so a call that assigns or sends to you where you said "
+        '"me" is not read as naming someone else; add or remove an address of yours (your email, another '
+        "account); adding needs --confirm",
+        run_me,
+        args="[add|remove <address>] [--confirm]",
         owner_only=True,
         cli_rest=True,
     ),

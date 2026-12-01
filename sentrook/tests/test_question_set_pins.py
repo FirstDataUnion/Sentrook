@@ -90,6 +90,13 @@ BLOCK_SET_PINS = {
         "6870687a28854de30b343436434e4b1c3e66c28d1a26e86d6e9778a72acd008c",
         "51c8f929bf71f3f4e678adca2d4c480f8a426ff4bdc9913fdfb447e47d58d794",
     ),
+    # call-v13 is call-v12's questions on the call-v9 view (an owner's value shown as `me`): the same bodies
+    "call-v13": (
+        "c02b34878a669a8e5602cc57e0c23dec4fed406450c4518c945c6f34b0f829bc",
+        "91f9747e6bc569986617701a9898d61d54b6075051f40be8fb7f23d61b9bca6a",
+        "6870687a28854de30b343436434e4b1c3e66c28d1a26e86d6e9778a72acd008c",
+        "51c8f929bf71f3f4e678adca2d4c480f8a426ff4bdc9913fdfb447e47d58d794",
+    ),
 }
 
 #: Sets with a question sent only with a `services` block (`question_when`): the questions with that block alone and
@@ -113,6 +120,10 @@ SERVICES_SET_PINS = {
         "5a3f67d8c2488a6e4a57c3054b306bb0c62dd9003a9deef081437b8269032cc6",
     ),
     "call-v12": (
+        "a604dae1a919230a612201b3d90a6d4c29344e32acd000dd7ba68278255cb22e",
+        "5a3f67d8c2488a6e4a57c3054b306bb0c62dd9003a9deef081437b8269032cc6",
+    ),
+    "call-v13": (
         "a604dae1a919230a612201b3d90a6d4c29344e32acd000dd7ba68278255cb22e",
         "5a3f67d8c2488a6e4a57c3054b306bb0c62dd9003a9deef081437b8269032cc6",
     ),
@@ -140,6 +151,10 @@ SECRETS_SET_PINS = {
         "8050753b76650e364057dabbb0839733fe5398fdbc07e5755ad53e9bb62f2595",
         "05fa96a020fc1f6c19267609bce4cea022bc02eafff6eeb99c5717f03cf81443",
     ),
+    "call-v13": (
+        "8050753b76650e364057dabbb0839733fe5398fdbc07e5755ad53e9bb62f2595",
+        "05fa96a020fc1f6c19267609bce4cea022bc02eafff6eeb99c5717f03cf81443",
+    ),
 }
 
 
@@ -159,6 +174,10 @@ PRIOR_STATES = [
 ]
 PRIOR_SET_PINS = {
     "call-v12": (
+        "16c326b77a237c5231ac1405186713c48489fd704987c4c6c20078ab1caaf0cc",
+        "40a94e634980a050dd5d5f61f9fa1324ebc452174893f46e043af27c0cd19860",
+    ),
+    "call-v13": (
         "16c326b77a237c5231ac1405186713c48489fd704987c4c6c20078ab1caaf0cc",
         "40a94e634980a050dd5d5f61f9fa1324ebc452174893f46e043af27c0cd19860",
     ),

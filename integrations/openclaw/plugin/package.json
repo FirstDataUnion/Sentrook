@@ -35,6 +35,7 @@
     "login.ts",
     "memoryWriters.ts",
     "owner.ts",
+    "ownerHint.ts",
     "passes.ts",
     "planir.ts",
     "proposals.ts",

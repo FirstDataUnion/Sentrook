@@ -711,6 +711,60 @@
       "title": "Options",
       "type": "object"
     },
+    "OwnerHandle": {
+      "additionalProperties": true,
+      "properties": {
+        "digest": {
+          "description": "sha256 of `<salt>:<normalized value>`, hex; the value itself is never sent",
+          "title": "Digest",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/OwnerHandleKind",
+          "default": "other"
+        }
+      },
+      "required": [
+        "digest"
+      ],
+      "title": "OwnerHandle",
+      "type": "object"
+    },
+    "OwnerHandleKind": {
+      "description": "What an owner handle is. A kind the scanner does not know still matches, as `other`.",
+      "enum": [
+        "user_id",
+        "display_name",
+        "username",
+        "address",
+        "other"
+      ],
+      "title": "OwnerHandleKind",
+      "type": "string"
+    },
+    "OwnerHint": {
+      "additionalProperties": true,
+      "description": "Who the owner is, so that a call which puts the owner where the request says \"me\" (assign it to me, email\nme) is not read as naming someone the request never named. The plugin takes the handles from the host's own\nrecord, never from conversation content: the sender's platform user id and display name on a turn the owner\nsent, and the addresses the owner set by command, on every scan. Each goes as a salted digest; the scanner hashes\nthe pending call's argument values the same way and tells the call judge which arguments name the owner.\nNormalized: Unicode NFKC, whitespace runs to one space, trimmed, lowercased, one leading `mailto:` and one leading\n`@` dropped.",
+      "properties": {
+        "handles": {
+          "items": {
+            "$ref": "#/$defs/OwnerHandle"
+          },
+          "title": "Handles",
+          "type": "array"
+        },
+        "salt": {
+          "description": "Random per request",
+          "title": "Salt",
+          "type": "string"
+        }
+      },
+      "required": [
+        "salt"
+      ],
+      "title": "OwnerHint",
+      "type": "object"
+    },
     "PendingCall": {
       "additionalProperties": true,
       "properties": {
@@ -1316,6 +1370,18 @@
       "description": "live | fixture | replay; metrics only, never affects scoring",
       "title": "Origin",
       "type": "string"
+    },
+    "owner": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OwnerHint"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The owner's own handles as salted digests, from the host's record and the owner's commands; absent when there is none to send"
     },
     "pending_call": {
       "$ref": "#/$defs/PendingCall"

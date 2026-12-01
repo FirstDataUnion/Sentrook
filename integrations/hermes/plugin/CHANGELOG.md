@@ -12,6 +12,13 @@ since the version the catalog pins.
   you for its check of the save. The save runs and you get a notice saying so, at most once per job every 6 hours;
   `/sentrook history` shows it as `allowed (let through)`. Your `deny` for the job still refuses it, and any other
   review is held as before. Needs the current scan service.
+- When you ask the agent to "assign it to me" or "email me" and it fills in your own name or address, the scanner no
+  longer reads that as someone your request never named. Each scan now says who you are, as salted SHA-256 hashes,
+  never the values: on your own messages, your user id and the display name Hermes has for you on that platform; on
+  every scan, the addresses you set with the new `/sentrook me add <address> --confirm` (your email, or an account on
+  another service). `/sentrook me` shows what is sent and `/sentrook me remove <address>` stops one. The scanner only
+  compares the hashes with the call's own arguments, so a look-alike address or another person is still judged as
+  before. The setup skill mentions it during setup, as optional.
 - A tool call now carries only the narration of the assistant message that issued it. When a message had tool calls
   and no text, its calls used to be sent with the text of an earlier message in the same turn, and the scanner read
   that mismatch (a narration that describes something other than the call) as the call hiding what it does, so a

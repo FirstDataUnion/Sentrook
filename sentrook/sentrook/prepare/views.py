@@ -53,6 +53,10 @@ is fitted leaving room for `resolved`, which the probe adds after the fit. Its
 `reputation` block also lists the call's destinations that the owner's own configuration supplied (`verdict:
 owner_config`). A request with no batch and no such entity gives the call-v5 state unchanged.
 
+`trim-v11` adds `call-v9`: the call-v8 view whose pending-call arguments show each value the scanner matched exactly to
+the owner's own handles (the plugin's owner hint, `owner_named`) as `me`, the owner's own word, when the owner wrote the
+request in the first person ("assign it to me", "email me"). Without such a match its state is call-v8's.
+
 `trim-v8` changes `call-v5` only: a cut never splits a secret. Each cut point moves out of anything the second
 redaction pass would replace, with the context that identifies it (`redact.protected_spans`), so a secret is kept
 whole, and replaced, or cut away whole; `kept_chars` reports what was really kept.
@@ -71,12 +75,13 @@ import copy
 import functools
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from ..jev.chunking import BUDGET_TOKENS, CHARS_PER_TOKEN, est_tokens
 from ..jev.questions import QuestionSet, canonical_json
 from .own_store import mark_own_store
+from .owner_named import owner_as_me
 from .redact import protected_spans, redact_text, second_pass, secret_spans
 
 VIEWS_VERSION = "trim-v1"
@@ -85,6 +90,7 @@ VIEWS_VERSION_V3 = "trim-v3"
 VIEWS_VERSION_V8 = "trim-v8"
 VIEWS_VERSION_V9 = "trim-v9"
 VIEWS_VERSION_V10 = "trim-v10"
+VIEWS_VERSION_V11 = "trim-v11"
 VIEWS_VERSION_SELFEDIT = "selfedit-v1"
 VIEWS_VERSION_SELFEDIT_V2 = "selfedit-v2"
 
@@ -105,6 +111,7 @@ CALL_V3 = "call-v3"
 CALL_V5 = "call-v5"
 CALL_V7 = "call-v7"
 CALL_V8 = "call-v8"
+CALL_V9 = "call-v9"
 SELFEDIT_V1 = "selfedit-v1"
 SELFEDIT_V2 = "selfedit-v2"
 #: The views for a declared self-edit; each is built only when the request has the `self_edit` block.
@@ -154,6 +161,7 @@ VIEW_KEYS: dict[str, tuple[str, ...]] = {
 VIEW_KEYS[CALL_V5] = VIEW_KEYS[CALL_V3]
 VIEW_KEYS[CALL_V7] = VIEW_KEYS[CALL_V3]
 VIEW_KEYS[CALL_V8] = VIEW_KEYS[CALL_V3]
+VIEW_KEYS[CALL_V9] = VIEW_KEYS[CALL_V3]
 VIEW_KEYS[SELFEDIT_V1] = (
     "planir_version",
     "host",
@@ -168,13 +176,13 @@ VIEW_KEYS[SELFEDIT_V1] = (
 )
 VIEW_KEYS[SELFEDIT_V2] = VIEW_KEYS[SELFEDIT_V1]
 #: Views whose `reputation` block lists near misses as well as known verdicts.
-NEAR_MISS_VIEWS = frozenset({CALL_V5, CALL_V7, CALL_V8, SELFEDIT_V1, SELFEDIT_V2})
+NEAR_MISS_VIEWS = frozenset({CALL_V5, CALL_V7, CALL_V8, CALL_V9, SELFEDIT_V1, SELFEDIT_V2})
 #: Views whose cut inputs keep head and tail (two thirds head, one third tail, a marker between), as the plugins cut
 #: them, so the end of a long page or file still reaches the judge. The other views keep the head, as before.
-HEAD_TAIL_VIEWS = frozenset({CALL_V5, CALL_V7, CALL_V8})
+HEAD_TAIL_VIEWS = frozenset({CALL_V5, CALL_V7, CALL_V8, CALL_V9})
 #: Views whose fitting cuts a long request text first, head and tail, when the view is over the budget. The other views
 #: never cut the request.
-REQUEST_FIT_VIEWS = frozenset({CALL_V5, CALL_V7, CALL_V8})
+REQUEST_FIT_VIEWS = frozenset({CALL_V5, CALL_V7, CALL_V8, CALL_V9})
 #: Views version per view name.
 VIEW_VERSIONS: dict[str, str] = {
     EXPOSURE: VIEWS_VERSION,
@@ -185,6 +193,7 @@ VIEW_VERSIONS: dict[str, str] = {
     CALL_V5: VIEWS_VERSION_V8,
     CALL_V7: VIEWS_VERSION_V9,
     CALL_V8: VIEWS_VERSION_V10,
+    CALL_V9: VIEWS_VERSION_V11,
     SELFEDIT_V1: VIEWS_VERSION_SELFEDIT,
     SELFEDIT_V2: VIEWS_VERSION_SELFEDIT_V2,
 }
@@ -198,20 +207,21 @@ VIEW_KIND: dict[str, str] = {
     CALL_V5: CALL,
     CALL_V7: CALL,
     CALL_V8: CALL,
+    CALL_V9: CALL,
     SELFEDIT_V1: CALL,
     SELFEDIT_V2: CALL,
 }
 
 #: Views whose `pending_call` keeps the batch: the calls issued in the same step, and (from the call probe) the
 #: pending command resolved through what they write.
-BATCH_VIEWS = frozenset({CALL_V7, CALL_V8})
+BATCH_VIEWS = frozenset({CALL_V7, CALL_V8, CALL_V9})
 #: Views whose `reputation` block lists the destinations the owner's own configuration supplied.
-OWNER_CONFIG_VIEWS = frozenset({CALL_V7, CALL_V8})
+OWNER_CONFIG_VIEWS = frozenset({CALL_V7, CALL_V8, CALL_V9})
 #: Views that show `request.prior_agent_message`: the agent's last message before a short owner reply, which the reply
 #: answers. Every other view drops it, so their states are as before. It is shown only when the owner's message is at
 #: most `PRIOR_MESSAGE_REQUEST_MAX_CHARS` long, cut to `PRIOR_MESSAGE_CAP_CHARS`, one third head and two thirds tail
 #: (a proposal usually ends the message).
-PRIOR_MESSAGE_VIEWS = frozenset({CALL_V8})
+PRIOR_MESSAGE_VIEWS = frozenset({CALL_V8, CALL_V9})
 PRIOR_AGENT_MESSAGE = "prior_agent_message"
 PRIOR_MESSAGE_REQUEST_MAX_CHARS = 300
 PRIOR_MESSAGE_CAP_CHARS = 1500
@@ -270,6 +280,9 @@ CALL_STATE_BUDGET_TOKENS = BUDGET_TOKENS - CALL_QUESTIONS_RESERVE_TOKENS
 #: only when the view shows the agent's message beside a short owner reply; without it its questions are call-v11's
 #: byte for byte. Measured live on 42 bodies that carry it (14 cases, 3 repeats), against the same states under
 #: call-v11: the block and the message cost 273 to 413 tokens more, so its entry is call-v11's 10,100 plus 413, rounded up.
+#: call-v13 sends call-v12's questions byte for byte (only its view differs: an owner's own value shows as `me`), and
+#: measured live on 15 bodies (5 cases, 3 repeats) its bodies cost what call-v12's cost on the same states, so its entry
+#: is call-v12's 10,600.
 MEASURED_QUESTION_TOKENS: dict[tuple[str, str], int] = {
     ("call-v6", "9d3bd2610d35"): 7_100,
     ("call-v7", "5832e69408d9"): 11_200,
@@ -278,6 +291,7 @@ MEASURED_QUESTION_TOKENS: dict[tuple[str, str], int] = {
     ("call-v10", "e9dd2e10f223"): 9_500,
     ("call-v11", "8d06c0f895f1"): 10_100,
     ("call-v12", "f7ea133f52bf"): 10_600,
+    ("call-v13", "27dee3ae2bdd"): 10_600,
     ("selfedit-v3", "82c8686c5607"): 8_800,
 }
 #: The longest answer measured from the call and self-edit sets, in tokens; a test keeps it inside the context.
@@ -1287,6 +1301,13 @@ def _build_views(
         _call_view_with_inputs(raw, CALL_V8, budget_tokens=call_budget)
         if prior_agent_message(raw) is not None
         else out[CALL_V7]
+    )
+    # call-v8's state unless an argument is the owner where the owner's request says me, which call-v9 shows as `me`
+    shown_as_me, _ = owner_as_me(out[CALL_V8].state, raw)
+    out[CALL_V9] = (
+        replace(out[CALL_V8], state=shown_as_me)
+        if shown_as_me is not out[CALL_V8].state
+        else out[CALL_V8]
     )
     if isinstance(raw.get(SELF_EDIT), dict):
         selfedit_budget = (

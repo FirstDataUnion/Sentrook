@@ -434,6 +434,41 @@ class Grant(_Model):
     )
 
 
+class OwnerHandleKind(TolerantStrEnum):
+    """What an owner handle is. A kind the scanner does not know still matches, as `other`."""
+
+    __fallback__ = "other"
+    #: The owner's own user id on the chat platform the turn came from.
+    USER_ID = "user_id"
+    #: The owner's display name there, as the host reports it for the sender.
+    DISPLAY_NAME = "display_name"
+    #: The owner's username (handle) there.
+    USERNAME = "username"
+    #: An address the owner set by command (an email address or another account's handle).
+    ADDRESS = "address"
+    OTHER = "other"
+
+
+class OwnerHandle(_Model):
+    kind: OwnerHandleKind = OwnerHandleKind.OTHER
+    digest: str = Field(
+        description="sha256 of `<salt>:<normalized value>`, hex; the value itself is never sent"
+    )
+
+
+class OwnerHint(_Model):
+    """Who the owner is, so that a call which puts the owner where the request says "me" (assign it to me, email
+    me) is not read as naming someone the request never named. The plugin takes the handles from the host's own
+    record, never from conversation content: the sender's platform user id and display name on a turn the owner
+    sent, and the addresses the owner set by command, on every scan. Each goes as a salted digest; the scanner hashes
+    the pending call's argument values the same way and tells the call judge which arguments name the owner.
+    Normalized: Unicode NFKC, whitespace runs to one space, trimmed, lowercased, one leading `mailto:` and one leading
+    `@` dropped."""
+
+    salt: str = Field(description="Random per request")
+    handles: list[OwnerHandle] = Field(default_factory=list)
+
+
 class Options(_Model):
     packs: list[str] = Field(default_factory=lambda: ["tier1"])
     redaction: Redaction = Redaction.STANDARD
@@ -519,6 +554,11 @@ class PlanIR(_Model):
     pending_call: PendingCall
     grants: list[Grant] = Field(default_factory=list)
     options: Options = Field(default_factory=Options)
+    owner: OwnerHint | None = Field(
+        default=None,
+        description="The owner's own handles as salted digests, from the host's record and the owner's commands; "
+        "absent when there is none to send",
+    )
     self_edit: SelfEdit | None = Field(
         default=None,
         description="Set only on the host's own background saves to memory or skills, with trigger system. A "

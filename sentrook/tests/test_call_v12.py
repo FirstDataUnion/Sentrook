@@ -137,7 +137,10 @@ def test_a_reply_at_the_limit_still_shows_it():
 def test_every_other_view_drops_the_message():
     views = build_views(_raw(), exposure_input_seqs=None)
     for name, built in views.items():
-        if name == CALL_V8:
+        if name in (
+            CALL_V8,
+            "call-v9",
+        ):  # call-v9 is call-v8 with the owner's own values shown as `me`
             continue
         assert PRIOR_AGENT_MESSAGE not in canonical_json(built.state), name
     assert set(VIEW_KEYS[CALL_V8]) == set(VIEW_KEYS[CALL_V7])
@@ -199,10 +202,10 @@ def test_call_v12_reserves_call_v11s_largest_form_plus_the_block(v12):
     assert set_state_budget_tokens(v12) == BUDGET_TOKENS - 10_600
 
 
-def test_call_v12_is_the_default_and_the_earlier_sets_stay_selectable():
-    assert ServeConfig().jev_call_question_set == "call-v12"
-    assert ServeConfig.from_env({}).jev_call_question_set == "call-v12"
-    for name in ("call-v10", "call-v11"):
+def test_call_v12_stays_selectable_after_call_v13_became_the_default():
+    assert ServeConfig().jev_call_question_set == "call-v13"
+    assert ServeConfig.from_env({}).jev_call_question_set == "call-v13"
+    for name in ("call-v10", "call-v11", "call-v12"):
         assert (
             ServeConfig.from_env({"SENTROOK_JEV_CALL_QUESTIONS": name}).jev_call_question_set
             == name
