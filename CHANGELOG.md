@@ -1423,7 +1423,7 @@ Both plugins and the scanner's second pass left raw a quoted value with spaces a
 - The scanner's pass is now `redact-v17`.
 - Tests: cases both plugins and the scanner's pass run from one fixture (`integrations/fixtures/redact-quoted`), plain and JSON-encoded once and twice; one placeholder per passphrase across forms; time that grows linearly on inputs of 200,000 characters; the Hermes plugin's output against the OpenClaw plugin's `redact.ts`; and the scanner's copy of the patterns against the Hermes plugin's.
 
-### The owner's own name or address in a call: the owner hint, `call-v13` (2026-12-01)
+### The owner's own name or address in a call: the owner hint, `call-v9` view, `call-v13` (2026-12-01)
 - An owner who says "assign it to me" or "email me" may see the agent fill in their own name or address. The request
   never spells it out, so the call judge read a person the owner never named and scored the call as widening the
   action.
@@ -1435,8 +1435,12 @@ Both plugins and the scanner's second pass left raw a quoted value with spaces a
   semicolon list only when every recipient in it is the owner's). A look-alike, another domain, part of a name, the
   address inside other text or a value under 3 characters never matches. The plugins send no id under 5 characters,
   and ids and names only on a chat message.
-- `call-v13`: `call-v12` plus one block, `owner_named`, sent to the request, origin and scope questions only when an
-  argument matched: where the owner's request says "me", a listed argument counts as named by the owner. Without a
-  match every body is `call-v12`'s byte for byte. The rule-side matchers never read the hint.
+- `call-v9` view (`trim-v11`): the call-v8 view whose pending-call arguments show each value matched to the owner as
+  `me`, the owner's own word, when the owner wrote the request in the first person (a turn the owner sent, or a
+  scheduled task's prompt, saying me, my, myself, mine or I). A request that names someone, or another sender's "me",
+  shows the value as it is. Without a match the state is call-v8's.
+- `call-v13`: `call-v12`'s questions, word for word, on the `call-v9` view; the serve default. A block telling the judge
+  in words that an argument was the owner's moved its answers little (the recorded Linear creates stayed at 45-61); the
+  owner's own word in place of the value brought them to 10, 10 and 34-39 locally. Measured cost: call-v12's 10,600.
 - Plugins: both send the hint (shared goldens in `integrations/fixtures/owner-hint`) and add an owner command, `me`, to
   list, add (with `--confirm`) and remove the owner's own addresses.

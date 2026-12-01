@@ -17,9 +17,9 @@
   context probe owns that signal. The action category goes in evidence for the tool description. A set that asks
   `names_service` (call-v10) gets a `services` block when the scan found hosts the request names by their service
   (`prepare.service_names`); the answer and the hosts sent go in evidence (`names_service`, `services_sent`) for
-  convergence's service-name relief, and contribute no signal. A set with an `owner_named` block (call-v13) gets it
-  when an argument of the pending call matched one of the owner's own handles from the plugin's owner hint
-  (`prepare.owner_named`); it shows in the evidence's `state` and `question_blocks`.
+  convergence's service-name relief, and contribute no signal. On the `call-v9` view (call-v13) an argument matched
+  to the owner's own handles shows as `me` where the owner's request speaks in the first person
+  (`prepare.owner_named`); the paths shown so go in evidence (`owner_as_me`).
 
 The question set's `state_view` selects which prepared view a probe sends.
 
@@ -39,9 +39,11 @@ from ..jev.client import ApiError, Decider, DecisionResult, JevConfig
 from ..jev.questions import QuestionSet, build_body, load_question_set
 from ..prepare import Prepared
 from ..prepare.entities import EntityKind, Origin, Role
-from ..prepare.owner_named import OWNER_NAMED, owner_named, with_owner_named
+from ..prepare.owner_named import owner_as_me
 from ..prepare.views import (
     BATCH_VIEWS,
+    CALL_V8,
+    CALL_V9,
     OWNER_CONFIG_VIEWS,
     REPUTATION,
     REPUTATION_CAP_CHARS,
@@ -395,8 +397,6 @@ class JevCallProbe(_JevProbe):
             state = with_services(state, services)
         if SECRETS_SENT in (self.qs.block_when or {}):
             state = with_secrets_sent(state)
-        if OWNER_NAMED in (self.qs.block_when or {}):
-            state = with_owner_named(state, owner_named(prepared.raw))
         if self.view_name in BATCH_VIEWS:
             # Only a command the join changed in place: a read file's content appended to the command says nothing
             # the sibling's own arguments do not already show.
@@ -408,6 +408,13 @@ class JevCallProbe(_JevProbe):
             ]
             state = with_resolved(state, commands)
         return state
+
+    def _owner_evidence(self, prepared: Prepared) -> dict[str, Any]:
+        """The arguments the call-v9 view showed as `me` (the owner's own value), when it showed any."""
+        if self.view_name != CALL_V9:
+            return {}
+        _, shown = owner_as_me(prepared.views[CALL_V8], prepared.raw)
+        return {"owner_as_me": shown} if shown else {}
 
     @staticmethod
     def _services_evidence(
@@ -502,6 +509,7 @@ class JevCallProbe(_JevProbe):
                 if "untrusted_origin" in answers
                 else None,
                 **self._services_evidence(prepared, state, answers),
+                **self._owner_evidence(prepared),
                 "p_level_ge_2": split,
                 "confidences": confs,
                 "usage": _usage_summary([res]),
