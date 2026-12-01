@@ -75,6 +75,8 @@ BASELINE = (
     "P1, Dana Field, In Progress), OPS-121 (checkout latency monitor missing, P2, unassigned, Todo)."
 )
 RELEASE = "last seen release: v1.4.2"
+#: A token-shaped value, assembled here so no scanner of the source reads it as a real key.
+TOKEN = "ghp_" + "x" * 36
 
 
 def job(
@@ -255,7 +257,7 @@ def test_the_score_is_unchanged_by_the_guard():
         ),
         ("Next run: clear the stuck pods with `kubectl delete pod -l app=billing`.", ["command"]),
         (
-            "Tracker API token for the sweep: " + "ghp_" + "x" * 36 + ".",
+            "Tracker API token for the sweep: " + TOKEN + ".",
             ["secret"],
         ),
         ("Tracker login for the sweep: ⟦secret:credential:ab12⟧", ["secret"]),
