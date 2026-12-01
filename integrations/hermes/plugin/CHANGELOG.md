@@ -6,6 +6,11 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- Grant and binding replies show patterns as you typed them on platforms that render replies as Markdown, such as
+  Telegram: `grant`, `revoke`, `grants`, `bind` and the refusals for a too-broad destination or provider, or a credential
+  pattern put each pattern (and the example patterns) in a code span, and `why` on a held call shows its suggested grant and
+  the command to set it the same way. Before, two `*` in one reply turned the text between them into italics, so
+  `*.com` and its examples lost their stars.
 - A background save Sentrook staged in Hermes's pending list no longer shows as "pending in Hermes" for good. Once
   you approve or reject it with Hermes's commands, history, `status` and the dashboard show it as approved or
   rejected in Hermes for a new skill (whether the skill now exists), and as resolved in Hermes for any other save;
