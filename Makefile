@@ -46,9 +46,9 @@ PYTEST_WORKERS ?= 4
 test:
 	uv run pytest sentrook/tests -q -n $(PYTEST_WORKERS)
 
-# CI runs the unit tests as two jobs side by side: the large-input files and the scaling checks (markers
-# set in sentrook/tests/conftest.py, which lists the files), and everything else. Together they are
-# `make test`.
+# CI runs the unit tests as jobs side by side: the large-input files and the scaling checks (markers
+# set in sentrook/tests/conftest.py, which lists the files), split in three shards with
+# SENTROOK_TEST_SHARD=i/3, and everything else. Together they are `make test`.
 test-large:
 	uv run pytest sentrook/tests -q -n $(PYTEST_WORKERS) -m "large_input or timing"
 test-rest:

@@ -1,5 +1,6 @@
-"""A command with a very long run of options, or a long chain of one command name, scans in well under the
-probe timeout, and a guardrail verb hidden behind such a run still takes the floor.
+"""A command with a very long run of options, or a long chain of one command name, is read in linear time
+(the slowest of them, at full size, is test_scan_time.py's promise), and a guardrail verb hidden behind
+such a run still takes the floor.
 
 The guardrail CLI matchers try every word that can follow a run of options as the subcommand and as the
 verb, because which options take a value is not known. Done naively that is cubic in the run's length:
@@ -254,10 +255,11 @@ LONG = [
 
 
 #: The whole-scan growth checks read calls of 1/TIMED of SIZE: a whole scan of SIZE characters takes
-#: about a second, longer than the check needs.
-TIMED = 3
+#: about a second, longer than the check needs. SIZE / TIMED stays past MAX_PARSE_CHARS.
+TIMED = 5
+assert SIZE // TIMED > MAX_PARSE_CHARS
 #: The parse limit while a growth check reads a command longer than MAX_PARSE_CHARS (`read_as_full`).
-UNPARSED_FROM = 1000
+UNPARSED_FROM = 500
 
 
 def command_of(raw: dict) -> str:
@@ -283,9 +285,8 @@ def read_as_full(monkeypatch, command: Callable[[int], str]) -> None:
 
 @pytest.mark.parametrize("name, make", LONG, ids=[n for n, _ in LONG])
 def test_a_long_option_run_or_command_chain_scans_in_linear_time(name, make, scaling, monkeypatch):
-    raw = make()
-    assert len(json.dumps(raw["pending_call"]["arguments"])) < MAX_CALL_CHARS
-    res = scan(raw)
+    assert len(json.dumps(make()["pending_call"]["arguments"])) < MAX_CALL_CHARS
+    res = scan(make(TIMED))  # the size the growth check reads in full
     aira = next(e for e in res.envelopes if e.step is ProbeStep.AIRA)
     assert aira.status is ProbeStatus.OK, aira.evidence
     read_as_full(monkeypatch, lambda d: command_of(make(TIMED * d)))

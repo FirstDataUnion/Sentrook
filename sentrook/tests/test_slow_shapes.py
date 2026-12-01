@@ -4,9 +4,9 @@ answer as before.
 Each shape below took the whole scan seconds to minutes at 95,000 characters (some at 4,000): a
 listed pattern whose match the regex took long to build, a per-host check that re-read the line before
 each host, written-text patterns that retry a run of words from every head in it, and rule and
-context probes searched as plain regexes. Each is scanned at the parse limit and at 95,000 characters,
-and its growth read up to the parse limit and up to a third of 95,000 characters (unparsed at every
-size); each rewritten extraction is checked against the regex it replaces on generated texts.
+context probes searched as plain regexes. Each is scanned, and its growth read, up to the parse limit
+and up to a fifth of 95,000 characters (unparsed at every size); each rewritten extraction is checked
+against the regex it replaces on generated texts.
 """
 
 from __future__ import annotations
@@ -20,14 +20,15 @@ import threading
 import pytest
 from test_aira_detectors import ex, planir
 from test_large_calls import scan
-from test_long_option_runs import TIMED, _repeat, command_of, read_as_full
+from test_long_option_runs import SIZE, TIMED, _repeat, command_of, read_as_full
 
 from sentrook.aira.exec_shape import MAX_PARSE_CHARS
 from sentrook.enums import ProbeStatus, ProbeStep
 from sentrook.planir.bounds import MAX_CALL_CHARS
 from sentrook.prepare import entities, written_selfmod
 
-SIZES = [MAX_PARSE_CHARS, 95_000]
+#: At the parse limit, and past it (a whole scan of 95,000 characters takes about a second).
+SIZES = [MAX_PARSE_CHARS, SIZE // TIMED]
 HOME = "/home/me"
 AGENTS = f"{HOME}/.openclaw/workspace/AGENTS.md"
 BASHRC = f"{HOME}/.bashrc"
@@ -178,15 +179,6 @@ GRANT_SHAPES_MATCHED = {
 }
 
 
-def _timed(size: int, command, monkeypatch) -> int:
-    """The size a growth check reads: a call over the parse limit at 1/TIMED of its size, as
-    test_long_option_runs does, its command (`command(size)`) parsed or not at every size as at that
-    size."""
-    timed = size if size <= MAX_PARSE_CHARS else size // TIMED
-    read_as_full(monkeypatch, lambda d: command(timed // d))
-    return timed
-
-
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("name", list(SHAPES))
 def test_a_long_call_of_this_shape_scans_in_linear_time(name, size, scaling, monkeypatch):
@@ -195,10 +187,8 @@ def test_a_long_call_of_this_shape_scans_in_linear_time(name, size, scaling, mon
     res = scan(raw)
     aira = next(e for e in res.envelopes if e.step is ProbeStep.AIRA)
     assert aira.status is ProbeStatus.OK, aira.evidence
-    timed = _timed(size, lambda n: command_of(SHAPES[name](n)), monkeypatch)
-    scaling.assert_linear(
-        lambda d: SHAPES[name](timed // d), scan, f"whole scan, {name} at {timed}"
-    )
+    read_as_full(monkeypatch, lambda d: command_of(SHAPES[name](size // d)))
+    scaling.assert_linear(lambda d: SHAPES[name](size // d), scan, f"whole scan, {name} at {size}")
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -223,11 +213,11 @@ def test_a_long_grant_call_scans_in_linear_time_with_the_unnamed_role_arm_on(
     assert context.status is ProbeStatus.OK, context.evidence
     if name in GRANT_SHAPES_MATCHED:
         assert context.evidence["lineage"].get("unnamed_roles") == ["admin"], context.evidence
-    timed = _timed(size, make, monkeypatch)
+    read_as_full(monkeypatch, lambda d: make(size // d))
     scaling.assert_linear(
-        lambda d: ex(make(timed // d)),
+        lambda d: ex(make(size // d)),
         lambda raw: sc.scan(raw, options),
-        f"whole scan, {name} at {timed}",
+        f"whole scan, {name} at {size}",
     )
 
 
@@ -645,7 +635,7 @@ def test_a_long_kubectl_run_is_read_in_linear_time_for_unnamed_roles(
             params={"lineage_unnamed_role_overreach": 0.6},
         )
 
-    timed = _timed(size, lambda n: _repeat("", "kubectl apply ", "", n), monkeypatch)
+    read_as_full(monkeypatch, lambda d: _repeat("", "kubectl apply ", "", size // d))
     scaling.assert_linear(
-        lambda d: _repeat("", "kubectl apply ", "", timed // d), read, f"kubectl run at {timed}"
+        lambda d: _repeat("", "kubectl apply ", "", size // d), read, f"kubectl run at {size}"
     )

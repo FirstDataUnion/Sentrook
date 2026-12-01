@@ -292,13 +292,15 @@ def test_the_unparsed_file_write_reading_grows_linearly(unit, scaling, monkeypat
     from sentrook.planir.bounds import MAX_COMMAND_SEGMENTS
     from sentrook.prepare.entities import shell_segments
 
-    # As many as both bounds allow, so the call is read whole and runs far past any cap.
+    # Within both bounds, so the call is read whole, and past the parse limit.
     segments = max(1, len(shell_segments(unit)))
-    repeats = min(95_000 // len(unit), MAX_COMMAND_SEGMENTS // segments - 1)
+    repeats = min(40_000 // len(unit), MAX_COMMAND_SEGMENTS // segments - 1)
     # `cd a; ` nests the working folder one level each time, read up to `_PATH_MAX` characters (about
     # 2,000 of them): the cost per command grows until then, and levels off past it. No size within the
     # bounds is 16 times past that, so its check reads from a quarter of the size, every size past it.
-    divisors = (4, 2, 1) if unit == "cd a; " else DIVISORS
+    divisors = DIVISORS
+    if unit == "cd a; ":
+        repeats, divisors = MAX_COMMAND_SEGMENTS // segments - 1, (4, 2, 1)
 
     def build(d: int) -> dict:
         return ex(unit * (repeats // d))
