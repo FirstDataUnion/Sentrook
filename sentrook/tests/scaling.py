@@ -47,6 +47,9 @@ SAMPLES = 3
 FLOOR_S = 0.002
 #: The most calls in one sample, whatever the timer says (it guards a timer that does not advance).
 MAX_CALLS = 100_000
+#: A sample also stops after this much wall-clock time, so work that waits (sleep, I/O, a child process)
+#: instead of using this process's CPU ends its sample quickly. A loop guard only: no verdict reads it.
+MAX_SAMPLE_WALL_S = 1.0
 REPORT_ENV = "SENTROOK_SCALING_REPORT"
 #: The scanner's results cached per text: cleared before every timed call, or a repeat call on the same
 #: input would be a cache hit and the check would not time that work.
@@ -122,12 +125,14 @@ class Scaling:
         self.floor_s = floor_s
 
     def _sample(self, work: Callable[[object], object], x: object) -> float:
-        """The mean CPU time of one call, over as many calls as it takes to spend min_sample_s."""
+        """The mean CPU time of one call, over as many calls as it takes to spend min_sample_s (or until
+        MAX_CALLS calls or MAX_SAMPLE_WALL_S of wall-clock time)."""
         spent, calls = 0.0, 0
+        stop_at = time.monotonic() + MAX_SAMPLE_WALL_S
         while calls < MAX_CALLS:
             spent += self.call(work, x)
             calls += 1
-            if spent >= self.min_sample_s:
+            if spent >= self.min_sample_s or time.monotonic() >= stop_at:
                 break
         return spent / calls
 
@@ -214,16 +219,21 @@ def calibrate(run: Callable[[int], object], what: str) -> None:
 
 
 def summarize(paths: Sequence[str]) -> str:
-    """Per test: how many readings, and the lowest, median and highest exponent, highest first."""
+    """Per test: how many readings, and the lowest, median and highest exponent, highest first. A reading
+    whose full-size call is under FLOOR_S is left out, as `assert_linear` would reject it as too small."""
     by_test: dict[str, list[float]] = {}
+    too_small = 0
     for path in paths:
         with open(path, encoding="utf-8") as f:
             for raw in f:
                 row = json.loads(raw)
+                if row["seconds"][-1] < FLOOR_S:
+                    too_small += 1
+                    continue
                 what = " ".join(row["what"].split())[:60]
                 key = f"{row['test']} [{what}] {'/'.join(map(str, row['divisors']))}"
                 by_test.setdefault(key, []).append(row["exponent"])
-    lines = []
+    lines = [f"{too_small} readings under the {FLOOR_S * 1e3:g} ms floor left out"]
     for key, values in sorted(by_test.items(), key=lambda kv: -max(kv[1])):
         values.sort()
         lines.append(

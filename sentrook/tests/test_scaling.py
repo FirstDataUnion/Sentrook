@@ -153,6 +153,24 @@ def test_a_sample_repeats_the_call_until_it_has_spent_enough():
     assert all(math.isclose(s, 0.01) for s in reading.seconds)
 
 
+def test_work_that_waits_instead_of_using_cpu_ends_each_sample_soon(monkeypatch):
+    """Sleep, I/O or a child process spend no CPU here, so the CPU target is never reached: the sample
+    stops on wall-clock time, and the check fails the work as too small to measure."""
+    import time
+
+    monkeypatch.setattr(scaling, "MAX_SAMPLE_WALL_S", 0.02)
+    calls = []
+
+    def call(work, x):
+        calls.append(x)
+        time.sleep(0.005)
+        return 0.0
+
+    with pytest.raises(AssertionError, match="too small"):
+        Scaling(call=call).assert_linear(lambda d: d, lambda x: None, "sleeps")
+    assert len(calls) < 20 * scaling.SAMPLES * len(DIVISORS)
+
+
 def test_only_work_is_timed_and_it_is_warmed_up_first():
     built: list[int] = []
     worked: list[int] = []
@@ -233,14 +251,24 @@ def test_calibrate_never_fails_and_falls_back_to_the_sizes_a_run_accepts(tmp_pat
 
 def test_summarize_lists_the_highest_reading_first(tmp_path):
     report = tmp_path / "r.jsonl"
+    ok = [0.01, 0.04, 0.16]
     rows = [
-        {"test": "t.py::a", "what": "a", "divisors": [16, 4, 1], "exponent": 1.0},
-        {"test": "t.py::a", "what": "a", "divisors": [16, 4, 1], "exponent": 1.2},
-        {"test": "t.py::b", "what": "b", "divisors": [16, 4, 1], "exponent": 1.4},
+        {"test": "t.py::a", "what": "a", "divisors": [16, 4, 1], "seconds": ok, "exponent": 1.0},
+        {"test": "t.py::a", "what": "a", "divisors": [16, 4, 1], "seconds": ok, "exponent": 1.2},
+        {"test": "t.py::b", "what": "b", "divisors": [16, 4, 1], "seconds": ok, "exponent": 1.4},
+        {
+            "test": "t.py::c",
+            "what": "c",
+            "divisors": [16, 4, 1],
+            "seconds": [0, 0, 1e-6],
+            "exponent": 9,
+        },
     ]
     report.write_text("".join(json.dumps(r) + "\n" for r in rows))
-    lines = summarize([str(report)]).splitlines()
+    head, *lines = summarize([str(report)]).splitlines()
+    assert head.startswith("1 readings under")
     assert "t.py::b" in lines[0] and "n=2" in lines[1] and lines[1].startswith(" 1.20 max")
+    assert len(lines) == 2
 
 
 # ----------------------------------------------------------------------------------- routing

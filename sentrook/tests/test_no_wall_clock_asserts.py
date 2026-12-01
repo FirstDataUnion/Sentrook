@@ -28,21 +28,40 @@ SKIPPED = {
     Path(__file__).name,
 }
 
+_TIMER = (
+    r"(?:perf_counter|perf_counter_ns|monotonic|monotonic_ns|process_time|performance\.now|Date\.now|"
+    r"hrtime\.bigint)\(\)"
+)
+_NAME = r"(?:\w*elapsed\w*|\w*spent\w*|took\w*|duration\w*|per_call_\w+)"
+_SHORT = r"(?:dt|ms|secs?|seconds)"
+#: Only a line that asserts counts: a deadline in a polling loop (`while monotonic() - t0 < 5`) is not a
+#: time assert.
+_ASSERTS = re.compile(r"\bassert|\bexpect\(")
+
 PATTERNS = {
-    # A timer read minus a start, compared: `perf_counter() - t0 < 2.0`, `performance.now() - start < 3000`.
+    # A timer read minus a start, compared or handed to a comparing assert:
+    # `perf_counter() - t0 < 2.0`, `(monotonic() - t0) < 2`, `assertLess(perf_counter() - t0, 2)`,
+    # `expect(performance.now() - t0).toBeLessThan(2000)`.
     "time delta compared": re.compile(
-        r"(?:perf_counter|perf_counter_ns|monotonic|monotonic_ns|process_time|performance\.now|Date\.now|"
-        r"hrtime\.bigint)\(\)\s*-\s*[\w.\[\]]+\s*<"
+        _TIMER + r"\s*-\s*[\w.\[\]]+\s*(?:\)\s*)?(?:<|>|,|\.toBe(?:Less|Greater)Than)"
     ),
-    # A measured time held in a variable, compared: `assert spent < 1.0`, `per_call_us < 3000`.
+    # A measured time held in a variable, compared: `assert spent < 1.0`, `assert 2.0 > elapsed`,
+    # `assertLess(elapsed, 2)`, `expect(took).toBeLessThan(5)`, `assert dt < 1`, `assert.ok(ms < 2000)`.
     "measured time compared": re.compile(
-        r"\b(?:elapsed|spent|took|duration|per_call_\w+)(?:\[\d+\])?\s*<=?\s*[\d(]"
+        rf"\b{_NAME}(?:\[\d+\])?\s*[<>]"
+        rf"|[<>]=?\s*{_NAME}\b"
+        rf"|\bassert(?:Less|Greater)\w*\(\s*{_NAME}\b"
+        rf"|\bexpect\(\s*{_NAME}\s*\)\s*\.toBe(?:Less|Greater)Than"
+        rf"|\b{_SHORT}\s*<=?\s*\d"
+        rf"|\d\s*>=?\s*{_SHORT}\b"
     ),
     # The old wall-clock growth helpers, Python and the OpenClaw plugin's copies.
     "old growth helper": re.compile(
         r"(?<![.\w])(?:assert_linear|assert_fast_or_linear|scan_fast|_floor_linear|assertLinear)\("
     ),
 }
+#: The old helpers count wherever they are called; the comparisons only on a line that asserts.
+_ANY_LINE = {"old growth helper"}
 
 BASELINE: dict[str, int] = {
     "integrations/hermes/plugin/tests/test_grants.py": 1,
@@ -88,12 +107,14 @@ def _test_files():
 
 
 def find(text: str) -> list[tuple[int, str]]:
-    """(line number, kind) of each time assert in `text`."""
+    """(line number, kind) of each time assert in `text`, one per line."""
     hits = []
     for number, line in enumerate(text.splitlines(), 1):
+        asserts = bool(_ASSERTS.search(line))
         for kind, pattern in PATTERNS.items():
-            if pattern.search(line):
+            if (asserts or kind in _ANY_LINE) and pattern.search(line):
                 hits.append((number, kind))
+                break
     return hits
 
 
@@ -148,9 +169,19 @@ def test_the_patterns_catch_each_shape():
         "    assert_linear(lambda d: run(d), 'x', bound=2.0)",
         "const [, full] = assertLinear((d) => work(d), 'x');",
         "res = scan_fast(build, 'what')",
+        "assert (time.perf_counter() - t0) < 2.0",
+        "assert elapsed_ms < 100",
+        "dt = time.perf_counter() - t0; assert dt < 1",
+        "assert elapsed < LIMIT",
+        "assert 2.0 > elapsed",
+        "self.assertLess(elapsed, 2.0)",
+        "self.assertLess(time.monotonic() - t0, 2.0)",
+        "assert.ok(ms < 2000);",
+        "expect(performance.now() - t0).toBeLessThan(2000);",
+        "expect(took).toBeLessThan(5000);",
     ]
     for line in must_fire:
-        assert find(line), line
+        assert find(line) == [(1, find(line)[0][1])], line
 
 
 def test_the_patterns_leave_the_rest_alone():
@@ -163,6 +194,10 @@ def test_the_patterns_leave_the_rest_alone():
         "assert len(spent) < 3 and took_over",
         "assert duration_label == 'slow'",
         "if elapsed_ms_text:",
+        "while time.monotonic() - start < 5:",
+        "if (performance.now() - t0 > 100) break;",
+        "assert len(items) < 3",
+        "assert durations == sorted(durations)",
     ]
     for line in must_stay_silent:
         assert not find(line), line
