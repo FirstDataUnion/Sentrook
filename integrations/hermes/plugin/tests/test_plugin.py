@@ -56,6 +56,8 @@ def result(h, cid, text, status="ok"):
 _GENERATED = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
     r"|(?:h|gr|p)-[0-9a-f]{6}"
+    # a hashed ref (`s_` and 12 hex digits, a sender's `u_` and 16), salted per install for a sender
+    r"|[a-z]_[0-9a-f]{12}(?:[0-9a-f]{4})?"
     r"|\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:\d{2})?"
 )
 
@@ -86,6 +88,20 @@ def test_generated_ids_are_dropped_and_everything_else_kept():
     assert "6815" not in json.dumps(
         without_generated_ids({k: sent[k] for k in ("request_id", "sent_at", "hold")})
     )
+
+
+def test_hashed_refs_are_dropped_as_generated_ids():
+    """A sender's ref is salted per install, so it can hold a short test value by chance."""
+    refs = {
+        "by": {"sender_ref": "u_6ffa1424260644f0"},
+        "session": {"session_ref": "s_42426b2fc866", "parent_session_ref": "s_6b2fc8664242"},
+        "run_ref": "r_6af9d6534242",
+        "job": "j_4242aa000000",
+    }
+    assert "4242" not in json.dumps(without_generated_ids(refs))
+    # only a whole value of that shape: the same text inside other text is kept
+    kept = {"text": "ref u_6ffa1424260644f0", "name": "u_4242", "role": "a_main"}
+    assert without_generated_ids(kept) == kept
 
 
 def dump_planirs(name, scans):
