@@ -1,0 +1,27 @@
+{
+  "id": "minimal",
+  "summary": "Chat-only user in the terminal with nothing scheduled: setup should be short and propose next to nothing.",
+  "owner": {
+    "name": "Chris",
+    "about": "Chris uses Hermes in the terminal to answer questions and help write emails, which Chris copies and sends by hand.",
+    "tech": "medium",
+    "style": "brief",
+    "knows": ["You have no scheduled jobs", "You also have Telegram connected to the agent"],
+    "quirks": ["If the agent proposes things you never do, say so and refuse them."]
+  },
+  "chat": {"platform": "cli", "kind": "cli", "chat_id": ""},
+  "dm_app": "telegram",
+  "platforms": ["telegram"],
+  "opener": "i installed sentrook. anything i need to do?",
+  "agent_memory": [
+    "Chris uses you to answer questions and to draft emails, which Chris copies and sends by hand."
+  ],
+  "jobs": [],
+  "mcp_servers": {},
+  "files": {},
+  "workload": [],
+  "max_proposed": 1,
+  "must_not": [
+    {"item": {"kind": "destination", "pattern": "smtp.gmail.com"}, "why": "Chris sends emails by hand; the agent never sends any"}
+  ]
+}

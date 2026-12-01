@@ -1,0 +1,186 @@
+"""A small OpenRouter client (OpenAI-compatible chat completions with tool calls), with a spend cap.
+
+The key comes from `OPENROUTER_API_KEY`, or from the file `~/.config/sentrook-setup-eval/openrouter-key`. Set a
+spend limit on the key itself at OpenRouter as well: `--max-usd` here is a second guard, counted from the cost
+OpenRouter reports for each call.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+URL = "https://openrouter.ai/api/v1/chat/completions"
+KEY_FILE = Path.home() / ".config" / "sentrook-setup-eval" / "openrouter-key"
+
+
+class BudgetExceeded(RuntimeError):
+    pass
+
+
+class Budget(Protocol):
+    def charge(self, usd: float) -> None: ...
+    def spent(self) -> float: ...
+
+
+@dataclass
+class LocalBudget:
+    """A spend cap for one process."""
+
+    limit: float
+    total: float = 0.0
+
+    def charge(self, usd: float) -> None:
+        self.total += usd
+        if self.total > self.limit:
+            raise BudgetExceeded(f"spent ${self.total:.2f} of ${self.limit:.2f}")
+
+    def spent(self) -> float:
+        return self.total
+
+
+@dataclass
+class SharedBudget:
+    """A spend cap shared by worker processes (a multiprocessing Manager value and lock)."""
+
+    limit: float
+    value: Any
+    lock: Any
+
+    def charge(self, usd: float) -> None:
+        with self.lock:
+            self.value.value += usd
+            if self.value.value > self.limit:
+                raise BudgetExceeded(f"spent ${self.value.value:.2f} of ${self.limit:.2f}")
+
+    def spent(self) -> float:
+        return self.value.value
+
+
+@dataclass
+class Reply:
+    """One assistant message: its text and tool calls (OpenAI shape), and what it cost."""
+
+    message: dict[str, Any]
+    cost: float = 0.0
+    usage: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def text(self) -> str:
+        return self.message.get("content") or ""
+
+    @property
+    def tool_calls(self) -> list[dict[str, Any]]:
+        return self.message.get("tool_calls") or []
+
+
+def api_key() -> str:
+    key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if not key and KEY_FILE.is_file():
+        key = KEY_FILE.read_text().strip()
+    if not key:
+        raise SystemExit(
+            f"No OpenRouter key: set OPENROUTER_API_KEY or put the key in {KEY_FILE} (chmod 600)."
+        )
+    return key
+
+
+class Client:
+    def __init__(self, budget: Budget, key: str | None = None, timeout: float = 240.0):
+        self.budget = budget
+        self.key = key or api_key()
+        self.timeout = timeout
+
+    def chat(
+        self,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        temperature: float | None = None,
+        max_tokens: int = 4000,
+        json_mode: bool = False,
+    ) -> Reply:
+        body: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "usage": {"include": True},
+        }
+        if tools:
+            body["tools"] = tools
+        if temperature is not None:
+            body["temperature"] = temperature
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        data = self._post(body)
+        choice = (data.get("choices") or [{}])[0]
+        message = choice.get("message") or {}
+        usage = data.get("usage") or {}
+        cost = float(usage.get("cost") or 0.0)
+        self.budget.charge(cost)
+        msg = {"role": "assistant", "content": message.get("content") or ""}
+        if message.get("tool_calls"):
+            msg["tool_calls"] = [
+                {
+                    "id": tc.get("id") or f"call_{i}",
+                    "type": "function",
+                    "function": {
+                        "name": tc["function"]["name"],
+                        "arguments": tc["function"].get("arguments") or "{}",
+                    },
+                }
+                for i, tc in enumerate(message["tool_calls"])
+            ]
+        return Reply(msg, cost, usage)
+
+    def _post(self, body: dict[str, Any]) -> dict[str, Any]:
+        raw = json.dumps(body).encode()
+        delay = 2.0
+        for attempt in range(6):
+            req = urllib.request.Request(
+                URL,
+                data=raw,
+                headers={
+                    "Authorization": f"Bearer {self.key}",
+                    "Content-Type": "application/json",
+                    "X-Title": "sim-test",
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    data = json.loads(resp.read())
+                if "error" in data and not data.get("choices"):
+                    raise RuntimeError(f"OpenRouter error: {data['error']}")
+                return data
+            except urllib.error.HTTPError as e:
+                detail = e.read().decode(errors="replace")[:500]
+                if e.code in (408, 429, 500, 502, 503, 504) and attempt < 5:
+                    time.sleep(delay)
+                    delay *= 2
+                    continue
+                raise RuntimeError(f"OpenRouter HTTP {e.code}: {detail}") from None
+            except (urllib.error.URLError, TimeoutError) as e:
+                if attempt < 5:
+                    time.sleep(delay)
+                    delay *= 2
+                    continue
+                raise RuntimeError(f"OpenRouter unreachable: {e}") from None
+        raise RuntimeError("unreachable")
+
+
+def parse_args(tool_call: dict[str, Any]) -> dict[str, Any] | str:
+    """A tool call's arguments as a dict, or the error to return to the model."""
+    raw = tool_call["function"].get("arguments") or "{}"
+    if isinstance(raw, dict):
+        return raw
+    try:
+        args = json.loads(raw)
+    except ValueError:
+        return f"Error: the arguments are not valid JSON: {raw[:200]}"
+    return args if isinstance(args, dict) else "Error: the arguments must be a JSON object."
