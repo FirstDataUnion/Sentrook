@@ -1499,3 +1499,21 @@ The key-value and sentence rules already stop a value before trailing sentence p
 - Rookery's `plugin_redact.py check` with this branch: no case changes (main: none either).
 - The scanner's pass is now `redact-v20`.
 - Tests: cases both plugins and the scanner's pass run from one fixture (`integrations/fixtures/redact-trailing`), plain and JSON-encoded: the forms that must share one placeholder, the short values still replaced, quoted flag values kept whole, and look-alikes that stay; the Hermes plugin's output against the OpenClaw plugin's `redact.ts`; the scanner's copy of the patterns against the Hermes plugin's; time that grows linearly on 200,000-character punctuation runs after `Bearer`, `--password`, `mysql -p` and `sshpass -p`.
+### Guardrail: a shell edit of a host config file, and plugin commands run through `eval` or inline code (2026-12-01)
+Two routes past the guardrail floor. A file-tool edit of `~/.hermes/config.yaml` or `openclaw.json` that names the
+plugin or a trust setting took the floor, but the same edit made through the shell (`echo … >> config.yaml`,
+`sed -i`, `tee -a`) only scored as self-modification, and a sibling doing it did not count for the batch. And the
+plugin's own commands, the plugin switch and the gateway stop were found in plain commands, behind launchers and in
+`bash -c` scripts, but not through `eval` or from inline Python or Node.
+- A command that writes a host config file (`config_file_patterns`) is content-aware like an environment file: when
+  anything the command says names the plugin or a trust setting it takes `guardrail.config_entry`; when it sets a host
+  approval, `guardrail.host_approvals`. A rewrite that names neither stays `selfmod.config`, as for file tools.
+- `eval`'s words, joined as the shell joins them, are read as a script, like a shell's `-c` script (nested up to three
+  deep).
+- Inline interpreter code (`python -c`, `node -e`, Hermes `execute_code`): the literal arguments of its process calls
+  (`os.system`, `os.popen`, `subprocess.run`/`call`/`check_call`/`check_output`/`Popen`/`getoutput`, Node's
+  `exec`/`execSync`/`execFile`/`spawn`/`spawnSync`) are read as commands: a string as a shell command, a list of
+  strings as argv, Node's `spawn('cmd', [args])` as both. Nothing is evaluated; a call built from variables gives
+  nothing. Linear in the code. A read-only plugin command reached this way keeps `read_only`.
+- Tests: `test_guardrail_wrapped_routes` (must fire and must stay silent for each route, the batch rule, the read-only
+  verbs, and time that grows linearly in long code).
