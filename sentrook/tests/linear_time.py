@@ -19,11 +19,12 @@ Whole scans of long inputs read up to about 7.3."""
 from __future__ import annotations
 
 import gc
-import importlib
 import os
 import time
 import warnings
 from collections.abc import Callable
+
+import scaling
 
 FACTOR = 4
 LIMIT = 10.0  # t(full) / t(full / FACTOR): linear about 4, quadratic about 16
@@ -40,25 +41,13 @@ ALWAYS_ENV = "SENTROOK_TEST_GROWTH_ALWAYS"
 #: Over its bound, a run must still finish within this many times the bound (with FAST, 6 s locally
 #: and 15 s in CI, half the probe timeout), however linearly it grows.
 CEILING = 3.0
-#: The scanner's results cached per text: cleared before every timed run, or a second run of the same
-#: size would be a cache hit and the growth check would not time that work.
-TEXT_CACHES = (
-    "sentrook.prepare.code_reach.kernel_effects",
-    "sentrook.prepare.code_reach.kernel_reads",
-    "sentrook.prepare.code_reach.python_reach",
-    "sentrook.prepare.credential_home._plain_link_hosts",
-    "sentrook.prepare.credential_home._string_values",
-    "sentrook.prepare.entities._segments_of",
-    "sentrook.prepare.views._protected_spans",
-    "sentrook.prepare.views._secret_spans",
-    "sentrook.aira.detectors._short_program_name",
-)
+#: Set to 1 to also read every growth check with `scaling.py`'s method and report it (its own verdict is
+#: unchanged): for calibrating that method on the existing tests.
+CALIBRATE_ENV = "SENTROOK_SCALING_CALIBRATE"
 
 
 def _clear_text_caches() -> None:
-    for path in TEXT_CACHES:
-        module, name = path.rsplit(".", 1)
-        getattr(importlib.import_module(module), name).cache_clear()
+    scaling.clear_text_caches()
 
 
 def _seconds(run: Callable[[int], object], divisor: int) -> float:
@@ -116,6 +105,8 @@ def _assert_growth(
     at once. Otherwise both sizes run again and the fastest time of each is kept, so a pause during a
     full run does not fail the check and a pause during both small runs does not pass it, while a real
     super-linear pattern grows the same way every time. Returns the fastest times seen at 1/FACTOR and at full size."""
+    if os.environ.get(CALIBRATE_ENV) == "1":
+        scaling.calibrate(run, what)
     small = _seconds(run, FACTOR)
     large = _seconds(run, 1)
     small = min(small, _seconds(run, FACTOR))
@@ -140,6 +131,8 @@ def assert_fast_or_linear(
     `assert_linear`), and a run that is slow but linear passes with a warning, up to CEILING times the
     bound (the fastest full-size time counts)."""
     if spent < bound and os.environ.get(ALWAYS_ENV) != "1":
+        if os.environ.get(CALIBRATE_ENV) == "1":
+            scaling.calibrate(run, what)
         return
     _, large = _assert_growth(run, what)
     _within_ceiling(spent, min(spent, large), bound, what)

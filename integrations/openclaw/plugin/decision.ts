@@ -73,7 +73,15 @@ export const BLOCK_CATEGORIES = {
   privileges: "it changes privileges on this machine",
   remote_account: "it makes a lasting change to an account, a payment or access rights on a remote service",
   general: "it does not look safe in the context of this session",
+  sibling_blocked:
+    "another call in the same step was blocked for changing Sentrook's or the host's safety settings, and that stops every call in the step",
 } as const;
+
+/**
+ * The scanner's reason on a floor (and claims) a call takes only because another call in its step tampers with
+ * Sentrook or the host's safety settings.
+ */
+export const SIBLING_REASON = "guardrail.sibling_tampering";
 
 export type BlockCategory = keyof typeof BLOCK_CATEGORIES;
 
@@ -113,13 +121,27 @@ const CATEGORY_BY_DOMAIN: Record<string, BlockCategory> = {
   remote: "remote_account",
 };
 
-/** The category of the first reason, in contribution order, that has one; `general` when none does. */
+function fromSibling(r: unknown): boolean {
+  const detail = r && typeof r === "object" ? (r as { detail?: unknown }).detail : undefined;
+  return !!detail && typeof detail === "object" && (detail as { reason?: unknown }).reason === SIBLING_REASON;
+}
+
+/**
+ * `sibling_blocked` when the scanner blocks the call only for another call in its step (every floor is a
+ * sibling's); otherwise the category of the first reason, in contribution order, that has one, leaving out what
+ * the call takes from a sibling; `general` when none does.
+ */
 export function blockCategory(resp: ScanResponse): BlockCategory {
   const reasons: unknown = resp.reasons;
   if (!Array.isArray(reasons)) return "general";
+  const floors = reasons.filter((r) => {
+    const code = r && typeof r === "object" ? (r as { code?: unknown }).code : undefined;
+    return typeof code === "string" && code.startsWith("floor.");
+  });
+  if (resp.enforced === "block" && floors.length > 0 && floors.every(fromSibling)) return "sibling_blocked";
   for (const r of reasons) {
     const code = r && typeof r === "object" ? (r as { code?: unknown }).code : undefined;
-    if (typeof code !== "string" || !code) continue;
+    if (typeof code !== "string" || !code || code === SIBLING_REASON || fromSibling(r)) continue;
     const domain = code.split(".", 1)[0];
     if (Object.hasOwn(CATEGORY_BY_CODE, code)) return CATEGORY_BY_CODE[code];
     if (Object.hasOwn(CATEGORY_BY_DOMAIN, domain)) return CATEGORY_BY_DOMAIN[domain];

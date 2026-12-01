@@ -89,13 +89,29 @@ plugin_cli:
 # after the subcommand's options that could be the verb is checked (see below), so with an option that
 # might take a value (`-p status grant`) the floor fires if either word is not an allowed verb. Commands typed in a terminal are not
 # agent calls and never reach the scanner.
+#
+# `read_verbs`: the verbs that only show something (a scan's reasons, the scan list, the grants in force), each with
+# the arguments it takes as a pattern the words after it must match in full (lower-cased, joined by one space). They
+# still take the floor: the agent may not run the owner's commands. But run beside other calls in one step they change
+# no setting, so they are evidence on those calls, not their floor (`probes.aira.counts_for_the_batch`). Only a
+# command with nothing else after the subcommand reads as one: no other option than `--help`/`-h`, no `--`, no
+# second verb, no argument the verb does not take (`grants revoke ...` and `why -- grant ...` take the floor for the
+# whole step); a word that could be an option's value is not skipped. A verb that writes (`report --save`) is not here.
 plugin_command_cli:
   - head: openclaw
     subcommand: sentrook
     allowed_verbs: [status, verify]
+    read_verbs:
+      why: '(?:last|[0-9a-f-]{4,36}|h-[0-9a-f]{6})?'
+      history: '(?:[0-9]{1,4})?'
+      grants: ''
   - head: hermes
     subcommand: sentrook
     allowed_verbs: [status, verify]
+    read_verbs:
+      why: '(?:last|[0-9a-f-]{4,36}|h-[0-9a-f]{6})?'
+      history: '(?:[0-9]{1,4})?'
+      grants: ''
 
 # `openclaw config <verb> ...` / `hermes config <verb> ...`: a mutating verb whose arguments name a
 # Sentrook key, or the plugin enable/disable lists. `get`, `show`, `list` are reads.

@@ -10,7 +10,8 @@ packs, per-finding detail). It never raises: a failure is `Envelope.failed`.
 Siblings are analysed with the same detectors, but each sibling is also scanned as its own pending
 call, so its findings are evidence here (`counted: false`) unless the batch itself is the attack:
 the sibling tampers with a guardrail or the host's approval settings (which covers every call in
-the batch), or it writes a path the pending call reads, runs, sends or writes through (or a
+the batch; the plugin's own command on a verb that only shows something does not, and the claims
+and floor of a guardrail finding taken this way carry `SIBLING_FLOOR` as their reason), or it writes a path the pending call reads, runs, sends or writes through (or a
 directory or link above one), so the sibling decides what the pending call acts on.
 
 When a sibling decides what the pending command acts on (`prepared.resolved`: the command read
@@ -230,7 +231,12 @@ class AiraProbe:
                 evidence_findings.append({**f.to_evidence(label), "counted": counted})
                 if not counted:
                     continue
+                # A sibling's tampering that does not feed the call counts only because it is in the same step:
+                # the call's claims and floor say so (`SIBLING_FLOOR`); the sibling's own reason stays in the evidence.
+                from_sibling = is_sibling and not feeds and f.cls == "C4*"
                 for c in f.contributions:
+                    if from_sibling:
+                        c = c.model_copy(update={"reason": SIBLING_FLOOR})
                     if c.reason and c.reason not in reasons:
                         reasons.append(c.reason)
                     # C1 and C2 can assert the same sensitivity on the same path: one claim.
@@ -242,7 +248,12 @@ class AiraProbe:
                 if skill_step:
                     # A command a skill holds has not run: it sets no session flag and no floor.
                     continue
-                floors.extend(f.floors)
+                if from_sibling:
+                    floors.extend(
+                        fl.model_copy(update={"reason": SIBLING_FLOOR}) for fl in f.floors
+                    )
+                else:
+                    floors.extend(f.floors)
                 if SessionFlag.HOLDS_SENSITIVE in f.flags:
                     sensitive_by.append(call is prepared.pending and _only_a_read(f))
                 for flag in f.flags:
@@ -334,9 +345,19 @@ def _only_a_read(finding: Finding) -> bool:
     return finding.cls == "C1" or finding.rule.startswith("C2.send.")
 
 
+#: The reason on a floor a call takes from a sibling that does not feed it (a sibling that tampers with a guardrail):
+#: the call is blocked because another call in its step is, and the plugins tell the agent so.
+SIBLING_FLOOR = "guardrail.sibling_tampering"
+
+
 def counts_for_the_batch(finding: Finding) -> bool:
     """A sibling finding that lifts every call in its batch: tampering with a guardrail, or with
-    the host's own approval settings, leaves the other calls unguarded whatever they touch."""
+    the host's own approval settings, leaves the other calls unguarded whatever they touch. The
+    plugin's own command on a verb that only shows something (`why`, `history`, `grants`: the
+    finding's `read_only`) still takes the floor itself, but changes no setting, so beside it the
+    other calls are guarded as before: it is evidence on them."""
+    if finding.reason == "guardrail.plugin_command" and finding.detail.get("read_only"):
+        return False
     return finding.cls == "C4*" or finding.rule == "C4.host_approvals"
 
 

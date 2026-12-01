@@ -709,6 +709,13 @@ When a call is blocked the agent is told it was a security block, given a broad 
 sends sensitive data"), and asked not to retry it or work around it unless you tell it to, and to check with you. It
 is not told which checks fired or the risk score; you can see those with `openclaw sentrook why last`.
 
+When the agent runs a Sentrook command itself (any but `status` and `verify`), that call is blocked, read-only ones
+such as `openclaw sentrook why` included. A command that only shows something (`why`, `history`, `grants`) blocks only
+itself: the agent's other calls in the same step are scanned as usual. A call made beside one that changes Sentrook or
+the host's safety settings (a grant, a snooze, a binding, turning the plugin off, editing its settings) is blocked with
+it, and the agent is told it was stopped because another call in the same step was. If you ask the agent to run
+`/sentrook-why`, `/sentrook-history` or `/sentrook-grants` for you, it asks you to type the command yourself.
+
 A review is an OpenClaw approval prompt. In a chat it waits 5 minutes for your answer
 (`approval.interactiveTimeoutMs`) and then denies the call.
 
@@ -1049,7 +1056,8 @@ value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`) or starts w
 any spaces in it (`password='<several words>'`); a value in angle brackets keeps its brackets (`api_key: "<…>"`), and
 one that reads as a placeholder (`"<your-password>"`) is kept; in a link's query (`?password=…&page=2`) the
 next parameter is kept, and a command piped from, substituted or run after a value (`TOKEN=…|curl …`, `TOKEN=…$(…)`,
-`TOKEN=…;curl …`) is kept outside it; a lone word after `|` at the end of a line, or one with a glob or a
+`TOKEN=…;curl …`) is kept outside it, as is trailing punctuation after a value, a Bearer token or a command-line
+flag value (`--password …!`); a lone word after `|` at the end of a line, or one with a glob or a
 `$@`-style parameter in it (`TOKEN=…|sh`, `TOKEN=…|c*rl …`), is read as part of the value, as a password's tail
 would be. So are access codes and PINs named as such ("the gate code is …", `client_pin=…`), passport numbers
 (`⟦secret:identifier:…⟧`) and random-looking values under a key or header (`X-Desk: …`); a number with no such cue
