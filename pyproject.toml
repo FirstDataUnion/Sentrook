@@ -31,6 +31,7 @@ dev = [
     "ruff==0.17.6",
     "jsonschema>=4.23.0",
     "pytest-xdist>=3.6",
+    "pytest-timeout>=2.3",
 ]
 
 [project.scripts]
@@ -52,6 +53,12 @@ packages = ["sentrook/sentrook"]
 [tool.pytest.ini_options]
 testpaths = ["sentrook/tests"]
 pythonpath = ["sentrook"]
+# A test that hangs (an input that backtracks without end) fails here instead of stalling the job.
+timeout = 120
+markers = [
+    "timing: uses the scaling fixture (set by sentrook/tests/conftest.py); runs in the large-input CI job",
+    "large_input: in a file of mostly large inputs (sentrook/tests/conftest.py); runs in the large-input CI job",
+]
 
 [tool.ruff]
 target-version = "py312"

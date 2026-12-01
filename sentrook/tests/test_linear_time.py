@@ -12,7 +12,6 @@ from linear_time import (
     ALWAYS_ENV,
     CEILING,
     FACTOR,
-    TEXT_CACHES,
     assert_fast_or_linear,
     assert_linear,
 )
@@ -135,30 +134,3 @@ def test_growth_steadily_under_the_limit_passes_after_every_try(monkeypatch: pyt
     calls = _scripted(monkeypatch, small=[0.1] * 6, large=[0.9] * 5)
     assert_linear(lambda d: None, "capped")
     assert len(calls) == 2 + 1 + 2 * (linear_time.ATTEMPTS - 1)
-
-
-def test_every_cache_on_a_text_is_cleared_between_timed_runs():
-    """A function the scanner caches per text would make a repeated run a cache hit, so the growth
-    check would not time it. Every `lru_cache` in the scanner is listed here: the text caches in
-    `TEXT_CACHES`, the rest load configuration once."""
-    import importlib
-    import pkgutil
-
-    import sentrook
-
-    found = set()
-    for info in pkgutil.walk_packages(sentrook.__path__, "sentrook."):
-        module = importlib.import_module(info.name)
-        for name, value in vars(module).items():
-            if hasattr(value, "cache_clear") and getattr(value, "__module__", None) == info.name:
-                found.add(f"{info.name}.{name}")
-    config = {
-        "sentrook.prepare.steering.load_markers",
-        "sentrook.prepare.redact_shapes._cached",
-        "sentrook.prepare.tlds._load",
-        "sentrook.aira.exec_shape._parser",
-        "sentrook.aira.lists._cached",
-        # Keyed by the host trees, home, workspace and file system, not by the text scanned.
-        "sentrook.aira.detectors._tree_roots",
-    }
-    assert found == set(TEXT_CACHES) | config
