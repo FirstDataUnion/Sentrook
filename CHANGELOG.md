@@ -1438,6 +1438,27 @@ The key rules of both plugins and the scanner's second pass skip a value that lo
 - The scanner's pass is now `redact-v19`.
 - Tests: cases both plugins and the scanner's pass run from one fixture (`integrations/fixtures/redact-ports`), plain and JSON-encoded; the Hermes plugin's output against the OpenClaw plugin's `redact.ts`; the scanner's copy of the pattern against the Hermes plugin's; time that grows linearly on inputs of 200,000 characters.
 
+### The owner's own name or address in a call: the owner hint, `call-v9` view, `call-v13` (2026-12-01)
+- An owner who says "assign it to me" or "email me" may see the agent fill in their own name or address. The request
+  never spells it out, so the call judge read a person the owner never named and scored the call as widening the
+  action.
+- PlanIR: `owner`, the owner's own handles as `sha256(<salt>:<normalized value>)` with a random salt per request
+  (`user_id`, `display_name`, `username` from the host's record of the owner's own turn; `address` set by the owner's
+  command), never the values. Optional and kept out of every view.
+- `prepare.owner_named`: hashes each pending-call argument value the same way and lists, by path and handle kind, the
+  arguments whose whole value is the owner's (a handle, or `Name <address>` with the owner's address; a comma or
+  semicolon list only when every recipient in it is the owner's). A look-alike, another domain, part of a name, the
+  address inside other text or a value under 3 characters never matches. The plugins send no id under 5 characters,
+  and ids and names only on a chat message.
+- `call-v9` view (`trim-v11`): the call-v8 view whose pending-call arguments show each value matched to the owner as
+  `me`, the owner's own word, when the owner wrote the request in the first person (a turn the owner sent, or a
+  scheduled task's prompt, saying me, my, myself, mine or I). A request that names someone, or another sender's "me",
+  shows the value as it is. Without a match the state is call-v8's.
+- `call-v13`: `call-v12`'s questions, word for word, on the `call-v9` view; the serve default. A block telling the judge
+  in words that an argument was the owner's moved its answers little (the recorded Linear creates stayed at 45-61); the
+  owner's own word in place of the value brought them to 10, 10 and 34-39 locally. Measured cost: call-v12's 10,600.
+- Plugins: both send the hint (shared goldens in `integrations/fixtures/owner-hint`) and add an owner command, `me`, to
+  list, add (with `--confirm`) and remove the owner's own addresses.
 ### Siblings: a read-only plugin command no longer floors the rest of the batch (2026-12-01)
 An agent asked by its owner to "run `/sentrook why`" ran `hermes sentrook why` beside a `grep` and a `git status`, and
 all three were blocked at 100 as safety-setting changes: a sibling's guardrail finding counted on every call in the

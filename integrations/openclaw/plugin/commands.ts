@@ -8,7 +8,8 @@
  * grants and channel bindings set by command, `snooze` relaxes review prompts, `allow` and `deny` (and `approve`,
  * the same as `allow`) answer a call held on an unattended run, `dismiss` takes held calls off the list unanswered, `passes` lists and revokes what those answers set
  * (passes.ts), `notify` says where the notice of a held call goes (see `hold.ts`), `trust-chat` and `trust-user` list
- * and change the chats and people whose messages count as trusted, never as the owner's (trust.ts), and `setup` shows what would stop
+ * and change the chats and people whose messages count as trusted, never as the owner's (trust.ts), `me` lists and
+ * sets the addresses sent, hashed, as the owner's (ownerHint.ts), and `setup` shows what would stop
  * Sentrook asking about routine work and sets it with the screen's code (see `setup.ts`), so only the owner may run
  * them. `snooze` and a session `grant` cover the session the command was sent from; the
  * command line has none, so there a snooze needs `--all` and a session grant `--session`. OpenClaw tells a
@@ -38,6 +39,7 @@ import {
   recentScans,
 } from "./history.ts";
 import { OWNER_ROUTES, refusal } from "./owner.ts";
+import * as ownerHint from "./ownerHint.ts";
 import * as report from "./report.ts";
 import * as runNow from "./runNow.ts";
 import { PLUGIN_VERSION, sessionRef } from "./planir.ts";
@@ -273,6 +275,17 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
         (cfg, o) => hold.runNotify(cfg.stateDir, rest, ctx.chat ?? {}, o.by, new Date(), o.beforeWrite),
         "notify",
       ),
+  },
+  me: {
+    command: "sentrook-me",
+    args: "[add|remove <address>] [--confirm]",
+    description:
+      "What Sentrook sends about who you are (hashed), so a call that assigns or sends to you where you said \"me\" " +
+      "is not read as naming someone else; add or remove an address of yours (your email, another account); adding " +
+      "needs --confirm",
+    cliRest: true,
+    run: (ctx, rest) =>
+      changed(ctx, "me", (cfg, o) => ownerHint.run(cfg.stateDir, rest, o.by, new Date(), CMD, o.beforeWrite), "settings"),
   },
   "trust-chat": {
     command: "sentrook-trust-chat",

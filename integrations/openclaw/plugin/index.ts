@@ -67,6 +67,7 @@ import * as setupReport from "./setupReport.ts";
 import * as snooze from "./snooze.ts";
 import { type HistoryEntry, type JobRunLink, type RunContext, type Session, Store } from "./store.ts";
 import { TrafficLog } from "./traffic.ts";
+import * as ownerHint from "./ownerHint.ts";
 import * as trust from "./trust.ts";
 
 type Json = Record<string, unknown>;
@@ -741,6 +742,19 @@ const plugin = {
           if (!runId) return;
           const patch: Json = {};
           if (hook === "message_received" && !store.loadRun(runId).prompt) patch.prompt = event?.content;
+          // Who OpenClaw says sent the message (its id and the names it has for them), for the owner hint (ownerHint.ts):
+          // the names go only with this same id, and only on a turn whose sender is the owner.
+          if (hook === "message_received") {
+            const meta = event?.metadata ?? {};
+            const id = meta.senderId ?? event?.senderId;
+            if (id !== undefined && id !== null && id !== "") {
+              patch.messageSender = {
+                id: String(id),
+                name: typeof meta.senderName === "string" ? meta.senderName : null,
+                username: typeof meta.senderUsername === "string" ? meta.senderUsername : null,
+              };
+            }
+          }
           remember(runId, ctx, patch);
         }),
       );
@@ -1064,6 +1078,7 @@ const plugin = {
         selfEdit: selfEditBlock,
         trust: trustOf(cfg),
         serverOf: (room) => store.serverOf(`${room.platform}:${room.id}`),
+        ownerAddresses: ownerHint.addressesOf(cfg.stateDir),
       });
       const body = JSON.stringify(built.planir);
       const triggerKind: string = built.planir.trigger.kind;

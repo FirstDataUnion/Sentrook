@@ -487,6 +487,7 @@ command line as `openclaw sentrook <verb>`.
 | `/sentrook-passes [revoke <id>]` | The passes and denials your answers set, with their use counts; remove one by its id |
 | `/sentrook-trust-user add\|remove\|list [<platform>:<user id>] [--confirm]` | People you know: their messages count as from someone you trust, never as yours (see [Trusted people and chats](#trusted-people-and-chats)); adding needs `--confirm` |
 | `/sentrook-trust-chat add\|remove\|list [<platform>:<chat id>] [--owner-only] [--confirm]` | Group chats whose members you all know, the same way; `--owner-only` holds their reviews for you; adding needs `--confirm` |
+| `/sentrook-me [add\|remove <address>] [--confirm]` | What Sentrook sends about who you are, so a call that assigns or sends to you where you said "me" (assign it to me, email me) is not read as naming someone else. Your id, display name and username on the channel go by themselves; `add` sets an address of yours that OpenClaw does not know, such as your email or an account on another service, and needs `--confirm`. Only add your own (see [What is sent](#what-is-sent)) |
 | `/sentrook-setup [apply <code> [1,3] \| discard <id>]` | What would stop Sentrook asking about routine work, each item described by Sentrook; `apply` with the code the list ends with sets them, `--expires 90d` or `--until-revoked` changes how long the grants last (see [Set up with /sentrook-setup](#set-up-with-sentrook-setup)) |
 
 `openclaw sentrook login` and `openclaw sentrook verify` exist only on the command line. There is no session on the command line, so
@@ -1020,6 +1021,12 @@ Data Union Ltd:
   A"), so the scanner can see what you agreed to. It goes only with your own chat messages and only with
   `allowConversationAccess`, marked as the agent's words, not yours, and cut to 2,000 characters (the start and the
   end, where a question usually is).
+- **Who you are, as salted hashes**, so a call that puts you where you said "me" (assign it to me, email me, invite
+  me) is not read as naming someone else: on your own messages, your id on that channel and the display name and
+  username OpenClaw has for you; on every scan, the addresses you set with `/sentrook-me add <address> --confirm`.
+  Each goes as a SHA-256 of the value with a new random salt, never the value itself, and the scanner only compares it
+  with the call's own arguments, which are sent anyway. Nothing about you goes on someone else's message but those
+  addresses. `/sentrook-me` shows what is set; `/sentrook-me remove <address>` stops sending one.
 - **New tool results and file contents since the last check** (up to 256 KB; head and tail are kept), **and your
   last 20 actions** (the session's earlier calls, arguments capped at 4 KB each; `historyLimit` changes the number).
 - **Your operating system, home and workspace folder paths, and the plugin version.** Folder paths can identify you.

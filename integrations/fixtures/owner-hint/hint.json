@@ -1,0 +1,14 @@
+{
+  "_comment": "Which owner handles a scan carries (top-level `owner`): on a turn whose sender is the owner, the sender's own platform user id and display name as the host reports them for that sender (an id under 5 characters is left out, and its name with it; a display name under 3 characters is left out); on every scan, each address the owner set by command. On another sender's turn only those addresses, and no `owner` block at all when there is nothing to send. `expect` lists [kind, value] pairs; each goes as one handle of that kind whose digest is sha256(<salt>:<normalized value>) (see digests.json), in any order, and nothing else goes.",
+  "cases": [
+    {"name": "owner-direct", "sender": "owner", "chat": "direct", "user_id": "4815162342", "display_name": "Mara Quill", "addresses": [], "expect": [["user_id", "4815162342"], ["display_name", "Mara Quill"]]},
+    {"name": "owner-group", "sender": "owner", "chat": "group", "user_id": "4815162342", "display_name": "Mara Quill", "addresses": [], "expect": [["user_id", "4815162342"], ["display_name", "Mara Quill"]]},
+    {"name": "owner-with-address", "sender": "owner", "chat": "direct", "user_id": "4815162342", "display_name": "Mara Quill", "addresses": ["mara.quill@example.test"], "expect": [["user_id", "4815162342"], ["display_name", "Mara Quill"], ["address", "mara.quill@example.test"]]},
+    {"name": "owner-short-name", "sender": "owner", "chat": "direct", "user_id": "4815162342", "display_name": "MQ", "addresses": [], "expect": [["user_id", "4815162342"]]},
+    {"name": "owner-short-id", "sender": "owner", "chat": "direct", "user_id": "4242", "display_name": "Mara Quill", "addresses": [], "expect": []},
+    {"name": "owner-no-name", "sender": "owner", "chat": "direct", "user_id": "4815162342", "display_name": null, "addresses": [], "expect": [["user_id", "4815162342"]]},
+    {"name": "stranger-direct", "sender": "other", "chat": "direct", "user_id": "9990001112", "display_name": "Mara Quill", "addresses": [], "expect": []},
+    {"name": "stranger-group", "sender": "other", "chat": "group", "user_id": "9990001112", "display_name": "Mara Quill", "addresses": [], "expect": []},
+    {"name": "stranger-with-address", "sender": "other", "chat": "group", "user_id": "9990001112", "display_name": "Mara Quill", "addresses": ["mara.quill@example.test"], "expect": [["address", "mara.quill@example.test"]]}
+  ]
+}

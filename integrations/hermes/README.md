@@ -371,6 +371,7 @@ and `hermes sentrook grant` needs `--persistent` or `--session <ref>`.
 | `attended add\|remove\|list [platform] [--confirm]` | Platforms where a person answers Hermes's approval prompts, besides the chat platforms and apps (see [Attended platforms](#attended-platforms)). Adding one loosens Sentrook |
 | `trust-chat add\|remove\|list [<platform>:<chat id>] [--owner-only] [--confirm]` | Group chats or server channels where you know every member (see [Trusted chats and users](#trusted-chats-and-users)). Adding one needs `--confirm` |
 | `trust-user add\|remove\|list [<platform>:<user id>] [--confirm]` | People you know, in any chat (see [Trusted chats and users](#trusted-chats-and-users)). Adding one needs `--confirm` |
+| `me [add\|remove <address>] [--confirm]` | What Sentrook sends about who you are, so a call that assigns or sends to you where you said "me" (assign it to me, email me) is not read as naming someone else. Your user id and display name on the platform go by themselves; `add` sets an address of yours that Hermes does not know, such as your email or an account on another service, and needs `--confirm`. Only add your own (see [What is sent](#what-is-sent)) |
 | `setup [apply <code> [1,3] \| discard <id>]` | What would stop Sentrook asking about routine work, each item described by Sentrook; `apply` with the code the list ends with sets them, `--expires 90d` or `--until-revoked` changes how long the grants last (see [Set up with /sentrook setup](#set-up-with-sentrook-setup)) |
 | `help` | Lists the commands, and says where notices go and which platforms are attended |
 
@@ -1046,6 +1047,12 @@ Data Union Ltd:
   A"), so the scanner can see what you agreed to: the last text the agent wrote on the turn before. It goes only
   with your own chat messages, marked as the agent's words, not yours, and cut to 2,000 characters (the start and
   the end, where a question usually is).
+- **Who you are, as salted hashes**, so a call that puts you where you said "me" (assign it to me, email me, invite
+  me) is not read as naming someone else: on your own messages, your user id and the display name Hermes has for you
+  on that platform; on every scan, the addresses you set with `/sentrook me add <address> --confirm`. Each goes as a
+  SHA-256 of the value with a new random salt, never the value itself, and the scanner only compares it with the
+  call's own arguments, which are sent anyway. Nothing about you goes on someone else's message but those addresses.
+  `/sentrook me` shows what is set; `/sentrook me remove <address>` stops sending one.
 - **New tool results and file contents since the last check** (up to 256 KB; head and tail are kept), **and your
   last 20 actions** (the session's earlier calls, arguments capped at 4 KB each; `history_limit` changes the
   number).
