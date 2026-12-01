@@ -12,7 +12,7 @@ since the version the catalog pins.
   every scan, the addresses you set with the new `/sentrook me add <address> --confirm` (your email, or an account on
   another service). `/sentrook me` shows what is sent and `/sentrook me remove <address>` stops one. The scanner only
   compares the hashes with the call's own arguments, so a look-alike address or another person is still judged as
-  before.
+  before. The setup skill mentions it during setup, as optional.
 - A Telegram bot token inside the Bot API link (`https://api.telegram.org/bot<token>/sendMessage`, the way the API
   is called) is now redacted. The token's digits come straight after `bot`, so the rule for a Telegram token never
   matched there and the token was sent; on its own it was already redacted. The host, `/bot` and the method are kept,

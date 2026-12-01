@@ -8,4 +8,4 @@ the values: on your own messages, your id on that channel and the display name a
 every scan, the addresses you set with the new `/sentrook-me add <address> --confirm` (your email, or an account on
 another service). `/sentrook-me` shows what is sent and `/sentrook-me remove <address>` stops one. The scanner only
 compares the hashes with the call's own arguments, so a look-alike address or another person is still judged as
-before.
+before. The setup skill mentions it during setup, as optional.
