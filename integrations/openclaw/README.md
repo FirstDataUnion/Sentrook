@@ -410,7 +410,7 @@ command line as `openclaw sentrook <verb>`.
 
 | Chat | What it does |
 | --- | --- |
-| `/sentrook status` | Plugin version, mode, thresholds, scan host, whether credentials are set, whether setup is done (you have set items from `/sentrook-setup`), held calls (and the one held most often), where notices go, passes and denials, OpenClaw's own saves by outcome, and any settings Sentrook cannot read |
+| `/sentrook status` | Plugin version, mode, thresholds, scan host, whether credentials are set, whether setup is done (you have set items from `/sentrook-setup`), held calls (and the one held most often), where notices go, passes and denials, OpenClaw's own saves by outcome, and any settings Sentrook cannot read. That is for you outside a room; anyone else, and anyone in a group or channel room, gets a short form: version, mode and whether the scanner is set up (see below) |
 | `/sentrook help` | Lists the commands |
 | `/sentrook-history [n]` | The last n scans (default 10) |
 | `/sentrook-why [request_id\|last]` | One scan in detail: the call itself (secrets masked, long text cut; unless `hideToolCalls` is on), what your grants lowered and which parts of the score no grant covers, and the grants that would allow it next time; with the id from a held-call notice, also the hold, the answers it offers and the command of any grant Sentrook suggests |
@@ -431,8 +431,14 @@ command line as `openclaw sentrook <verb>`.
 `openclaw sentrook login` and `openclaw sentrook verify` exist only on the command line. There is no session on the command line, so
 `openclaw sentrook snooze` needs `--all` and `openclaw sentrook grant` needs `--persistent` or `--session <ref>`.
 
-**Owner only.** `/sentrook status` and `/sentrook help` are open to anyone who can message the agent. The dashed
-commands run only for the owner, from any of three places:
+**Owner only.** `/sentrook status` and `/sentrook help` are open to anyone who can message the agent, but status
+shows the full text only to you outside a room: in your own direct message (a sender in `commands.ownerAllowFrom`,
+listed as `<channel>:<id>` or `<id>`), in the Control UI, or as `openclaw sentrook status` on the machine. OpenClaw
+does not tell `/sentrook` who the owner is, so in a direct message Sentrook reads that list. An entry with a
+wildcard, or an empty list, names no one there, and an owner known only through a linked admin operator profile, or
+a Control UI session without `operator.admin`, gets the short form too. Everyone else, and everyone in a group or channel room (you
+included), gets the version, the mode and whether the scanner is set up, with no file paths, scan host, held-call
+ids or notice chat. The dashed commands run only for the owner, from any of three places:
 
 - **Your own direct message to the agent** on a chat channel: OpenClaw lets the owner (a sender in
   `commands.ownerAllowFrom`, which OpenClaw fills with you when you approve the first pairing, or one linked to an
