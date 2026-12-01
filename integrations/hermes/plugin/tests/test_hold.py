@@ -927,7 +927,12 @@ def test_scan_failure_notice_text_reason_and_key_match_the_shared_cases():
         assert scan_failure_notice.reason_of(_failure(c["failure"])) == c["reason"], c["failure"]
     for c in FIXTURES["scan_failure_notices"]:
         w = c["where"]
-        where = hold.where_text(w["run"], w["session_ref"], w["job_id"], w["job_name"])
+        # the Run line is built as a hold's is: with the run's source, or as a sub-agent of the cron job
+        src = w.get("source")
+        source = hold.passes.source_of(src["kind"], src["value"]) if src else None
+        where = hold.where_text(
+            w["run"], w["session_ref"], w["job_id"], w["job_name"], source, bool(w.get("subagent"))
+        )
         assert where == c["where_text"], c["name"]
         assert scan_failure_notice.quiet_key(w["job_id"], w["session_ref"]) == c["quiet_key"]
         text = scan_failure_notice.notice_text(

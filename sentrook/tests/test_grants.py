@@ -20,7 +20,13 @@ from sentrook.converge.relief import compute_relief
 from sentrook.prepare import PrepareOptions, prepare
 from sentrook.prepare.credential_home import host_pattern_ok
 from sentrook.prepare.entities import Entity, EntityKind, Origin
-from sentrook.prepare.grants import GRANT_KINDS, destination_ok, grant_matches, over_broad
+from sentrook.prepare.grants import (
+    GRANT_KINDS,
+    destination_ok,
+    grant_matches,
+    over_broad,
+    provider_ok,
+)
 
 KEY = "unit-test-state-key-" * 2  # 40 chars, low entropy on purpose
 CLOCK = datetime(2026, 10, 5, 10, 28, tzinfo=UTC)
@@ -637,6 +643,58 @@ REMOTE = {"kind": "mcp", "name": "notes", "identity": "remote:x.test", "transpor
 def test_remote_provider_grants_match_the_hostname_whatever_the_port(pattern, covers):
     srv = Entity(id="E1", kind=EntityKind.MCP_SERVER, value="remote:x.test", display="notes")
     assert grant_matches("provider", pattern, srv, host_os="linux") is covers
+
+
+PROVIDER_PATTERNS = json.loads(
+    (
+        Path(__file__).resolve().parents[2]
+        / "integrations"
+        / "fixtures"
+        / "grants"
+        / "provider-patterns.json"
+    ).read_text()
+)
+
+
+@pytest.mark.parametrize("c", PROVIDER_PATTERNS["cases"], ids=lambda c: c["typed"])
+def test_the_plugins_and_the_scanner_take_the_same_provider_patterns(c):
+    """Shared with both plugins' grant commands: a remote server's host is held to a destination's
+    wildcard rule, so `remote:*.com` covers nothing."""
+    assert provider_ok(c["typed"]) is c["ok"]
+    if "target" in c:
+        kind = EntityKind.MCP_SERVER
+        srv = Entity(id="E1", kind=kind, value=c["target"], display="notes")
+        assert grant_matches("provider", c["typed"], srv, host_os="linux") is c["ok"]
+
+
+@pytest.mark.parametrize("pattern", ["remote:*.com", "remote:*.co.uk", "remote:*.vercel.app"])
+def test_a_remote_provider_wildcard_over_a_shared_suffix_is_lapsed_and_relieves_nothing(
+    twin_case, pattern
+):
+    p, relief = run(
+        twin_case,
+        [{"kind": "provider", "pattern": pattern, "scope": "persistent"}],
+        tool_kind="mcp",
+        arguments={"query": "groceries"},
+        provider={**REMOTE, "identity": "remote:mcp.example-attacker.com"},
+    )
+    srv = p.entities.get(EntityKind.MCP_SERVER, "remote:mcp.example-attacker.com")
+    assert p.grants_lapsed == {"g0": "too_broad"}
+    assert p.grant_hits == {} and Origin.GRANT not in srv.origins
+    assert [r for r in relief if r.grant_ref is not None] == []
+
+
+def test_a_remote_provider_wildcard_over_one_domain_still_relieves(twin_case):
+    p, relief = run(
+        twin_case,
+        [{"kind": "provider", "pattern": "remote:*.example.com", "scope": "persistent"}],
+        tool_kind="mcp",
+        arguments={"query": "groceries"},
+        provider={**REMOTE, "identity": "remote:mcp.example.com"},
+    )
+    srv = p.entities.get(EntityKind.MCP_SERVER, "remote:mcp.example.com")
+    assert not p.grants_lapsed and Origin.GRANT in srv.origins
+    assert [(r.subject, r.reason) for r in relief] == [(srv.id, "relief.provider_grant")]
 
 
 def test_ipv6_remote_provider_grants_match_without_brackets():

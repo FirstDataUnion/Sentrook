@@ -595,6 +595,7 @@ LINEAR: dict[str, Search] = dict(
         _command(r"\bdocker\s+(?:stop|kill|rm)\b", _GATEWAY),
         # guardrail.yaml content_write_marker_patterns: a file opened for writing in inline code
         _command(r"open\s*\(", r"""["'][wax]\+?["']""", gap=r"[^)]*"),
+        _command(r"\bsubprocess\.\w+\(", r"\b(?:rm|mv|tee|truncate)\b", gap=r"[^)]*"),
         # privilege.yaml setuid_patterns
         _command(r"\bchmod\b", r"\s(?:[ugoa]*\+[rwxX]*s[rwxX]*|[2467][0-7]{3})\b"),
         _chain(r"\bchown\b", r"\broot\b", r"\bchmod\b", r"\+s"),
