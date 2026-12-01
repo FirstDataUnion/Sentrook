@@ -620,7 +620,10 @@ def build_planir(
             and trigger["sender"]["relation"] == "owner"
             and len(request_text.strip()) <= PRIOR_MESSAGE_REQUEST_MAX_CHARS
         )
-        prior_text = str((prior_turn or {}).get("assistant_text") or "").strip()
+        prior = prior_turn or {}
+        prior_text = str(
+            prior.get("last_assistant_text") or prior.get("assistant_text") or ""
+        ).strip()
         if owner_reply and prior_text:
             prior_agent_message = prior_message(prior_text, redactor)
     # A background call's turn is the number of the owner turn its request came from.

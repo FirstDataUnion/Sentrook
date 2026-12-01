@@ -6,6 +6,20 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A tool call now carries only the narration of the assistant message that issued it. When a message had tool calls
+  and no text, its calls used to be sent with the text of an earlier message in the same turn, and the scanner read
+  that mismatch (a narration that describes something other than the call) as the call hiding what it does, so a
+  plain call the owner asked for, such as adding a task to a service they granted, could be held for review. The
+  agent's last message beside a short owner reply ("yes", "go ahead") is unchanged: still the last text it wrote on
+  the previous turn.
+- One password or token now gets one placeholder whichever rule found it, and the punctuation after it stays in the
+  text. A Bearer token or an unquoted command-line flag value took the punctuation that followed it into its
+  placeholder: `Authorization: Bearer <token>.` and `the bearer is <token>.` gave two different placeholders for one
+  token, and `--password <value>!`, `mysql -p<value>.` and `sshpass -p <value>.` dropped the `!` or `.`. A Bearer
+  token or a bare flag value now ends before trailing `.`, `:`, `!`, `?`, `)` or `]`, as a key's value and a value in a
+  sentence already did; a quoted flag value (`--token "<value>!"`) keeps all of it, and so does a word that
+  only the punctuation makes a password (`mysql -pchangeme!`). The secret itself was always
+  replaced, and still is: a Bearer token counts on the same 20 characters after `bearer` as before.
 - A password or token that starts with a few digits and a symbol is now redacted whole. After a key, up to five digits
   followed by anything but a letter, a digit or `&`, `,` or `;` were read as a port and the value was sent raw
   (`password=12|<rest>`, `password=12$<rest>`, `token: 99#<rest>`). Digits are now read as a port or a count only when

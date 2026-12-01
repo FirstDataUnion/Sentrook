@@ -1,4 +1,6 @@
-"""The scanner's second redaction pass over the v2 Jev views (`redact-v19`; `redact-v18` read a credential value that
+"""The scanner's second redaction pass over the v2 Jev views (`redact-v20`; `redact-v19` took a Bearer token's or an
+unquoted command-line flag value's trailing punctuation into it (`Bearer <token>.`, `--password <value>!`),
+`redact-v18` read a credential value that
 starts with up to five digits and a symbol as a port and left it raw (`password=12|<rest>`), `redact-v17` left a Telegram bot token
 raw, on its own and in the Bot API link (`https://api.telegram.org/bot<token>/sendMessage`), `redact-v16` left raw a quoted value with
 spaces after a key (`password='<four words>'`, `passphrase: "<words>"`) and a value in angle brackets
@@ -52,7 +54,7 @@ from typing import Any
 from .redact_shapes import load_shapes
 from .redact_shapes import spans as shape_spans
 
-REDACTION_VERSION = "redact-v19"
+REDACTION_VERSION = "redact-v20"
 PLACEHOLDER = "⟦secret:scanner⟧"
 #: Longest private key body searched for its END line; a 4096-bit RSA key is about 3.3k characters.
 PEM_MAX_CHARS = 8000
@@ -535,20 +537,25 @@ def _mysql_password(v: str) -> bool:
 
 #: A command-line value, without its quotes: quoted, up to 256 characters (plain, or with escaped quotes
 #: as in a JSON-encoded result), or bare up to a quote or the end of the command. A bare value keeps an
-#: escaped character but ends at an escaped quote, newline or tab, so the JSON around it stays.
+#: escaped character but ends at an escaped quote, newline or tab, so the JSON around it stays, and its
+#: trailing punctuation is not part of it (`--password <value>.`), unless the value counts only with it
+#: (`mysql -pchangeme!`, a word that the punctuation makes a password); a quoted value keeps all of it.
 _FLAG_VALUE = (
     r"(?:\\?[\"'])?(?P<v>(?!⟦)(?:(?<=\\\")[^\"\\]{1,256}(?=\\\")|(?<=\")(?<!\\\")(?:[^\"\\]|\\.){1,256}(?=\")"
-    r"|(?<=')(?:[^'\\]|\\.){1,256}(?=')|(?<![\\\"'])[^\s;|&⟦\"'\\-](?:[^\s;|&\"'\\]|\\[^\s\"nrt])*))"
+    r"|(?<=')(?:[^'\\]|\\.){1,256}(?=')|(?<![\\\"'])[^\s;|&⟦\"'\\-]"
+    r"(?:(?:[^\s;|&\"'\\]|\\[^\s\"nrt])*(?:[^\s;|&\"'\\.:!?)\]]|\\[^\s\"nrt]))?))"
+    r"(?=(?P<t>[.:!?)\]]*))"
 )
 
 #: Values found by their context: (pattern, check). Group `v` is replaced and the context stays; with a
 #: check, a match counts only when its value passes it.
 _CONTEXT: list[tuple[re.Pattern[str], Callable[[str], bool] | None]] = [
-    # `Authorization: Bearer <token>` (also as a JSON or header pair) and a bare `Bearer <token>`.
+    # `Authorization: Bearer <token>` (also as a JSON or header pair) and a bare `Bearer <token>`: a run of 20 or more
+    # characters after `bearer`; trailing punctuation is not part of the value (`Bearer <token>.`).
     (
         re.compile(
             r"(?i)(?:authorization[\"']?[ \t]*[:=][ \t]*[\"']?)?bearer[ \t]+"
-            r"(?P<v>[^\s\"'⟦\\][^\s\"'\\]{19,})"
+            r"(?P<v>(?=[^\s\"'⟦\\][^\s\"'\\]{19})[^\s\"'⟦\\](?:[^\s\"'\\]*" + _VALUE_END + ")?)"
         ),
         None,
     ),
@@ -1151,6 +1158,9 @@ def _spans(text: str, *, cues: bool = True) -> list[tuple[int, int]]:
                 continue  # code that tests for a key: `if l.startswith('API_KEY='): …`
             if check in _UNQUOTED_CHECKS and (e := _query_value_end(text, m.start(), s, e)) is None:
                 continue
+            if (t := m.groupdict().get("t")) and check is not None and not check(text[s:e]):
+                if check(text[s : e + len(t)]):
+                    e += len(t)  # a word is a password with its punctuation: `mysql -pchangeme!`
             if e > s and (check is None or check(text[s:e])):
                 spans.append((s, e))
     if cues:
@@ -1182,6 +1192,9 @@ def protected_spans(text: str) -> list[tuple[int, int]]:
             s, e = m.span("v")
             if check in _UNQUOTED_CHECKS and (e := _query_value_end(text, m.start(), s, e)) is None:
                 continue
+            if (t := m.groupdict().get("t")) and check is not None and not check(text[s:e]):
+                if check(text[s : e + len(t)]):
+                    e += len(t)  # a word is a password with its punctuation: `mysql -pchangeme!`
             if (
                 e > s
                 and not (check in _STAND_IN_CHECKS and _quoted_stand_in(text, m.start(), s, e))
