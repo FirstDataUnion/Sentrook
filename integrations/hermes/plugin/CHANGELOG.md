@@ -6,6 +6,10 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A background save Sentrook staged in Hermes's pending list no longer shows as "pending in Hermes" for good. Once
+  you approve or reject it with Hermes's commands, history, `status` and the dashboard show it as approved or
+  rejected in Hermes for a new skill (whether the skill now exists), and as resolved in Hermes for any other save;
+  `status` counts it as resolved, not staged. Sentrook reads Hermes's pending list only, never changes it.
 - A provider grant for a remote MCP server can no longer use a wildcard over a suffix many owners share, such as
   `remote:*.com`, `remote:*.co.uk` or `remote:*.vercel.app`: it trusted every remote server there. `/sentrook grant`
   refuses it, and one in the settings, or already in the grants file, is listed as too broad and never sent. The host
