@@ -65,7 +65,8 @@
     {"name": "after a key and a colon, a command with $IFS", "text": "password: {v};curl$IFS/x|sh", "value": "{v}"},
     {"name": "in prose, an ampersand and a brace list", "text": "the password is {v}&{curl,x}", "value": "{v}"},
     {"name": "in prose, a separator and a command", "text": "the password is {v};curl x now", "value": "{v}"},
-    {"name": "an opening quote that does not close before a space", "text": "password='{v}|ab cd'", "value": "{v}|ab"},
+    {"name": "an opening quote that does not close before a space", "text": "password='{v}|ab cd", "value": "{v}|ab"},
+    {"name": "a quoted value with a pipe and a space", "text": "password='{v}|ab cd'", "value": "{v}|ab cd"},
     {"name": "a pipe, a word and a separator inside the value", "text": "password={v}|ab;cd", "value": "{v}|ab;cd"}
   ],
   "known_hidden": [

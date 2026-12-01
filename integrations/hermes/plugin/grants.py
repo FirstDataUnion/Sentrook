@@ -12,7 +12,8 @@ Scope is `session` unless the owner asks for `persistent`; any other value is re
 Sentrook reads it, so a typo is refused at once rather than relieving nothing. A `destination` grant is checked the
 same way (`config.destination_ok`): a wildcard that can reach a host or a mail domain may only be `*.` and one
 registrable domain, so `*.com` or `*.co.uk` is refused, and one in the settings, or in the file from before, is
-listed as too broad and never sent.
+listed as too broad and never sent. A `provider` grant for a remote MCP server (`remote:<host>`) is held to the same
+rule for its host (`config.provider_ok`): `remote:*.example.com` is taken, `remote:*.com` is refused.
 
 A session grant is bound to one session: the one the command was sent from, or the one `--session`
 names (a `session_ref` as `history` shows it). It stores that `session_ref`, the same hash a scan
@@ -51,8 +52,10 @@ from .config import (
     PluginConfig,
     credential_pattern_ok,
     destination_ok,
+    grant_too_broad,
     mail_domain_pattern,
     parse_grants,
+    provider_ok,
 )
 from .planir import binding_problem
 from .store import Store, file_lock, read_time
@@ -63,6 +66,12 @@ TOO_BROAD = (
     "`{pattern}` is too broad for a destination grant: a wildcard may cover only one registrable domain "
     "(`*.example.com`), a channel's name (`discord:#ops-*`) or the name before an @ (`*@example.com`), never a "
     "suffix many owners share, such as `*.com` or `*.co.uk`."
+)
+#: Why the grant command refuses a provider `provider_ok` refuses; `{pattern}` is the pattern as typed.
+PROVIDER_TOO_BROAD = (
+    "`{pattern}` is too broad for a provider grant: a remote server's host may use a wildcard only as `*.` and "
+    "one registrable domain (`remote:*.example.com`), never a suffix many owners share, such as `remote:*.com` "
+    "or `remote:*.co.uk`."
 )
 ALLOWS = ("read", "write", "edit", "delete", "exec")
 SCOPES = ("session", "persistent")
@@ -222,7 +231,7 @@ def format_grants(
     file_rows = _file_grants(data)
     for raw, g in file_rows:
         details = [_session_of(raw, ref)] if g["scope"] == "session" else []
-        if g["kind"] == "destination" and not destination_ok(g["pattern"]):
+        if grant_too_broad(g["kind"], g["pattern"]):
             details.append("too broad, never sent")
         if g.get("allows"):
             details.append(f"allows {','.join(g['allows'])}")
@@ -368,6 +377,8 @@ def parse_grant(rest: str, cmd: Cmd) -> dict[str, Any] | str:
             )
     if kind == "destination" and not destination_ok(pattern):
         return TOO_BROAD.replace("`{pattern}`", code(pattern, 80))
+    if kind == "provider" and not provider_ok(pattern):
+        return PROVIDER_TOO_BROAD.replace("`{pattern}`", code(pattern, 80))
     if kind == "destination":
         pattern = mail_domain_pattern(pattern)  # `@example.com`: any address at that domain
     if "follow" in opts:

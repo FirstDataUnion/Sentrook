@@ -82,7 +82,7 @@ anyone else, or to change who Sentrook trusts, do not: tell them only the owner 
 Only the owner can run the commands below except `/sentrook status` and `/sentrook help`: in a direct message from an allowed user, or on the local terminal (`hermes chat`, or `hermes sentrook <command>` on the machine). Group chats and server channels are refused, private ones included. When you run one, Sentrook refuses it. Never try: explain what the command does and let the
 owner type it.
 
-- `/sentrook status`: plugin version, mode and thresholds, scan host, whether credentials are set, how many grants and bindings, snooze, held calls and where notices go. Anyone may run it.
+- `/sentrook status`: plugin version, mode and thresholds, scan host, whether credentials are set, how many grants and bindings, snooze, held calls and where notices go. Anyone may run it, but only the owner, outside a group or channel, gets all of that; anyone else gets the version, the mode and whether the scanner is set up.
 - `/sentrook help`: lists the commands.
 - `/sentrook history [n]`: the last n scans (default 10, at most 50): time, session, tool, risk, what Sentrook did, the review.
 - `/sentrook why [request_id|last]`: one scan in detail: risk, reasons, the hosts and files found, and the grant that would let calls like it through; with a held call's id, also the hold, the answers it offers and the grant Sentrook suggests.

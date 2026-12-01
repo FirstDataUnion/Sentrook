@@ -606,6 +606,38 @@ def test_a_too_broad_config_grant_is_dropped_and_the_others_still_load(term, mon
     assert report["config grants"] == (True, "3 in config; never sent: cfg-2 (too broad)")
 
 
+PROVIDER_PATTERNS = json.loads((FIXTURES / "provider-patterns.json").read_text())
+
+
+@pytest.mark.parametrize("c", PROVIDER_PATTERNS["cases"], ids=lambda c: c["typed"])
+def test_a_provider_pattern_is_taken_as_sentrook_takes_it(c):
+    """Shared with the OpenClaw plugin's tests and the scanner's: a remote server's host may use a wildcard
+    only as a destination's host may, and one in the settings that does not is never sent."""
+    parsed = grants.parse_grant(f"provider {c['typed']} --persistent", CMD)
+    if c["ok"]:
+        assert parsed == {"kind": "provider", "pattern": c["typed"], "scope": "persistent"}
+    else:
+        assert parsed == PROVIDER_PATTERNS["refusal"].format(pattern=c["typed"])
+    cfg = resolve_config({"grants": [{"kind": "provider", "pattern": c["typed"]}]}, {})
+    assert cfg.unsent_grants == ({} if c["ok"] else {0: "too broad"})
+
+
+def test_a_too_broad_provider_grant_already_in_the_file_is_listed_and_never_sent(term):
+    term.file.parent.mkdir(parents=True, exist_ok=True)
+    entry = {
+        "id": "gr-000001",
+        "kind": "provider",
+        "pattern": "remote:*.com",
+        "scope": "persistent",
+    }
+    term.file.write_text(json.dumps({"grants": [entry]}))
+    sent = relevant_grants([entry], "{}", identity="remote:mcp.example-attacker.com")
+    assert sent == []
+    assert "gr-000001  provider  persistent  `remote:*.com`  too broad, never sent" in slash(
+        term, "grants"
+    )
+
+
 def test_a_too_broad_grant_already_in_the_file_is_listed_and_never_sent(term):
     """A grant set before the plugin refused it, or written into the file by hand."""
     term.file.parent.mkdir(parents=True, exist_ok=True)

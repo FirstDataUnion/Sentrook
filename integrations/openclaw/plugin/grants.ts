@@ -13,7 +13,9 @@
  * changes. Its pattern is checked here as Sentrook reads it, so a typo is refused at once rather than
  * relieving nothing. A `destination` grant is checked the same way (`config.destinationOk`): a wildcard that can
  * reach a host or a mail domain may only be `*.` and one registrable domain, so `*.com` or `*.co.uk` is refused, and
- * one in the config, or in the file from before, is listed as too broad and never sent.
+ * one in the config, or in the file from before, is listed as too broad and never sent. A `provider` grant for a remote
+ * MCP server (`remote:<host>`) is held to the same rule for its host (`config.providerOk`): `remote:*.example.com` is
+ * taken, `remote:*.com` is refused.
  *
  * A session grant is bound to one session: the one the command was sent from, or the one `--session`
  * names (a `session_ref` as `history` shows it). It stores that `session_ref`, the same hash a scan of
@@ -44,9 +46,11 @@ import {
   credentialPatternOk,
   destinationOk,
   type GrantConfig,
+  grantTooBroad,
   mailDomainPattern,
   parseGrants,
   type PluginConfig,
+  providerOk,
 } from "./config.ts";
 import * as folders from "./folders.ts";
 import { bindingProblem, HOST_TASK_KINDS } from "./planir.ts";
@@ -58,6 +62,11 @@ export const TOO_BROAD =
   "`{pattern}` is too broad for a destination grant: a wildcard may cover only one registrable domain " +
   "(`*.example.com`), a channel's name (`discord:#ops-*`) or the name before an @ (`*@example.com`), never a suffix " +
   "many owners share, such as `*.com` or `*.co.uk`.";
+/** Why the grant command refuses a provider `providerOk` refuses; `{pattern}` is the pattern as typed. */
+export const PROVIDER_TOO_BROAD =
+  "`{pattern}` is too broad for a provider grant: a remote server's host may use a wildcard only as `*.` and one " +
+  "registrable domain (`remote:*.example.com`), never a suffix many owners share, such as `remote:*.com` or " +
+  "`remote:*.co.uk`.";
 export const ALLOWS = ["read", "write", "edit", "delete", "exec"];
 export const SCOPES = ["session", "persistent"];
 export const SESSION_REF = /^s_[0-9a-f]{12}$/;
@@ -217,7 +226,7 @@ export function formatGrants(
   const file = fileGrants(data);
   for (const [raw, g] of file) {
     const details = g.scope === "session" ? [sessionOf(raw, ref)] : [];
-    if (g.kind === "destination" && !destinationOk(g.pattern)) details.push("too broad, never sent");
+    if (grantTooBroad(g.kind, g.pattern)) details.push("too broad, never sent");
     if (g.allows?.length) details.push(`allows ${g.allows.join(",")}`);
     if (g.kind === "folder" && stateDir !== null && typeof raw.id === "string") {
       details.push(folders.describe(folders.load(stateDir, raw.id)));
@@ -360,6 +369,8 @@ export function parseGrant(rest: string, cmd: Cmd): ParsedGrant | string {
     }
   }
   if (kind === "destination" && !destinationOk(pattern)) return TOO_BROAD.replace("`{pattern}`", code(pattern, 80));
+  if (kind === "provider" && !providerOk(pattern))
+    return PROVIDER_TOO_BROAD.replace("`{pattern}`", code(pattern, 80));
   if (kind === "destination") pattern = mailDomainPattern(pattern); // `@example.com`: any address at that domain
   if (opts.follow !== undefined) {
     if (kind !== "folder") return "--follow applies to folder grants only.";

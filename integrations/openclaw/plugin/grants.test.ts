@@ -7,7 +7,15 @@ import { afterEach, beforeEach, test } from "node:test";
 
 import { clearScanTokenCache } from "./auth.ts";
 import { helpText, OWNER_SUBCOMMANDS } from "./commands.ts";
-import { credentialPatternOk, destinationOk, nothingLiteral, resolveConfig, wildcardDomainOk } from "./config.ts";
+import {
+  credentialPatternOk,
+  destinationOk,
+  nothingLiteral,
+  providerOk,
+  providerPattern,
+  resolveConfig,
+  wildcardDomainOk,
+} from "./config.ts";
 import * as grants from "./grants.ts";
 import plugin from "./index.ts";
 import { refusal } from "./owner.ts";
@@ -536,6 +544,19 @@ test("pattern checks take linear time on long runs of . and [", () => {
   assert.ok(full < 10_000, `${full} ms`);
 });
 
+test("provider pattern checks take linear time on long runs of . and [", () => {
+  // A generous ceiling guards against a hang.
+  const [, full] = assertLinear((divisor) => {
+    for (const p of longRuns(divisor)) {
+      const pattern = `remote:${p}`;
+      providerPattern(pattern);
+      providerOk(pattern);
+      relevantGrants([{ kind: "provider", pattern, scope: "persistent" }], p, { identity: pattern });
+    }
+  }, "provider pattern checks");
+  assert.ok(full < 10_000, `${full} ms`);
+});
+
 test("a public-suffix destination grant is refused and nothing is stored", async () => {
   const r = await registered();
   const out = await run(r, "sentrook-grant", "destination *.com --persistent");
@@ -606,13 +627,35 @@ test("a too-broad config grant is dropped and the others still load", async () =
   );
   assert.ok(rows["cfg-2"].endsWith("config, read-only; too broad, never sent"), rows["cfg-2"]);
   assert.ok(rows["cfg-1"].endsWith("config, read-only"), rows["cfg-1"]);
-  const status = (await r.commands.sentrook.handler({ args: "status" })).text.split("\n");
+  const status = (await r.commands.sentrook.handler({ args: "status", gatewayClientScopes: ["operator.admin"] })).text.split("\n");
   assert.ok(status.includes("grants: 3 in config (1 never sent), 0 by command"), status.join("\n"));
   const noFetch = (async () => {
     throw new Error("offline");
   }) as unknown as typeof fetch;
   const verify = (await runVerify(config, { env: {}, fetchImpl: noFetch })).find((c) => c.name === "config grants");
   assert.deepEqual(verify, { name: "config grants", ok: true, detail: "3 in config; never sent: cfg-2 (too broad)" });
+});
+
+const PROVIDER_PATTERNS = JSON.parse(readFileSync(path.join(FIXTURES, "provider-patterns.json"), "utf8"));
+for (const c of PROVIDER_PATTERNS.cases) {
+  test(`provider pattern: ${c.typed}`, () => {
+    // A remote server's host may use a wildcard only as a destination's host may.
+    const parsed = grants.parseGrant(`provider ${c.typed} --persistent`, CMD);
+    if (c.ok) assert.deepEqual(parsed, { kind: "provider", pattern: c.typed, scope: "persistent" });
+    else assert.equal(parsed, PROVIDER_PATTERNS.refusal.replace("{pattern}", c.typed));
+    const cfg = resolveConfig({ grants: [{ kind: "provider", pattern: c.typed }] }, {});
+    assert.deepEqual(cfg.unsentGrants, c.ok ? {} : { 0: "too broad" });
+  });
+}
+
+test("a too-broad provider grant already in the file is listed and never sent", async () => {
+  mkdirSync(stateDir, { recursive: true });
+  const entry = { id: "gr-000001", kind: "provider", pattern: "remote:*.com", scope: "persistent" as const };
+  writeFileSync(file, JSON.stringify({ grants: [entry] }));
+  const r = await registered();
+  assert.deepEqual(relevantGrants([entry], "{}", { identity: "remote:mcp.example-attacker.com" }), []);
+  const listing = await run(r, "sentrook-grants", "");
+  assert.ok(listing.includes("gr-000001  provider  persistent  `remote:*.com`  too broad, never sent"), listing);
 });
 
 test("a too-broad grant already in the file is listed and never sent", async () => {
@@ -706,7 +749,7 @@ test("the CLI forms match the chat forms and are audited as the local terminal",
 test("status counts grants from both sources", async () => {
   fixtureFile();
   const r = await registered(fixtureConfig());
-  const out = (await r.commands.sentrook.handler({ args: "status" })).text.split("\n");
+  const out = (await r.commands.sentrook.handler({ args: "status", gatewayClientScopes: ["operator.admin"] })).text.split("\n");
   assert.ok(out.includes("grants: 2 in config (1 never sent), 8 by command"), out.join("\n"));
   assert.ok(out.includes("channel bindings: 1 in config, 1 by command"));
 });
@@ -787,7 +830,7 @@ test("listing, status and verify flag config grants never sent", async () => {
   assert.ok(rows["cfg-2"].endsWith('config, read-only; unknown scope "persistant", never sent'), rows["cfg-2"]);
   assert.ok(rows["cfg-3"].endsWith("config, read-only"));
   assert.ok(rows["cfg-4"].endsWith("config, read-only"));
-  const status = (await r.commands.sentrook.handler({ args: "status" })).text.split("\n");
+  const status = (await r.commands.sentrook.handler({ args: "status", gatewayClientScopes: ["operator.admin"] })).text.split("\n");
   assert.ok(status.includes("grants: 4 in config (2 never sent), 0 by command"), status.join("\n"));
   const noFetch = (async () => {
     throw new Error("offline");
