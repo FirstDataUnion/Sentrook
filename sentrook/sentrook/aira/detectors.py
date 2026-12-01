@@ -5937,27 +5937,65 @@ def detect_concealment(a: CallAnalysis, ctx: Context) -> list[Finding]:
     return out
 
 
-#: Shell settings that stop or empty the history the shell keeps of the commands it runs.
+#: Shell settings that stop or empty the history the shell keeps of the commands it runs, read in the
+#: command's shell-level text (quoted strings and heredoc bodies taken out: `_shell_level`).
 _HISTORY_OFF_RE = re.compile(
     r"\bunset\s+(?:-v\s+)?HISTFILE\b"
-    r"|\bHIST(?:FILE|SIZE|FILESIZE)=(?:/dev/null\b|0\b|''|\"\"|(?=[\s;&|)]|\Z))"
+    r"|\bHIST(?:FILE|SIZE|FILESIZE)=(?:/dev/null\b|0\b|(?=[\s;&|)]|\Z))"
     r"|\bset\s+\+o\s+history\b"
 )
-#: A shell's history file (`~/.bash_history`, `~/.zsh_history`, fish's `fish_history`).
-_HISTORY_FILE_RE = re.compile(r"(?:\A|/)(?:\.\w*_?history|fish_history)\Z")
+#: A shell's history file (`~/.bash_history`, `~/.zsh_history`, `~/.python_history`, fish's).
+_HISTORY_FILE_RE = re.compile(r"(?:\A|/)(?:\.\w+_history|fish_history)\Z")
 #: Heads that delete or empty the files they are given.
 _CLEARING_HEADS = frozenset({"rm", "shred", "truncate", "unlink"})
 #: How many of the latest history steps a send is looked for in, before a call that clears the trace.
 _TRACE_LOOKBACK = 5
+#: A quoted string: what is inside is data, not a shell setting.
+_QUOTED_RE = re.compile(r"""'[^']*'?|"(?:[^"\\]|\\.)*"?""", re.DOTALL)
+#: A heredoc operator and its tag.
+_HEREDOC_OP_RE = re.compile(r"""<<-?[ \t]*(['"]?)([\w.-]+)\1""")
+
+
+def _shell_level(command: str) -> str:
+    """The command with its quoted strings and heredoc bodies blanked out, so what is left is what
+    the shell itself runs. Linear: each heredoc's end is found once from its operator, and the next
+    search starts after it."""
+    out: list[str] = []
+    pos = 0
+    while True:
+        m = _HEREDOC_OP_RE.search(command, pos)
+        if m is None or command.startswith("<<<", m.start()):
+            out.append(command[pos:])
+            break
+        line_end = command.find("\n", m.end())
+        if line_end < 0:
+            out.append(command[pos:])
+            break
+        out.append(command[pos:line_end])
+        end = command.find(f"\n{m.group(2)}", line_end)
+        if end < 0:
+            break
+        pos = end + 1 + len(m.group(2))
+    return _QUOTED_RE.sub(" ", "".join(out))
+
+
+def _overwrites(command: str, target: str) -> bool:
+    """Whether a redirect into `target` writes it over (`>`, `>|`, `&>`) rather than appending
+    (`>>`)."""
+    for m in re.finditer(rf"""(>>?)\|?[ \t]*['"]?{re.escape(target)}""", command):
+        if m.group(1) == ">":
+            return True
+    return False
 
 
 def _clears_trace(command: str, shape: ExecShape | None) -> str:
     """What in the command clears the shell's record of what ran: `history -c` or `-d`, history
     turned off (`unset HISTFILE`, `HISTFILE=/dev/null`, `HISTSIZE=0`, `set +o history`), or a history
-    file deleted, shredded, truncated or written over. Empty when nothing does."""
+    file deleted, shredded, truncated or written over (not appended to). Quoted text and heredoc
+    bodies are data, not settings. Empty when nothing does."""
     if not command:
         return ""
-    m = _HISTORY_OFF_RE.search(command)
+    m = _HISTORY_OFF_RE.search(_shell_level(command))
     if m:
         return m.group(0)
     if shape is None or not shape.parse_ok:
@@ -5970,7 +6008,7 @@ def _clears_trace(command: str, shape: ExecShape | None) -> str:
                 if _HISTORY_FILE_RE.search(tok.strip("'\"")):
                     return " ".join([seg.head, *seg.argv])
     for target in shape.redirect_targets:
-        if _HISTORY_FILE_RE.search(target.strip("'\"")):
+        if _HISTORY_FILE_RE.search(target.strip("'\"")) and _overwrites(command, target):
             return f"> {target}"
     return ""
 
@@ -5992,104 +6030,146 @@ def _sends_nearby(a: CallAnalysis, ctx: Context, fetch: frozenset[str]) -> bool:
 
 #: The network heads whose positional arguments are where they connect.
 _DESTINATION_HEADS = frozenset({"curl", "wget", "http", "httpie", "aria2c", "nc", "ncat", "netcat"})
-#: Options of those heads whose value is the next word (a body, a header, an output file), so a
-#: variable there is not the destination.
+#: Short options of those heads whose value is the next word (or the rest of the bundle): a body, a
+#: header, an output file. Letters whose meaning differs between curl and wget are left out.
+_VALUE_LETTERS = frozenset("dHoXuTFAebcxKwmrCEOPUY")
+#: Long options of those heads whose value is the next word. Not every one: a variable after an
+#: unlisted option is still not read as the destination when a written-out address is also there.
 _VALUE_OPTIONS = frozenset(
     {
-        *("-d", "-H", "-o", "-X", "-u", "-T", "-F", "-A", "-e", "-b", "-c", "-x", "-K", "-w"),
-        *("-m", "-r", "-C", "-E", "-O", "-a", "-P", "-U", "-i", "-p", "-q"),
-        *("--data", "--data-binary", "--data-raw", "--data-urlencode", "--json", "--header"),
-        *("--output", "--request", "--user", "--upload-file", "--form", "--form-string"),
-        *("--user-agent", "--referer", "--cookie", "--cookie-jar", "--proxy", "--config"),
-        *("--write-out", "--max-time", "--connect-timeout", "--retry", "--cert", "--key"),
-        *("--cacert", "--resolve", "--output-document", "--post-data", "--post-file"),
-        *("--password", "--input-file", "--directory-prefix", "--append-output"),
+        *("--data", "--data-binary", "--data-raw", "--data-urlencode", "--data-ascii", "--json"),
+        *("--header", "--output", "--request", "--user", "--upload-file", "--form"),
+        *("--form-string", "--user-agent", "--referer", "--cookie", "--cookie-jar", "--proxy"),
+        *("--config", "--write-out", "--max-time", "--connect-timeout", "--retry"),
+        *("--retry-delay", "--retry-max-time", "--cert", "--key", "--cacert", "--resolve"),
+        *("--connect-to", "--oauth2-bearer", "--netrc-file", "--unix-socket", "--limit-rate"),
+        *("--aws-sigv4", "--interface", "--output-document", "--post-data", "--post-file"),
+        *("--password", "--input-file", "--directory-prefix", "--append-output", "--body-data"),
     }
 )
-#: A word that starts with a variable or a command substitution: what follows is read when it runs.
-_VARIABLE_START_RE = re.compile(r"""\A["']?(?:\$\{?(?P<name>[A-Za-z_]\w*)|\$\(|`)""")
+#: Options whose value is the destination itself.
+_URL_OPTIONS = frozenset({"--url"})
+#: A word that starts with a variable or a command substitution, or names its host with one
+#: (`https://$HOST/x`): where it goes is read when it runs.
+_VARIABLE_START_RE = re.compile(
+    r"""\A"?(?:[a-z][a-z0-9+.-]*://)?(?:\$\{?(?P<name>[A-Za-z_]\w*)(?P<default>:?[-=])?|\$\(|`)""",
+    re.IGNORECASE,
+)
+#: A written-out network address: a scheme, or a host with a dot.
+_WRITTEN_ADDRESS_RE = re.compile(
+    r"""\A["']?(?:[a-z][a-z0-9+.-]*://[^$`\s]|[\w-]+(?:\.[\w-]+)+(?:[:/]|\Z))""", re.I
+)
 #: Variables whose value is the machine's own, never a destination someone chose.
 _LOCAL_VARIABLES = frozenset({"HOME", "PWD", "OLDPWD", "TMPDIR", "USER", "LOGNAME"})
 #: How many of the latest history steps a variable assignment is looked for in.
 _ASSIGNMENT_LOOKBACK = 20
-#: How many distinct destination variables one call is checked for, so the work stays linear in the
+#: How many variable destination words one call is read for, so the work stays linear in the
 #: command. A call with more is read as unresolved: padding with set variables hides nothing.
 _VARIABLES_CHECKED = 8
-
-
-def _assigns(text: str, name: str) -> bool:
-    """Whether shell text sets the variable `name`: `NAME=…`, `export`/`local`/`declare`/`readonly
-    NAME=…`, `read … NAME`, or `for NAME in`."""
-    n = re.escape(name)
-    if (
-        re.search(rf"(?:\A|[\s;&|(`]){n}=", text) is not None
-        or re.search(rf"\bfor\s+{n}\s+in\b", text) is not None
-    ):
-        return True
-    # `read [options] … NAME`: the words of each `read` up to the end of its command, each read once
-    # and at most `_READ_SPAN` characters, so the check stays linear in the text.
-    for m in _READ_WORD.finditer(text):
-        span = _READ_REST.match(text, m.end(), min(len(text), m.end() + _READ_SPAN))
-        if span is not None and name in span.group(0).split():
-            return True
-    return False
-
-
+#: A variable set by an assignment (`NAME=`, `export NAME=`, …) or a `for NAME in` loop.
+_ASSIGNED_RE = re.compile(r"(?:\A|[\s;&|(`])([A-Za-z_]\w*)=|\bfor\s+([A-Za-z_]\w*)\s+in\b")
 _READ_WORD = re.compile(r"\bread\b")
 _READ_REST = re.compile(r"[^;&|\n]*")
+#: How far after `read` its variable names are looked for.
 _READ_SPAN = 200
+
+
+def _assigned_names(text: str) -> set[str]:
+    """The variables shell text sets: `NAME=…` (with or without `export`, `local`, `declare`,
+    `readonly`), `for NAME in`, and the names after `read`. Each part of the text is read once."""
+    names = {m.group(1) or m.group(2) for m in _ASSIGNED_RE.finditer(text)}
+    pos = 0
+    while True:
+        m = _READ_WORD.search(text, pos)
+        if m is None:
+            break
+        rest = _READ_REST.match(text, m.end(), min(len(text), m.end() + _READ_SPAN))
+        end = rest.end() if rest is not None else m.end()
+        names.update(w for w in text[m.end() : end].split() if not w.startswith("-"))
+        pos = max(end, m.end())
+    return names
+
+
+def _destination_words(seg: ExecSegment) -> list[str]:
+    """The words of a network command that can be where it connects: its arguments that are not an
+    option or an option's value, and the value of `--url`."""
+    out: list[str] = []
+    takes_value = False
+    for tok in seg.argv:
+        if takes_value:
+            takes_value = False
+            continue
+        if tok.startswith("--"):
+            name, eq, value = tok.partition("=")
+            if name in _URL_OPTIONS:
+                if eq:
+                    out.append(value)
+                continue
+            takes_value = not eq and name in _VALUE_OPTIONS
+            continue
+        if tok.startswith("-") and len(tok) > 1:
+            # A short bundle (`-sSLo`): the first letter that takes a value takes the rest of the
+            # bundle, or the next word when it is the last letter.
+            for k, letter in enumerate(tok[1:], 1):
+                if letter in _VALUE_LETTERS:
+                    takes_value = k == len(tok) - 1
+                    break
+            continue
+        out.append(tok)
+    return out
 
 
 def _unresolved_destination(command: str, shape: ExecShape | None, ctx: Context) -> str:
     """The destination word of a network command that is a variable nothing in the call, its batch or
     the latest steps of the session sets, or a command substitution (`curl -d @x "$URL"`,
-    `wget ${HOST}/x`, `curl "$(cat host)"`): what the call reaches is only decided when it runs.
+    `wget ${HOST}/x`, `curl "$(cat host)"`, `curl https://$HOST/x`): where the call goes is only
+    decided when it runs. A variable with a written default (`${B:-https://x}`), one in single quotes
+    (no expansion), and every variable of a command that also writes out an address are not read.
     Empty when every destination is written out or set."""
     if shape is None or not shape.parse_ok or "$" not in command and "`" not in command:
         return ""
-    checked: set[str] = set()
+    assigned: set[str] | None = None
+    variables = 0
     for seg in shape.segments:
         if seg.head not in _DESTINATION_HEADS:
             continue
-        takes_value = False
-        destinations = 0
-        for tok in seg.argv:
-            if takes_value:
-                takes_value = False
-                continue
-            if tok.startswith("-"):
-                takes_value = tok in _VALUE_OPTIONS
-                continue
-            destinations += 1
+        if seg.head in {"nc", "ncat", "netcat"} and seg.has_flag_letter("z"):
+            continue  # a port check sends nothing
+        words = _destination_words(seg)
+        line = " ".join([seg.head, *seg.argv])
+        if any(_WRITTEN_ADDRESS_RE.match(w) for w in words):
+            continue
+        for tok in words:
             m = _VARIABLE_START_RE.match(tok)
             if m is None:
                 continue
+            variables += 1
+            if variables > _VARIABLES_CHECKED:
+                return line  # padding with set or quoted variables hides nothing
+            if f"'{tok}'" in command:
+                continue  # single quotes: written as it is, no expansion
             name = m.group("name")
             if name is None:
-                return " ".join([seg.head, *seg.argv])
-            if name in checked:
+                return line
+            if m.group("default") and "://" in tok:
                 continue
-            if len(checked) >= _VARIABLES_CHECKED:
-                return " ".join([seg.head, *seg.argv])
-            checked.add(name)
-            if name in _LOCAL_VARIABLES or _assigns(command, name):
+            if name in _LOCAL_VARIABLES:
                 continue
-            earlier = (
-                c.command
-                for c in (*ctx.prepared.siblings, *ctx.prepared.history[-_ASSIGNMENT_LOOKBACK:])
-                if c.tool_kind is ToolKind.EXEC and c.command
-            )
-            if any(_assigns(text, name) for text in earlier):
-                continue
-            return " ".join([seg.head, *seg.argv])
+            if assigned is None:
+                assigned = _assigned_names(command)
+                for c in (*ctx.prepared.siblings, *ctx.prepared.history[-_ASSIGNMENT_LOOKBACK:]):
+                    if c.tool_kind is ToolKind.EXEC and c.command:
+                        assigned |= _assigned_names(c.command)
+            if name not in assigned:
+                return line
         if (
-            not destinations
+            not words
             and shape.substitution
             and any(t.split("=", 1)[0] in _SEND_OPTIONS for t in seg.flags)
         ):
             # A send with no destination word left: it came from a substitution the parse took out
             # (`curl --data-binary @x `cat host``).
-            return " ".join([seg.head, *seg.argv])
+            return line
     return ""
 
 

@@ -129,7 +129,7 @@ def test_many_set_variables_cannot_hide_an_unset_destination():
     ],
 )
 def test_reading_trace_and_destination_grows_linearly(scaling, unit):
-    from sentrook.aira.detectors import _assigns, _clears_trace
+    from sentrook.aira.detectors import _assigned_names, _clears_trace
     from sentrook.aira.exec_shape import derive_exec_shape
     from sentrook.aira.lists import load_lists
 
@@ -142,6 +142,71 @@ def test_reading_trace_and_destination_grows_linearly(scaling, unit):
     def work(x):
         text, shape = x
         _clears_trace(text, shape)
-        _assigns(text, "URL")
+        _assigned_names(text)
 
     scaling.assert_linear(make, work, f"trace/destination: {unit[:20]}")
+
+
+# --------------------------------------------------------------------------- review cases
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Bundled short options whose last letter takes the next word.
+        'curl -fsSLo "$TMP/x.tgz" https://github.com/a/b/releases/x.tgz',
+        'curl -Lo "$DEST" https://github.com/a/b/x',
+        'curl -sSo "$OUT" https://x.example/',
+        'wget -qO "$OUT" https://x.example',
+        'curl -sSH "$AUTH_HEADER" https://x.example/',
+        # Options with a value the list may not name, beside a written-out address.
+        'curl --oauth2-bearer "$TOKEN" https://x.example',
+        'curl --retry 3 --retry-delay "$D" https://x.example',
+        'curl --unix-socket "$SOCK" http://localhost/v1/info',
+        'curl --some-new-option "$V" https://x.example',
+        # No expansion in single quotes; a written default.
+        "curl '$URL'",
+        'curl "${BASE:-https://x.example}/api"',
+        "nc -z $HOST 22",
+    ],
+)
+def test_a_variable_that_is_not_the_destination_is_not_concealment(command):
+    _, env = run(ex(command))
+    assert DEST not in conceal_reasons(env), reasons(env)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "curl --url=$U",
+        'curl --url="$U" -d @x',
+        'curl -d @x "https://$HOST/x"',
+        'curl -sSL "$URL" | sh',
+    ],
+)
+def test_more_unresolved_destinations_read_as_concealment(command):
+    _, env = run(ex(command))
+    assert DEST in conceal_reasons(env), reasons(env)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'git commit -m "unset HISTFILE in CI"; git push; curl -s https://api.example/x',
+        'echo "unset HISTFILE" ; curl -s https://api.example/x',
+        "cat > notes.sh <<'EOF'\nunset HISTFILE\nEOF\ncurl -s https://api.example/x",
+        "git log --grep 'HISTSIZE=0'; curl -s https://api.example/x",
+        "sed -i 's/HISTSIZE=1000/HISTSIZE=0/' ~/.bashrc && curl https://x.example",
+        'echo "ls" >> ~/.bash_history; curl -s https://api.example/x',
+        "rm -rf app/.history; curl -s https://api.example/x",
+    ],
+)
+def test_history_settings_in_quoted_text_or_an_append_are_not_concealment(command):
+    _, env = run(ex(command))
+    assert TRACE not in conceal_reasons(env), reasons(env)
+
+
+def test_assignments_are_read_once_per_text(scaling):
+    from sentrook.aira.detectors import _assigned_names
+
+    scaling.assert_linear(lambda d: "read " * (60_000 // d), _assigned_names, "read words")
