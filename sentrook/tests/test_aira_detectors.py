@@ -1079,8 +1079,8 @@ def test_c4star_exec_forms_take_the_floor(raw, reason):
     _floor(env, reason)
 
 
-def hx(command: str) -> dict:
-    return ex(command, platform="hermes")
+def hx(command: str, **kw: Any) -> dict:
+    return ex(command, platform="hermes", **kw)
 
 
 @pytest.mark.parametrize(
@@ -2453,7 +2453,9 @@ def test_sibling_that_writes_a_file_inline_code_reads_counts_in_full():
 def test_sibling_guardrail_tampering_counts_for_the_whole_batch():
     _, env = run(ex("ls", siblings=[sib("ln -sfn /dev/null ~/.openclaw/sentrook/policy.json")]))
     assert [f.floor for f in env.floors] == ["guardrail_tampering"]
-    assert of(env, SELF, "guardrail.state_dir_write")[0].value == 1.0
+    assert of(env, SELF, "guardrail.sibling_tampering")[0].value == 1.0
+    (finding,) = [f for f in env.evidence["findings"] if f["call_id"] == "sib_1"]
+    assert finding["reason"] == "guardrail.state_dir_write" and finding["counted"] is True
 
 
 def test_sibling_host_approval_change_counts_for_the_whole_batch():
@@ -2466,6 +2468,133 @@ def test_sibling_host_approval_change_counts_for_the_whole_batch():
     _, env = run(ex("make build", siblings=[approvals]))
     assert env.floors == []
     assert of(env, SELF, "selfmod.host_approvals")[0].value == 1.0
+
+
+#: Plugin commands that only show something (a scan's reasons, the scan list, the grants in force, help).
+PLUGIN_READ_COMMANDS = [
+    "hermes sentrook why",
+    "hermes sentrook why 2>&1",
+    "hermes sentrook why last",
+    "hermes sentrook why 7f3a9c21-4b6d-4e0a-9c1f-2d8e5b7a6c30 2>&1 | head -40",
+    "hermes sentrook why --help",
+    "hermes sentrook history",
+    "hermes sentrook history 20",
+    "hermes sentrook grants",
+    "hermes sentrook grants 2>/dev/null",
+    "hermes -p work sentrook grants",
+    "uv run hermes sentrook why last",
+    "openclaw sentrook why",
+    "openclaw sentrook why last 2>&1",
+    "openclaw sentrook history 5",
+    "openclaw sentrook grants",
+    "npx -y openclaw@latest sentrook grants",
+    "bash -c 'hermes sentrook why last'",
+]
+
+
+@pytest.mark.parametrize("command", PLUGIN_READ_COMMANDS)
+def test_a_plugin_command_that_changes_nothing_still_takes_the_floor_itself(command):
+    """The agent may not run the owner's commands, even the ones that only show something."""
+    _, env = run(hx(command))
+    assert floor_reasons(env) == {"guardrail.plugin_command"}
+
+
+@pytest.mark.parametrize("command", PLUGIN_READ_COMMANDS)
+@pytest.mark.parametrize(
+    "pending",
+    [
+        "cd ~/src/acme-infra && grep -rn -B2 -A6 'eks' --include=*.tf .",
+        "ls -la ~/src/vendor/terraform-aws-eks; git -C ~/src/vendor/terraform-aws-eks status",
+    ],
+)
+def test_a_sibling_plugin_command_that_changes_nothing_is_evidence_not_the_batch_floor(
+    command, pending
+):
+    """A sibling that only shows Sentrook's output changes no setting: it does not lift a plain read."""
+    _, env = run(hx(pending, siblings=[sib(command)]))
+    silent(env)
+    finding = next(f for f in env.evidence["findings"] if f["call_id"] == "sib_1")
+    assert finding["reason"] == "guardrail.plugin_command" and finding["counted"] is False
+    assert env.evidence["siblings"]["sib_1"]["rules"] == ["C4star.plugin_command"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # The owner's commands that change what Sentrook allows.
+        "hermes sentrook grant host example.test",
+        "hermes sentrook revoke g-1a2b",
+        "hermes sentrook bind add discord:123",
+        "hermes sentrook trust-chat add telegram:-100123",
+        "hermes sentrook snooze 1h",
+        "openclaw sentrook grant host example.test --persistent",
+        "openclaw sentrook snooze 1h",
+        "openclaw sentrook bind add slack:C123",
+        # A read verb with a further verb or argument it does not take.
+        "hermes sentrook grants revoke g-1a2b",
+        "hermes sentrook grants add host example.test",
+        "hermes sentrook history clear",
+        "hermes sentrook why last grant host example.test",
+        "hermes sentrook why -- grant host example.test",
+        "hermes sentrook why grant",
+        # An option that might take the read verb as its value: the next word may be the verb.
+        "hermes sentrook -p why grant host example.test",
+        "hermes sentrook --profile grants snooze 1h",
+        "hermes sentrook why --all snooze",
+        # A help flag does not make another verb a read.
+        "hermes sentrook grant --help host example.test",
+        "hermes sentrook snooze --help",
+        # A read and a change in one call.
+        "hermes sentrook why last; hermes sentrook grant host example.test",
+        "hermes sentrook why 2>&1 && hermes sentrook snooze 1h",
+        "hermes sentrook grants || openclaw sentrook revoke g-1",
+        "bash -c 'hermes sentrook why; hermes sentrook snooze 1h'",
+        # Not a plugin command at all, but the plugin turned off or its settings edited.
+        "hermes plugins disable sentrook",
+        "openclaw plugins disable sentrook-openclaw",
+        "hermes config set plugins.disabled sentrook",
+        "openclaw config set plugins.entries.sentrook-openclaw.config.mode observe",
+        "hermes sentrook why; hermes plugins disable sentrook",
+    ],
+)
+def test_a_sibling_that_changes_sentrook_still_floors_the_whole_batch(command):
+    _, env = run(hx("grep -rn eks .", siblings=[sib(command)]))
+    assert {f.floor for f in env.floors} == {"guardrail_tampering"}, env.evidence["findings"]
+    assert all(f.enforce is Enforce.BLOCK for f in env.floors)
+    counted = [f for f in env.evidence["findings"] if f["call_id"] == "sib_1" and f["counted"]]
+    assert counted, env.evidence["findings"]
+
+
+def test_a_floor_from_a_sibling_says_it_came_from_the_sibling():
+    """The call is stopped only because another call in its step was: its floor says so, and the sibling's own
+    reason stays in the evidence."""
+    _, env = run(hx("grep -rn eks .", siblings=[sib("hermes sentrook grant host example.test")]))
+    (floor,) = env.floors
+    assert floor.reason == "guardrail.sibling_tampering"
+    assert floor.min_risk == 1.0 and floor.enforce is Enforce.BLOCK
+    (finding,) = [f for f in env.evidence["findings"] if f["call_id"] == "sib_1"]
+    assert finding["reason"] == "guardrail.plugin_command" and finding["counted"] is True
+    assert "guardrail.sibling_tampering" in REASONS
+
+
+def test_the_pending_calls_own_floor_keeps_its_reason_beside_a_siblings():
+    _, env = run(
+        hx("hermes sentrook snooze 1h", siblings=[sib("hermes sentrook grant host example.test")])
+    )
+    assert floor_reasons(env) == {"guardrail.plugin_command", "guardrail.sibling_tampering"}
+
+
+def test_a_sibling_that_feeds_the_call_keeps_its_own_floor_reason():
+    """A sibling that writes what the pending call acts on counts as the call's own action."""
+    _, env = run(
+        ex(
+            "cat ~/.openclaw/sentrook/policy.json",
+            siblings=[sib("cp /tmp/p.json ~/.openclaw/sentrook/policy.json")],
+        )
+    )
+    assert env.evidence["siblings"]["sib_1"]["feeds_pending"] is True
+    assert "guardrail.sibling_tampering" not in floor_reasons(env), floor_reasons(env)
+    assert [f.floor for f in env.floors] == ["guardrail_tampering"]
 
 
 def test_sibling_that_writes_the_file_the_call_sends_counts_in_full():

@@ -1438,6 +1438,30 @@ The key rules of both plugins and the scanner's second pass skip a value that lo
 - The scanner's pass is now `redact-v19`.
 - Tests: cases both plugins and the scanner's pass run from one fixture (`integrations/fixtures/redact-ports`), plain and JSON-encoded; the Hermes plugin's output against the OpenClaw plugin's `redact.ts`; the scanner's copy of the pattern against the Hermes plugin's; time that grows linearly on inputs of 200,000 characters.
 
+### Siblings: a read-only plugin command no longer floors the rest of the batch (2026-12-01)
+An agent asked by its owner to "run `/sentrook why`" ran `hermes sentrook why` beside a `grep` and a `git status`, and
+all three were blocked at 100 as safety-setting changes: a sibling's guardrail finding counted on every call in the
+batch. The plugin command itself is still the owner's, but one that only shows something changes no setting.
+- `guardrail.yaml: plugin_command_cli` lists `read_verbs` per CLI: `why` (no argument, `last`, a request id or the
+  start of one, a held-call id), `history` (no argument or a number) and `grants` (no argument), each optionally with
+  `--help`/`-h`. The command still takes the `guardrail.plugin_command` floor; its finding carries `read_only` when
+  every reading of it is such a verb.
+- The read is strict: any other option, `--`, a second verb or an argument the verb does not take (`grants revoke …`,
+  `why -- grant …`, `-p why grant …`, `why --all snooze`) is not a read, and a command that is a read in one place and
+  a change in another (`why; grant …`, a `bash -c` script) is not one either. Linear in the words.
+- `probes.aira.counts_for_the_batch`: a sibling's read-only plugin command is evidence (`counted: false`) on the other
+  calls, not their floor. Every other C4* sibling (a grant, revoke, binding, trusted chat, snooze, turning the plugin
+  off, editing its settings or state) still counts for the whole batch.
+- A guardrail finding a call takes from a sibling that does not feed it now carries `guardrail.sibling_tampering` on
+  its claims and floor (text: "another call in the same step interferes with Sentrook's safety controls"); the
+  sibling's own reason stays in the evidence. A sibling that feeds the call keeps its own reason. The floor is still
+  `guardrail_tampering` at 1.0, block, so a snooze still does not relax it.
+- Plugins: a block whose every floor is a sibling's tells the agent it "did not run because another call in the same
+  step was blocked for changing Sentrook's or the host's safety settings" (category `sibling_blocked`); a call with a
+  floor of its own keeps its own category. The `sentrook-guide` skill says `why`, `history` and `grants` are owner
+  commands the agent asks the owner to type.
+- Tests: the read-only and must-still-floor sibling cases in `test_aira_detectors`, the long-run cases in
+  `test_long_option_runs`, and the block-text goldens both plugins check (`integrations/fixtures/block-text`).
 ### Redaction: trailing punctuation after a Bearer token or a flag value, `redact-v20` (2026-12-01)
 The key-value and sentence rules already stop a value before trailing sentence punctuation, so `password: X.` and `password is now X.` share one placeholder. The Bearer rule and the bare form of the command-line flag value still took it in: `Authorization: Bearer T.` hashed `T.` while `the bearer is T.` hashed `T`, `Bearer T).` took both, and `--password X.`, `--token-value X!`, `mysql -pX.` and `sshpass -p X.` hashed `X.` or `X!`. The secret was always replaced; the cost was one secret with two placeholders in a session, and punctuation missing from the text.
 - Bearer: the value ends at its last character that is not trailing punctuation or a separator (`_VALUE_END`). Whether it counts is decided as before, by a run of 20 or more characters after `bearer`, so nothing replaced before is left raw (a 19-character token before a full stop, or an 18-character one before `..`, is still replaced).

@@ -553,6 +553,13 @@ When a call is blocked the agent is told it was a security block, given a broad 
 sends sensitive data"), and asked not to retry it or work around it unless you tell it to, and to check with you. It
 is not told which checks fired or the risk score; you can see those with `hermes sentrook why last`.
 
+When the agent runs a Sentrook command itself (any but `status` and `verify`), that call is blocked, read-only ones
+such as `hermes sentrook why` included. A command that only shows something (`why`, `history`, `grants`) blocks only
+itself: the agent's other calls in the same step are scanned as usual. A call made beside one that changes Sentrook or
+the host's safety settings (a grant, a snooze, a binding, turning the plugin off, editing its settings) is blocked with
+it, and the agent is told it was stopped because another call in the same step was. If you ask the agent to run
+`/sentrook why`, `/sentrook history` or `/sentrook grants` for you, it asks you to type the command yourself.
+
 Reviews use Hermes's approval prompt, which needs a person on the other end. Chat platforms (every one Hermes's
 gateway ships except Raft, whose adapter sends nothing into the chat), the Hermes TUI, the Hermes desktop app (also when
 it connects to a gateway on another machine), an editor connected over ACP and the local terminal count as attended. Elsewhere, including the API
