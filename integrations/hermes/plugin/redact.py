@@ -122,8 +122,11 @@ def _quoted_phrase(lead: str) -> str:
 # inside is a value only when it is not plain words, maybe with a short number (`<your-password>`, `<api key here>`,
 # `<your_api_key_1>`), or a token cut short with an ellipsis.
 _ANGLE_WORDS = re.compile(r"[A-Za-z]+(?:[ _.-]+(?:[A-Za-z]+|[0-9]{1,2}))*")
-# Digits that start a value: up to five, then the value's end, are a port or a count (`x.token:8443/`), not a value.
-_NOT_A_PORT = r"(?![0-9]{1,5}(?![0-9A-Za-z]|[&,;][^\s\"'&,;<>`\\]))"
+# Digits that start a value: up to five, then the value's end (a space, a quote, a backslash, `/` or the end, maybe after
+# up to eight characters of trailing punctuation or separators), are a port or a count (`x.token:8443/`,
+# `password=1234`), not a value. Digits with more of the value after them, after any symbol, are a value
+# (`password=12|<rest>`, `token: 99#<rest>`).
+_NOT_A_PORT = r"(?![0-9]{1,5}(?:/|[.:!?)\],;&]{0,8}(?![^\s\"'<>`\\])))"
 _QUERY_VALUE = re.compile(
     r"[\s\S](?:"
     + _QUERY_VALUE_CHAR
@@ -497,6 +500,14 @@ def _prose_bare(cues: str) -> re.Pattern[str]:
     return re.compile(r"(?i)(?<![A-Za-z0-9_/.⟦-])(?:" + cues + r")[ \t]+" + _PROSE_VALUE)
 
 
+# A Telegram bot token: the bot's id, `:A` and 34 more characters. The Bot API takes it straight after `/bot` in the
+# link (`https://api.telegram.org/bot<token>/sendMessage`), so it may start there as well as after a non-word character
+# or an escaped newline or tab (a JSON-encoded result); the host, `/bot` and the method stay. The scanner's second pass has the same rule.
+TELEGRAM_BOT_TOKEN = (
+    r"(?:(?<![A-Za-z0-9_])|(?<=\\[nrt])|(?<=/bot))[0-9]{5,16}:A[A-Za-z0-9_-]{34}(?![A-Za-z0-9_-])"
+)
+
+
 # (kind, pattern, group, check): when `group` is set only that group is replaced and the key stays; when
 # `check` is set a match counts only when its value passes it. Kinds name a value's own shape (`github`,
 # `jwt`, `private_key`). Every rule that finds a value by its context (a key, a header, a sentence, a URL)
@@ -556,7 +567,7 @@ _SHAPES: list[tuple[str, re.Pattern[str], str | None, Callable[[str], bool] | No
         None,
         None,
     ),
-    ("telegram", re.compile(r"\b\d{5,16}:A[A-Za-z0-9_-]{34}\b"), None, None),
+    ("telegram", re.compile(TELEGRAM_BOT_TOKEN), None, None),
     ("npm", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b"), None, None),
     (
         "aws_access_key",

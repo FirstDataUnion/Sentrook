@@ -1,0 +1,29 @@
+{
+  "_comment": "Digits at the start of a value after a credential key. Up to five digits that end the value (before a space, a quote, a backslash, `/` or the end, maybe after trailing punctuation) are a port or a count and stay; digits with more of the value after them, after any symbol, are part of the value. Both plugins and the scanner's second pass replace `value` in each `redact` case's `text`, and only it, with one placeholder, plain and JSON-encoded; each `stay` text comes back unchanged. `{v}` is a value each suite builds at run time, so no literal here looks like a credential.",
+  "redact": [
+    {"name": "digits, a pipe and the rest", "text": "password=12|{v}", "value": "12|{v}"},
+    {"name": "digits, a dollar and the rest", "text": "password=12${v}", "value": "12${v}"},
+    {"name": "digits, a bang and the rest", "text": "password=123!{v}", "value": "123!{v}"},
+    {"name": "digits, a hash and the rest after a colon", "text": "token: 99#{v}", "value": "99#{v}"},
+    {"name": "digits, a percent sign and the rest", "text": "password=12%{v}", "value": "12%{v}"},
+    {"name": "digits, an at sign and the rest", "text": "secret=4@{v}", "value": "4@{v}"},
+    {"name": "digits, a star and the rest", "text": "api_key=12345*{v}", "value": "12345*{v}"},
+    {"name": "digits, a dot and more", "text": "password=12.{v}", "value": "12.{v}"},
+    {"name": "digits, a colon and more", "text": "password=12:{v}", "value": "12:{v}"},
+    {"name": "quoted, digits, a pipe and the rest", "text": "password='12|{v}'", "value": "12|{v}"},
+    {"name": "double-quoted, digits, a bang and the rest", "text": "password=\"12!{v}\"", "value": "12!{v}"},
+    {"name": "as before: digits, an ampersand and the rest", "text": "password=12&{v}", "value": "12&{v}"}
+  ],
+  "stay": [
+    {"name": "a port key", "text": "port=8080"},
+    {"name": "a host and a port with a path", "text": "host:8080/path"},
+    {"name": "a port key before a semicolon", "text": "PORT=5432;"},
+    {"name": "digits alone under a credential key, read as a count as before", "text": "password=1234"},
+    {"name": "digits alone before a full stop", "text": "set token=4096. Then retry"},
+    {"name": "a host named with a credential word, then a port and a path", "text": "curl https://x.token:8443/health"},
+    {"name": "a host named with a credential word, then a port and a space", "text": "connect x.token:8443 now"},
+    {"name": "a port in quotes", "text": "token: \"8443\""},
+    {"name": "digits before a comma and a space", "text": "token=8080, then retry"},
+    {"name": "digits before a closing bracket", "text": "(token=8080)"}
+  ]
+}

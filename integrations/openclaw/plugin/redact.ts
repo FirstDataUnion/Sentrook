@@ -132,8 +132,13 @@ const quotedPhrase = (lead: string) =>
  * `<your_api_key_1>`), or a token cut short with an ellipsis.
  */
 const ANGLE_WORDS = /^[A-Za-z]+(?:[ _.-]+(?:[A-Za-z]+|[0-9]{1,2}))*$/;
-/** Digits that start a value: up to five, then the value's end, are a port or a count (`x.token:8443/`), not a value. */
-const NOT_A_PORT = `(?![0-9]{1,5}(?![0-9A-Za-z]|[&,;][^\\s"'&,;<>\`\\\\]))`;
+/**
+ * Digits that start a value: up to five, then the value's end (a space, a quote, a backslash, `/` or the end, maybe
+ * after up to eight characters of trailing punctuation or separators), are a port or a count (`x.token:8443/`,
+ * `password=1234`), not a value. Digits with more of the value after them, after any symbol, are a value
+ * (`password=12|<rest>`, `token: 99#<rest>`).
+ */
+const NOT_A_PORT = `(?![0-9]{1,5}(?:/|[.:!?)\\],;&]{0,8}(?![^\\s"'<>\`\\\\])))`;
 const QUERY_VALUE = new RegExp(
   `[\\s\\S](?:${QUERY_VALUE_CHAR}{6,}${UNQUOTED_END}|${QUERY_VALUE_CHAR}{5}${UNQUOTED_END}(?=[.:!?)\\]]))`,
   "y",
@@ -440,7 +445,12 @@ const SHAPES: Shape[] = [
   { kind: "slack", re: /xox[baprs]-[A-Za-z0-9-]{10,}|xoxe(?:\.xox[bp])?-\d-[A-Za-z0-9]+|xapp-\d-[A-Za-z0-9-]+/gi },
   { kind: "slack_webhook", re: /https:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9+/_-]+/g },
   { kind: "discord_webhook", re: /https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+/g },
-  { kind: "telegram", re: /\b\d{5,16}:A[A-Za-z0-9_-]{34}\b/g },
+  {
+    // A Telegram bot token, also straight after `/bot` in the Bot API link (`api.telegram.org/bot<token>/sendMessage`);
+    // the host, `/bot` and the method stay.
+    kind: "telegram",
+    re: /(?:(?<![A-Za-z0-9_])|(?<=\\[nrt])|(?<=\/bot))[0-9]{5,16}:A[A-Za-z0-9_-]{34}(?![A-Za-z0-9_-])/g,
+  },
   { kind: "npm", re: /\bnpm_[A-Za-z0-9]{36}\b/g },
   { kind: "aws_access_key", re: /\b(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b/g },
   { kind: "google_api_key", re: /AIza[0-9A-Za-z_-]{35}/g },
