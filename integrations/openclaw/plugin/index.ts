@@ -180,6 +180,18 @@ function resultText(v: unknown): string {
 }
 
 /**
+ * Whether a command ran and exited non-zero. OpenClaw passes such a result with no `error`: the exit code is in the
+ * result's `details.exitCode`, and the text ends with a "(Command exited with code N)" line. The structured code
+ * decides when there is one; otherwise only that trailing line counts, never the same words earlier in the output.
+ */
+export function execExitedNonZero(result: unknown, text: string): boolean {
+  const code = result && typeof result === "object" ? (result as any).details?.exitCode : undefined;
+  if (typeof code === "number") return code !== 0;
+  const m = /(?:^|\n)\(Command exited with code (-?\d+)\)\s*$/.exec(text);
+  return m !== null && Number(m[1]) !== 0;
+}
+
+/**
  * The text a `read` showed the model, when its result is plain text: a string, or exactly one text block. Null for
  * anything else (an image, several blocks, an unknown shape), which a folder grant never vouches for. `text` is the
  * result's full text (from the result middleware when it ran).
@@ -833,7 +845,9 @@ const plugin = {
           fullResults.delete(hostId);
           const sizeBytes = Buffer.byteLength(text, "utf8");
           const ran = !(NOT_RUN.has(entry.decision) && event?.error);
-          entry.result = { status: event?.error || !ran ? "error" : "ok", size_bytes: ran ? sizeBytes : 0 };
+          // A command that ran and exited non-zero failed, though the host reports no error for it.
+          const failed = !!event?.error || (entry.tool_kind === "exec" && execExitedNonZero(event?.result, text));
+          entry.result = { status: failed || !ran ? "error" : "ok", size_bytes: ran ? sizeBytes : 0 };
           // A read of one of the plugin's own skill files that succeeded goes to the scanner as a read of the agent's
           // own skills (`agentSkills.ts`).
           if (entry.tool === "read" || entry.tool === SKILL_READ_TOOL) {
@@ -871,7 +885,7 @@ const plugin = {
               tool: entry.tool,
               tool_kind: entry.tool_kind,
               provider: entry.provider,
-              status: event?.error ? "error" : "ok",
+              status: failed ? "error" : "ok",
               content_type: "text",
               content: capped.text,
               size_bytes: sizeBytes,

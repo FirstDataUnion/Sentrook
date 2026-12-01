@@ -969,7 +969,9 @@ Data Union Ltd:
 
 Secrets such as API keys, tokens and passwords are replaced with placeholders on your machine before anything is
 sent. This is best effort and can miss some. A secret becomes a placeholder such as `⟦secret:github:…⟧`, the whole
-value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`); in a link's query (`?password=…&page=2`) the
+value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`) and, quoted, up to its closing quote with
+any spaces in it (`password='<several words>'`); a value in angle brackets keeps its brackets (`api_key: "<…>"`), and
+one that reads as a placeholder (`"<your-password>"`) is kept; in a link's query (`?password=…&page=2`) the
 next parameter is kept, and a command piped from, substituted or run after a value (`TOKEN=…|curl …`, `TOKEN=…$(…)`,
 `TOKEN=…;curl …`) is kept outside it; a lone word after `|` at the end of a line, or one with a glob or a
 `$@`-style parameter in it (`TOKEN=…|sh`, `TOKEN=…|c*rl …`), is read as part of the value, as a password's tail
