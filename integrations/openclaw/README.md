@@ -325,7 +325,10 @@ internet (`*.lan`, `*.local`, `*.internal`, `*.localhost`, `*.home.arpa`, `*.tes
 (`*.com`, `*.co.uk`, `*.ne.jp`, `*.github.io`, `*.vercel.app`, `*.amazonaws.com`), a wildcard inside a name
 (`api*.example.com`, `daily-*`) and a wildcard address (`192.168.1.*`: write the exact hosts instead), and Sentrook
 ignores such a grant wherever it comes from. It knows the common shared suffixes, not every one, so grant a
-shared host's own name (`*.myname.github.io`). A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or
+shared host's own name (`*.myname.github.io`). On AWS (`amazonaws.com`, `amazonaws.com.cn`, `on.aws`) a wildcard must start with your
+own bucket, API or load balancer name (`*.mybucket.s3.amazonaws.com`, `*.myapi.execute-api.us-east-1.amazonaws.com`):
+a wildcard over a region or a service (`*.us-east-1.amazonaws.com`, `*.execute-api.us-east-1.amazonaws.com`) is
+refused, as many AWS customers' endpoints sit there. A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or
 before an `@` (`*@example.com`) is fine. `@example.com` means the same as `*@example.com`: any address at that
 domain, not at its subdomains (`@*.example.com` covers those), and the grant is stored as `*@example.com`.
 Anyone can publish on GitHub and Hugging Face, so a script fetched from one and run counts as code from an unknown source until a
@@ -407,7 +410,7 @@ command line as `openclaw sentrook <verb>`.
 
 | Chat | What it does |
 | --- | --- |
-| `/sentrook status` | Plugin version, mode, thresholds, scan host, whether credentials are set, whether setup is done (you have set items from `/sentrook-setup`), held calls (and the one held most often), where notices go, passes and denials, OpenClaw's own saves by outcome, and any settings Sentrook cannot read |
+| `/sentrook status` | Plugin version, mode, thresholds, scan host, whether credentials are set, whether setup is done (you have set items from `/sentrook-setup`), held calls (and the one held most often), where notices go, passes and denials, OpenClaw's own saves by outcome, and any settings Sentrook cannot read. That is for you outside a room; anyone else, and anyone in a group or channel room, gets a short form: version, mode and whether the scanner is set up (see below) |
 | `/sentrook help` | Lists the commands |
 | `/sentrook-history [n]` | The last n scans (default 10) |
 | `/sentrook-why [request_id\|last]` | One scan in detail: the call itself (secrets masked, long text cut; unless `hideToolCalls` is on), what your grants lowered and which parts of the score no grant covers, and the grants that would allow it next time; with the id from a held-call notice, also the hold, the answers it offers and the command of any grant Sentrook suggests |
@@ -428,8 +431,14 @@ command line as `openclaw sentrook <verb>`.
 `openclaw sentrook login` and `openclaw sentrook verify` exist only on the command line. There is no session on the command line, so
 `openclaw sentrook snooze` needs `--all` and `openclaw sentrook grant` needs `--persistent` or `--session <ref>`.
 
-**Owner only.** `/sentrook status` and `/sentrook help` are open to anyone who can message the agent. The dashed
-commands run only for the owner, from any of three places:
+**Owner only.** `/sentrook status` and `/sentrook help` are open to anyone who can message the agent, but status
+shows the full text only to you outside a room: in your own direct message (a sender in `commands.ownerAllowFrom`,
+listed as `<channel>:<id>` or `<id>`), in the Control UI, or as `openclaw sentrook status` on the machine. OpenClaw
+does not tell `/sentrook` who the owner is, so in a direct message Sentrook reads that list. An entry with a
+wildcard, or an empty list, names no one there, and an owner known only through a linked admin operator profile, or
+a Control UI session without `operator.admin`, gets the short form too. Everyone else, and everyone in a group or channel room (you
+included), gets the version, the mode and whether the scanner is set up, with no file paths, scan host, held-call
+ids or notice chat. The dashed commands run only for the owner, from any of three places:
 
 - **Your own direct message to the agent** on a chat channel: OpenClaw lets the owner (a sender in
   `commands.ownerAllowFrom`, which OpenClaw fills with you when you approve the first pairing, or one linked to an
@@ -963,7 +972,9 @@ Data Union Ltd:
 
 Secrets such as API keys, tokens and passwords are replaced with placeholders on your machine before anything is
 sent. This is best effort and can miss some. A secret becomes a placeholder such as `⟦secret:github:…⟧`, the whole
-value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`); in a link's query (`?password=…&page=2`) the
+value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`) and, quoted, up to its closing quote with
+any spaces in it (`password='<several words>'`); a value in angle brackets keeps its brackets (`api_key: "<…>"`), and
+one that reads as a placeholder (`"<your-password>"`) is kept; in a link's query (`?password=…&page=2`) the
 next parameter is kept, and a command piped from, substituted or run after a value (`TOKEN=…|curl …`, `TOKEN=…$(…)`,
 `TOKEN=…;curl …`) is kept outside it; a lone word after `|` at the end of a line, or one with a glob or a
 `$@`-style parameter in it (`TOKEN=…|sh`, `TOKEN=…|c*rl …`), is read as part of the value, as a password's tail

@@ -15,7 +15,8 @@
  * command handler who the owner is only when the whole command requires a gateway scope, so they are
  * commands of their own (`/sentrook-history`, `/sentrook-grant`, ...), registered through
  * `ownerCommand`, which also refuses them in a group or channel room, where everyone would see the reply;
- * `/sentrook` and its status stay open to everyone.
+ * `/sentrook` and its status stay open to everyone, but status shows file paths, the scan host, held-call ids and
+ * where notices go only to the owner outside a room (`statusView`); anyone else gets a short form.
  */
 
 import { CLIENT_ID_VAR, CLIENT_SECRET_VAR, envWithOpenclawDotenv, resolveSecretString } from "./auth.ts";
@@ -75,6 +76,11 @@ export interface CommandContext {
   openclawDir?: string;
   /** OpenClaw's version where the plugin runtime gives it, for a trusted server (`trust.serverSupport`). */
   hostVersion?: unknown;
+  /**
+   * How much `status` shows in the chat the command came from: `short` (version, mode, whether the scanner is ready)
+   * for anyone but the owner outside a room (`owner.fullStatusFor`); unset on the command line, which shows it all.
+   */
+  statusView?: "full" | "short";
 }
 
 /** How the owner types an owner-only subcommand, for usage and hints. */
@@ -88,7 +94,9 @@ export interface Subcommand {
 
 export const SUBCOMMANDS: Record<string, Subcommand> = {
   status: {
-    description: "Plugin version, policy, scan host, whether credentials are set, held calls and where their notices go",
+    description:
+      "Plugin version, mode and whether the scanner is ready; for the owner outside a group or channel room, also " +
+      "policy, scan host, whether credentials are set, held calls and where their notices go",
     run: (ctx) => statusText(ctx),
   },
   help: {
@@ -414,9 +422,25 @@ function reportText(ctx: CommandContext, rest: string): string {
   return report.reply(found, args[1], CMD, cfg.stateDir);
 }
 
+/** Where the owner sees what the short status leaves out. */
+export const SHORT_STATUS_NOTE =
+  "The rest (settings, scan host, held calls, where notices go) is shown only to the owner, in their own direct " +
+  "message to the agent, in the Control UI, or as openclaw sentrook status on the gateway machine.";
+
 function statusText(ctx: CommandContext): string {
   const env = envWithOpenclawDotenv(ctx.env);
   const cfg = resolveConfig(ctx.pluginConfig, env);
+  if (ctx.statusView === "short") {
+    const signedIn =
+      !!resolveSecretString(ctx.pluginConfig.clientId, env, CLIENT_ID_VAR) &&
+      !!resolveSecretString(ctx.pluginConfig.clientSecret, env, CLIENT_SECRET_VAR);
+    return [
+      `Sentrook plugin: ${PLUGIN_VERSION}`,
+      `mode: ${cfg.mode}`,
+      `scanner: ${cfg.endpoints.scan.ok && signedIn ? "set up" : "not set up"}`,
+      SHORT_STATUS_NOTE,
+    ].join("\n");
+  }
   const [grantCount, bindingCount] = grants.counts(cfg, grants.load(cfg.stateDir));
   const { scan, dev } = cfg.endpoints;
   const scanHost = scan.ok ? `${new URL(scan.url).host}${dev ? " (dev endpoints)" : ""}` : `invalid (${scan.reason})`;

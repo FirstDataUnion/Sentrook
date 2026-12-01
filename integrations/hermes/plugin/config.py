@@ -87,6 +87,29 @@ SHARED_HOSTING = frozenset(
         "eu.com",
     }
 )
+#: Domains under which AWS names each customer's endpoint inside a service and a region
+#: (`<bucket>.s3.amazonaws.com`, `<id>.execute-api.us-east-1.amazonaws.com`, `<id>.lambda-url.us-east-1.on.aws`).
+AWS_DOMAINS = ("amazonaws.com", "amazonaws.com.cn", "on.aws")
+#: An AWS region label (`us-east-1`, `eu-west-2`, `us-gov-west-1`).
+_AWS_REGION = re.compile(r"[a-z]{2}(?:-gov|-iso[a-z]?)?-[a-z]+-[0-9]+")
+#: Labels that name an AWS service in a customer's endpoint; a label starting `s3-` (`s3-website-us-east-1`) is one
+#: too. Not every service: a wildcard under one missing here is refused, never taken. Sentrook keeps the same list.
+AWS_SERVICES = frozenset(
+    {
+        "s3",
+        "dualstack",
+        "elb",
+        "execute-api",
+        "compute",
+        "compute-1",
+        "rds",
+        "redshift",
+        "es",
+        "ecr",
+        "dkr",
+        "lambda-url",
+    }
+)
 #: Names that never resolve on the public internet (local networks, reserved for tests and examples): a destination
 #: wildcard over one reaches no one else's server.
 PRIVATE_USE = frozenset(
@@ -117,8 +140,34 @@ def credential_pattern_ok(pattern: str) -> bool:
         return False
     if any(s == base or s.endswith("." + base) for s in SHARED_HOSTING):
         return False
-    # an S3 endpoint in a region or another form (`s3.eu-west-1.amazonaws.com`)
-    return not (base.startswith(("s3.", "s3-")) and base.endswith(".amazonaws.com"))
+    # a region or service on AWS (`us-east-1.amazonaws.com`, `s3.eu-west-1.amazonaws.com`)
+    return not _aws_wildcard_too_broad(base)
+
+
+def _aws_service(label: str) -> bool:
+    return label in AWS_SERVICES or label.startswith("s3-")
+
+
+def _aws_shared_label(label: str) -> bool:
+    return _aws_service(label) or _AWS_REGION.fullmatch(label) is not None
+
+
+def _aws_wildcard_too_broad(base: str) -> bool:
+    """`base` (what follows `*.`) is on an AWS domain and does not name one customer: one name must come first that is
+    not a service or region, then only service and region labels, at least one of them a service
+    (`example-bucket.s3.amazonaws.com`). A region or service with nothing in front (`us-east-1.amazonaws.com`,
+    `execute-api.us-east-1.amazonaws.com`) holds many customers' endpoints."""
+    for domain in AWS_DOMAINS:
+        if base == domain or base.endswith("." + domain):
+            head = base[: -len(domain)].rstrip(".")
+            labels = head.split(".") if head else []
+            if not labels or _aws_shared_label(labels[0]):
+                return True
+            rest = labels[1:]
+            return not (
+                all(_aws_shared_label(lb) for lb in rest) and any(_aws_service(lb) for lb in rest)
+            )
+    return False
 
 
 def wildcard_domain_ok(pattern: str) -> bool:

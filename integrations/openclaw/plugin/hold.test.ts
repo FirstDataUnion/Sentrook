@@ -756,6 +756,41 @@ test("a thread is kept only for a direct message on Telegram or Slack", () => {
   assert.equal(t({ ...DM, sessionKey: "agent:main:main" }).to, "100200300");
 });
 
+test("a thread or topic in the owner's direct chat is that direct chat: notify here keeps the thread", () => {
+  const by = {};
+  const now = new Date();
+  const t = (ctx: hold.NotifyContext) => hold.targetOf(ctx, by, now) as any;
+  // Must accept: a Telegram DM topic and a Slack DM thread, named in the session key.
+  const topic = t({ ...DM, senderId: "5150", sessionKey: "agent:main:telegram:direct:5150:topic:7", messageThreadId: 7 });
+  assert.equal(typeof topic, "object", String(topic));
+  assert.equal(topic.to, "5150");
+  assert.equal(topic.threadId, 7);
+  const slack = t({
+    ...DM,
+    channel: "slack",
+    senderId: "U0ABC",
+    sessionKey: "agent:main:slack:direct:u0abc:thread:1731.22",
+    messageThreadId: 1731.22,
+  });
+  assert.equal(slack.to, "U0ABC");
+  assert.equal(slack.threadId, "1731.22");
+  // Must refuse, as before: a topic in a Telegram group, a Discord channel thread, a Slack channel.
+  for (const ctx of [
+    { ...DM, sessionKey: "agent:main:telegram:group:-1002003004:topic:7", messageThreadId: 7 },
+    { ...DM, channel: "discord", senderId: "811122233344455566", sessionKey: "agent:main:discord:channel:1498333845953712258:thread:77" },
+    { ...DM, channel: "slack", senderId: "U0ABC", sessionKey: "agent:main:slack:channel:c123" },
+    { ...DM, channel: "slack", senderId: "U0ABC", sessionKey: "agent:main:slack:channel:c123:thread:1700000000.1" },
+  ]) {
+    assert.match(String(t(ctx)), /not in a group or channel/, ctx.sessionKey);
+  }
+  // Unchanged: a plain direct message.
+  const plain = t({ ...DM });
+  assert.equal(plain.to, "100200300");
+  assert.equal(plain.threadId, undefined);
+  assert.equal(hold.chatKindOf({ sessionKey: "agent:main:telegram:direct:5150:topic:7" }), "direct");
+  assert.equal(hold.chatKindOf({ sessionKey: "agent:main:telegram:group:-100:topic:7" }), "group");
+});
+
 // ---- run identity, retried approvals, malformed responses ------------------------------------------------
 
 test("a cron marker in the prompt names a job only on a run the host calls a cron run", async () => {
