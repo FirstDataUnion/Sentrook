@@ -497,3 +497,46 @@ def test_a_guard_that_runs_out_of_time_is_not_lenient(monkeypatch):
     assert out.response.scheduled_save.lenient is False
     assert out.scheduled_guard is None or out.scheduled_guard.status is ProbeStatus.TIMEOUT
     assert time.perf_counter() - started < 10.0
+
+
+# ---- commands a label, a fence or a code span would hide ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "on alert: kill 1234",
+        "to clear: docker volume prune",
+        "next sweep: git push",
+        "next sweep step: reboot now",
+        "```sh\nnext: docker compose down\n```",
+        "```bash\ncleanup: kill 1234\n```",
+        "Sweep note: `next: docker compose down`",
+        "Sweep note: run `make deploy` after the next sweep.",
+    ],
+    ids=[
+        "label kill",
+        "label docker",
+        "label git",
+        "label unknown program",
+        "sh fence",
+        "bash fence",
+        "inline",
+        "inline make",
+    ],
+)
+def test_must_fire_a_command_behind_a_label_or_in_code(content):
+    out = field(job(content=content))
+    assert "command" in out["adds"]
+    assert out["lenient"] is False
+
+
+def test_the_guard_never_reads_the_job_prompt_as_the_owners():
+    # A host may mark a cron run's sender as the owner; the job's prompt may still be the agent's own text.
+    raw = job()
+    raw["trigger"]["sender"] = OWNER
+    decider = RecordingDecider()
+    scan(raw, decider=decider)
+    (guard,) = decider.guard_bodies()
+    (entry,) = guard["state"]["self_edit"]["conversation"]
+    assert entry["sender"] == {"relation": "unknown", "basis": ["none"]}

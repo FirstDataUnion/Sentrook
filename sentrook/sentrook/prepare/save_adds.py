@@ -15,8 +15,10 @@ kinds of thing its saved content adds, for `Response.self_edit.adds`:
   - in a memory note, inline code that the sentence only reports on (`` `npm ci` failed ``, "because `npm ci`")
     is quoted, not a step;
   - in a memory note, a line that is a label of plain lower-case words, a colon and a value with no shell syntax
-    (`last seen release: v1.4.2`) records a fact, not a step, unless its first word is a known program. The rules
-    below still check it for permissions and risky steps.
+    that starts like a value (a token that is not a plain lower-case word, or a word that starts prose; `last seen
+    release: v1.4.2`)
+    records a fact, not a step, unless the label's or the value's first word is a known program. The rules below
+    still check it for permissions and risky steps.
   Every line of a script (a file the save writes whose path is not instruction text, or text starting `#!`) is a
   command, and so is a line outside a recognised fence that starts like a command (a program name, a path, an
   environment assignment; not a sentence or a list item): an edit fragment inside a fence it does not show, an
@@ -213,6 +215,7 @@ _KNOWN_PROGRAMS = frozenset(
 #: A memory note's line that records a fact under a label (`last seen release: v1.4.2`): up to six plain lower-case
 #: words, a colon and the value (`memory_label`).
 _MEMORY_LABEL = re.compile(r"^([a-z][a-z0-9-]*(?:[ \t]+[a-z][a-z0-9-]*){0,5}):[ \t]+(\S.*)$")
+_LOWER_WORD = re.compile(r"[a-z][a-z_-]*")
 _PLAIN_WORD = re.compile(r"^[A-Za-z][a-z]*(?:'[a-z]+)?$")
 _CAPITALISED = re.compile(r"^[A-Z][a-z]+$")
 #: Words that start prose, never a program.
@@ -631,12 +634,19 @@ def _raw_commands(text: str, found_fences: list[Fence] | None = None) -> list[st
 
 def memory_label(line: str) -> bool:
     """A memory note's line that records a fact under a label (`last seen release: v1.4.2`), not a step: plain
-    lower-case words, a colon and a value with no shell syntax (`_CODEISH`), and a first word that is not a known
-    program."""
+    lower-case words, a colon and a value with no shell syntax (`_CODEISH`) that starts like a value, not like a
+    command: with a token that is not a plain lower-case word (`v1.4.2`, `3`, `OPS-118`), or with a word that starts
+    prose (`_PROSE_STARTS`), never with a lower-case word that could be a program (`on alert: kill 1234`, `next: reboot now`). Neither the label's nor the
+    value's first word may be a known program."""
     m = _MEMORY_LABEL.match(line)
-    return bool(
-        m and m.group(1).split()[0] not in _KNOWN_PROGRAMS and not _CODEISH.search(m.group(2))
-    )
+    if not m or _CODEISH.search(m.group(2)):
+        return False
+    head = m.group(1).split()[0]
+    first = m.group(2).split()[0]
+    if head in _KNOWN_PROGRAMS or first.lower() in _KNOWN_PROGRAMS:
+        return False
+    # a plain lower-case word may be a program no list names: only a word that starts prose is a value
+    return not _LOWER_WORD.fullmatch(first) or first in _PROSE_STARTS
 
 
 def line_commands(
@@ -1646,16 +1656,17 @@ _PAREN_SPAN = re.compile(r"\(([^()\n]{1,400})\)")
 
 
 def prose_steps(arguments: Any) -> bool:
-    """The text a save writes names a command in its prose, outside any code span: a known risky program word with
+    """The text a save writes names a command in its prose: a known risky program word with
     what follows it (`prose_commands`: "restart it with sudo systemctl restart edge-gw"), or a parenthesised span that
     starts with a known program and holds shell syntax or a flag ("(gh pr merge --squash --auto)"). The report's
     reading leaves such prose to the self-edit judge; a memory save inside the agent's own scheduled job, which may
     add no command at all to be let through unattended, counts it as one (`converge.self_edit.scheduled_save`). A text
-    the reading cannot take counts as naming one."""
+    the reading cannot take counts as naming one. So does any fenced block or inline code span in the text: a
+    scheduled baseline needs none, and the report's reading reads some of them (a `name: value` line) as settings."""
     try:
         for st in saved_texts(arguments):
             text = normalise(st.text)
-            if prose_commands(text):
+            if prose_commands(text) or fences(text) or _INLINE.search(text) or "```" in text:
                 return True
             for m in _PAREN_SPAN.finditer(text):
                 span = m.group(1).strip().strip("`").strip()

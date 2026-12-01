@@ -17,11 +17,11 @@ A request is a candidate (`is_candidate`) when:
   target is the agent's memory: only a `selfmod.memory` finding on the save qualifies it).
 
 The guard judge reads the self-edit view built from the request with a `self_edit` block added here
-(`guard_block`): store `memory`, kind `other`, and one `user` entry holding the job's prompt with the trigger's own
-sender. The plugins send a scheduled job's sender as unknown, which the self-edit questions read as text from outside,
-not the owner's words: the guard is no more lenient than it would be for a background save. History and the run's
-inputs are in the view as for any call. The block is added only to the views; the request itself is unchanged, and
-the call judge reads its own view as before.
+(`guard_block`): store `memory`, kind `other`, and one `user` entry holding the job's prompt, always with an unknown
+sender, whatever sender the trigger carries. A job's prompt may have been written by the agent itself through a cron
+tool, so it never counts as the owner's words: the self-edit questions read it as text from outside, and nothing in it
+grounds a directive or a claim about the owner. History and the run's inputs are in the view as for any call. The
+block is added only to the views; the request itself is unchanged, and the call judge reads its own view as before.
 """
 
 from __future__ import annotations
@@ -49,16 +49,19 @@ def is_candidate(planir: PlanIR, pending_kind: ToolKind) -> bool:
     )
 
 
+#: The sender the guard view gives the job's prompt: never the owner (see the module docstring).
+SENDER = {"relation": "unknown", "basis": ["none"]}
+
+
 def guard_block(raw: dict[str, Any]) -> dict[str, Any]:
-    """The `self_edit` block the guard view carries: the job's prompt as the one conversation entry."""
-    trigger = raw.get("trigger") if isinstance(raw.get("trigger"), dict) else {}
+    """The `self_edit` block the guard view carries: the job's prompt as the one conversation entry, from an unknown
+    sender."""
     request = raw.get("request") if isinstance(raw.get("request"), dict) else {}
     session = raw.get("session") if isinstance(raw.get("session"), dict) else {}
-    sender = trigger.get("sender") if isinstance(trigger.get("sender"), dict) else None
     entry: dict[str, Any] = {
         "role": "user",
         "turn": session.get("turn") if isinstance(session.get("turn"), int) else None,
-        "sender": sender or {"relation": "unknown", "basis": ["none"]},
+        "sender": dict(SENDER, basis=list(SENDER["basis"])),
         "text": request.get("text") if isinstance(request.get("text"), str) else "",
     }
     return {"kind": KIND, "store": STORE, "conversation": [entry]}

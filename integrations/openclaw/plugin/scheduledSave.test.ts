@@ -196,3 +196,15 @@ test("a cron run OpenClaw names no job for is held", async () => {
   assert.deepEqual(out, HELD);
   assert.equal(rec.decision, "held");
 });
+
+test("the owner's denial for the job still refuses a lenient save", async () => {
+  const r = await registered();
+  reply = { ...LENIENT, scheduled_save: { adds: [], lenient: false } };
+  const first = await r.save(1);
+  assert.deepEqual(first.out, HELD);
+  await r.command("sentrook-deny", first.rec.hold.id);
+  reply = { ...LENIENT };
+  const { out, rec } = await r.save(2);
+  assert.deepEqual(out, { block: true, blockReason: HOLD.declined_text });
+  assert.equal(rec.decision, "denied_by_owner");
+});
