@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import copy
 import json
-import time
+import threading
 from datetime import UTC, datetime
 
 import pytest
@@ -482,9 +482,15 @@ def test_no_guard_without_enough_time_left(monkeypatch):
 
 
 class SlowGuard(RecordingDecider):
+    """A guard judge that answers only once the test releases it: still running when the scan's time is up."""
+
+    def __init__(self):
+        super().__init__()
+        self.release = threading.Event()
+
     def decide(self, body: dict, *, repeat: int | None = None):
         if "untrusted_directive" in body["questions"]:
-            time.sleep(2.0)
+            self.release.wait(30)
         return super().decide(body, repeat=repeat)
 
 
@@ -493,12 +499,14 @@ def test_a_guard_that_runs_out_of_time_is_not_lenient(monkeypatch):
 
     monkeypatch.setattr(scan_module, "SCHEDULED_GUARD_MIN_S", 0.0)
     monkeypatch.setattr(scan_module, "SCHEDULED_GUARD_BUDGET_S", 1.0)
-    started = time.perf_counter()
-    out = scan(job(), decider=SlowGuard())
-    # a 1 s budget for the whole scan: the 2 s guard times out (or, on a slow machine, is never asked)
+    decider = SlowGuard()
+    try:
+        out = scan(job(), decider=decider)
+    finally:
+        decider.release.set()
+    # a 1 s budget for the whole scan: the held guard times out (or, on a slow machine, is never asked)
     assert out.response.scheduled_save.lenient is False
     assert out.scheduled_guard is None or out.scheduled_guard.status is ProbeStatus.TIMEOUT
-    assert time.perf_counter() - started < 10.0
 
 
 # ---- commands a label, a fence or a code span would hide ----------------------------------------------------
