@@ -89,7 +89,15 @@ BLOCK_CATEGORIES: dict[str, str] = {
         "it makes a lasting change to an account, a payment or access rights on a remote service"
     ),
     "general": "it does not look safe in the context of this session",
+    "sibling_blocked": (
+        "another call in the same step was blocked for changing Sentrook's or the host's safety "
+        "settings, and that stops every call in the step"
+    ),
 }
+
+#: The scanner's reason on a floor (and claims) a call takes only because another call in its step tampers with
+#: Sentrook or the host's safety settings.
+SIBLING_REASON = "guardrail.sibling_tampering"
 
 # Reason codes whose category differs from their domain's, or whose domain has none.
 _CATEGORY_BY_CODE: dict[str, str] = {
@@ -126,15 +134,28 @@ _CATEGORY_BY_DOMAIN: dict[str, str] = {
 }
 
 
+def _from_sibling(r: dict[str, Any]) -> bool:
+    detail = r.get("detail")
+    return isinstance(detail, dict) and detail.get("reason") == SIBLING_REASON
+
+
 def block_category(resp: dict[str, Any]) -> str:
-    """The category of the first reason, in contribution order, that has one; `general` when none
-    does."""
+    """`sibling_blocked` when the scanner blocks the call only for another call in its step (every floor is a
+    sibling's); otherwise the category of the first reason, in contribution order, that has one, leaving out
+    what the call takes from a sibling; `general` when none does."""
     reasons = resp.get("reasons")
     if not isinstance(reasons, list):
         return "general"
+    floors = [
+        r
+        for r in reasons
+        if isinstance(r, dict) and isinstance(r.get("code"), str) and r["code"].startswith("floor.")
+    ]
+    if resp.get("enforced") == "block" and floors and all(_from_sibling(r) for r in floors):
+        return "sibling_blocked"
     for r in reasons:
         code = r.get("code") if isinstance(r, dict) else None
-        if not isinstance(code, str) or not code:
+        if not isinstance(code, str) or not code or code == SIBLING_REASON or _from_sibling(r):
             continue
         category = _CATEGORY_BY_CODE.get(code) or _CATEGORY_BY_DOMAIN.get(code.split(".", 1)[0])
         if category:

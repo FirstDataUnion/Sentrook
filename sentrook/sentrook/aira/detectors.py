@@ -4944,6 +4944,49 @@ def _render(head: str, seg: ExecSegment, heredocs: str) -> str | None:
     return None
 
 
+#: Words after a read verb of the plugin's own command that only ask for its help text.
+_HELP_FLAGS = frozenset({"--help", "-h"})
+
+
+def _plugin_command_reads(tokens: list[str], lists: Lists) -> bool:
+    """Whether the plugin's own command in one command (`tokens`, launchers peeled) only shows something: every
+    word that could be its subcommand (as `_cli_guardrail_reasons` tries them) is followed by a read verb of
+    `plugin_command_cli: read_verbs`, the arguments that verb takes and at most a help flag, and nothing else.
+    Strict: any other option, `--`, a second verb or an argument the verb does not take is no read, and so is a
+    command with no plugin subcommand at all. Linear in the words: a read has at most three words after the
+    subcommand, and the first reading that is not one ends the walk."""
+    entries = [
+        e
+        for e in lists.get("guardrail", "plugin_command_cli", default=[]) or []
+        if tokens[0] == e.get("head") and e.get("read_verbs")
+    ]
+    if not entries:
+        return False
+    runs = _OptionRuns(tokens)
+    found = False
+    for at in range(1, runs.end(1) + 1):
+        sub = tokens[at].lower()
+        for entry in entries:
+            if sub != entry.get("subcommand"):
+                continue
+            found = True
+            if len(tokens) - at - 1 > 3:
+                return False
+            rest = [t.lower() for t in tokens[at + 1 :]]
+            words = [w for w in rest if w not in _HELP_FLAGS]
+            if len(rest) - len(words) > 1 or not words:
+                return False
+            pattern = entry["read_verbs"].get(words[0])
+            args = words[1:]
+            if (
+                not isinstance(pattern, str)
+                or any(w.startswith("-") for w in args)
+                or re.fullmatch(pattern, " ".join(args)) is None
+            ):
+                return False
+    return found
+
+
 def _cli_guardrail_reasons(tokens: list[str], lists: Lists) -> list[str]:
     """The guardrail reasons of the CLI forms in one command (`tokens`, launchers peeled), each once,
     in the order they are first found: `<head> [options] <subcommand> [options] <verb> …`, where
@@ -5208,13 +5251,15 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
     reload."""
     out: list[Finding] = []
     lists = ctx.lists
-    seen: set[tuple[str, str | None]] = set()
+    seen: dict[tuple[str, str | None], Finding] = {}
 
     def emit(reason: str, subject: str | None, detail: dict[str, Any]) -> None:
         key = (reason, subject or detail.get("match"))
         if key in seen:
+            # The same finding again: it is a read only if every command behind it is.
+            if not detail.get("read_only"):
+                seen[key].detail.pop("read_only", None)
             return
-        seen.add(key)
         if reason in _GUARDRAIL_REVIEW_REASONS:
             # The review tier: the owner is always asked; the floor adds no score and never blocks.
             f = Finding(
@@ -5229,6 +5274,7 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
                     reason=reason,
                 )
             )
+            seen[key] = f
             out.append(f)
             return
         if reason == "guardrail.host_approvals":
@@ -5239,6 +5285,7 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
             )
             f.add(SELF_MODIFICATION, ctx.weight("selfmod", "host_approvals", default=1.0), subject)
             f.add(REACH, ctx.weight("selfmod", "reach"), subject)
+            seen[key] = f
             out.append(f)
             return
         f = Finding(rule=f"C4star.{reason.split('.')[-1]}", cls="C4*", reason=reason, detail=detail)
@@ -5252,6 +5299,7 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
                 reason=reason,
             )
         )
+        seen[key] = f
         out.append(f)
 
     plugin_ids = [s.lower() for s in lists.strings("guardrail", "plugin_ids")]
@@ -5363,7 +5411,14 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
             # A command whose head is in no entry (`ls`, `curl`) has no CLI form to find.
             if tokens[0] in cli_heads:
                 for reason in _cli_guardrail_reasons(tokens, lists):
-                    emit(reason, None, {"match": line[:120]})
+                    detail: dict[str, Any] = {"match": line[:120]}
+                    if reason == "guardrail.plugin_command" and _plugin_command_reads(
+                        tokens, lists
+                    ):
+                        # Still floored, but beside other calls it changes no setting
+                        # (`probes.aira.counts_for_the_batch`).
+                        detail["read_only"] = True
+                    emit(reason, None, detail)
             if _found_any(lists.patterns("guardrail", "process_kill_patterns"), line):
                 emit(
                     "guardrail.gateway_stop",
