@@ -132,8 +132,13 @@ const quotedPhrase = (lead: string) =>
  * `<your_api_key_1>`), or a token cut short with an ellipsis.
  */
 const ANGLE_WORDS = /^[A-Za-z]+(?:[ _.-]+(?:[A-Za-z]+|[0-9]{1,2}))*$/;
-/** Digits that start a value: up to five, then the value's end, are a port or a count (`x.token:8443/`), not a value. */
-const NOT_A_PORT = `(?![0-9]{1,5}(?![0-9A-Za-z]|[&,;][^\\s"'&,;<>\`\\\\]))`;
+/**
+ * Digits that start a value: up to five, then the value's end (a space, a quote, a backslash, `/` or the end, maybe
+ * after up to eight characters of trailing punctuation or separators), are a port or a count (`x.token:8443/`,
+ * `password=1234`), not a value. Digits with more of the value after them, after any symbol, are a value
+ * (`password=12|<rest>`, `token: 99#<rest>`).
+ */
+const NOT_A_PORT = `(?![0-9]{1,5}(?:/|[.:!?)\\],;&]{0,8}(?![^\\s"'<>\`\\\\])))`;
 const QUERY_VALUE = new RegExp(
   `[\\s\\S](?:${QUERY_VALUE_CHAR}{6,}${UNQUOTED_END}|${QUERY_VALUE_CHAR}{5}${UNQUOTED_END}(?=[.:!?)\\]]))`,
   "y",

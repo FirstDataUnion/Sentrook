@@ -1001,6 +1001,26 @@ test("a Telegram bot token is replaced, in the Bot API link too, and the host, /
   assert.match(r.string(`https://api.telegram.org/bot${dash}/getMe`), new RegExp(`^https://api\\.telegram\\.org/bot${ph}/getMe$`));
 });
 
+const PORT_V = "Tr0ub4" + "dorXq";
+const PORT_FIXTURE = JSON.parse(
+  readFileSync(fileURLToPath(new URL("../../fixtures/redact-ports/cases.json", import.meta.url)), "utf8"),
+) as { redact: { name: string; text: string; value: string }[]; stay: { name: string; text: string }[] };
+
+test("digits that end a value are a port and stay; digits with more of the value after a symbol are the value", () => {
+  const ph = "⟦secret:credential:[0-9a-f]{4}⟧";
+  const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const c of PORT_FIXTURE.redact) {
+    const text = c.text.replaceAll("{v}", PORT_V);
+    const value = c.value.replaceAll("{v}", PORT_V);
+    const [head, ...rest] = text.split(value);
+    assert.match(r.string(text), new RegExp(`^${esc(head)}${ph}${esc(rest.join(value))}$`), c.name);
+    assert.ok(!r.string(JSON.stringify({ output: text })).includes(PORT_V), c.name);
+  }
+  for (const c of PORT_FIXTURE.stay) {
+    for (const form of [c.text, JSON.stringify({ output: c.text })]) assert.equal(r.string(form), form, c.name);
+  }
+});
+
 const TRAILING_FILL: [string, string][] = [
   ["{t19}", ("Xk29fQv7Lm2Pq8Rt" + "Wz3Nb6Yc").slice(0, 19)],
   ["{t}", "Xk29fQv7Lm2Pq8Rt" + "Wz3Nb6Yc"],

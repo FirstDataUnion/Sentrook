@@ -1,4 +1,4 @@
-"""The scanner's second redaction pass (`prepare.redact`, redact-v19): one positive per secret shape,
+"""The scanner's second redaction pass (`prepare.redact`, redact-v20): one positive per secret shape,
 the forms the plugins also catch (URL passwords, credential keys in JSON-encoded text and in parsed
 objects, prose, whole private keys, command-line password flags, access codes, PINs and passport numbers
 named by a cue word or key, random values under a key or header), the negatives that must survive (emails, hosts, placeholders, ordinary prose), parity
@@ -109,7 +109,7 @@ def test_second_pass_walks_and_never_mutates():
     assert obj["new_inputs"][0]["content"] == f"token {secret}"  # input untouched
     assert out["n"] == 3 and out["flag"] is None and secret in out
     assert second_pass(out) == (out, 0)  # idempotent: the placeholder never matches
-    assert REDACTION_VERSION == "redact-v19"
+    assert REDACTION_VERSION == "redact-v20"
 
 
 def test_two_shapes_on_one_value_count_once():
@@ -1245,6 +1245,53 @@ def test_the_telegram_rule_is_the_hermes_plugins():
         for form in (text, _as_result(text)):
             theirs = re.sub(r"⟦secret:[a-z_]+:[0-9a-f]{4}⟧", P, plugin.string(form))
             assert redact_text(form)[0] == theirs, form
+
+
+# Digits at the start of a value after a credential key, shared with both plugins: up to five digits that end the value
+# are a port or a count; digits with more of the value after them, after any symbol, are part of the value.
+_PORT_V = "Tr0ub4" + "dorXq"
+_PORT_FIXTURE = json.loads(
+    (
+        Path(__file__).resolve().parents[2]
+        / "integrations"
+        / "fixtures"
+        / "redact-ports"
+        / "cases.json"
+    ).read_text()
+)
+PORT_REDACT = [
+    (c["text"].replace("{v}", _PORT_V), c["value"].replace("{v}", _PORT_V))
+    for c in _PORT_FIXTURE["redact"]
+]
+PORT_STAY = [c["text"] for c in _PORT_FIXTURE["stay"]]
+
+
+@pytest.mark.parametrize(("text", "secret"), PORT_REDACT)
+def test_a_value_led_by_digits_and_a_symbol_is_replaced_whole(text, secret):
+    assert redact_text(text) == (text.replace(secret, P), 1)
+    out, _ = redact_text(_as_result(text))
+    assert _PORT_V not in out
+
+
+@pytest.mark.parametrize("text", PORT_STAY)
+def test_ports_and_counts_after_a_credential_key_stay(text):
+    for form in (text, _as_result(text)):
+        assert redact_text(form) == (form, 0)
+
+
+def test_port_cases_match_the_hermes_plugin():
+    plugin = _plugin_module().Redactor("standard", "parity")
+    for text in [t for t, _ in PORT_REDACT] + PORT_STAY:
+        for form in (text, _as_result(text)):
+            theirs = re.sub(r"⟦secret:[a-z_]+:[0-9a-f]{4}⟧", P, plugin.string(form))
+            assert redact_text(form)[0] == theirs, form
+
+
+def test_the_port_guard_takes_linear_time():
+    for unit in ("password=12" + "." * 8, "token=1|", "password=12345!!!!!!!!!a "):
+        assert_linear(
+            lambda d, u=unit: redact_text((u * (200_000 // d // len(u) + 1))[: 200_000 // d]), unit
+        )
 
 
 # Trailing punctuation after a Bearer token or a command-line flag value, shared with both plugins: not part of the

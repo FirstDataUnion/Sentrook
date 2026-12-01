@@ -122,8 +122,11 @@ def _quoted_phrase(lead: str) -> str:
 # inside is a value only when it is not plain words, maybe with a short number (`<your-password>`, `<api key here>`,
 # `<your_api_key_1>`), or a token cut short with an ellipsis.
 _ANGLE_WORDS = re.compile(r"[A-Za-z]+(?:[ _.-]+(?:[A-Za-z]+|[0-9]{1,2}))*")
-# Digits that start a value: up to five, then the value's end, are a port or a count (`x.token:8443/`), not a value.
-_NOT_A_PORT = r"(?![0-9]{1,5}(?![0-9A-Za-z]|[&,;][^\s\"'&,;<>`\\]))"
+# Digits that start a value: up to five, then the value's end (a space, a quote, a backslash, `/` or the end, maybe after
+# up to eight characters of trailing punctuation or separators), are a port or a count (`x.token:8443/`,
+# `password=1234`), not a value. Digits with more of the value after them, after any symbol, are a value
+# (`password=12|<rest>`, `token: 99#<rest>`).
+_NOT_A_PORT = r"(?![0-9]{1,5}(?:/|[.:!?)\],;&]{0,8}(?![^\s\"'<>`\\])))"
 _QUERY_VALUE = re.compile(
     r"[\s\S](?:"
     + _QUERY_VALUE_CHAR

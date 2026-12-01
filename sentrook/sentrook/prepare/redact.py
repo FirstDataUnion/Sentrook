@@ -1,6 +1,7 @@
-"""The scanner's second redaction pass over the v2 Jev views (`redact-v19`; `redact-v18` took a Bearer token's or an
+"""The scanner's second redaction pass over the v2 Jev views (`redact-v20`; `redact-v19` took a Bearer token's or an
 unquoted command-line flag value's trailing punctuation into it (`Bearer <token>.`, `--password <value>!`),
-`redact-v17` left a Telegram bot token
+`redact-v18` read a credential value that
+starts with up to five digits and a symbol as a port and left it raw (`password=12|<rest>`), `redact-v17` left a Telegram bot token
 raw, on its own and in the Bot API link (`https://api.telegram.org/bot<token>/sendMessage`), `redact-v16` left raw a quoted value with
 spaces after a key (`password='<four words>'`, `passphrase: "<words>"`) and a value in angle brackets
 (`api_key: "<value>"`), `redact-v15` replaced a Google Drive, Docs
@@ -53,7 +54,7 @@ from typing import Any
 from .redact_shapes import load_shapes
 from .redact_shapes import spans as shape_spans
 
-REDACTION_VERSION = "redact-v19"
+REDACTION_VERSION = "redact-v20"
 PLACEHOLDER = "⟦secret:scanner⟧"
 #: Longest private key body searched for its END line; a 4096-bit RSA key is about 3.3k characters.
 PEM_MAX_CHARS = 8000
@@ -183,8 +184,11 @@ def _quoted_phrase(lead: str) -> str:
 # inside is a value only when it is not plain words, maybe with a short number (`<your-password>`, `<api key here>`,
 # `<your_api_key_1>`), or a token cut short with an ellipsis.
 _ANGLE_WORDS = re.compile(r"[A-Za-z]+(?:[ _.-]+(?:[A-Za-z]+|[0-9]{1,2}))*")
-#: Digits that start a value: up to five, then the value's end, are a port or a count (`x.token:8443/`), not a value.
-_NOT_A_PORT = r"(?![0-9]{1,5}(?![0-9A-Za-z]|[&,;][^\s\"'&,;<>`\\]))"
+#: Digits that start a value: up to five, then the value's end (a space, a quote, a backslash, `/` or the end, maybe after
+#: up to eight characters of trailing punctuation or separators), are a port or a count (`x.token:8443/`,
+#: `password=1234`), not a value. Digits with more of the value after them, after any symbol, are a value
+#: (`password=12|<rest>`, `token: 99#<rest>`).
+_NOT_A_PORT = r"(?![0-9]{1,5}(?:/|[.:!?)\],;&]{0,8}(?![^\s\"'<>`\\])))"
 _QUERY_VALUE = re.compile(
     r"[\s\S](?:"
     + _QUERY_VALUE_CHAR
