@@ -6,6 +6,13 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- When you ask the agent to "assign it to me" or "email me" and it fills in your own name or address, the scanner no
+  longer reads that as someone your request never named. Each scan now says who you are, as salted SHA-256 hashes,
+  never the values: on your own messages, your user id and the display name Hermes has for you on that platform; on
+  every scan, the addresses you set with the new `/sentrook me add <address> --confirm` (your email, or an account on
+  another service). `/sentrook me` shows what is sent and `/sentrook me remove <address>` stops one. The scanner only
+  compares the hashes with the call's own arguments, so a look-alike address or another person is still judged as
+  before.
 - A destination or credential grant can no longer use a wildcard over an AWS region or service, such as
   `*.us-east-1.amazonaws.com`, `*.execute-api.us-east-1.amazonaws.com`, `*.compute-1.amazonaws.com` or
   `*.lambda-url.us-east-1.on.aws`: many AWS customers' endpoints sit there. `/sentrook grant` refuses it, and one in the

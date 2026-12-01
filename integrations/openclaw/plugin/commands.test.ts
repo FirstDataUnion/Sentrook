@@ -208,6 +208,7 @@ test("the plugin registers /sentrook as an argument-taking command with no scope
       "sentrook-approve",
       "sentrook-passes",
       "sentrook-notify",
+      "sentrook-me",
       "sentrook-trust-chat",
       "sentrook-trust-user",
       "sentrook-setup",

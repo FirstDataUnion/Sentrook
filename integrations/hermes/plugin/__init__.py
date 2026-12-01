@@ -36,6 +36,7 @@ from . import (
     host_turns,
     notice_retry,
     owner,
+    owner_hint,
     owner_settings,
     passes,
     proposals,
@@ -672,6 +673,7 @@ def _scan_one(
         request_turn=last_request if skill_review.in_background_review() else None,
         last_request=last_request,
         prior_turn=prior_turn,
+        owner_addresses=owner_hint.addresses_of(cfg),
     )
     planir = built["planir"]
     built["loop_save"] = loop_save

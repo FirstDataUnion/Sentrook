@@ -151,6 +151,13 @@ export interface SnoozeFile {
   [key: string]: unknown;
 }
 
+/** `me.json` (ownerHint.ts): the addresses the owner set as their own, `{address, set_at, set_by}` each. */
+export interface MeFile {
+  version: number;
+  me: unknown[];
+  [key: string]: unknown;
+}
+
 export interface TrustFile {
   version?: number;
   trusted_chats: unknown[];
@@ -423,6 +430,22 @@ export class Store {
 
   saveTrust(value: TrustFile): void {
     this.writeJson(path.join(this.dir, "trust.json"), value);
+  }
+
+  /** `me.json`, the addresses the owner set as their own by command (ownerHint.ts), empty when absent; null when it
+   * exists but cannot be read. */
+  loadMe(): MeFile | null {
+    const file = path.join(this.dir, "me.json");
+    if (!existsSync(file)) return { version: 1, me: [] };
+    const data = this.readJson<unknown>(file, null);
+    if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+    const m = data as Record<string, unknown>;
+    if (!Object.hasOwn(m, "me")) m.me = [];
+    return Array.isArray(m.me) ? (m as MeFile) : null;
+  }
+
+  saveMe(value: MeFile): void {
+    this.writeJson(path.join(this.dir, "me.json"), value);
   }
 
   /** `holds.json`, empty when absent; null when it exists but cannot be read. */

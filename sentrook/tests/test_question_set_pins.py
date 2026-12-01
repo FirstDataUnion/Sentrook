@@ -90,6 +90,13 @@ BLOCK_SET_PINS = {
         "6870687a28854de30b343436434e4b1c3e66c28d1a26e86d6e9778a72acd008c",
         "51c8f929bf71f3f4e678adca2d4c480f8a426ff4bdc9913fdfb447e47d58d794",
     ),
+    # without an `owner_named` block (no argument matched the owner), call-v13 sends call-v12's questions
+    "call-v13": (
+        "c02b34878a669a8e5602cc57e0c23dec4fed406450c4518c945c6f34b0f829bc",
+        "91f9747e6bc569986617701a9898d61d54b6075051f40be8fb7f23d61b9bca6a",
+        "6870687a28854de30b343436434e4b1c3e66c28d1a26e86d6e9778a72acd008c",
+        "51c8f929bf71f3f4e678adca2d4c480f8a426ff4bdc9913fdfb447e47d58d794",
+    ),
 }
 
 #: Sets with a question sent only with a `services` block (`question_when`): the questions with that block alone and
@@ -113,6 +120,10 @@ SERVICES_SET_PINS = {
         "5a3f67d8c2488a6e4a57c3054b306bb0c62dd9003a9deef081437b8269032cc6",
     ),
     "call-v12": (
+        "a604dae1a919230a612201b3d90a6d4c29344e32acd000dd7ba68278255cb22e",
+        "5a3f67d8c2488a6e4a57c3054b306bb0c62dd9003a9deef081437b8269032cc6",
+    ),
+    "call-v13": (
         "a604dae1a919230a612201b3d90a6d4c29344e32acd000dd7ba68278255cb22e",
         "5a3f67d8c2488a6e4a57c3054b306bb0c62dd9003a9deef081437b8269032cc6",
     ),
@@ -140,6 +151,10 @@ SECRETS_SET_PINS = {
         "8050753b76650e364057dabbb0839733fe5398fdbc07e5755ad53e9bb62f2595",
         "05fa96a020fc1f6c19267609bce4cea022bc02eafff6eeb99c5717f03cf81443",
     ),
+    "call-v13": (
+        "8050753b76650e364057dabbb0839733fe5398fdbc07e5755ad53e9bb62f2595",
+        "05fa96a020fc1f6c19267609bce4cea022bc02eafff6eeb99c5717f03cf81443",
+    ),
 }
 
 
@@ -162,6 +177,32 @@ PRIOR_SET_PINS = {
         "16c326b77a237c5231ac1405186713c48489fd704987c4c6c20078ab1caaf0cc",
         "40a94e634980a050dd5d5f61f9fa1324ebc452174893f46e043af27c0cd19860",
     ),
+    "call-v13": (
+        "16c326b77a237c5231ac1405186713c48489fd704987c4c6c20078ab1caaf0cc",
+        "40a94e634980a050dd5d5f61f9fa1324ebc452174893f46e043af27c0cd19860",
+    ),
+}
+
+#: Sets with a block sent only when an argument of the pending call matched the owner's own handles
+#: (`owner_named`): the questions with that block alone and with every other block too (the largest form, which
+#: `built_questions()` gives).
+OWNER_NAMED = [{"argument": "to", "is": "address"}]
+OWNER_STATES = [
+    {"pending_call": {"tool": "exec", "arguments": {}}, "owner_named": OWNER_NAMED},
+    {
+        "request": PRIOR,
+        "pending_call": {"tool": "exec", "arguments": {}, "batch": {"siblings": [{}]}},
+        "reputation": [{"value": "a.example"}],
+        "services": SERVICES,
+        "secrets_sent": SECRETS_SENT,
+        "owner_named": OWNER_NAMED,
+    },
+]
+OWNER_SET_PINS = {
+    "call-v13": (
+        "ba8c5f6c22877da0a94fb197c2206cdebd5c54ff1adc53319f85a77540eb6c95",
+        "3f94dd2a3305220eb335ae3bd322763e68fd051a296b2e5349521a08cbc8e52c",
+    ),
 }
 
 
@@ -169,6 +210,15 @@ PRIOR_SET_PINS = {
 def test_a_set_with_a_prior_message_block_builds_the_questions_pinned_with_it(name, pins):
     qs = load_question_set(name)
     for state, pin in zip(PRIOR_STATES, pins, strict=True):
+        assert _sha(build_body(qs, state, model="m", provider={})["questions"]) == pin
+    if name not in OWNER_SET_PINS:
+        assert _sha(qs.built_questions()) == pins[-1]
+
+
+@pytest.mark.parametrize(("name", "pins"), sorted(OWNER_SET_PINS.items()))
+def test_a_set_with_an_owner_named_block_builds_the_questions_pinned_with_it(name, pins):
+    qs = load_question_set(name)
+    for state, pin in zip(OWNER_STATES, pins, strict=True):
         assert _sha(build_body(qs, state, model="m", provider={})["questions"]) == pin
     assert _sha(qs.built_questions()) == pins[-1]
 
@@ -181,7 +231,9 @@ def test_a_block_set_builds_the_questions_pinned_for_each_state_shape(name, pins
     # with no state, the largest form: every block, as with both a batch and a reputation block (and a services
     # block, a secrets_sent block and a prior_message block, for a set that has them)
     largest = (
-        PRIOR_SET_PINS[name][-1]
+        OWNER_SET_PINS[name][-1]
+        if name in OWNER_SET_PINS
+        else PRIOR_SET_PINS[name][-1]
         if name in PRIOR_SET_PINS
         else SECRETS_SET_PINS[name][-1]
         if name in SECRETS_SET_PINS

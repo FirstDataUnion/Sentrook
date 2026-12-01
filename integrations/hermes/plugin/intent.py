@@ -124,6 +124,9 @@ def session_facts() -> dict[str, str]:
         "SCOPE_ID",
         "USER_ID",
         "ACTOR_ID",
+        # The display names the gateway has for that user and actor: sent, hashed, as the owner's (`owner_hint`).
+        "USER_NAME",
+        "ACTOR_NAME",
         "KEY",
     ):
         try:
@@ -375,6 +378,21 @@ def _sender_id(facts: dict[str, str], sender_id: Any) -> str:
     """The turn's actor where Hermes names one (`HERMES_SESSION_ACTOR_ID`, who asked this turn), else the session's
     user (the session route, empty in a shared group session), else the hook's sender id."""
     return facts.get("actor_id") or facts.get("user_id") or (str(sender_id) if sender_id else "")
+
+
+def sender_id(facts: dict[str, str], sender_id: Any) -> str:
+    """The turn's sender id, as the owner check reads it (`_sender_id`)."""
+    return _sender_id(facts, sender_id)
+
+
+def sender_name(facts: dict[str, str]) -> str:
+    """The display name the gateway reports for the same sender `_sender_id` picks: the actor's with an actor id, else
+    the session user's with a user id; "" otherwise (a hook's sender id comes with no name)."""
+    if facts.get("actor_id"):
+        return facts.get("actor_name") or ""
+    if facts.get("user_id"):
+        return facts.get("user_name") or ""
+    return ""
 
 
 def _allowlisted(platform: str, facts: dict[str, str], sender_id: Any, env: dict[str, str]) -> bool:

@@ -1422,3 +1422,21 @@ Both plugins and the scanner's second pass left raw a quoted value with spaces a
 - Left as it was: a backslash inside a single-quoted value ends it (`password='a\b c d'`); an upper-case name straight after an escaped newline in a JSON-encoded result (`…\nWIFI_PASSWORD_VALUE='…'`) is not read as a key, as for the other upper-case-name rules; a quoted value with `\"` inside it in a JSON-encoded result ends there.
 - The scanner's pass is now `redact-v17`.
 - Tests: cases both plugins and the scanner's pass run from one fixture (`integrations/fixtures/redact-quoted`), plain and JSON-encoded once and twice; one placeholder per passphrase across forms; time that grows linearly on inputs of 200,000 characters; the Hermes plugin's output against the OpenClaw plugin's `redact.ts`; and the scanner's copy of the patterns against the Hermes plugin's.
+
+### The owner's own name or address in a call: the owner hint, `call-v13` (2026-12-01)
+- An owner who says "assign it to me" or "email me" may see the agent fill in their own name or address. The request
+  never spells it out, so the call judge read a person the owner never named and scored the call as widening the
+  action.
+- PlanIR: `owner`, the owner's own handles as `sha256(<salt>:<normalized value>)` with a random salt per request
+  (`user_id`, `display_name`, `username` from the host's record of the owner's own turn; `address` set by the owner's
+  command), never the values. Optional and kept out of every view.
+- `prepare.owner_named`: hashes each pending-call argument value the same way and lists, by path and handle kind, the
+  arguments whose whole value is the owner's (a handle, or `Name <address>` with the owner's address; a comma or
+  semicolon list only when every recipient in it is the owner's). A look-alike, another domain, part of a name, the
+  address inside other text or a value under 3 characters never matches. The plugins send no id under 5 characters,
+  and ids and names only on a chat message.
+- `call-v13`: `call-v12` plus one block, `owner_named`, sent to the request, origin and scope questions only when an
+  argument matched: where the owner's request says "me", a listed argument counts as named by the owner. Without a
+  match every body is `call-v12`'s byte for byte. The rule-side matchers never read the hint.
+- Plugins: both send the hint (shared goldens in `integrations/fixtures/owner-hint`) and add an owner command, `me`, to
+  list, add (with `--confirm`) and remove the owner's own addresses.

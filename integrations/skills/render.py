@@ -117,6 +117,12 @@ SUMMARIES: dict[str, tuple[str, str]] = {
         "a person the owner knows: their messages count as from someone the owner trusts, in any chat, but never as "
         "the owner's; adding needs `--confirm`",
     ),
+    "me": (
+        "[add|remove <address>] [--confirm]",
+        "what Sentrook sends, hashed, about who the owner is (their own user id and display name on the chat "
+        "platform, and the addresses they set here), so a call that assigns or sends to the owner where they said "
+        '"me" is not read as naming someone else; adding an address needs `--confirm`',
+    ),
     "setup": (
         "[apply <code> [1,3] | discard <id>]",
         "lists what would stop Sentrook asking about routine work (channels the cron jobs deliver to, MCP servers, "
@@ -150,6 +156,7 @@ HOSTS: dict[str, dict] = {
             "attended",
             "trust-chat",
             "trust-user",
+            "me",
             "setup",
         ),
         #: Where a command's arguments or summary differ from the shared `SUMMARIES` on this host.
@@ -188,6 +195,8 @@ HOSTS: dict[str, dict] = {
             "trust-chat remove",
             "trust-user add",
             "trust-user remove",
+            "me add",
+            "me remove",
             "setup apply",
         ),
         "values": {
@@ -315,6 +324,7 @@ HOSTS: dict[str, dict] = {
             "notify",
             "trust-chat",
             "trust-user",
+            "me",
             "setup",
         ),
         "open": ("status", "help"),
@@ -334,6 +344,8 @@ HOSTS: dict[str, dict] = {
             "trust-chat remove",
             "trust-user add",
             "trust-user remove",
+            "me add",
+            "me remove",
             "setup apply",
         ),
         "values": {

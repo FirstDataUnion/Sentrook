@@ -17,7 +17,9 @@
   context probe owns that signal. The action category goes in evidence for the tool description. A set that asks
   `names_service` (call-v10) gets a `services` block when the scan found hosts the request names by their service
   (`prepare.service_names`); the answer and the hosts sent go in evidence (`names_service`, `services_sent`) for
-  convergence's service-name relief, and contribute no signal.
+  convergence's service-name relief, and contribute no signal. A set with an `owner_named` block (call-v13) gets it
+  when an argument of the pending call matched one of the owner's own handles from the plugin's owner hint
+  (`prepare.owner_named`); it shows in the evidence's `state` and `question_blocks`.
 
 The question set's `state_view` selects which prepared view a probe sends.
 
@@ -37,6 +39,7 @@ from ..jev.client import ApiError, Decider, DecisionResult, JevConfig
 from ..jev.questions import QuestionSet, build_body, load_question_set
 from ..prepare import Prepared
 from ..prepare.entities import EntityKind, Origin, Role
+from ..prepare.owner_named import OWNER_NAMED, owner_named, with_owner_named
 from ..prepare.views import (
     BATCH_VIEWS,
     OWNER_CONFIG_VIEWS,
@@ -392,6 +395,8 @@ class JevCallProbe(_JevProbe):
             state = with_services(state, services)
         if SECRETS_SENT in (self.qs.block_when or {}):
             state = with_secrets_sent(state)
+        if OWNER_NAMED in (self.qs.block_when or {}):
+            state = with_owner_named(state, owner_named(prepared.raw))
         if self.view_name in BATCH_VIEWS:
             # Only a command the join changed in place: a read file's content appended to the command says nothing
             # the sibling's own arguments do not already show.

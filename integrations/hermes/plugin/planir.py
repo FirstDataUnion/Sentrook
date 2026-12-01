@@ -18,12 +18,15 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from . import build, host_turns, trust
+from . import build, host_turns, owner_hint, trust
 from .config import TOO_BROAD, PluginConfig, destination_ok, nothing_literal
 from .intent import (
+    LOCAL_PLATFORMS,
     approvals_off,
     channel_of,
     resolve_platform,
+    sender_id,
+    sender_name,
     sender_of,
     trigger_kind,
 )
@@ -555,6 +558,7 @@ def build_planir(
     request_turn: dict[str, Any] | None = None,
     last_request: dict[str, Any] | None = None,
     prior_turn: dict[str, Any] | None = None,
+    owner_addresses: list[str] | None = None,
 ) -> dict[str, Any]:
     """Returns the PlanIR plus bookkeeping; mutates `sess` (step, turns, seen call ids).
 
@@ -574,7 +578,9 @@ def build_planir(
     `prior_turn`: the session's turn before this one (`previous_turn_id`). On a turn that began with the owner's own
     message of at most `PRIOR_MESSAGE_REQUEST_MAX_CHARS`, its last assistant text goes as
     `request.prior_agent_message` (`prior_message`): the proposal a reply such as "yes" answers. It is the agent's
-    text, never put in `request.text`."""
+    text, never put in `request.text`.
+    `owner_addresses`: the addresses the owner set with `/sentrook me` (`owner_hint.addresses_of`), sent hashed in the
+    `owner` block on every scan, beside the sender's own id and display name on a turn the owner sent."""
     turn_id = kw.get("turn_id") or sess.get("last_turn_id")
     tool = str(kw.get("tool_name") or "unknown")
     host_id = kw.get("tool_call_id")
@@ -675,6 +681,18 @@ def build_planir(
     ]
     history = [_sent_entry(h) for h in window]
 
+    sent_trigger = copy.deepcopy(LOOP_TRIGGER) if self_edit is not None else trigger
+    # Who the owner is, from the host's record of this turn's sender and the owner's own commands, never from content.
+    owner = owner_hint.hint(
+        sent_trigger["sender"],
+        # a chat message only; the local terminal is the owner by where it runs, with no account to name
+        sender_id(facts, turn.get("sender_id"))
+        if platform and platform not in LOCAL_PLATFORMS and sent_trigger["kind"] == "message"
+        else "",
+        sender_name(facts),
+        list(owner_addresses or []),
+    )
+
     security = host_cfg.get("security") or {}
     narration = (turn.get("assistant_text") or "").strip()
     routing = facts.get("key") or None
@@ -710,7 +728,7 @@ def build_planir(
             "step": step,
             "state": sess["token"],
         },
-        "trigger": copy.deepcopy(LOOP_TRIGGER) if self_edit is not None else trigger,
+        "trigger": sent_trigger,
         "request": {
             "text": redactor.string(request_text),
             "carried_from_turn": carried_from,
@@ -744,6 +762,7 @@ def build_planir(
             exec_call=tk == "exec",
         ),
         **({"self_edit": self_edit} if self_edit is not None else {}),
+        **({"owner": owner} if owner is not None else {}),
         "options": {"packs": cfg.packs, "redaction": redactor.level},
     }
     planir["new_inputs"], planir["grants"] = trusted_inputs(

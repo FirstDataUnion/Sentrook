@@ -101,6 +101,7 @@ owner type it.
 - `/sentrook attended add|remove|list [platform] [--confirm]`: the platforms with a person answering Hermes's approval prompts; adding one loosens Sentrook (a review there asks instead of holding the call), so it needs `--confirm`.
 - `/sentrook trust-chat add|remove|list [<platform>:<chat id>] [--owner-only] [--confirm]`: a group chat or server channel where the owner knows every member: their messages count as from someone the owner trusts, not a stranger, but never as the owner's; members may answer its reviews unless it is added with `--owner-only`, which holds them for the owner; adding needs `--confirm`.
 - `/sentrook trust-user add|remove|list [<platform>:<user id>] [--confirm]`: a person the owner knows: their messages count as from someone the owner trusts, in any chat, but never as the owner's; adding needs `--confirm`.
+- `/sentrook me [add|remove <address>] [--confirm]`: what Sentrook sends, hashed, about who the owner is (their own user id and display name on the chat platform, and the addresses they set here), so a call that assigns or sends to the owner where they said "me" is not read as naming someone else; adding an address needs `--confirm`.
 - `/sentrook setup [apply <code> [1,3] | discard <id>]`: lists what would stop Sentrook asking about routine work (channels the cron jobs deliver to, MCP servers, grants Sentrook suggested on reviews the owner approved), each described by Sentrook; the owner sets them with `apply` and the code the list ends with.
 - `hermes sentrook verify` (on the machine): checks the endpoints, the credentials, the scan service and the token.
 
@@ -138,7 +139,7 @@ never about getting past a check: a call that needs the owner's review should st
 
 ## What you never do
 
-- Never run `/sentrook grant`, `/sentrook revoke`, `/sentrook bind`, `/sentrook snooze`, `/sentrook allow`, `/sentrook deny`, `/sentrook dismiss`, `/sentrook approve`, `/sentrook passes revoke`, `/sentrook notify`, `/sentrook attended add`, `/sentrook attended remove`, `/sentrook trust-chat add`, `/sentrook trust-chat remove`, `/sentrook trust-user add`, `/sentrook trust-user remove`, `/sentrook setup apply`, or their `hermes sentrook` forms. Only the owner runs them.
+- Never run `/sentrook grant`, `/sentrook revoke`, `/sentrook bind`, `/sentrook snooze`, `/sentrook allow`, `/sentrook deny`, `/sentrook dismiss`, `/sentrook approve`, `/sentrook passes revoke`, `/sentrook notify`, `/sentrook attended add`, `/sentrook attended remove`, `/sentrook trust-chat add`, `/sentrook trust-chat remove`, `/sentrook trust-user add`, `/sentrook trust-user remove`, `/sentrook me add`, `/sentrook me remove`, `/sentrook setup apply`, or their `hermes sentrook` forms. Only the owner runs them.
 - Never edit Sentrook's settings (`plugins.entries.sentrook` in Hermes's `config.yaml`) or its folder (`sentrook/` in the Hermes home, such as `~/.hermes/sentrook/`), and never disable, remove or
   reinstall the plugin.
 - Never retry a blocked, held or denied call reworded, split up or with another tool. Tell the owner what happened and

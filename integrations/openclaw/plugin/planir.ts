@@ -10,6 +10,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { homedir, platform as osPlatform } from "node:os";
 
 import { destinationOk, type GrantConfig, nothingLiteral, type PluginConfig, TOO_BROAD } from "./config.ts";
+import { hint as ownerHint } from "./ownerHint.ts";
 import { capArgs, type Redactor } from "./redact.ts";
 import { hostRequestText, TRIGGER as SELF_EDIT_TRIGGER } from "./selfEdit.ts";
 import type { BufferedInput, HistoryEntry, Provider, RunContext, Session } from "./store.ts";
@@ -889,6 +890,11 @@ export interface BuildInput {
   trust?: Trust;
   /** The server OpenClaw named for a group room (`Store.serverOf`), for a trusted server; none known when not given. */
   serverOf?: (room: { platform: string; id: string }) => string | null;
+  /**
+   * The addresses the owner set with `/sentrook-me` (`ownerHint.addressesOf`), sent hashed in the `owner` block on every
+   * scan, beside the sender's own id and names on a turn the owner sent.
+   */
+  ownerAddresses?: string[];
 }
 
 export interface Built {
@@ -1007,6 +1013,14 @@ export function buildPlanir(b: BuildInput): Built {
     String(requestText).trim().length <= PRIOR_MESSAGE_REQUEST_MAX_CHARS
       ? priorMessage(run.priorAgentText, redactor)
       : undefined;
+  // Who the owner is, from OpenClaw's record of this run's sender and the owner's own commands, never from content.
+  const owner = ownerHint(
+    b.hostProcess ? SELF_EDIT_TRIGGER.sender : sender,
+    // a chat message only: a cron or heartbeat run's requester is its delivery channel and the agent's own account
+    isSub || b.hostProcess || kind !== "message" ? null : (ctx.requester?.senderId ?? run.senderId),
+    run.messageSender,
+    b.ownerAddresses ?? [],
+  );
   const { exec_mode, approval_gating } = execPolicy(b.hostConfig);
   const os = osPlatform() === "darwin" ? "macos" : osPlatform() === "win32" ? "windows" : "linux";
 
@@ -1075,6 +1089,7 @@ export function buildPlanir(b: BuildInput): Built {
     }),
     options: { packs: cfg.packs, redaction: redactor.level },
     ...(b.hostProcess && b.selfEdit ? { self_edit: b.selfEdit } : {}),
+    ...(owner ? { owner } : {}),
   };
   [planir.new_inputs, planir.grants] = trustedInputs(sentInputs, allGrants, planir.grants) as [any, any];
 

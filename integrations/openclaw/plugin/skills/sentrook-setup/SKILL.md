@@ -277,7 +277,7 @@ a direct message. Sentrook refuses these commands in a group, from the owner too
 
 ## What you never do
 
-- Never run `/sentrook-grant`, `/sentrook-revoke`, `/sentrook-bind`, `/sentrook-snooze`, `/sentrook-allow`, `/sentrook-deny`, `/sentrook-dismiss`, `/sentrook-approve`, `/sentrook-passes revoke`, `/sentrook-notify`, `/sentrook-trust-chat add`, `/sentrook-trust-chat remove`, `/sentrook-trust-user add`, `/sentrook-trust-user remove`, `/sentrook-setup apply`, or their `openclaw sentrook` forms. Only the owner runs them.
+- Never run `/sentrook-grant`, `/sentrook-revoke`, `/sentrook-bind`, `/sentrook-snooze`, `/sentrook-allow`, `/sentrook-deny`, `/sentrook-dismiss`, `/sentrook-approve`, `/sentrook-passes revoke`, `/sentrook-notify`, `/sentrook-trust-chat add`, `/sentrook-trust-chat remove`, `/sentrook-trust-user add`, `/sentrook-trust-user remove`, `/sentrook-me add`, `/sentrook-me remove`, `/sentrook-setup apply`, or their `openclaw sentrook` forms. Only the owner runs them.
 - Of the `openclaw sentrook` commands, run only `openclaw sentrook verify` and `openclaw sentrook status`. Sentrook blocks every other one,
   even one that only reads, such as `openclaw sentrook grants`: for what is set, call the `sentrook_setup_report` tool.
 - Never edit Sentrook's settings (`plugins.entries.sentrook` in `openclaw.json`) or its folder (`sentrook/` in the OpenClaw state folder, such as `~/.openclaw/sentrook/`), and never disable, remove or
