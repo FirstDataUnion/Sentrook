@@ -12,8 +12,6 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -21,9 +19,6 @@ import pytest
 from plugin.redact import Redactor
 
 # The scanner's timing check (tests are not published with the plugin).
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "sentrook" / "tests"))
-from linear_time import assert_linear  # noqa: E402
-
 from .test_redact_cues import _REDACT_TS, _forms, _node_major, _random_value
 
 AMP = "Tr0ub4" + "dor&3"
@@ -200,38 +195,35 @@ def test_code_after_a_key_stays():
         assert r.string(text) == text
 
 
-def test_separators_in_values_stay_linear_on_adversarial_input():
+#: (head, unit): head + unit repeated to 200,000 characters.
+SEPARATED = [
+    ("token=", "a&"),
+    ("token=a", "&b"),
+    ("password=x", "&k="),
+    ("MY_SECRET_TOKEN=", "ab&"),
+    ("token=", "a" * 39 + "&"),
+    ("token=ab", ")&"),
+    ("password='", "a&"),
+    ("password=x", "&k k k k"),
+    ("token=a", ",abcdefgh"),
+    ("", "token=ab;cd "),
+    ("token=ab", "&#x1234"),
+    ("", "?token=abcdefg&"),
+    ("TOKEN=abcdefg", ";word("),
+    ("TOKEN=abcdefg", ";" + "w" * 40 + "X"),
+    ("TOKEN=abcdefg", ";$(x"),
+    ("TOKEN=abcdefg", ";cu''x"),
+    ("TOKEN=abcdefg", ",;&"),
+    ('password="', "ab$"),
+    ('MY_SECRET_TOKEN="', "ab$("),
+    ("token=a", ";A B C D="),
+]
+
+
+@pytest.mark.parametrize("head, unit", SEPARATED, ids=lambda x: repr(x)[:16])
+def test_separators_in_values_stay_linear_on_adversarial_input(head, unit, scaling):
     r = Redactor("standard", "test-salt")
-    n = 200_000
-
-    def rep(unit: str) -> str:
-        return (unit * (n // len(unit) + 1))[:n]
-
-    for text in (
-        "token=" + rep("a&"),
-        "token=a" + rep("&b"),
-        "password=x" + rep("&k="),
-        "MY_SECRET_TOKEN=" + rep("ab&"),
-        "token=" + rep("a" * 39 + "&"),
-        "token=ab" + rep(")&"),
-        "password='" + rep("a&"),
-        "password=x" + rep("&k k k k"),
-        "token=a" + rep(",abcdefgh"),
-        rep("token=ab;cd "),
-        "token=ab" + rep("&#x1234"),
-        rep("?token=abcdefg&"),
-        "TOKEN=abcdefg" + rep(";word("),
-        "TOKEN=abcdefg" + rep(";" + "w" * 40 + "X"),
-        "TOKEN=abcdefg" + rep(";$(x"),
-        "TOKEN=abcdefg" + rep(";cu''x"),
-        "TOKEN=abcdefg" + rep(",;&"),
-        'password="' + rep("ab$"),
-        'MY_SECRET_TOKEN="' + rep("ab$("),
-        "token=a" + rep(";A B C D="),
-    ):
-        start = time.perf_counter()
-        r.string(text)
-        assert time.perf_counter() - start < 3.0, text[:30]
+    scaling.assert_linear(lambda d: head + _rep(unit, 200_000 // d), r.string, repr(head + unit))
 
 
 def _rep(unit: str, n: int) -> str:
@@ -261,11 +253,11 @@ PIPE_LONG_INPUTS = [
 
 
 @pytest.mark.parametrize("case", PIPE_LONG_INPUTS, ids=lambda case: repr(case[0] + case[1])[:24])
-def test_pipes_and_substitutions_in_values_take_linear_time(case):
+def test_pipes_and_substitutions_in_values_take_linear_time(case, scaling):
     head, unit, tail = case
-    assert_linear(
-        lambda d: Redactor("standard", "test-salt").string(head + _rep(unit, 200_000 // d) + tail),
-        what=repr(head + unit),
+    r = Redactor("standard", "test-salt")
+    scaling.assert_linear(
+        lambda d: head + _rep(unit, 200_000 // d) + tail, r.string, repr(head + unit)
     )
 
 

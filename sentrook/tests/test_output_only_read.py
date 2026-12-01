@@ -561,15 +561,14 @@ def _size(d: int) -> int:
         lambda n: "/" + "a/" * (n // 2),
     ],
 )
-def test_reading_an_output_grows_linearly(make):
-    from linear_time import assert_linear
-
+def test_reading_an_output_grows_linearly(make, scaling):
     from sentrook.prepare.shown_output import shows_value
 
     for kind in ("shell", "list"):
-        assert_linear(
-            lambda d, kind=kind: shows_value(make(_size(d)), "⟦secret", kind, "grep x .env"),
-            what=f"{kind} {make(40)[:20]!r}",
+        scaling.assert_linear(
+            lambda d: make(_size(d)),
+            lambda text, kind=kind: shows_value(text, "⟦secret", kind, "grep x .env"),
+            f"{kind} {make(40)[:20]!r}",
         )
 
 
@@ -686,18 +685,15 @@ def test_an_echo_of_fixed_text_is_its_own_text():
         lambda n: "ls " + "a/" * (n // 2),
     ],
 )
-def test_reading_a_command_grows_linearly(make):
-    from linear_time import assert_linear
-
+def test_reading_a_command_grows_linearly(make, scaling):
     from sentrook.aira import output_only
 
-    def run(d: int):
-        cmd = make(_size(d) // 4)
+    def run(cmd: str):
         tokens = output_only._tokens(cmd)
         statements = output_only._statements(tokens) if tokens else []
         return [output_only._pipeline_kind(s) for s in statements or []]
 
-    assert_linear(run, what=make(40)[:30])
+    scaling.assert_linear(lambda d: make(_size(d) // 4), run, make(40)[:30])
 
 
 @pytest.mark.parametrize(

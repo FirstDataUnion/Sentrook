@@ -4,7 +4,8 @@ per-test timeout's job.
 
 The tests written before that rule are counted per file in BASELINE. A file over its count fails (a new
 time assert, or a new call of the old wall-clock helpers); a file under it fails too, until its count here
-is lowered, so the list only shrinks."""
+is lowered, so the list only shrinks. PROMISE is the one exception that stays: the scan-time promise, a
+single scan held to a CPU-time bound."""
 
 from __future__ import annotations
 
@@ -19,14 +20,8 @@ SCANNED = (
     ROOT / "integrations" / "hermes" / "plugin" / "tests",
     ROOT / "integrations" / "openclaw" / "plugin",
 )
-#: The helpers themselves, and this file.
-SKIPPED = {
-    "linear_time.py",
-    "test_linear_time.py",
-    "scaling.py",
-    "test_scaling.py",
-    Path(__file__).name,
-}
+#: The helper itself, and this file.
+SKIPPED = {"scaling.py", "test_scaling.py", Path(__file__).name}
 
 _TIMER = (
     r"(?:perf_counter|perf_counter_ns|monotonic|monotonic_ns|process_time|performance\.now|Date\.now|"
@@ -63,36 +58,9 @@ PATTERNS = {
 #: The old helpers count wherever they are called; the comparisons only on a line that asserts.
 _ANY_LINE = {"old growth helper"}
 
-BASELINE: dict[str, int] = {
-    "integrations/hermes/plugin/tests/test_grants.py": 1,
-    "integrations/hermes/plugin/tests/test_hold.py": 1,
-    "integrations/hermes/plugin/tests/test_redact_cues.py": 1,
-    "integrations/hermes/plugin/tests/test_redact_quoted.py": 1,
-    "integrations/hermes/plugin/tests/test_redact_trailing.py": 1,
-    "integrations/hermes/plugin/tests/test_redact_value_boundaries.py": 2,
-    "integrations/hermes/plugin/tests/test_units.py": 1,
-    "sentrook/tests/test_aira_exec_shape.py": 1,
-    "sentrook/tests/test_approval_file_writes_unparsed.py": 5,
-    "sentrook/tests/test_approval_loosening.py": 1,
-    "sentrook/tests/test_approval_loosening_probes.py": 4,
-    "sentrook/tests/test_code_kernel_processes.py": 1,
-    "sentrook/tests/test_code_literal_urls.py": 2,
-    "sentrook/tests/test_code_local_doc_writes.py": 3,
-    "sentrook/tests/test_code_url_prefix.py": 4,
-    "sentrook/tests/test_grants.py": 1,
-    "sentrook/tests/test_guardrail_unparsed.py": 1,
-    "sentrook/tests/test_key_home_read.py": 2,
-    "sentrook/tests/test_large_calls.py": 17,
-    "sentrook/tests/test_long_option_runs.py": 7,
-    "sentrook/tests/test_output_only_read.py": 2,
-    "sentrook/tests/test_prepare.py": 1,
-    "sentrook/tests/test_prepare_long_option_runs.py": 2,
-    "sentrook/tests/test_redact.py": 5,
-    "sentrook/tests/test_redact_shapes.py": 2,
-    "sentrook/tests/test_secret_like.py": 1,
-    "sentrook/tests/test_self_edit_save.py": 3,
-    "sentrook/tests/test_slow_shapes.py": 4,
-}
+BASELINE: dict[str, int] = {}
+#: A scan answers well inside the probe timeout (test_scan_time.py): one bound, on CPU time.
+PROMISE: dict[str, int] = {"sentrook/tests/test_scan_time.py": 1}
 
 
 def _test_files():
@@ -140,7 +108,7 @@ def test_no_new_time_asserts_and_the_baseline_only_shrinks():
         hits = find(path.read_text(encoding="utf-8"))
         if hits:
             counts[path.relative_to(ROOT).as_posix()] = hits
-    check(counts, BASELINE)
+    check(counts, {**BASELINE, **PROMISE})
 
 
 def test_a_new_assert_in_a_listed_or_new_file_fails_and_a_removed_one_asks_for_a_lower_count():

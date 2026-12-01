@@ -1,7 +1,7 @@
-# Reads every growth check in the unit tests with the scaling check's method (sentrook/tests/scaling.py), on
+# Records every growth check in the unit tests and the Hermes plugin tests (sentrook/tests/scaling.py) on
 # several CI runners at once, and summarizes the growth exponents per test. For choosing or reviewing the
-# scaling check's threshold: the old checks' own verdicts are not the point here, so a failing run still
-# uploads its readings. Push a branch named calibrate/... or dispatch it by hand.
+# scaling check's threshold: a failing run still uploads its readings. Push a branch named calibrate/...
+# or dispatch it by hand.
 name: scaling-calibration
 
 on:
@@ -39,13 +39,9 @@ jobs:
       - name: Install
         run: make install
 
-      # Every check is read again with the new method, so a test takes several times as long as usual.
-      # test_linear_time.py tests the old helper with scripted runs, which are not real work.
-      - name: Unit tests and Hermes plugin tests, reading every growth check
+      - name: Unit tests and Hermes plugin tests, recording every growth check
         env:
-          SENTROOK_SCALING_CALIBRATE: "1"
           SENTROOK_SCALING_REPORT: ${{ runner.temp }}/scaling-${{ matrix.run }}.jsonl
-          PYTEST_ADDOPTS: --timeout=900 --ignore=sentrook/tests/test_linear_time.py
         run: |
           make test || true
           make hermes-plugin-test || true

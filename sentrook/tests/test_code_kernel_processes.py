@@ -16,7 +16,6 @@ from __future__ import annotations
 import copy
 
 import pytest
-from linear_time import FACTOR, assert_linear
 from test_aira_detectors import CLOCK, KEY
 from test_code_literal_urls import LOCAL_CURL, B, _code, _roles, _scan, _sends, _then
 from test_code_local_doc_writes import ADDRESS, DOMAIN, ROOTS, TEXT, _helper, _loop
@@ -514,7 +513,7 @@ def test_a_process_in_the_same_batch_writing_a_module_counts():
     assert not _prepared(copy.deepcopy(raw)).pending.kernel_clear
 
 
-def test_reading_what_a_process_runs_grows_linearly():
+def test_reading_what_a_process_runs_grows_linearly(scaling):
     """A long command line naming many files, as a shell line and as a list."""
 
     def program(d: int) -> str:
@@ -526,9 +525,8 @@ def test_reading_what_a_process_runs_grows_linearly():
             f"subprocess.run(['cat', {words}])"
         )
 
-    texts = {d: program(d) for d in (1, FACTOR)}
-    assert not kernel_effects(texts[FACTOR]).unknown
-    assert_linear(lambda d: kernel_effects.__wrapped__(texts[d]), "process commands", bound=2.0)
+    assert not kernel_effects(program(4)).unknown
+    scaling.assert_linear(program, kernel_effects.__wrapped__, "process commands")
 
 
 LEFT_FOR_LATER = {

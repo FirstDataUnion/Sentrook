@@ -15,7 +15,6 @@ import re
 from pathlib import Path
 
 import pytest
-from linear_time import assert_linear
 
 from sentrook.prepare.redact import (
     PLACEHOLDER,
@@ -117,43 +116,43 @@ def test_two_shapes_on_one_value_count_once():
     assert n == 1 and out == f"OPENAI_API_KEY={P}"
 
 
-# Each input is head + unit * count + tail, so it can be built at 1/4 size: the check is how the time
-# grows with the input (see linear_time.py), not a wall-clock bound that a slow runner misses.
+# Each input is head + unit * count + tail, so it can be built at 1/d of its size: the check is how the
+# time grows with the input (see scaling.py), not a wall-clock bound that a slow runner misses.
 ADVERSARIAL = [
-    ("", "eyJ", 300_000, "!"),
-    ("", "sk-", 300_000, ""),
-    ("", "token=", 150_000, ""),
-    ("", "authorization: bearer ", 40_000, ""),
-    ("", "-----BEGIN PRIVATE KEY-----", 30_000, ""),
-    ("", "a", 1_000_000, ""),
-    ("", "-----BEGIN " + " ".join(["OPENSSH", "PRIVATE", "KEY"]) + "-----\\n", 25_000, ""),
-    ("", "a_", 500_000, ""),
-    ("", "the database password is now set to ", 25_000, ""),
-    ("", "token ", 160_000, ""),
-    ("", '\\"password\\": \\"', 70_000, ""),
+    ("", "eyJ", 150_000, "!"),
+    ("", "sk-", 150_000, ""),
+    ("", "token=", 75_000, ""),
+    ("", "authorization: bearer ", 20_000, ""),
+    ("", "-----BEGIN PRIVATE KEY-----", 15_000, ""),
+    ("", "a", 500_000, ""),
+    ("", "-----BEGIN " + " ".join(["OPENSSH", "PRIVATE", "KEY"]) + "-----\\n", 12_500, ""),
+    ("", "a_", 250_000, ""),
+    ("", "the database password is now set to ", 12_500, ""),
+    ("", "token ", 80_000, ""),
+    ("", '\\"password\\": \\"', 35_000, ""),
     ("postgres://" + "u" * 300, ":", 100_000, ""),
-    ("", "SECRET_", 140_000, ""),
-    ("mysql " * 30 + '-p"', "a", 1_000_000, ""),
-    ("", 'mysql -p\\"' + "a" * 100, 10_000, ""),
-    ("", "sshpass -e ", 100_000, ""),
-    ("", "--password ", 100_000, ""),
-    ("token=" + "a" * 8, ".", 1_000_000, ""),
-    ('token="', "-token=", 140_000, ""),
-    ("SECRET_X=" + "a" * 12, ")", 1_000_000, ""),
-    ("", "the password changed, it's now ", 30_000, ""),
-    ("", "the token was rotated and", 40_000, ""),
-    ("token = ", "get.", 250_000, ""),
-    ("token = ", "getSecret", 100_000, "x"),
-    ("token = ", "a_", 400_000, "."),
-    ("token: ", "x()", 300_000, ""),
-    ("token = ", "a(b.", 200_000, ""),
-    ("token = self.", "a.", 300_000, "x"),
-    ("token = ", "b64decode.", 100_000, "-"),
-    ("token = x(", "a.", 300_000, "x"),
-    ("token = ", "a[1]", 200_000, "x"),
-    ("token = ", "aaa1", 200_000, "("),
-    ("token: config.", "a", 1_000_000, ""),
-    ("token = ", "a(b", 300_000, ""),
+    ("", "SECRET_", 70_000, ""),
+    ("mysql " * 30 + '-p"', "a", 500_000, ""),
+    ("", 'mysql -p\\"' + "a" * 100, 5_000, ""),
+    ("", "sshpass -e ", 50_000, ""),
+    ("", "--password ", 50_000, ""),
+    ("token=" + "a" * 8, ".", 500_000, ""),
+    ('token="', "-token=", 70_000, ""),
+    ("SECRET_X=" + "a" * 12, ")", 500_000, ""),
+    ("", "the password changed, it's now ", 15_000, ""),
+    ("", "the token was rotated and", 20_000, ""),
+    ("token = ", "get.", 125_000, ""),
+    ("token = ", "getSecret", 50_000, "x"),
+    ("token = ", "a_", 200_000, "."),
+    ("token: ", "x()", 150_000, ""),
+    ("token = ", "a(b.", 100_000, ""),
+    ("token = self.", "a.", 150_000, "x"),
+    ("token = ", "b64decode.", 50_000, "-"),
+    ("token = x(", "a.", 150_000, "x"),
+    ("token = ", "a[1]", 100_000, "x"),
+    ("token = ", "aaa1", 100_000, "("),
+    ("token: config.", "a", 500_000, ""),
+    ("token = ", "a(b", 150_000, ""),
     ("TOKEN=abcdefg", "|a", 100_000, ""),
     ("TOKEN=abcdefg", "|ab|", 50_000, ""),
     ("TOKEN=abcdefg", "|" + "w" * 40 + "X", 5_000, ""),
@@ -176,23 +175,16 @@ def _build(case: tuple[str, str, int, str], divisor: int = 1) -> str:
     return head + unit * (count // divisor) + tail
 
 
+def _run_of(unit: str, n: int) -> str:
+    """`unit` repeated to exactly n characters."""
+    return (unit * (n // len(unit) + 1))[:n]
+
+
 @pytest.mark.parametrize(
     "case", ADVERSARIAL, ids=lambda case: f"{(case[0] + case[1])[:12]!r}x{len(_build(case))}"
 )
-def test_linear_time_on_adversarial_input(case):
-    assert_linear(lambda d: redact_text(_build(case, d)), what=repr(_build(case)[:40]))
-
-
-def test_linear_time_check_passes_on_a_slower_runner():
-    """A runner 3x slower (every call made three times over) grows the same way, so it still passes,
-    where it would miss the old 2-second bound."""
-    case = ("", "token ", 160_000, "")
-
-    def slow(d: int) -> None:
-        for _ in range(3):
-            redact_text(_build(case, d))
-
-    assert_linear(slow, what="3x slower")
+def test_linear_time_on_adversarial_input(case, scaling):
+    scaling.assert_linear(lambda d: _build(case, d), redact_text, repr(_build(case)[:40]))
 
 
 # Secret-looking values for the forms below, built at run time.
@@ -1198,10 +1190,8 @@ def test_quoted_values_match_the_hermes_plugin():
         "password='       ",
     ],
 )
-def test_quoted_phrases_take_linear_time(unit):
-    assert_linear(
-        lambda d: redact_text((unit * (200_000 // d // len(unit) + 1))[: 200_000 // d]), unit
-    )
+def test_quoted_phrases_take_linear_time(unit, scaling):
+    scaling.assert_linear(lambda d: _run_of(unit, 200_000 // d), redact_text, unit)
 
 
 # Telegram bot tokens, shared with both plugins: on their own and straight after `/bot` in the Bot API link, where the
@@ -1287,11 +1277,9 @@ def test_port_cases_match_the_hermes_plugin():
             assert redact_text(form)[0] == theirs, form
 
 
-def test_the_port_guard_takes_linear_time():
-    for unit in ("password=12" + "." * 8, "token=1|", "password=12345!!!!!!!!!a "):
-        assert_linear(
-            lambda d, u=unit: redact_text((u * (200_000 // d // len(u) + 1))[: 200_000 // d]), unit
-        )
+@pytest.mark.parametrize("unit", ["password=12" + "." * 8, "token=1|", "password=12345!!!!!!!!!a "])
+def test_the_port_guard_takes_linear_time(unit, scaling):
+    scaling.assert_linear(lambda d: _run_of(unit, 200_000 // d), redact_text, unit)
 
 
 # Trailing punctuation after a Bearer token or a command-line flag value, shared with both plugins: not part of the
@@ -1351,11 +1339,8 @@ def test_trailing_cases_match_the_hermes_plugin():
 @pytest.mark.parametrize(
     "head", ["Authorization: Bearer x", "--password x", "mysql -px", "sshpass -p x"]
 )
-def test_punctuation_runs_after_a_bearer_or_flag_take_linear_time(head):
+def test_punctuation_runs_after_a_bearer_or_flag_take_linear_time(head, scaling):
     for unit in (".", ".)!?", "a."):
-        assert_linear(
-            lambda d, u=unit: redact_text(
-                head + (u * (200_000 // d // len(u) + 1))[: 200_000 // d]
-            ),
-            head + unit,
+        scaling.assert_linear(
+            lambda d, u=unit: head + _run_of(u, 200_000 // d), redact_text, head + unit
         )

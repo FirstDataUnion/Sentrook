@@ -10,15 +10,11 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 from plugin.redact import Redactor
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "sentrook" / "tests"))
-from linear_time import assert_linear  # noqa: E402
 
 from .test_redact_cues import _REDACT_TS, _node_major  # noqa: E402
 
@@ -74,16 +70,17 @@ def test_look_alikes_stay(text):
         assert r.string(form) == form
 
 
-def test_long_punctuation_runs_take_linear_time():
+@pytest.mark.parametrize(
+    "head", ["Authorization: Bearer x", "--password x", "mysql -px", "sshpass -p x"]
+)
+def test_long_punctuation_runs_take_linear_time(head, scaling):
     r = Redactor("standard", "test-salt")
-    for head in ("Authorization: Bearer x", "--password x", "mysql -px", "sshpass -p x"):
-        for unit in (".", ".)!?", "a."):
-            assert_linear(
-                lambda d, h=head, u=unit: r.string(
-                    h + (u * (200_000 // d // len(u) + 1))[: 200_000 // d]
-                ),
-                head + unit,
-            )
+    for unit in (".", ".)!?", "a."):
+        scaling.assert_linear(
+            lambda d, u=unit: head + (u * (200_000 // d // len(u) + 1))[: 200_000 // d],
+            r.string,
+            head + unit,
+        )
 
 
 @pytest.mark.skipif(_node_major() < 2206, reason="needs node 22.6+ to run redact.ts")

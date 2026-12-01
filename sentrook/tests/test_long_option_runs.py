@@ -21,12 +21,12 @@ import json
 import random
 import re
 import threading
-import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from linear_time import assert_fast_or_linear
 from test_aira_detectors import ex, floor_reasons, hist_step, planir, run
-from test_large_calls import FAST, scan
+from test_large_calls import scan
 
 from sentrook import scan as scan_module
 from sentrook.aira import detectors, linear_search
@@ -253,24 +253,52 @@ LONG = [
 ]
 
 
+#: The whole-scan growth checks read calls of 1/TIMED of SIZE: a whole scan of SIZE characters takes
+#: about a second, longer than the check needs.
+TIMED = 3
+#: The parse limit while a growth check reads a command longer than MAX_PARSE_CHARS (`read_as_full`).
+UNPARSED_FROM = 1000
+
+
+def command_of(raw: dict) -> str:
+    """The shell command of a PlanIR call, or "" when it has none."""
+    return str(raw["pending_call"]["arguments"].get("command", ""))
+
+
+def read_as_full(monkeypatch, command: Callable[[int], str]) -> None:
+    """Every size a growth check reads is parsed, or not, as the full-size command is. `command(d)` is
+    the command at 1/d of its size. The check reads down to 1/16, which for a command over
+    MAX_PARSE_CHARS is under it: parsed there, unparsed at full size. For such a command the parse
+    limit is lowered under the smallest size; one within the limit is parsed at every size already."""
+    from scaling import DIVISORS
+
+    from sentrook.aira import exec_shape
+
+    if len(command(1)) <= MAX_PARSE_CHARS:
+        return
+    smallest = len(command(max(DIVISORS)))
+    assert smallest > UNPARSED_FROM, smallest
+    monkeypatch.setattr(exec_shape, "MAX_PARSE_CHARS", UNPARSED_FROM)
+
+
 @pytest.mark.parametrize("name, make", LONG, ids=[n for n, _ in LONG])
-def test_a_long_option_run_or_command_chain_scans_fast(name, make):
+def test_a_long_option_run_or_command_chain_scans_in_linear_time(name, make, scaling, monkeypatch):
     raw = make()
     assert len(json.dumps(raw["pending_call"]["arguments"])) < MAX_CALL_CHARS
-    res, spent = scan(raw)
-    assert_fast_or_linear(spent, FAST, lambda d: scan(make(d)), f"whole scan, {name}")
+    res = scan(raw)
     aira = next(e for e in res.envelopes if e.step is ProbeStep.AIRA)
     assert aira.status is ProbeStatus.OK, aira.evidence
+    read_as_full(monkeypatch, lambda d: command_of(make(TIMED * d)))
+    scaling.assert_linear(lambda d: make(TIMED * d), scan, f"whole scan, {name}")
 
 
-def test_a_long_chain_inside_a_shell_script_scans_fast():
+def test_a_long_chain_inside_a_shell_script_is_read_in_linear_time(scaling, monkeypatch):
     def make(d: int) -> dict:
-        return ex("bash -c '" + _repeat("", "-x config -x set ", size=(SIZE - 30) // d) + "'")
+        size = (SIZE - 30) // (TIMED * d)
+        return ex("bash -c '" + _repeat("", "-x config -x set ", size=size) + "'")
 
-    start = time.perf_counter()
-    run(make(1))
-    spent = time.perf_counter() - start
-    assert_fast_or_linear(spent, FAST, lambda d: run(make(d)), "a chain inside a shell script")
+    read_as_full(monkeypatch, lambda d: command_of(make(d)))
+    scaling.assert_linear(make, run, "a chain inside a shell script")
 
 
 # --------------------------------------------------------------------------- fail closed
@@ -484,62 +512,83 @@ def test_the_guardrail_cli_patterns_grow_with_the_words_after_the_verb():
 # --------------------------------------------------------------------------- a stalled probe
 
 
-def test_a_stalled_probe_does_not_hold_the_response(monkeypatch):
+def _stall(monkeypatch, steps: set[ProbeStep], timeout: float) -> tuple[threading.Event, list]:
+    """Probes in `steps` wait for the returned event (30 s at most) before they run; the list collects
+    each one as it finishes."""
     release = threading.Event()
+    finished: list[ProbeStep] = []
     original = scan_module.Scanner._run_probe
 
     def stalled(self, step, probe, prepared, options):
-        if step is ProbeStep.AIRA:
+        if step in steps:
             release.wait(30)
+            finished.append(step)
         return original(self, step, probe, prepared, options)
 
-    monkeypatch.setattr(scan_module, "PROBE_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(scan_module, "PROBE_TIMEOUT_S", timeout)
     monkeypatch.setattr(scan_module.Scanner, "_run_probe", stalled)
+    return release, finished
+
+
+def test_a_stalled_probe_does_not_hold_the_response(monkeypatch):
+    release, finished = _stall(monkeypatch, {ProbeStep.AIRA}, 0.3)
     try:
-        res, spent = scan(ex("ls"))
+        res = scan(ex("ls"))
+        assert finished == []  # the scan answered while the probe was still stalled
     finally:
         release.set()
-    assert spent < 0.3 + FAST / 2, f"{spent:.2f}s"
     aira = next(e for e in res.envelopes if e.step is ProbeStep.AIRA)
     assert aira.status is ProbeStatus.TIMEOUT
     assert res.response.status is ScanStatus.DEGRADED
 
 
 def test_the_probe_timeout_is_one_deadline_for_all_probes(monkeypatch):
-    """Two stalled probes take one timeout between them, not one each."""
-    release = threading.Event()
-    original = scan_module.Scanner._run_probe
+    """Two stalled probes take one timeout between them, not one each: the wait for the second is what
+    is left of the deadline after the first, which is nothing."""
+    waits: dict[ProbeStep, float | None] = {}
 
-    def stalled(self, step, probe, prepared, options):
-        if step in (ProbeStep.AIRA, ProbeStep.CONTEXT):
-            release.wait(30)
-        return original(self, step, probe, prepared, options)
+    class Pool(ThreadPoolExecutor):
+        def submit(self, fn, step, *args, **kwargs):
+            future = super().submit(fn, step, *args, **kwargs)
+            result = future.result
 
-    monkeypatch.setattr(scan_module, "PROBE_TIMEOUT_S", 0.5)
-    monkeypatch.setattr(scan_module.Scanner, "_run_probe", stalled)
+            def recorded(timeout=None):
+                waits[step] = timeout
+                return result(timeout)
+
+            future.result = recorded
+            return future
+
+    timeout = 0.5
+    release, finished = _stall(monkeypatch, {ProbeStep.AIRA, ProbeStep.CONTEXT}, timeout)
+    monkeypatch.setattr(scan_module, "ThreadPoolExecutor", Pool)
     try:
-        res, spent = scan(ex("ls"))
+        res = scan(ex("ls"))
+        assert finished == []
     finally:
         release.set()
-    assert spent < 0.9, f"{spent:.2f}s"
     stalled_steps = {e.step for e in res.envelopes if e.status is ProbeStatus.TIMEOUT}
     assert stalled_steps == {ProbeStep.AIRA, ProbeStep.CONTEXT}
+    first, second = sorted(stalled_steps, key=list(waits).index)
+    assert waits[first] <= timeout
+    # Waiting for the first took the whole deadline; a deadline per probe would give the second a
+    # whole timeout of its own.
+    assert waits[second] < timeout / 10, waits
 
 
 def test_a_fast_scan_is_unchanged():
-    res, _ = scan(ex("openclaw plugins disable sentrook-openclaw"))
+    res = scan(ex("openclaw plugins disable sentrook-openclaw"))
     assert all(e.status is not ProbeStatus.TIMEOUT for e in res.envelopes)
     assert "guardrail_tampering" in [f.floor for f in res.response.floors_applied]
 
 
-def test_history_with_a_long_option_run_scans_fast():
-    # At 1/4 size (15,000) the command is under MAX_PARSE_CHARS, but a history command is never parsed.
+def test_history_with_a_long_option_run_is_read_in_linear_time(scaling):
+    # At the smaller sizes the command is under MAX_PARSE_CHARS, but a history command is never parsed.
     def make(d: int) -> dict:
         command = _repeat("curl ", "-H x ", "https://example.com", size=60_000 // d)
         return ex("ls", history=[hist_step(1, "exec", "exec", {"command": command})])
 
-    _, spent = scan(make(1))
-    assert_fast_or_linear(spent, FAST, lambda d: scan(make(d)), "history with a long option run")
+    scaling.assert_linear(make, scan, "history with a long option run")
 
 
 # --------------------------------------------------------------------------- list patterns, piece for piece
@@ -752,9 +801,18 @@ _SLOW_UNITS = {
 }
 
 
-def test_every_linear_search_is_fast_on_long_texts():
-    """Each listed pattern with a linear search, on 95,000 characters of the texts its regex was slowest
-    on (seconds to minutes each), and on chains whose pieces all occur but never in order."""
+#: The long texts of the linear searches are this many times SIZE: most searches read 95,000 characters
+#: in a few milliseconds, too little for the growth check to time reliably.
+SEARCH_SCALE = 3
+#: Texts a search reads at the speed of one plain regex pass, many times longer to be timed.
+_PLAIN_PASS = {"subprocess.run(rm ": 50, "chown.root.chmod.": 50, "echo registry=https://r ": 50}
+
+
+@pytest.mark.parametrize("pattern", list(linear_search.LINEAR), ids=lambda p: p[:30])
+def test_every_linear_search_is_linear_on_long_texts(pattern, scaling):
+    """Each listed pattern with a linear search, on long runs of the texts its regex was slowest on
+    (seconds to minutes each at 95,000 characters), and on chains whose pieces all occur but never in
+    order."""
     import re
 
     # key -> (head, unit, count, tail): head + unit * count + tail, built at 1/d of the count
@@ -780,26 +838,20 @@ def test_every_linear_search_is_fast_on_long_texts():
         linear_search.search(rx, text)
         list(linear_search.finditer(rx, text))
 
-    for pattern in linear_search.LINEAR:
-        rx = re.compile(pattern, re.IGNORECASE)
-        units = [u for key, us in _SLOW_UNITS.items() if key in pattern for u in us]
-        assert units, pattern
-        for head, unit, count, tail in [("", u, SIZE // len(u), "") for u in units] + [
-            t for key, t in texts.items() if key.strip() in pattern
-        ]:
+    rx = re.compile(pattern, re.IGNORECASE)
+    units = [u for key, us in _SLOW_UNITS.items() if key in pattern for u in us]
+    assert units, pattern
+    for head, unit, count, tail in [("", u, SIZE // len(u), "") for u in units] + [
+        t for key, t in texts.items() if key.strip() in pattern
+    ]:
+        count *= SEARCH_SCALE * _PLAIN_PASS.get(unit, 1)
 
-            def build(d: int, head=head, unit=unit, count=count, tail=tail) -> str:
-                return head + unit * (count // d) + tail
+        def build(d: int, head=head, unit=unit, count=count, tail=tail) -> str:
+            return head + unit * (count // d) + tail
 
-            start = time.perf_counter()
-            searches(rx, build(1))
-            spent = time.perf_counter() - start
-            assert_fast_or_linear(
-                spent,
-                FAST / 4,
-                lambda d, rx=rx, build=build: searches(rx, build(d)),
-                f"{pattern[:40]} on {build(1)[:20]!r}",
-            )
+        scaling.assert_linear(
+            build, lambda text: searches(rx, text), f"{pattern[:40]} on {build(1)[:20]!r}"
+        )
 
 
 def test_inline_code_paths_are_found_as_the_regex_finds_them():
@@ -851,19 +903,15 @@ def test_inline_code_paths_are_found_as_the_regex_finds_them():
         "../",
     ],
 )
-def test_inline_code_text_paths_are_read_in_linear_time(unit):
+def test_inline_code_text_paths_are_read_in_linear_time(unit, scaling):
     from sentrook.aira.lists import load_lists
 
     lists = load_lists()
-
-    def read(d: int) -> object:
-        text = "open('/tmp/o','w')\n" + unit * (SIZE // len(unit) // d) + "sentrook"
-        return list(detectors._code_text_state_paths(text, lists))
-
-    start = time.perf_counter()
-    read(1)
-    spent = time.perf_counter() - start
-    assert_fast_or_linear(spent, FAST / 4, read, f"code text paths on {unit!r}")
+    scaling.assert_linear(
+        lambda d: "open('/tmp/o','w')\n" + unit * (SIZE // len(unit) // d) + "sentrook",
+        lambda text: list(detectors._code_text_state_paths(text, lists)),
+        f"code text paths on {unit!r}",
+    )
 
 
 def test_inline_code_that_writes_into_sentrook_state_still_takes_the_floor():

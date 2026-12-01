@@ -16,11 +16,11 @@ LARGE_INPUT_FILES = (
     "test_approval_loosening_probes.py",
     "test_guardrail_unparsed.py",
     "test_large_calls.py",
-    "test_linear_time.py",
     "test_long_option_runs.py",
     "test_prepare_long_option_runs.py",
     "test_redact.py",
     "test_redact_shapes.py",
+    "test_scan_time.py",
     "test_slow_shapes.py",
 )
 

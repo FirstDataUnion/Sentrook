@@ -40,7 +40,12 @@ CI runners are slower and busier than a laptop, so a test never compares a measu
   constants equal to `scaling.py`'s). It is a test helper and is never packed.
 - Size the full input so one `work` call takes 0.1-1 s on your machine, and keep every size past any cap on
   a match's length. Build inputs and objects in `make`, not in `work`.
-- A hang is the per-test timeout's job (pytest-timeout, 120 s): do not write a time bound for it.
+- Size every input under the call bounds (`MAX_CALL_CHARS`, `MAX_COMMAND_SEGMENTS`) at full size, or the
+  scan reads only the kept part and the check times nothing. For work a bound is meant to cap, use
+  `scaling.assert_flat`; for a command over `MAX_PARSE_CHARS`, `read_as_full` (test_long_option_runs.py)
+  keeps the smaller sizes unparsed too.
+- A hang is the per-test timeout's job (pytest-timeout, 120 s): do not write a time bound for it. The one
+  time bound kept is the scan-time promise (`test_scan_time.py`, CPU time, allowed by `PROMISE` in the lint).
 - If a scaling test fails on CI, rerun the job once. If it fails again, treat it as a real regression (the
   message says how the time grows). Never raise the threshold, shrink the input or add retries to make it
   pass; if the check itself looks wrong, suggest a ticket against `scaling.py`.

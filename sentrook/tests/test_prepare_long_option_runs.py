@@ -14,10 +14,9 @@ import random
 import re
 
 import pytest
-from linear_time import assert_fast_or_linear
 from test_aira_detectors import ex
-from test_large_calls import FAST, scan
-from test_long_option_runs import SIZE, _repeat
+from test_large_calls import scan
+from test_long_option_runs import SIZE, TIMED, _repeat, read_as_full
 
 from sentrook.aira import linear_search
 from sentrook.enums import ProbeStatus, ProbeStep
@@ -56,13 +55,14 @@ UNITS = [
 
 
 @pytest.mark.parametrize("unit", UNITS)
-def test_a_repeated_command_or_option_prepares_fast(unit):
-    res, spent = scan(ex(_repeat("", unit)))
-    assert_fast_or_linear(
-        spent, FAST, lambda d: scan(ex(_repeat("", unit, size=SIZE // d))), f"whole scan, {unit!r}"
-    )
+def test_a_repeated_command_or_option_prepares_in_linear_time(unit, scaling, monkeypatch):
+    res = scan(ex(_repeat("", unit)))
     aira = next(e for e in res.envelopes if e.step is ProbeStep.AIRA)
     assert aira.status is ProbeStatus.OK, aira.evidence
+    read_as_full(monkeypatch, lambda d: _repeat("", unit, size=SIZE // (TIMED * d)))
+    scaling.assert_linear(
+        lambda d: ex(_repeat("", unit, size=SIZE // (TIMED * d))), scan, f"whole scan, {unit!r}"
+    )
 
 
 # --------------------------------------------------------------------------- the patterns, match for match
@@ -145,19 +145,18 @@ def test_long_option_runs_agree_with_their_patterns():
             )
 
 
+#: Characters of the repeated unit at full size: one search reads it in 5-300 milliseconds.
+LONG_TEXT = 600_000
+
+
 @pytest.mark.parametrize("rx", list(_WORDS), ids=lambda rx: rx.pattern[:24])
-def test_option_runs_are_fast_on_long_texts(rx):
-    import time
-
+def test_option_runs_are_linear_on_long_texts(rx, scaling):
     for unit in [w + " " for w in _WORDS[rx][:12]] + ["-x ", "a."]:
-
-        def search(d: int, unit=unit) -> None:
-            list(linear_search.option_run_finditer(rx, unit * (95_000 // len(unit) // d)))
-
-        start = time.perf_counter()
-        search(1)
-        spent = time.perf_counter() - start
-        assert_fast_or_linear(spent, FAST / 4, search, f"{rx.pattern[:30]} on {unit!r}")
+        scaling.assert_linear(
+            lambda d, unit=unit: unit * (LONG_TEXT // len(unit) // d),
+            lambda text: list(linear_search.option_run_finditer(rx, text)),
+            f"{rx.pattern[:30]} on {unit!r}",
+        )
 
 
 # --------------------------------------------------------------------------- word walks
