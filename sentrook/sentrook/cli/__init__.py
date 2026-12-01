@@ -59,6 +59,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     if args.envelopes:
         out["probes"] = [e.model_dump(mode="json") for e in result.envelopes]
         out["prepared"] = result.prepared_views
+        if result.scheduled_guard is not None:
+            out["scheduled_guard"] = result.scheduled_guard.model_dump(mode="json")
     json.dump(out if args.envelopes else out["response"], sys.stdout, indent=2, ensure_ascii=False)
     print()
     return 0

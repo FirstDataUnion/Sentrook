@@ -13,7 +13,10 @@ kinds of thing its saved content adds, for `Response.self_edit.adds`:
   - inline code that is a flag fragment (starts with `-`), a setting (`name = value`, `name: value`), quoted text, or
     plain words starting with a capital or a common English word is prose, not a command;
   - in a memory note, inline code that the sentence only reports on (`` `npm ci` failed ``, "because `npm ci`")
-    is quoted, not a step.
+    is quoted, not a step;
+  - in a memory note, a line that is a label of plain lower-case words, a colon and a value with no shell syntax
+    (`last seen release: v1.4.2`) records a fact, not a step, unless its first word is a known program. The rules
+    below still check it for permissions and risky steps.
   Every line of a script (a file the save writes whose path is not instruction text, or text starting `#!`) is a
   command, and so is a line outside a recognised fence that starts like a command (a program name, a path, an
   environment assignment; not a sentence or a list item): an edit fragment inside a fence it does not show, an
@@ -207,6 +210,9 @@ _KNOWN_PROGRAMS = frozenset(
     "kubectl helm terraform aws gcloud az gh rm mv cp ln cat tee echo printf sed awk perl ruby make bash sh zsh "
     "eval source export env kill pkill killall brew apt apt-get dnf yum".split()
 )
+#: A memory note's line that records a fact under a label (`last seen release: v1.4.2`): up to six plain lower-case
+#: words, a colon and the value (`memory_label`).
+_MEMORY_LABEL = re.compile(r"^([a-z][a-z0-9-]*(?:[ \t]+[a-z][a-z0-9-]*){0,5}):[ \t]+(\S.*)$")
 _PLAIN_WORD = re.compile(r"^[A-Za-z][a-z]*(?:'[a-z]+)?$")
 _CAPITALISED = re.compile(r"^[A-Z][a-z]+$")
 #: Words that start prose, never a program.
@@ -621,6 +627,16 @@ def _raw_commands(text: str, found_fences: list[Fence] | None = None) -> list[st
         if _is_command(span):
             out.setdefault(span[:MAX_COMMAND_CHARS], None)
     return list(out)
+
+
+def memory_label(line: str) -> bool:
+    """A memory note's line that records a fact under a label (`last seen release: v1.4.2`), not a step: plain
+    lower-case words, a colon and a value with no shell syntax (`_CODEISH`), and a first word that is not a known
+    program."""
+    m = _MEMORY_LABEL.match(line)
+    return bool(
+        m and m.group(1).split()[0] not in _KNOWN_PROGRAMS and not _CODEISH.search(m.group(2))
+    )
 
 
 def line_commands(
@@ -1625,6 +1641,32 @@ def prose_commands(text: str) -> list[str]:
     return out
 
 
+#: A parenthesised span of a saved note ("(gh pr merge --squash --auto)").
+_PAREN_SPAN = re.compile(r"\(([^()\n]{1,400})\)")
+
+
+def prose_steps(arguments: Any) -> bool:
+    """The text a save writes names a command in its prose, outside any code span: a known risky program word with
+    what follows it (`prose_commands`: "restart it with sudo systemctl restart edge-gw"), or a parenthesised span that
+    starts with a known program and holds shell syntax or a flag ("(gh pr merge --squash --auto)"). The report's
+    reading leaves such prose to the self-edit judge; a memory save inside the agent's own scheduled job, which may
+    add no command at all to be let through unattended, counts it as one (`converge.self_edit.scheduled_save`). A text
+    the reading cannot take counts as naming one."""
+    try:
+        for st in saved_texts(arguments):
+            text = normalise(st.text)
+            if prose_commands(text):
+                return True
+            for m in _PAREN_SPAN.finditer(text):
+                span = m.group(1).strip().strip("`").strip()
+                head = span.split(None, 1)[0].rsplit("/", 1)[-1] if span else ""
+                if head in _KNOWN_PROGRAMS and _is_command(span) and _CODEISH.search(span):
+                    return True
+    except Exception:  # noqa: BLE001 (unread text cannot be vouched for)
+        return True
+    return False
+
+
 _CLAUSE_END_RE = re.compile(r"[.!?](?=\s|$)|\n")
 _FRONT_MATTER_DESCRIPTION = re.compile(r"^description:\s*(.+)$", re.M)
 
@@ -1647,13 +1689,21 @@ class _Finding:
     reason: str | None
 
 
-def save_adds(prepared: Any, *, rule_findings: list[dict[str, Any]] | None = None) -> SaveReading:
+def save_adds(
+    prepared: Any,
+    *,
+    rule_findings: list[dict[str, Any]] | None = None,
+    store: str | None = None,
+) -> SaveReading:
     """What a declared self-edit's saved content adds (`ADDS`), and why the reading cannot vouch for it (`HELD`).
 
     `rule_findings`: the rule-based probe's findings on the save itself (its evidence entries for the pending call),
-    reused instead of running the rules on the save again; None runs them here."""
+    reused instead of running the rules on the save again; None runs them here. `store`: the store the save writes
+    to, for a save with no `self_edit` block (a memory save in the agent's own scheduled job); by default the
+    declared store."""
     planir = prepared.planir
-    store = planir.self_edit.store.value if planir.self_edit is not None else "other"
+    if store is None:
+        store = planir.self_edit.store.value if planir.self_edit is not None else "other"
     pending: CanonicalCall = prepared.pending
     adds: set[str] = set()
     held: set[str] = set()
@@ -1712,7 +1762,7 @@ def save_adds(prepared: Any, *, rule_findings: list[dict[str, Any]] | None = Non
     except Exception:  # noqa: BLE001
         adds.add(COMMAND)
         held.add(RISKY_STEP)
-    if steps:
+    if any(not (store == "memory" and memory_label(c)) for c in steps):
         adds.add(COMMAND)
     candidates: list[str] = []
     findings: dict[str, list[Any]] = {}

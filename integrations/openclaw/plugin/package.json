@@ -44,6 +44,7 @@
     "scanClient.ts",
     "scanErrorPolicy.ts",
     "scanFailureNotice.ts",
+    "scheduledSave.ts",
     "selfEdit.ts",
     "setup.ts",
     "setupReport.ts",

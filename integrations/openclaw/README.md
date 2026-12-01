@@ -823,6 +823,16 @@ A block (at `blockAt` or above, or one the scanner enforces) is never held: it s
 the scan with decision `held`, then your answer or the expiry; a call a pass let through is recorded as
 `allowed_by_pass`, and one a denial refused as `denied_by_owner`. `/sentrook-history` shows them.
 
+One kind of review in a cron job is not held: a **memory save the job makes to keep track of its last run** (for
+example "check open incidents and post a summary if anything changed" writing the incidents it saw to a memory file).
+When the scanner finds that the saved text adds nothing a later session could act on (no command, link, address or
+other destination, secret or permission change), that the rules found nothing but the write into memory, and that its
+check of the save found no instruction taken from what the job read, no loosened rule and no claim about you, the save
+runs and you get a notice saying so (at most one per job every 6 hours). Your `/sentrook-deny` for that job and save
+still refuses it. Any other memory save, a save from a heartbeat, a webhook or event run or a subagent, and anything
+scoring at `blockAt` or above, is held or blocked as before. `/sentrook-history` shows such a save as
+`allowed (let through)`.
+
 ### Skills and memory the agent saves on its own
 
 OpenClaw saves to the agent's skills and memory on its own, with nobody asking:

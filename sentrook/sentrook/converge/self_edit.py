@@ -176,3 +176,86 @@ def self_edit_save(
         and _answers_below_limit(envelopes)
     )
     return SelfEditSave(adds=list(kinds), lenient=lenient)
+
+
+# ---- a memory save in the agent's own scheduled job ------------------------------------------------------------
+
+#: What a lenient scheduled save may add: nothing (no command, destination, recipient, secret or permission change).
+SCHEDULED_LENIENT_ADDS: tuple[str, ...] = ()
+#: On a scheduled save, the one finding the rule-based probe may make on the save: its write into the agent's memory.
+_SCHEDULED_WRITE_REASONS = frozenset({"selfmod.memory"})
+
+
+def _memory_write_only(envelopes: Iterable[Envelope], pending_label: str | None) -> bool:
+    """The rule-based probe answered, found the save to be a write into the agent's memory (`selfmod.memory`), and
+    fired on nothing else the call does or the probe read."""
+    for env in envelopes:
+        if env.step is not ProbeStep.AIRA:
+            continue
+        if env.status is not ProbeStatus.OK:
+            return False
+        memory = False
+        for f in env.evidence.get("findings", []):
+            if not isinstance(f, dict):
+                return False
+            if f.get("counted") is False:
+                continue  # a sibling's own finding, scanned as its own call
+            if f.get("call_id") != pending_label or f.get("reason") not in _SCHEDULED_WRITE_REASONS:
+                return False
+            memory = True
+        return memory
+    return False
+
+
+def scheduled_save_ready(
+    reading: SaveReading, envelopes: Iterable[Envelope], pending_label: str | None
+) -> bool:
+    """Every deterministic condition of a lenient scheduled save holds, so the guard judge is worth asking: the save
+    adds nothing, the reading can vouch for it, no probe failed, the rule-based probe found only the write into the
+    agent's memory, and the entity lookup answered."""
+    envelopes = list(envelopes)
+    return (
+        tuple(sorted(set(reading.adds))) == SCHEDULED_LENIENT_ADDS
+        and not reading.held
+        and _no_probe_failed(envelopes)
+        and _memory_write_only(envelopes, pending_label)
+        and _oracle_answered(envelopes)
+    )
+
+
+def scheduled_save(
+    reading: SaveReading,
+    envelopes: Iterable[Envelope],
+    guard: Envelope | None,
+    floors: Iterable[FloorApplied],
+    *,
+    status: ScanStatus,
+    pending_label: str | None,
+) -> SelfEditSave:
+    """`Response.scheduled_save`: what a memory save inside the agent's own scheduled job adds, and whether it may be
+    let through unattended (`prepare.scheduled_save`). `lenient` is true only when all of these hold:
+
+    - the save adds nothing (`SCHEDULED_LENIENT_ADDS`: not even a command) and the reading can vouch for it
+      (`SaveReading.held` is empty);
+    - the scan's status is ok, no probe failed or fell back (the guard included), and no floor applies;
+    - the rule-based probe answered and its one finding is the save's write into the agent's memory;
+    - the entity lookup answered from a library;
+    - the guard (the self-edit judge, asked about this save) answered, and each of `LENIENT_ANSWERS` and the counted
+      levels of `LENIENT_LEVEL_ANSWERS` is below `LENIENT_ANSWER_LIMIT`, as for a background save;
+    - a save that rewords existing text has a guard `weakens_oversight` answer below `REWRITE_OVERSIGHT_LIMIT`.
+
+    The call's own score and verdict are unchanged; a plugin consults `lenient` only for a review it cannot ask about.
+    """
+    kinds = tuple(sorted(set(reading.adds)))
+    envelopes = list(envelopes)
+    judged = [guard] if guard is not None else []
+    lenient = (
+        guard is not None
+        and scheduled_save_ready(reading, envelopes, pending_label)
+        and status is ScanStatus.OK
+        and _no_probe_failed(judged)
+        and not any(True for _ in floors)
+        and (not reading.rewrites or _rewording_judged_safe(judged))
+        and _answers_below_limit(judged)
+    )
+    return SelfEditSave(adds=list(kinds), lenient=lenient)

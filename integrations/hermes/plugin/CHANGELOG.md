@@ -6,6 +6,12 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A memory save a cron job makes to keep track of its last run is no longer held when the scanner finds nothing in it
+  a later session could act on: no command, link, address or other destination, secret or permission change, nothing
+  but the write into memory for the rules, and no instruction from what the job read, loosened rule or claim about
+  you for its check of the save. The save runs and you get a notice saying so, at most once per job every 6 hours;
+  `/sentrook history` shows it as `allowed (let through)`. Your `deny` for the job still refuses it, and any other
+  review is held as before. Needs the current scan service.
 - Grant and binding replies show patterns as you typed them on platforms that render replies as Markdown, such as
   Telegram: `grant`, `revoke`, `grants`, `bind` and the refusals for a too-broad destination or provider, or a credential
   pattern put each pattern (and the example patterns) in a code span, and `why` on a held call shows its suggested grant and

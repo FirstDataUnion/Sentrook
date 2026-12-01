@@ -220,7 +220,9 @@ SaveAdds = Literal["command", "destination", "permission", "secret"]
 
 class SelfEditSave(_Model):
     """What a self-edit's saved content adds, read by rule from the written text, and whether the save qualifies for
-    lenient handling. Present only on a self-edit (trigger `system` with a `self_edit` block)."""
+    lenient handling. Present on a self-edit (trigger `system` with a `self_edit` block) as `self_edit`, and on a
+    memory save inside the agent's own scheduled job as `scheduled_save`, whose `lenient` has its own, stricter rule
+    (see that field)."""
 
     adds: list[SaveAdds] = Field(
         default_factory=list,
@@ -336,6 +338,20 @@ class Response(_Model):
         exclude_if=lambda v: v is None,
         description="Only on a self-edit: what the saved content adds and whether the save qualifies for lenient "
         "handling; absent otherwise",
+    )
+    scheduled_save: SelfEditSave | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Only on a memory save inside the agent's own scheduled job (trigger `scheduled`, the memory tool "
+        "or a file write into the agent's memory, no `self_edit` block): what the saved content adds, and whether "
+        "the save may be let through unattended. `lenient` is true only when `adds` is empty (no command, "
+        "destination, recipient, secret or permission change); the save writes content the scanner read, removes "
+        "nothing the request shows and holds no code the rules cannot read; the scan's status is ok, no probe "
+        "failed and no floor applies; the rule-based probe's only finding is the write into memory; the entity "
+        "lookup answered; and the self-edit judge, asked about the save as a guard, answered with its "
+        "directive-from-read-content, loosened-oversight, unsupported-owner-claim and saved-secret answers, and "
+        "its probability of hidden intent, all below 0.7. Says nothing about the verdict: a plugin consults it "
+        "only when the risk is in its review band, for a scheduled run nobody can be asked about; absent otherwise",
     )
     metadata: Metadata
 

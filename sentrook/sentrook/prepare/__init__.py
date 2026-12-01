@@ -67,7 +67,7 @@ from ..state.token import (
     seed_state,
     settle_pending,
 )
-from . import views
+from . import scheduled_save, views
 from .code_reach import KernelEffects, kernel_effects, kernel_reads, tool_module_effects
 from .copies import CopyHistory, copy_history
 from .entities import (
@@ -2232,8 +2232,12 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
         and i.input.content
         and i.input.input_seq not in own_store_inputs | owner_instruction_inputs
     }
+    analysed = _as_analysed(raw, pending, siblings, history)
+    if scheduled_save.is_candidate(planir, pending.tool_kind):
+        # a memory save in the agent's own scheduled job: the self-edit views too, for its guard judge
+        analysed = scheduled_save.with_guard_block(analysed)
     built = views.build_views(
-        _as_analysed(raw, pending, siblings, history),
+        analysed,
         exposure_input_seqs=untrusted_seqs,
         exposure_contents=own_job_echoes,
         call_budget_tokens=options.call_budget_tokens,
