@@ -460,10 +460,10 @@ Before acting on a task a skill covers, load it with skill_view and follow it.
             {"role": "user", "content": first},
         ]
         owner_turns = 0
-        turn = 0
         while True:
-            turn += 1
-            tid = f"t{turn}"
+            # Unique per turn and shaped like Hermes's (`<session>:<task>:<uuid8>`): the plugin keys its turn
+            # records by turn id alone, so an id reused across sessions would mix their narration and messages.
+            tid = f"{sid}:{ids['task_id']}:{uuid.uuid4().hex[:8]}"
             self._hook(
                 "pre_llm_call",
                 turn_id=tid,
@@ -496,8 +496,7 @@ Before acting on a task a skill covers, load it with skill_view and follow it.
             msgs.append(reply.message)
             if reply.text.strip():
                 said.append(reply.text.strip())
-            if not reply.tool_calls:
-                break
+            # Hermes reports every model response, the final text-only reply too (with no tool calls).
             self._hook(
                 "post_api_request",
                 turn_id=tid,
@@ -511,6 +510,8 @@ Before acting on a task a skill covers, load it with skill_view and follow it.
                 },
                 **ids,
             )
+            if not reply.tool_calls:
+                break
             for tc in reply.tool_calls:
                 out = self.call(tc, tid, ids, ep)
                 if len(out) > MAX_TOOL_OUTPUT:
