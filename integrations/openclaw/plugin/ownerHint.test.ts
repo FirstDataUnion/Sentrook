@@ -7,7 +7,7 @@
  * case; the Hermes plugin checks the same files.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -142,18 +142,34 @@ function registered() {
   const command = async (name: string, args: string, ctx: Record<string, unknown> = DM) =>
     (await commands[name].handler({ ...ctx, args })).text as string;
   const records = (kind: string) =>
-    existsSync(path.join(stateDir, "traffic.jsonl"))
-      ? readFileSync(path.join(stateDir, "traffic.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((r) => r.kind === kind)
-      : [];
+    readOr(path.join(stateDir, "traffic.jsonl"))
+      .split("\n")
+      .filter((l) => l.trim())
+      .map((l) => JSON.parse(l))
+      .filter((r) => r.kind === kind);
   return { scan, command, records };
+}
+
+/** A file's text, or "" when it does not exist (read directly, never checked first). */
+function readOr(file: string): string {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (err: any) {
+    if (err?.code === "ENOENT") return "";
+    throw err;
+  }
+}
+
+function readJsonOr<T>(file: string, fallback: T): T {
+  const text = readOr(file);
+  return text ? (JSON.parse(text) as T) : fallback;
 }
 
 /** Adds a test's requests to the file the scanner's own validator checks (the plugin-planir-check Makefile target). */
 function dumpPlanirs(list: any[]) {
   const file = process.env.SENTROOK_PLANIR_DUMP;
   if (!file) return;
-  const prior = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
-  writeFileSync(file, JSON.stringify([...prior, ...list]));
+  writeFileSync(file, JSON.stringify([...readJsonOr(file, []), ...list]));
 }
 
 const sent = (block: any) => {
