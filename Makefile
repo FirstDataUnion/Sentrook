@@ -46,23 +46,13 @@ PYTEST_WORKERS ?= 4
 test:
 	uv run pytest sentrook/tests -q -n $(PYTEST_WORKERS)
 
-# CI runs the unit tests as two jobs side by side: the files that are mostly large inputs (timing checks
-# and padded calls), and everything else. Together they are `make test`. A file named here that no longer
-# exists fails the large-input half, so the list cannot quietly drift.
-LARGE_INPUT_TESTS = \
-	sentrook/tests/test_approval_loosening_probes.py \
-	sentrook/tests/test_guardrail_unparsed.py \
-	sentrook/tests/test_large_calls.py \
-	sentrook/tests/test_linear_time.py \
-	sentrook/tests/test_long_option_runs.py \
-	sentrook/tests/test_prepare_long_option_runs.py \
-	sentrook/tests/test_redact.py \
-	sentrook/tests/test_redact_shapes.py \
-	sentrook/tests/test_slow_shapes.py
+# CI runs the unit tests as two jobs side by side: the large-input files and the scaling checks (markers
+# set in sentrook/tests/conftest.py, which lists the files), and everything else. Together they are
+# `make test`.
 test-large:
-	uv run pytest $(LARGE_INPUT_TESTS) -q -n $(PYTEST_WORKERS)
+	uv run pytest sentrook/tests -q -n $(PYTEST_WORKERS) -m "large_input or timing"
 test-rest:
-	uv run pytest sentrook/tests -q -n $(PYTEST_WORKERS) $(addprefix --ignore=,$(LARGE_INPUT_TESTS))
+	uv run pytest sentrook/tests -q -n $(PYTEST_WORKERS) -m "not large_input and not timing"
 
 lint:
 	uv run ruff check .
