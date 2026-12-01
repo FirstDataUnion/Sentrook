@@ -378,6 +378,62 @@ stays so.
   config is never sent, and Sentrook never suggests one on a review. `/sentrook-grants` shows what each folder grant
   is pinned to.
 
+### Trusted people and chats
+
+By default a message from anyone but you counts as a stranger's. When others write to the agent and you know them,
+you can tell Sentrook:
+
+```
+/sentrook-trust-user add discord:1234 --confirm
+/sentrook-trust-chat add discord:5678 --confirm
+```
+
+- A **trusted user** (`<platform>:<user id>`) is a person you know. Their messages count as trusted in any chat.
+- A **trusted chat** (`<platform>:<chat id>`) is a group chat or server channel where you know everyone who can post.
+  Every member's message there counts as trusted, and so does a thread or topic in it. A direct chat is never a trusted
+  chat. `discord:server:<server id>` trusts a whole Discord server, every channel and thread in it including ones
+  created later. A chat added with `--owner-only` holds its reviews for you (a notice, answered with
+  `/sentrook-allow <id>`) instead of letting OpenClaw's approvers answer them in the chat.
+
+Trusted is never you. Their messages count as from someone you know, not a stranger, but grants, settings and every
+Sentrook command stay yours alone, and Sentrook still stops anything risky. Your own messages stay yours.
+`/sentrook-trust-user list` and `/sentrook-trust-chat list` show what is trusted, `remove` undoes it, and
+`openclaw sentrook verify` counts them. Only you change these lists, and never from inside a group.
+
+The plugin config can hold the same lists. It also holds trusted chat roles, which no command sets:
+
+- `trustedSenders`: people, as `<platform>:<user id>` entries, the same as `/sentrook-trust-user add`. A bare id
+  without a platform also works, but it matches that sender id exactly as written on every platform, so prefer the
+  platform form.
+  `/sentrook-trust-user list` shows these entries too, and `remove` refuses one: remove it from the config.
+- `trustedRoles`: chat role ids. A message from anyone OpenClaw reports as having one of these roles (Discord roles,
+  for example: with Developer Mode on, right-click the role and use **Copy Role ID**) counts as trusted, in any chat.
+  The trust lists and `verify` do not show roles.
+- `trustedChats`: chats, as `<platform>:<chat id>` entries or `{ "chat": "<platform>:<chat id>", "owner_only": true }`.
+
+Each is a list, or one comma-separated string. `SENTROOK_TRUSTED_SENDERS`, `SENTROOK_TRUSTED_ROLES` and
+`SENTROOK_TRUSTED_CHATS` work too, and the config value wins.
+
+```json
+{
+  "plugins": {
+    "entries": {
+      "sentrook": {
+        "config": {
+          "trustedSenders": ["discord:1234", "telegram:5150"],
+          "trustedRoles": ["9012"],
+          "trustedChats": [{ "chat": "discord:5678", "owner_only": true }]
+        }
+      }
+    }
+  }
+}
+```
+
+Add only people you know, and only roles whose members you all know. Whoever can write as a trusted user (someone who
+takes over their account, say) is trusted too. A role is the widest: everyone given it, now or later, by whoever
+manages roles on that server, which may not be you. When you are unsure, leave someone out.
+
 ### Or keep them in config
 
 Grants and bindings can also live in `openclaw.json`, where the commands show them as read-only. Grants there apply
@@ -429,6 +485,8 @@ command line as `openclaw sentrook <verb>`.
 | `/sentrook-dismiss <id>\|all` | Take a held call (or all of them) off the waiting list without answering it, as if it had expired now: nothing is set, so a call like it is held again |
 | `/sentrook-approve <id>` | The same as `/sentrook-allow <id>`, kept for one release |
 | `/sentrook-passes [revoke <id>]` | The passes and denials your answers set, with their use counts; remove one by its id |
+| `/sentrook-trust-user add\|remove\|list [<platform>:<user id>] [--confirm]` | People you know: their messages count as from someone you trust, never as yours (see [Trusted people and chats](#trusted-people-and-chats)); adding needs `--confirm` |
+| `/sentrook-trust-chat add\|remove\|list [<platform>:<chat id>] [--owner-only] [--confirm]` | Group chats whose members you all know, the same way; `--owner-only` holds their reviews for you; adding needs `--confirm` |
 | `/sentrook-setup [apply <code> [1,3] \| discard <id>]` | What would stop Sentrook asking about routine work, each item described by Sentrook; `apply` with the code the list ends with sets them, `--expires 90d` or `--until-revoked` changes how long the grants last (see [Set up with /sentrook-setup](#set-up-with-sentrook-setup)) |
 
 `openclaw sentrook login` and `openclaw sentrook verify` exist only on the command line. There is no session on the command line, so
@@ -1063,6 +1121,9 @@ at most every 6 hours while it stands. Running `openclaw doctor --fix` leaves Se
 | `skillReview` | `allow` | `allow` tells Sentrook which calls are OpenClaw's own skill and memory saves and sends the conversation they are judged against; `review` sends them like any other call. Any other value reads as `allow`, and `status` names it. Either way those saves are never asked about ([Background skill and memory saves](#background-skill-and-memory-saves)) |
 | `trafficLog.enabled` | `true` | Keep the local traffic log |
 | `channelBindings` | | Channels this deployment normally delivers to |
+| `trustedSenders` | | People you know, as `<platform>:<user id>` entries; their messages count as trusted, never as yours ([Trusted people and chats](#trusted-people-and-chats)). `/sentrook-trust-user add` adds more |
+| `trustedRoles` | | Chat role ids (Discord roles, for example) whose members' messages count as trusted. No command sets these |
+| `trustedChats` | | Group chats whose members you all know, as `<platform>:<chat id>` or `{ "chat": ..., "owner_only": true }`. `/sentrook-trust-chat add` adds more |
 | `grants` | | Standing grants, as `{kind, pattern, allows?, scope?}` objects |
 | `scanUrl`, `oidcIssuer`, `rookeryUrl` | hosted service | Endpoints. Any other value must be https on a `firstdataunion.org` host |
 
