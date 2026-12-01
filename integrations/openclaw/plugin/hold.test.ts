@@ -58,7 +58,14 @@ const FIXTURES = JSON.parse(
     name: string;
     failure: { kind: string; status?: number };
     tool: string;
-    where: { run: string; session_ref: string; job_id: string | null; job_name: string | null };
+    where: {
+      run: string;
+      session_ref: string;
+      job_id: string | null;
+      job_name: string | null;
+      source?: { kind: string; value: string };
+      subagent?: boolean;
+    };
     where_text: string;
     quiet_key: string;
     text: string;
@@ -900,7 +907,9 @@ test("scan-failure notice text, reason and quiet key match the shared cases", ()
     assert.equal(scanFailure.reasonOf({ ok: false, detail: "secret detail", ...c.failure } as any), c.reason, JSON.stringify(c.failure));
   }
   for (const c of FIXTURES.scan_failure_notices) {
-    const where = hold.whereText(c.where.run, c.where.session_ref, c.where.job_id, c.where.job_name);
+    // the Run line is built as a hold's is: with the run's source, or as a sub-agent of the cron job
+    const src = c.where.source ? passes.sourceOf(c.where.source.kind as passes.SourceKind, c.where.source.value) : null;
+    const where = hold.whereText(c.where.run, c.where.session_ref, c.where.job_id, c.where.job_name, src, !!c.where.subagent);
     assert.equal(where, c.where_text, c.name);
     assert.equal(scanFailure.quietKey(c.where.job_id, c.where.session_ref), c.quiet_key, c.name);
     const text = scanFailure.noticeText({ ok: false, detail: "secret detail", ...c.failure } as any, c.tool, where, c.where.job_id !== null, VERIFY);
@@ -964,7 +973,7 @@ test("an unattended run with no cron job is quieted by its session", async () =>
   await cronSend(r, "beat-1", null, "heartbeat");
   await cronSend(r, "beat-1", null, "heartbeat");
   assert.equal(r.sent.length, 1);
-  assert.match(r.sent[0].text, /^Run: heartbeat run, session /m);
+  assert.match(r.sent[0].text, /^Run: heartbeat run, agent "main", session /m);
   assert.match(r.sent[0].text, /in this session are not announced/);
   await cronSend(r, "beat-2", null, "heartbeat");
   assert.equal(r.sent.length, 2, "another session is announced");
