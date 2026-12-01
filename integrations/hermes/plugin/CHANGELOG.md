@@ -6,6 +6,12 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A memory save a cron job makes to keep track of its last run is no longer held when the scanner finds nothing in it
+  a later session could act on: no command, link, address or other destination, secret or permission change, nothing
+  but the write into memory for the rules, and no instruction from what the job read, loosened rule or claim about
+  you for its check of the save. The save runs and you get a notice saying so, at most once per job every 6 hours;
+  `/sentrook history` shows it as `allowed (let through)`. Your `deny` for the job still refuses it, and any other
+  review is held as before. Needs the current scan service.
 - When you ask the agent to "assign it to me" or "email me" and it fills in your own name or address, the scanner no
   longer reads that as someone your request never named. Each scan now says who you are, as salted SHA-256 hashes,
   never the values: on your own messages, your user id and the display name Hermes has for you on that platform; on

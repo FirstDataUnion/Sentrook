@@ -261,6 +261,11 @@ def make_handler(runtime: ServeRuntime) -> type[BaseHTTPRequestHandler]:
                     "response": result.response.model_dump(mode="json"),
                     "probes": [env.model_dump(mode="json") for env in result.envelopes],
                     "prepared": result.prepared_views,
+                    **(
+                        {"scheduled_guard": result.scheduled_guard.model_dump(mode="json")}
+                        if result.scheduled_guard is not None
+                        else {}
+                    ),
                 },
             )
 

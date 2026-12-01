@@ -39,6 +39,7 @@ import * as hold from "./hold.ts";
 import * as alwaysAllow from "./alwaysAllow.ts";
 import * as passes from "./passes.ts";
 import * as runNow from "./runNow.ts";
+import * as scheduledSave from "./scheduledSave.ts";
 import { reviewCard } from "./card.ts";
 import { blockReason, decide, describe as describeCall, severity, tiersOf, unattendedView, type Verdict } from "./decision.ts";
 import {
@@ -1321,6 +1322,12 @@ const plugin = {
             entry.decision = "allowed_by_pass";
             byPass = { id: settled.id, kind: "allow", uses: settled.uses, use_count: settled.use_count };
             if (rerunId && settled.id === rerunId) noteRun(cfg, rerunId, { passed: true });
+          } else if (jobId !== null && jobRun === null && scheduledSave.lenientOf(resp, triggerKind, cfg.blockAt)) {
+            // A memory save of the job's own run that the scanner found inert (scheduledSave.ts): it runs and the owner
+            // is told, so the job keeps what it saw for its next run.
+            entry.decision = "allowed";
+            lenient = true;
+            notice = scheduledSaveNotice(cfg, built, resp, event.toolName, triggerKind, run, jobId);
           } else {
             entry.decision = "held";
             hook = { block: true, blockReason: trustedHold ? hold.HELD_CHAT_TEXT : hold.HELD_TEXT };
@@ -1916,6 +1923,32 @@ const plugin = {
         "background-save",
       );
       if (out.status === "unsent") api.logger.warn(`${LOG} background save ${outcome} but sent no notice: ${String(out.reason)}`);
+      return out;
+    }
+
+    /**
+     * Tells the owner a cron run's memory save was let through without asking (scheduledSave.ts): once per cron job per
+     * quiet period. Never throws.
+     */
+    function scheduledSaveNotice(
+      cfg: PluginConfig,
+      built: { planir: any },
+      resp: any,
+      tool: string,
+      triggerKind: string,
+      run: any,
+      jobId: string,
+    ): Json {
+      const sref: string = built.planir.session.session_ref;
+      const { where } = unattendedRun(sref, triggerKind, run, null, jobId);
+      const rid = cfg.trafficLog.enabled ? built.planir.request_id : null;
+      const out = quietNotice(
+        cfg,
+        scheduledSave.quietKey(jobId),
+        () => scheduledSave.letThroughText(tool, describeCall(resp, tool), where, rid, noticeCall(cfg, built)),
+        "scheduled-save",
+      );
+      if (out.status === "unsent") api.logger.warn(`${LOG} let a ${scheduledSave.WHAT} through but sent no notice: ${String(out.reason)}`);
       return out;
     }
 

@@ -42,6 +42,7 @@ from . import (
     proposals,
     run_now,
     scan_failure_notice,
+    scheduled_save,
     session_allow,
     setup,
     setup_report,
@@ -944,6 +945,12 @@ def _scan_one(
                 }
                 if rerun is not None and settled["id"] == rerun["id"]:
                     _note_rerun(cfg, rerun["id"], passed=True)
+            elif job_id is not None and scheduled_save.lenient(resp, planir, cfg.block_at):
+                # A memory save of the job's own run that the scanner found inert (`scheduled_save`): it runs and the
+                # owner is told, so the job keeps what it saw for its next run.
+                entry["decision"] = "allowed"
+                let_through = True
+                notice = _scheduled_save_notice(cfg, built, resp, job_id)
             else:
                 entry["decision"] = "held"
                 directive = {
@@ -2126,6 +2133,58 @@ def _send_background_notice(
         release()
         return {"status": "unsent", "target": None, "reason": "notice could not be built"}
     # Not delivered: the next one of this kind in this session is announced instead.
+    _deliver(cfg, target, text, on_fail=release)
+    return {"status": "queued", "target": hold.target_label(target)}
+
+
+def _scheduled_save_notice(
+    cfg: PluginConfig, built: dict[str, Any], resp: dict[str, Any], job_id: str
+) -> dict[str, Any]:
+    """Tells the owner a cron run's memory save was let through without asking (`scheduled_save`): once per cron job
+    per quiet period. Returns what the scan record says about the notice. Never raises: the save runs whatever
+    happens here."""
+    target, why = _notice_target(cfg)
+    if not target:
+        logger.warning("sentrook let a %s through but sent no notice: %s", scheduled_save.WHAT, why)
+        return {"status": "unsent", "target": None, "reason": why}
+    info = _background_info(built, resp)
+    if info is None:
+        return {"status": "unsent", "target": None, "reason": "notice could not be built"}
+    key = scheduled_save.quiet_key(job_id)
+    try:
+        stamp = scan_failure_notice.claim(cfg.state_dir, key, datetime.now(UTC))
+        if stamp is None:
+            return {"status": "quiet"}
+    except LockTimeout:
+        return {"status": "unsent", "target": None, "reason": "notice file locked"}
+    except Exception as exc:  # noqa: BLE001 - the save runs, just not announced
+        logger.warning("sentrook could not read or write scheduled-save notices: %s", exc)
+        return {"status": "unsent", "target": None, "reason": "notice file not written"}
+
+    def release() -> None:
+        scan_failure_notice.release(cfg.state_dir, key, stamp)
+
+    try:
+        call = (
+            ()
+            if cfg.hide_tool_calls
+            else history.call_lines(
+                info.get("call"), history.NOTICE_CALL_TOTAL, history.NOTICE_CALL_HEADER
+            )
+        )
+        details = (
+            f"Details: {commands.CMD('why')} {info['request_id'][:8]}; every call is in "
+            f"{commands.CMD('history')}."
+            if cfg.traffic_log_enabled
+            else None
+        )
+        text = scheduled_save.let_through_text(
+            info["tool"], info["shown"], info["where"], details, call=call
+        )
+    except Exception as exc:  # noqa: BLE001 - a malformed response: not announced
+        logger.warning("sentrook could not build a scheduled-save notice: %s", exc)
+        release()
+        return {"status": "unsent", "target": None, "reason": "notice could not be built"}
     _deliver(cfg, target, text, on_fail=release)
     return {"status": "queued", "target": hold.target_label(target)}
 

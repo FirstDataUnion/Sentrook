@@ -324,7 +324,7 @@ def _base_action(scan: dict[str, Any], resolution: dict[str, Any] | None) -> str
         if decision == "allowed" and scan.get("snoozed") is True:
             return "allowed (snoozed)"
         if decision == "allowed" and scan.get("lenient") is True:
-            # a background save the scanner marked lenient: let through without asking
+            # a background save, or a cron job's memory save, the scanner marked lenient: let through without asking
             return "allowed (let through)"
         if decision == "held":
             return "held"
