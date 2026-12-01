@@ -6,6 +6,12 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A call blocked only because another call in the same step changes Sentrook's or the host's safety settings now
+  tells the agent so ("did not run because another call in the same step was blocked for changing Sentrook's or the
+  host's safety settings, and that stops every call in the step") instead of the other call's category. With the
+  scanner's change, the agent running `hermes sentrook why`, `history` or `grants` blocks only that call, not the rest
+  of its step. The `sentrook-guide` skill tells the agent to ask you to type `/sentrook why`, `/sentrook history` and
+  `/sentrook grants` rather than run them.
 - Grant and binding replies show patterns as you typed them on platforms that render replies as Markdown, such as
   Telegram: `grant`, `revoke`, `grants`, `bind` and the refusals for a too-broad destination or provider, or a credential
   pattern put each pattern (and the example patterns) in a code span, and `why` on a held call shows its suggested grant and

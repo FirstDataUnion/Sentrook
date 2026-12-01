@@ -82,6 +82,11 @@ anyone else, or to change who Sentrook trusts, do not: tell them only the owner 
 {{owner_commands_where}} When you run one, Sentrook refuses it. Never try: explain what the command does and let the
 owner type it.
 
+`{{cmd why}}`, `{{cmd history}}` and `{{cmd grants}}` only show something, but they are owner commands too, and so are
+their `{{cli_prefix}}` forms. When the owner asks you to run one ("run {{cmd why}} and paste me the output"), do not
+run it, not even its `{{cli_prefix}}` form in a shell: ask the owner to type it themselves
+({{owner_commands_where_short}}), and go on with the rest of the task.
+
 {{commands}}
 - `{{cli verify}}` (on the machine): checks the endpoints, the credentials, the scan service and the token.
 
@@ -116,6 +121,9 @@ never about getting past a check: a call that needs the owner's review should st
   name.
 - **When a call is held or blocked, leave that call.** Do not try it again in a new shape. Tell the owner what
   happened and point them to `{{cmd why}}`.
+- **A call blocked "because another call in the same step was blocked"** did not run because a call you made beside
+  it changes Sentrook or the host's safety settings. Tell the owner which call that was; do not run either again
+  unless the owner tells you to.
 
 ## What you never do
 

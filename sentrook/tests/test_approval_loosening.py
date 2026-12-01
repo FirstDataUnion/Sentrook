@@ -291,7 +291,13 @@ def test_sibling_loosening_blocks_the_batch():
         "tool_kind": "exec",
         "arguments": {"command": "openclaw config set tools.exec.ask off"},
     }
-    fires(ex("make build", siblings=[sib]))
+    _, env = run(ex("make build", siblings=[sib]))
+    (f,) = env.floors
+    assert f.floor == "guardrail_tampering" and f.min_risk == 1.0 and f.enforce is Enforce.BLOCK
+    # The call is blocked for its sibling: its floor says so, and the sibling's own reason is in the evidence.
+    assert f.reason == "guardrail.sibling_tampering"
+    (finding,) = [x for x in env.evidence["findings"] if x["reason"] == REASON]
+    assert finding["call_id"] == "sib_1" and finding["counted"] is True
 
 
 # --------------------------------------------------------------------------- must stay silent
