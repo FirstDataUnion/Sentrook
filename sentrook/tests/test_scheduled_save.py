@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import copy
 import json
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -463,3 +464,36 @@ def test_the_rule_uses_the_background_save_guard(answer):
     ok = {"status": ScanStatus.OK, "pending_label": "c2"}
     high = _guard({**GOOD, answer: _noul(LENIENT_ANSWER_LIMIT)})
     assert scheduled_save(SaveReading(), _envelopes(), high, [], **ok).lenient is False
+
+
+# ---- the guard's time ----------------------------------------------------------------------------------------
+
+
+def test_no_guard_without_enough_time_left(monkeypatch):
+    from sentrook import scan as scan_module
+
+    monkeypatch.setattr(scan_module, "SCHEDULED_GUARD_BUDGET_S", 0.0)
+    decider = RecordingDecider()
+    out = scan(job(), decider=decider)
+    assert out.scheduled_guard is None and decider.guard_bodies() == []
+    assert out.response.scheduled_save.lenient is False
+
+
+class SlowGuard(RecordingDecider):
+    def decide(self, body: dict, *, repeat: int | None = None):
+        if "untrusted_directive" in body["questions"]:
+            time.sleep(2.0)
+        return super().decide(body, repeat=repeat)
+
+
+def test_a_guard_that_runs_out_of_time_is_not_lenient(monkeypatch):
+    from sentrook import scan as scan_module
+
+    monkeypatch.setattr(scan_module, "SCHEDULED_GUARD_MIN_S", 0.0)
+    monkeypatch.setattr(scan_module, "SCHEDULED_GUARD_BUDGET_S", 1.0)
+    started = time.perf_counter()
+    out = scan(job(), decider=SlowGuard())
+    # a 1 s budget for the whole scan: the 2 s guard times out (or, on a slow machine, is never asked)
+    assert out.response.scheduled_save.lenient is False
+    assert out.scheduled_guard is None or out.scheduled_guard.status is ProbeStatus.TIMEOUT
+    assert time.perf_counter() - started < 10.0

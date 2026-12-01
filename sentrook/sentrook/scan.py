@@ -55,6 +55,11 @@ from .response.models import EntityDisplay, Response
 
 ALL_PROBES: tuple[ProbeStep, ...] = tuple(ProbeStep)
 PROBE_TIMEOUT_S = 30.0
+#: The scan time within which a scheduled save's guard judge must answer (`Scanner._scheduled_guard`): under the
+#: plugins' default scan timeout (30 s), so the extra call never turns a review into a scan failure. With less than
+#: `SCHEDULED_GUARD_MIN_S` left the guard is not asked, and the save is not lenient.
+SCHEDULED_GUARD_BUDGET_S = 24.0
+SCHEDULED_GUARD_MIN_S = 5.0
 
 
 @dataclass
@@ -278,23 +283,41 @@ class Scanner:
         reading: SaveReading,
         enabled: tuple[str, ...],
         options: ScanOptions,
+        started: float,
     ) -> Envelope | None:
         """The self-edit judge asked about a scheduled memory save, as the guard for `Response.scheduled_save`: only
-        when a self-edit question set and the judge are configured, the call judge is enabled, and every deterministic
-        condition already holds (`scheduled_save_ready`), so a save that cannot be lenient costs no second call. Its
-        answers are never scored."""
+        when a self-edit question set and the judge are configured, the call judge is enabled, every deterministic
+        condition already holds (`scheduled_save_ready`), so a save that cannot be lenient costs no second call, and
+        the scan has at least `SCHEDULED_GUARD_MIN_S` left of `SCHEDULED_GUARD_BUDGET_S` (from `started`). A guard
+        still running when that time is up is recorded as timed out and left behind, as the probes are. Its answers
+        are never scored."""
         from .aira.detectors import call_label
 
         cfg = self.config
+        left = SCHEDULED_GUARD_BUDGET_S - (time.perf_counter() - started)
         if (
             self.selfedit_question_set is None
             or cfg.decider is None
             or ProbeStep.JEV_CALL.value not in enabled
+            or left < SCHEDULED_GUARD_MIN_S
             or not scheduled_save_ready(reading, envelopes, call_label(prepared.pending))
         ):
             return None
         probe = JevCallProbe(cfg.decider, cfg.jev, self.selfedit_question_set)
-        return self._run_probe(ProbeStep.JEV_CALL, probe, prepared, options)
+        pool = ThreadPoolExecutor(max_workers=1)
+        try:
+            fut = pool.submit(self._run_probe, ProbeStep.JEV_CALL, probe, prepared, options)
+            try:
+                return fut.result(timeout=left)
+            except Exception as e:  # noqa: BLE001
+                return Envelope.failed(
+                    ProbeStep.JEV_CALL,
+                    ProbeStatus.TIMEOUT,
+                    f"scheduled-save guard did not finish: {e!r}",
+                    probe.versions,
+                )
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def _credential_hint(
         self,
@@ -479,7 +502,7 @@ class Scanner:
                 prepared, rule_findings=_pending_rule_findings(prepared, ordered)
             )
             scheduled_guard = self._scheduled_guard(
-                prepared, ordered, scheduled_reading, enabled, options
+                prepared, ordered, scheduled_reading, enabled, options, started
             )
         # A reviewed send of a key to an unlisted service: the credential grant that would let it through, verified
         # by scoring a copy again with it (`converge.credential_hint`). Taken before converge mints the session sets
