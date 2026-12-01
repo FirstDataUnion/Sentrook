@@ -31,6 +31,8 @@ import {
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { trimChars } from "./text.ts";
+
 /** How long to wait for another process's lock before giving up. Short: the gateway waits on it. */
 export const LOCK_WAIT_MS = 1_000;
 
@@ -206,7 +208,7 @@ const daysIn = (y: number, mo: number) =>
  * 1-9999. Only ASCII spaces, tabs and line breaks around it are ignored.
  */
 export function readTime(raw: unknown): Date | null {
-  const text = typeof raw === "string" ? raw.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "") : "";
+  const text = typeof raw === "string" ? trimChars(raw, " \t\r\n") : "";
   const m = ISO.exec(text);
   if (!m) return null;
   const [y, mo, d, h, mi, s, oh, om] = m.slice(1).map((v) => Number(v ?? 0)) as number[];

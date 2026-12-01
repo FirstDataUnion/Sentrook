@@ -43,6 +43,8 @@ import {
 import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 
+import { trimEndChars } from "./text.ts";
+
 export type Manifest = Record<string, any>;
 
 /** The limits on a folder trusted by content, and on a file that is attested (changeable by tests). */
@@ -85,7 +87,7 @@ const key = (p: string) => (CASE.folds ? p.toLowerCase() : p);
 
 function under(p: string, root: string): boolean {
   const a = key(p);
-  const r = key(root.replace(/\/+$/, ""));
+  const r = key(trimEndChars(root, "/"));
   return a === r || a.startsWith(`${r}/`);
 }
 
@@ -104,7 +106,7 @@ export function realpath(p: string): string {
 /** `p` normalised, without a trailing slash (Python's normpath). */
 function normpath(p: string): string {
   const n = path.posix.normalize(p);
-  return n.length > 1 ? n.replace(/\/+$/, "") : n;
+  return n.length > 1 ? trimEndChars(n, "/") : n;
 }
 
 function isDir(p: string): boolean {
@@ -133,7 +135,7 @@ export function resolve(pattern: string, opts: { home: string; stateDir?: string
   let expanded = raw;
   for (const prefix of ["~", "$HOME"]) {
     if (expanded === prefix || expanded.startsWith(`${prefix}/`)) {
-      expanded = home.replace(/\/+$/, "") + expanded.slice(prefix.length);
+      expanded = trimEndChars(home, "/") + expanded.slice(prefix.length);
       break;
     }
   }
@@ -141,7 +143,7 @@ export function resolve(pattern: string, opts: { home: string; stateDir?: string
   const real = realpath(expanded);
   if (!isDir(real)) throw new FolderError(`"${raw}" is not a folder on this machine.`);
   const homeReal = realpath(home);
-  const homes = [...new Set([home.replace(/\/+$/, ""), homeReal])];
+  const homes = [...new Set([trimEndChars(home, "/"), homeReal])];
   const state = opts.stateDir ? realpath(opts.stateDir) : null;
   for (const candidate of new Set([normpath(expanded), real])) {
     const parts = candidate.split("/").filter(Boolean);
@@ -552,12 +554,12 @@ export function attest(
   if (typeof filePath !== "string" || !filePath.trim() || !folderGrants.length || !opts.seen) return null;
   const now = opts.now ?? new Date();
   let p = filePath.trim();
-  if (p === "~" || p.startsWith("~/")) p = opts.home.replace(/\/+$/, "") + p.slice(1);
+  if (p === "~" || p.startsWith("~/")) p = trimEndChars(opts.home, "/") + p.slice(1);
   if (!p.startsWith("/")) return null;
   const real = realpath(p);
   let data: Buffer | null = null;
   for (const [gid, pattern] of folderGrants) {
-    const root = realpath(pattern.replace(/\/+$/, "") || "/");
+    const root = realpath(trimEndChars(pattern, "/") || "/");
     if (!under(real, root) || real === root) continue;
     let manifest = load(stateDir, gid);
     if (manifest === null || realpath(String(manifest.folder)) !== root) continue;

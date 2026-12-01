@@ -18,6 +18,7 @@ import path from "node:path";
 import { CLIENT_ID_VAR, CLIENT_SECRET_VAR, parseDotenvText } from "./auth.ts";
 import { openclawDir, resolveConfig } from "./config.ts";
 import * as consent from "./consent.ts";
+import { trimEndChars } from "./text.ts";
 
 export const CLIENT_ID = "sentrook-plugin";
 export const SCOPE = "sentrook.scan";
@@ -343,7 +344,7 @@ export async function runLogin(
     );
     return EXIT_FAILED;
   }
-  const issuerUrl = issuer.url.replace(/\/+$/, "");
+  const issuerUrl = trimEndChars(issuer.url, "/");
   const name = cleanDeviceName(opts.name, deps.hostname());
   let values: Record<string, string>;
   let terms: consent.AcceptedTerms | null;

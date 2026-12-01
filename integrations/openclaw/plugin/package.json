@@ -52,6 +52,7 @@
     "setupTools.ts",
     "snooze.ts",
     "store.ts",
+    "text.ts",
     "traffic.ts",
     "trust.ts",
     "verify.ts",
@@ -95,7 +96,9 @@
     }
   },
   "devDependencies": {
+    "acorn": "8.19.0",
     "esbuild": "0.28.2",
+    "recheck": "4.6.2",
     "typescript": "7.0.2"
   }
 }

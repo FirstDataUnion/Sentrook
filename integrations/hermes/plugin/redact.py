@@ -848,10 +848,9 @@ _PIN_WORDS_CUE = (
 _PASSPORT_CUE = _CUE_START + r"passport(?:[ \t]+(?:numbers?|no\.?|#))?"
 # "for order 441", "on the booking": a short phrase between the cue and the value. When one is present the value
 # must follow `is`, `was` or a colon, so a number inside the phrase is never taken as the value. "the gate code,
-# it is N" states it in a second clause.
-_CUE_CONNECTOR = (
-    r"[ \t]+(?:for|on|of|to|from)[ \t]+[^\n.:;=]{1,40}?(?:[ \t]+(?:is|was)\b|[ \t]*:)[ \t]*"
-)
+# it is N" states it in a second clause. The phrase starts after the blanks: if it could start with one, a long run
+# of blanks after the connector word would be split between the two every possible way.
+_CUE_CONNECTOR = r"[ \t]+(?:for|on|of|to|from)[ \t]+[^ \t\n.:;=][^\n.:;=]{0,39}?(?:[ \t]+(?:is|was)\b|[ \t]*:)[ \t]*"
 _CUE_SEPARATOR = (
     r"[ \t]*(?:(?:is|was|are|were)[ \t]*(?::[ \t]*)?|[:=#-][ \t]*"
     r"|,[ \t]*it(?:['’]s|[ \t]+(?:is|was))(?:[ \t]+now)?[ \t]*(?::[ \t]*)?|)"
@@ -939,17 +938,43 @@ _ORDINARY_CODE_PREFIX = frozenset(
     "invoice order shipment carrier service category group cpt icd diagnosis procedure exchange "
     "market ticker isin cusip unspsc ref reference hsn sac dialing calling".split()
 )
-# Keys and headers whose values are identifiers, digests, names, state, data or patterns, not secrets.
+# Keys and headers whose values are identifiers, digests, names, state, data or patterns, not secrets: the key,
+# or its last part after a `_`, `.` or `-`, is one of these words. `_not_secret_key` also takes the words that
+# may run on.
 _NOT_SECRET_KEY = re.compile(
     r"(?i)(?:^|[_.-])(?:id|ids|uuid|guid|hash|sha\d*|md5|digest|checksum|crc|commit|rev|revision|etag|"
-    r"cid|ref|trace\w*|span\w*|request\w*|version|ver|build|sku|order|path|file|filename|url|uri|href|"
+    r"cid|ref|version|ver|build|sku|order|path|file|filename|url|uri|href|"
     r"src|name|class|classname|type|title|label|tag|branch|slug|key_id|keyid|fingerprint|nonce|"
     r"state|data|content|body|payload|blob|image|attachment|b64|base64|raw|integrity|list|si|"
-    r"in-reply-to|references|message-id|thread\w*|customer|payment_intent|charge|invoice|"
+    r"in-reply-to|references|message-id|customer|payment_intent|charge|invoice|"
     r"subscription|price|product|regex|pattern|glob|"
     r"to|cc|bcc|from|recipients?|host|hostname|domain|bucket|folder|spreadsheet|sheet|doc|document|base|table|"
     r"channel|repo|repository|project|workspace|account|user|username|email|room|chat)$"
 )
+# Words a not-secret key may end in followed by more word characters (`trace_parent`, `spanid`, `thread_ts`).
+_NOT_SECRET_KEY_RUN_ON = re.compile(r"(?i)trace|span|request|thread")
+
+
+def _not_secret_key(key: str) -> bool:
+    """Whether `key` names a value that is not a secret: `_NOT_SECRET_KEY`, or a key whose last part starts with a
+    `_NOT_SECRET_KEY_RUN_ON` word and has only word characters after it (up to a final line break, as `$` reads).
+    As one regex (`(?:^|[_.-])(?:…|span\\w*|…)$`) the run-on words re-read the rest of the key from every `_` in a
+    long run of word characters that did not reach the end; here the run is found once, and each `_` in it costs one
+    short match."""
+    if _NOT_SECRET_KEY.search(key):
+        return True
+    end = len(key) - 1 if key.endswith("\n") else len(key)
+    run = end
+    while run and (key[run - 1].isalnum() or key[run - 1] == "_"):  # `\w`, as `re` reads it
+        run -= 1
+    for p in range(run, end):
+        # A word starts at the key's start, after a `.` or `-` (the character before the run), or after a `_` in it.
+        starts = (p == 0 or key[p - 1] in ".-") if p == run else key[p - 1] == "_"
+        if starts and _NOT_SECRET_KEY_RUN_ON.match(key, p):
+            return True
+    return False
+
+
 # camelCase keys ending in an id or name word (`userId`, `fileHash`); case-sensitive, so `sid` and `PHPSESSID`
 # (session cookies) still count.
 _NOT_SECRET_CAMEL_KEY = re.compile(r"[a-z](?:Id|ID|Ids|Hash|Name|Url|Uri|Path|Version)$")
@@ -1062,7 +1087,7 @@ def _random_key(key: str, value: str, after_query: bool) -> bool:
     """A random value under a key or header that does not name an id, a hash, a version or data, outside a link's
     query (`?si=…`, `&list=…` are share links and tracking parameters)."""
     return (
-        not _NOT_SECRET_KEY.search(key)
+        not _not_secret_key(key)
         and not _NOT_SECRET_CAMEL_KEY.search(key)
         and not after_query
         and _looks_random(value)
@@ -1211,6 +1236,13 @@ def _spans(text: str) -> list[tuple[int, int, str]]:
     return [(s, e, k) for s, e, k in merged]
 
 
+# A private key's line breaks, plain or escaped any number of times (`\n`, `\\n`, `\\\n`), and its other whitespace. An
+# escaped one matches only from the start of its run of backslashes: matched from inside the run as well, a long run
+# with no `r`, `n` or `t` after it was re-read from every backslash in it. A match from inside a run is never one the
+# run's start would not make, so what is removed is the same.
+_KEY_LINE_BREAKS = re.compile(r"(?<!\\)\\+[rnt]|\s+")
+
+
 class Redactor:
     def __init__(self, level: str, salt: str) -> None:
         self.level = level
@@ -1220,7 +1252,7 @@ class Redactor:
         if kind == "private_key":
             # Hashed without its line breaks, plain or escaped, so a key keeps its placeholder however many
             # times the text around it was JSON-encoded.
-            value = re.sub(r"\\+[rnt]|\s+", "", value)
+            value = _KEY_LINE_BREAKS.sub("", value)
         ref = hmac.new(self._salt, value.encode(), hashlib.sha256).hexdigest()[:4]
         return f"⟦secret:{kind}:{ref}⟧"
 
