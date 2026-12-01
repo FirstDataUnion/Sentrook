@@ -342,11 +342,6 @@ def _whole_text_patterns():
             lambda d: "%" * (1_600_000 // d),
             lambda t: list(entities._EMAIL_RE.finditer(t)),
         ),
-        (
-            "package extras, brackets",
-            lambda d: "[" * (30_000_000 // d) + "]",
-            entities._local_install_operand,
-        ),
     ]
 
 
@@ -356,6 +351,15 @@ def _whole_text_patterns():
 def test_patterns_run_over_a_whole_text_are_linear(name, make, run, scaling):
     """Each of these once restarted inside a long run of one character and took tens of seconds."""
     scaling.assert_linear(make, run, name)
+
+
+def test_package_extras_are_cut_in_one_pass_over_a_long_run_of_brackets():
+    """Two plain string searches, too fast to time on every machine (their speed is the CPU's, not the
+    algorithm's): two million brackets, which a pattern that restarted inside the run would not finish
+    within the test's timeout."""
+    from sentrook.prepare import entities
+
+    assert entities._local_install_operand("./pkg" + "[" * 2_000_000 + "]") == "./pkg"
 
 
 def test_pattern_rewrites_keep_their_matches():
