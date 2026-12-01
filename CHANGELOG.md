@@ -1505,15 +1505,20 @@ plugin or a trust setting took the floor, but the same edit made through the she
 `sed -i`, `tee -a`) only scored as self-modification, and a sibling doing it did not count for the batch. And the
 plugin's own commands, the plugin switch and the gateway stop were found in plain commands, behind launchers and in
 `bash -c` scripts, but not through `eval` or from inline Python or Node.
-- A command that writes a host config file (`config_file_patterns`) is content-aware like an environment file: when
-  anything the command says names the plugin or a trust setting it takes `guardrail.config_entry`; when it sets a host
-  approval, `guardrail.host_approvals`. A rewrite that names neither stays `selfmod.config`, as for file tools.
+- A command that writes a host config file (`config_file_patterns`) is content-aware like a file-tool edit, read for
+  what it writes there: the simple command that writes the file, the stages piped into it (`echo … | tee -a`) and the
+  command's heredoc bodies. When that names the plugin or a trust setting it takes `guardrail.config_entry`; when it
+  sets a host approval, `guardrail.host_approvals`; otherwise it stays `selfmod.config`, as for file tools. The plugin
+  named elsewhere in the command (`… && hermes sentrook status`, a folder name) does not count.
 - `eval`'s words, joined as the shell joins them, are read as a script, like a shell's `-c` script (nested up to three
   deep).
-- Inline interpreter code (`python -c`, `node -e`, Hermes `execute_code`): the literal arguments of its process calls
-  (`os.system`, `os.popen`, `subprocess.run`/`call`/`check_call`/`check_output`/`Popen`/`getoutput`, Node's
-  `exec`/`execSync`/`execFile`/`spawn`/`spawnSync`) are read as commands: a string as a shell command, a list of
-  strings as argv, Node's `spawn('cmd', [args])` as both. Nothing is evaluated; a call built from variables gives
-  nothing. Linear in the code. A read-only plugin command reached this way keeps `read_only`.
+- Inline interpreter code (each `python -c`/`node -e` stage after the shell's quote removal, and Hermes
+  `execute_code`): the literal arguments of its process calls are read as commands, a string as a shell command and a
+  list as argv. Python is read from its syntax tree (`os.system`, `os.popen`, `subprocess.*` with `args=` too,
+  `os.exec*`/`os.spawn*`/`posix_spawn`, `asyncio.create_subprocess_*`, f-strings with nothing interpolated), so a call
+  that is only mentioned in a comment or a string is not a run. Node and code that does not parse as Python are read
+  from the text (`exec`, `execSync`, `execFile`, `spawn`, …, template literals with nothing interpolated), linearly.
+  Nothing is evaluated; a call built from variables gives nothing. A read-only plugin command reached this way keeps
+  `read_only`.
 - Tests: `test_guardrail_wrapped_routes` (must fire and must stay silent for each route, the batch rule, the read-only
   verbs, and time that grows linearly in long code).
