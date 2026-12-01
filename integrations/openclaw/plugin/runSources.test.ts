@@ -43,6 +43,7 @@ const savedEnv: Record<string, string | undefined> = {};
 const realFetch = globalThis.fetch;
 let stateDir = "";
 let reply: Record<string, unknown> = {};
+let unreachable = false;
 
 beforeEach(() => {
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
@@ -58,6 +59,7 @@ beforeEach(() => {
   delete process.env.SENTROOK_MODE;
   stateDir = path.join(dir, "sentrook");
   reply = { ...NAMED };
+  unreachable = false;
   clearScanTokenCache();
   globalThis.fetch = (async (input: any, init?: RequestInit) => {
     const url = String(input);
@@ -65,6 +67,7 @@ beforeEach(() => {
     if (url.endsWith("/.well-known/openid-configuration")) return json(200, { token_endpoint: "http://idp.test/oauth/token" });
     if (url.endsWith("/oauth/token")) return json(200, { access_token: "tok", expires_in: 600 });
     if (url === "http://scan.test/scan") {
+      if (unreachable) throw new TypeError("fetch failed");
       const planir = JSON.parse(String(init?.body));
       return json(200, { ...SEND.response, ...reply, request_id: planir.request_id, state: `state-${planir.session.step}` });
     }
@@ -289,6 +292,28 @@ test("a repeat of a waiting heartbeat hold counts on it and sends no new notice"
 });
 
 // ---- the shared texts ---------------------------------------------------------------------------------------
+
+test("a scan failure on a heartbeat or subagent run names the run's source on the notice's Run line, as a hold does", async () => {
+  // Must fire: the Run line names the heartbeat's agent and the subagent's parent session, as on Hermes; a webhook
+  // run, which OpenClaw names no source for, keeps the run and session alone.
+  const r = await withNotify();
+  unreachable = true;
+  const beat = await r.beat(1);
+  assert.equal(beat.out.block, true);
+  assert.equal(beat.rec.decision, "blocked_on_error");
+  const runLine = () => (r.sent.at(-1).text as string).split("\n").find((l) => l.startsWith("Run: "));
+  assert.equal(runLine(), `Run: heartbeat run, agent "main", session ${beat.rec.session_ref}`);
+  const sub = await r.sub(1);
+  assert.match(runLine()!, new RegExp(`^Run: subagent run, parent session h_[0-9a-f]{12}, session ${sub.rec.session_ref}$`));
+  const hook = await r.hook(1);
+  assert.equal(runLine(), `Run: webhook or event run, session ${hook.rec.session_ref}`);
+  assert.equal(r.sent.length, 3);
+  // the same source as a hold from that run would name
+  unreachable = false;
+  const held = await r.beat(2);
+  assert.equal(held.rec.decision, "held");
+  assert.equal(holds().at(-1).where, `heartbeat run, agent "main", session ${held.rec.session_ref}`);
+});
 
 test("source refs: the shared table", () => {
   for (const c of SOURCES.refs) assert.equal(passes.sourceRef(c.kind, c.value), c.ref, `${c.kind}:${c.value}`);

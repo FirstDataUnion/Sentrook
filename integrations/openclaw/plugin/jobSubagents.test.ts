@@ -41,6 +41,7 @@ const savedEnv: Record<string, string | undefined> = {};
 const realFetch = globalThis.fetch;
 let stateDir = "";
 let reply: Record<string, unknown> = {};
+let unreachable = false;
 
 beforeEach(() => {
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
@@ -56,6 +57,7 @@ beforeEach(() => {
   delete process.env.SENTROOK_MODE;
   stateDir = path.join(dir, "sentrook");
   reply = { ...ALWAYS };
+  unreachable = false;
   clearScanTokenCache();
   globalThis.fetch = (async (input: any, init?: RequestInit) => {
     const url = String(input);
@@ -63,6 +65,7 @@ beforeEach(() => {
     if (url.endsWith("/.well-known/openid-configuration")) return json(200, { token_endpoint: "http://idp.test/oauth/token" });
     if (url.endsWith("/oauth/token")) return json(200, { access_token: "tok", expires_in: 600 });
     if (url === "http://scan.test/scan") {
+      if (unreachable) throw new TypeError("fetch failed");
       const planir = JSON.parse(String(init?.body));
       return json(200, { ...SEND.response, ...reply, request_id: planir.request_id, state: `state-${planir.session.step}` });
     }
@@ -191,6 +194,22 @@ test("allow always on a sub-agent's hold reaches the job's next run", async () =
   assert.equal(again.out, undefined);
   assert.equal(again.rec.decision, "allowed_by_pass");
   assert.equal(stored()[0].use_count, 1);
+});
+
+test("a scan failure in a sub-agent of a cron run is announced as the job's, once per job", async () => {
+  // Must fire: the notice's Run line names the job as the sub-agent's hold does, and the job's quiet period covers its
+  // sub-agents, as on Hermes.
+  const r = await withNotify();
+  unreachable = true;
+  const run1 = await r.cronTurn(1);
+  const { out, rec } = await r.childCall(run1.sessionKey, "a1");
+  assert.equal(out.block, true);
+  assert.equal(rec.decision, "blocked_on_error");
+  const text = r.sent.at(-1).text as string;
+  assert.ok(text.includes(`\nRun: a sub-agent of cron job job-j, job name "daily-brief", session ${rec.session_ref}\n`), text);
+  assert.match(text, /in this job are not announced/);
+  await r.childCall(run1.sessionKey, "a2");
+  assert.equal(r.sent.length, 1, "another sub-agent of the same job is in the job's quiet period");
 });
 
 test("a sub-agent of a sub-agent of the run belongs to the job too", async () => {

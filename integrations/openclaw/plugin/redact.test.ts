@@ -946,6 +946,37 @@ test("a pipe, a command substitution or a redirect after a value ends it where a
   }
 });
 
+const QUOTED_V = "Xk29fQ" + "v7Lm2Pq8";
+const QUOTED_FIXTURE = JSON.parse(
+  readFileSync(fileURLToPath(new URL("../../fixtures/redact-quoted/cases.json", import.meta.url)), "utf8"),
+) as { redact: { name: string; text: string; value: string }[]; stay: { name: string; text: string }[] };
+
+test("a quoted value with spaces is replaced whole; a placeholder in angle brackets stays", () => {
+  const ph = "⟦secret:[a-z_]+:[0-9a-f]{4}⟧";
+  const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const forms = (t: string) => {
+    const once = JSON.stringify({ output: t });
+    return [t, once, JSON.stringify({ result: once })];
+  };
+  for (const c of QUOTED_FIXTURE.redact) {
+    const text = c.text.replaceAll("{v}", QUOTED_V);
+    const value = c.value.replaceAll("{v}", QUOTED_V);
+    const [head, ...rest] = text.split(value);
+    assert.match(r.string(text), new RegExp(`^${esc(head)}${ph}${esc(rest.join(value))}$`), c.name);
+    for (const form of forms(text)) {
+      const out = r.string(form);
+      for (const word of value.split(/\s+/)) if (word.length >= 4) assert.ok(!out.includes(word), `${c.name}: ${out}`);
+    }
+  }
+  for (const c of QUOTED_FIXTURE.stay) {
+    for (const form of forms(c.text.replaceAll("{v}", QUOTED_V))) assert.equal(r.string(form), form, c.name);
+  }
+  const rep = (unit: string, n: number) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
+  for (const unit of ["password='a b ", 'password="a b ', "password: '<a b ", "PASSWORD_X='ab cd ", "password='       "]) {
+    assertLinear((d) => createRedactor("standard", "test-salt").string(rep(unit, 200_000 / d)), unit);
+  }
+});
+
 const TELEGRAM_TOKEN = "12" + "3456789" + ":A" + "Xk29fQv7Lm2-Pq8_".repeat(3).slice(0, 34);
 const TELEGRAM_FIXTURE = JSON.parse(
   readFileSync(fileURLToPath(new URL("../../fixtures/redact-telegram/cases.json", import.meta.url)), "utf8"),
