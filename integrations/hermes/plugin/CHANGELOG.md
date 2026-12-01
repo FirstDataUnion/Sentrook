@@ -6,6 +6,11 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A provider grant for a remote MCP server can no longer use a wildcard over a suffix many owners share, such as
+  `remote:*.com`, `remote:*.co.uk` or `remote:*.vercel.app`: it trusted every remote server there. `/sentrook grant`
+  refuses it, and one in the settings, or already in the grants file, is listed as too broad and never sent. The host
+  is held to the same rule as a destination's, so `remote:*.example.com` and exact hosts are still fine. Other
+  provider patterns (`npm:@yourteam/*`) are unchanged.
 - A destination or credential grant can no longer use a wildcard over an AWS region or service, such as
   `*.us-east-1.amazonaws.com`, `*.execute-api.us-east-1.amazonaws.com`, `*.compute-1.amazonaws.com` or
   `*.lambda-url.us-east-1.on.aws`: many AWS customers' endpoints sit there. `/sentrook grant` refuses it, and one in the

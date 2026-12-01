@@ -7,7 +7,15 @@ import { afterEach, beforeEach, test } from "node:test";
 
 import { clearScanTokenCache } from "./auth.ts";
 import { helpText, OWNER_SUBCOMMANDS } from "./commands.ts";
-import { credentialPatternOk, destinationOk, nothingLiteral, resolveConfig, wildcardDomainOk } from "./config.ts";
+import {
+  credentialPatternOk,
+  destinationOk,
+  nothingLiteral,
+  providerOk,
+  providerPattern,
+  resolveConfig,
+  wildcardDomainOk,
+} from "./config.ts";
 import * as grants from "./grants.ts";
 import plugin from "./index.ts";
 import { refusal } from "./owner.ts";
@@ -536,6 +544,19 @@ test("pattern checks take linear time on long runs of . and [", () => {
   assert.ok(full < 10_000, `${full} ms`);
 });
 
+test("provider pattern checks take linear time on long runs of . and [", () => {
+  // A generous ceiling guards against a hang.
+  const [, full] = assertLinear((divisor) => {
+    for (const p of longRuns(divisor)) {
+      const pattern = `remote:${p}`;
+      providerPattern(pattern);
+      providerOk(pattern);
+      relevantGrants([{ kind: "provider", pattern, scope: "persistent" }], p, { identity: pattern });
+    }
+  }, "provider pattern checks");
+  assert.ok(full < 10_000, `${full} ms`);
+});
+
 test("a public-suffix destination grant is refused and nothing is stored", async () => {
   const r = await registered();
   const out = await run(r, "sentrook-grant", "destination *.com --persistent");
@@ -578,6 +599,28 @@ test("a too-broad config grant is dropped and the others still load", async () =
   }) as unknown as typeof fetch;
   const verify = (await runVerify(config, { env: {}, fetchImpl: noFetch })).find((c) => c.name === "config grants");
   assert.deepEqual(verify, { name: "config grants", ok: true, detail: "3 in config; never sent: cfg-2 (too broad)" });
+});
+
+const PROVIDER_PATTERNS = JSON.parse(readFileSync(path.join(FIXTURES, "provider-patterns.json"), "utf8"));
+for (const c of PROVIDER_PATTERNS.cases) {
+  test(`provider pattern: ${c.typed}`, () => {
+    // A remote server's host may use a wildcard only as a destination's host may.
+    const parsed = grants.parseGrant(`provider ${c.typed} --persistent`, CMD);
+    if (c.ok) assert.deepEqual(parsed, { kind: "provider", pattern: c.typed, scope: "persistent" });
+    else assert.equal(parsed, PROVIDER_PATTERNS.refusal.replace("{pattern}", c.typed));
+    const cfg = resolveConfig({ grants: [{ kind: "provider", pattern: c.typed }] }, {});
+    assert.deepEqual(cfg.unsentGrants, c.ok ? {} : { 0: "too broad" });
+  });
+}
+
+test("a too-broad provider grant already in the file is listed and never sent", async () => {
+  mkdirSync(stateDir, { recursive: true });
+  const entry = { id: "gr-000001", kind: "provider", pattern: "remote:*.com", scope: "persistent" as const };
+  writeFileSync(file, JSON.stringify({ grants: [entry] }));
+  const r = await registered();
+  assert.deepEqual(relevantGrants([entry], "{}", { identity: "remote:mcp.example-attacker.com" }), []);
+  const listing = await run(r, "sentrook-grants", "");
+  assert.ok(listing.includes("gr-000001  provider  persistent  remote:*.com  too broad, never sent"), listing);
 });
 
 test("a too-broad grant already in the file is listed and never sent", async () => {
