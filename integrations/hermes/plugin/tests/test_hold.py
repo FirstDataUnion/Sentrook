@@ -649,7 +649,7 @@ with file_lock(Path(sys.argv[2])):
 """
 
 
-def test_a_lock_held_by_a_process_that_died_is_free_at_once(tmp_path):
+def test_a_lock_held_by_a_process_that_died_is_free_at_once(tmp_path, monkeypatch):
     holder = subprocess.Popen(
         [
             sys.executable,
@@ -664,10 +664,10 @@ def test_a_lock_held_by_a_process_that_died_is_free_at_once(tmp_path):
     assert holder.stdout.readline().strip() == "held"
     holder.kill()
     holder.wait(10)
-    t0 = time.monotonic()
+    # With no wait allowed, a lock still held would raise at once.
+    monkeypatch.setattr(store, "LOCK_WAIT_S", 0)
     with store.file_lock(tmp_path / "holds.json"):
         pass
-    assert time.monotonic() - t0 < 0.5
 
 
 @contextlib.contextmanager

@@ -575,18 +575,22 @@ def test_search_tools_keep_hosts_outside_the_pattern():
     )
 
 
-def test_config_key_pattern_does_not_backtrack():
-    import time
-
-    for text in (
-        "git config " + "--file -f " * 40 + "-",
-        "openclaw config set" + " -f -!" * 2000,
-        ("git -C x config -f " * 2000) + "\n",
-        "grep " + "-A 1 " * 5000 + "x.example",
-    ):
-        t0 = time.perf_counter()
-        extract_mentions(text, home="/h", workspace_root="/w")
-        assert time.perf_counter() - t0 < 0.5
+@pytest.mark.parametrize(
+    "head, unit, count, tail",
+    [
+        ("git config ", "--file -f ", 4000, "-"),
+        ("openclaw config set", " -f -!", 8000, ""),
+        ("", "git -C x config -f ", 4000, "\n"),
+        ("grep ", "-A 1 ", 10_000, "x.example"),
+    ],
+    ids=lambda x: repr(x)[:16],
+)
+def test_config_key_pattern_does_not_backtrack(head, unit, count, tail, scaling):
+    scaling.assert_linear(
+        lambda d: head + unit * (count // d) + tail,
+        lambda text: extract_mentions(text, home="/h", workspace_root="/w"),
+        repr(head + unit),
+    )
 
 
 def test_execute_code_is_an_inline_program(attack_case):

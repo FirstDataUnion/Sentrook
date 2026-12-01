@@ -4,15 +4,10 @@ import argparse
 import json
 import re
 import shutil
-import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-
-# The scanner's timing check (tests are not published with the plugin).
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "sentrook" / "tests"))
-from linear_time import assert_linear  # noqa: E402
 
 import plugin  # noqa: E402
 from plugin import grants
@@ -523,12 +518,11 @@ def long_runs(divisor: int = 1) -> list[str]:
     ]
 
 
-def test_pattern_checks_take_linear_time_on_long_runs():
-    """Time that grows linearly with the input, measured at a quarter and at full size; a generous ceiling
-    guards against a hang."""
+def test_pattern_checks_take_linear_time_on_long_runs(scaling):
+    """Time that grows linearly with the input (sentrook/tests/scaling.py)."""
 
-    def run(divisor: int) -> None:
-        for p in long_runs(divisor):
+    def run(patterns: list[str]) -> None:
+        for p in patterns:
             destination_ok(p)
             nothing_literal(p)
             binding_problem(p)
@@ -536,8 +530,7 @@ def test_pattern_checks_take_linear_time_on_long_runs():
             credential_pattern_ok("NAME@" + p)
             relevant_grants([{"kind": "destination", "pattern": p, "scope": "persistent"}], p)
 
-    _, full = assert_linear(run, "destination pattern checks")
-    assert full < 10.0
+    scaling.assert_linear(long_runs, run, "destination pattern checks")
 
 
 def test_a_public_suffix_destination_grant_is_refused_and_nothing_is_stored(term):

@@ -11,15 +11,11 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 from plugin.redact import Redactor
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "sentrook" / "tests"))
-from linear_time import assert_linear  # noqa: E402
 
 from .test_redact_cues import _REDACT_TS, _node_major  # noqa: E402
 
@@ -73,20 +69,23 @@ def test_a_passphrase_gets_one_placeholder_however_it_is_written():
     assert len(outs) == 1, outs
 
 
-def test_quoted_phrases_take_linear_time():
-    r = Redactor("standard", "test-salt")
-
-    def rep(unit: str, n: int) -> str:
-        return (unit * (n // len(unit) + 1))[:n]
-
-    for unit in (
+@pytest.mark.parametrize(
+    "unit",
+    [
         "password='a b ",
         'password="a b ',
         "password: '<a b ",
         "PASSWORD_X='ab cd ",
         "password='" + " " * 7,
-    ):
-        assert_linear(lambda d, u=unit: r.string(rep(u, 200_000 // d)), unit)
+    ],
+)
+def test_quoted_phrases_take_linear_time(unit, scaling):
+    r = Redactor("standard", "test-salt")
+
+    def rep(n: int) -> str:
+        return (unit * (n // len(unit) + 1))[:n]
+
+    scaling.assert_linear(lambda d: rep(200_000 // d), r.string, unit)
 
 
 @pytest.mark.skipif(_node_major() < 2206, reason="needs node 22.6+ to run redact.ts")

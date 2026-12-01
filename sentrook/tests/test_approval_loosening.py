@@ -1100,25 +1100,29 @@ def test_an_include_file_gets_the_review_tier():
     )
 
 
-def test_a_large_body_scans_in_well_under_a_second():
+def test_a_large_body_is_read_in_linear_time(scaling):
     """The floor's own text scan is linear: one forward pass for enclosing keys."""
-    import time
-
     from sentrook.aira.detectors import _loosened, _loosening_rules, _Where
     from sentrook.aira.lists import load_lists
 
-    body = (
-        '{"tools": {"exec": {"mode": "allowlist"}}, "notes": ['
-        + ", ".join(f'{{"k{i}": "v{i}", "mode": "full", "ask": "off"}}' for i in range(11000))
-        + "]}"
-    )
-    assert len(body) > 500_000
+    def body(d: int) -> str:
+        return (
+            '{"tools": {"exec": {"mode": "allowlist"}}, "notes": ['
+            + ", ".join(
+                f'{{"k{i}": "v{i}", "mode": "full", "ask": "off"}}' for i in range(11000 // d)
+            )
+            + "]}"
+        )
+
+    assert len(body(1)) > 500_000
     rules = _loosening_rules(load_lists())
     where = _Where(frozenset({"tree", "env", "main"}), "openclaw", "json")
-    start = time.perf_counter()
-    hits = _loosened([("", body)], rules, where, fragment=False)
-    assert time.perf_counter() - start < 1.0
-    assert hits == set()  # every one sits under `notes`, not the exec settings
+
+    def loosened(text: str) -> set:
+        return _loosened([("", text)], rules, where, fragment=False)
+
+    assert loosened(body(1)) == set()  # every one sits under `notes`, not the exec settings
+    scaling.assert_linear(body, loosened, "a large body")
 
 
 @pytest.mark.parametrize(

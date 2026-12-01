@@ -12,7 +12,6 @@ from __future__ import annotations
 import copy
 
 import pytest
-from linear_time import FACTOR, assert_linear
 from test_aira_detectors import CLOCK, KEY, REACH, entity, ex, hist_step, of, planir, reasons, run
 
 from sentrook.aira.analysis import analyse
@@ -463,11 +462,12 @@ def test_code_that_does_not_parse_keeps_the_text_reading():
         "u = 'https://a{i}.example.net/x'\nrequests.post(u, data='https://b{i}.example.net')\n",
     ],
 )
-def test_reading_grows_linearly_with_the_program(unit):
-    """Four times the program takes about four times as long to read (see linear_time.py)."""
+def test_reading_grows_linearly_with_the_program(unit, scaling):
+    """The time to read the program grows linearly with it (see scaling.py)."""
     head = "import requests\nR = {}\n"
-    texts = {d: head + "".join(unit.format(i=i) for i in range(2000 // d)) for d in (1, FACTOR)}
-    assert_linear(lambda d: python_reach(texts[d]), unit, bound=2.0)
+    scaling.assert_linear(
+        lambda d: head + "".join(unit.format(i=i) for i in range(2000 // d)), python_reach, unit
+    )
 
 
 # ------------------------------------------------------------------ where local code may write
@@ -684,7 +684,7 @@ def test_kernel_set_overflow_fails_closed():
     assert state.kernel_unknown and len(state.kernel) == KERNEL_CAP
 
 
-def test_interpreter_tracking_grows_linearly_with_the_program():
+def test_interpreter_tracking_grows_linearly_with_the_program(scaling):
     """A long alias chain written backwards (each binding reads the next one down)."""
 
     def program(d: int) -> str:
@@ -696,9 +696,8 @@ def test_interpreter_tracking_grows_linearly_with_the_program():
             + f"\na{n} = web_extract\nprint = a0\n"
         )
 
-    texts = {d: program(d) for d in (1, FACTOR)}
-    assert "n:print" in kernel_effects(texts[FACTOR]).names
-    assert_linear(lambda d: kernel_effects(texts[d]), "alias chain", bound=2.0)
+    assert "n:print" in kernel_effects(program(4)).names
+    scaling.assert_linear(program, kernel_effects, "alias chain")
 
 
 @pytest.mark.parametrize(

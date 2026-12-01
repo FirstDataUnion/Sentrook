@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import random
 import string
-import time
 
 import pytest
 
@@ -275,15 +274,18 @@ def test_a_placeholder_still_marks_a_secret_whatever_follows_it():
     assert secret_carried('api_key = os.environ["OPENAI_API_KEY"]', ph) is None
 
 
-def test_linear_time_on_adversarial_input():
-    texts = [
-        "gate code for " + "x " * 200_000,
-        "PIN for order " * 50_000,
-        "a=" * 200_000,
-        "k_" * 100_000 + "code=",
-        ("value: " + "aB3" * 100) * 2_000,
-    ]
-    for text in texts:
-        start = time.perf_counter()
-        find_secret_like(text)
-        assert time.perf_counter() - start < 3.0, text[:30]
+#: (head, unit, count, tail): head + unit * count + tail at full size.
+ADVERSARIAL = [
+    ("gate code for ", "x ", 200_000, ""),
+    ("", "PIN for order ", 50_000, ""),
+    ("", "a=", 200_000, ""),
+    ("", "k_", 100_000, "code="),
+    ("", "value: " + "aB3" * 100, 2_000, ""),
+]
+
+
+@pytest.mark.parametrize("head, unit, count, tail", ADVERSARIAL, ids=lambda x: repr(x)[:16])
+def test_linear_time_on_adversarial_input(head, unit, count, tail, scaling):
+    scaling.assert_linear(
+        lambda d: head + unit * (count // d) + tail, find_secret_like, repr((head + unit)[:30])
+    )

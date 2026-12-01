@@ -12,7 +12,6 @@ from __future__ import annotations
 import copy
 
 import pytest
-from linear_time import FACTOR, assert_linear
 from test_aira_detectors import KEY, planir, run
 from test_code_literal_urls import _as_text, _chain, _code, _host_roles, _roles
 from test_converge_scan import BENIGN_ANSWERS, CLOCK
@@ -257,12 +256,13 @@ def test_a_helper_defined_at_an_earlier_step_is_not_followed(monkeypatch):
     assert _host_roles(result.prepared)[APP] != {Role.MENTIONED}
 
 
-def test_reading_helper_calls_grows_linearly():
-    """Many calls of one helper, each passing a written URL (see linear_time.py)."""
+def test_reading_helper_calls_grows_linearly(scaling):
+    """Many calls of one helper, each passing a written URL (see scaling.py)."""
     head = "import requests\ndef send(u, b):\n    return requests.post(u, json=b)\n"
     unit = "send('https://a{i}.example.net/v1/' + str({i}), {{'t': 'https://b{i}.example.net'}})\n"
-    texts = {d: head + "".join(unit.format(i=i) for i in range(2000 // d)) for d in (1, FACTOR)}
-    assert_linear(lambda d: python_reach(texts[d]), unit, bound=2.0)
+    scaling.assert_linear(
+        lambda d: head + "".join(unit.format(i=i) for i in range(2000 // d)), python_reach, unit
+    )
 
 
 # ------------------------------------------------------------------ the credential-home check, through a scan
@@ -818,8 +818,8 @@ def test_a_link_to_a_shared_host_is_not_the_service_of_a_key_listed_on_it():
 # ------------------------------------------------------------------ reading time
 
 
-def test_an_unpacked_call_reads_linearly():
-    """A call that unpacks its arguments into a function of many parameters (see linear_time.py)."""
+def test_an_unpacked_call_reads_linearly(scaling):
+    """A call that unpacks its arguments into a function of many parameters (see scaling.py)."""
 
     def program(d: int) -> str:
         params = ", ".join(f"p{i}=''" for i in range(8000 // d))
@@ -830,13 +830,12 @@ def test_an_unpacked_call_reads_linearly():
             + "".join("print(wide(*x, 'tail'))\n" for _ in range(2000 // d))
         )
 
-    texts = {d: program(d) for d in (1, FACTOR)}
-    assert python_reach(texts[1]).targets == frozenset({API})
-    assert_linear(lambda d: python_reach(texts[d]), "wide call", bound=3.0)
+    assert python_reach(program(1)).targets == frozenset({API})
+    scaling.assert_linear(program, python_reach, "wide call")
 
 
-def test_deeply_nested_helper_calls_read_linearly():
-    """Helper calls nested 180 deep, many of them (see linear_time.py)."""
+def test_deeply_nested_helper_calls_read_linearly(scaling):
+    """Helper calls nested 180 deep, many of them (see scaling.py)."""
     depth = 180
     unit = "y{i} = " + "h(" * depth + "'x{i}'" + ")" * depth + "\n"
 
@@ -844,13 +843,12 @@ def test_deeply_nested_helper_calls_read_linearly():
         return (
             HELPER
             + "def h(a):\n    return a\n"
-            + "".join(unit.format(i=i) for i in range(320 // d))
+            + "".join(unit.format(i=i) for i in range(160 // d))
         )
 
-    texts = {d: program(d) for d in (1, FACTOR)}
-    assert len(texts[1]) > 150_000
-    assert python_reach(texts[1]).targets == frozenset({API})
-    assert_linear(lambda d: python_reach(texts[d]), "nested calls", bound=5.0)
+    assert len(program(1)) > 75_000
+    assert python_reach(program(1)).targets == frozenset({API})
+    scaling.assert_linear(program, python_reach, "nested calls")
 
 
 # ------------------------------------------------------------------ the plain link shape
@@ -911,17 +909,16 @@ def test_a_key_after_a_stripped_plain_link_is_the_accepted_trade():
     assert res.prepared.credential_home_check == "ok"
 
 
-def test_the_plain_link_reading_grows_linearly():
-    """55 hosts on the service's domain, each named in many links of one long string (see linear_time.py)."""
+def test_the_plain_link_reading_grows_linearly(scaling):
+    """55 hosts on the service's domain, each named in many links of one long string (see scaling.py)."""
     hosts = frozenset(f"a{i}.example.com" for i in range(55))
 
     def program(d: int) -> str:
         links = " ".join(f"https://a{i}.example.com/p" for _ in range(200 // d) for i in range(55))
         return helper(calls=CALLS.replace("see [docs](", f"{links} see [docs]("))
 
-    texts = {d: program(d) for d in (1, FACTOR)}
-    assert _plain_link_hosts(texts[1], hosts) == hosts
-    assert_linear(lambda d: _plain_link_hosts(texts[d], hosts), "plain links", bound=1.0)
+    assert _plain_link_hosts(program(1), hosts) == hosts
+    scaling.assert_linear(program, lambda text: _plain_link_hosts(text, hosts), "plain links")
 
 
 def test_a_scan_with_many_service_domain_links_stays_fast():

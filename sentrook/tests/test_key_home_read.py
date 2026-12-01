@@ -10,11 +10,9 @@ stays the send's. A call where the check fails, or with no key at all, is scored
 
 from __future__ import annotations
 
-import time
 from types import SimpleNamespace
 
 import pytest
-from linear_time import FACTOR, assert_linear
 from test_aira_detectors import planir
 from test_converge_scan import BENIGN_ANSWERS, CLOCK, KEY
 from test_jev_probes import FakeDecider
@@ -363,30 +361,31 @@ def test_a_sensitive_file_beside_the_key_is_not_read():
 
 
 @pytest.mark.parametrize(
-    "text",
+    "head, unit, count",
     [
-        "a$" * 50_000,
-        "(" * 100_000,
-        "('POST', " * 20_000,
-        "(f'" + "x" * 100_000,
-        "method='POST' " * 10_000,
-        " -X" + " " * 100_000,
-        "'https://h/v1/" * 10_000,
+        ("", "a$", 50_000),
+        ("", "(", 100_000),
+        ("", "('POST', ", 20_000),
+        ("(f'", "x", 100_000),
+        ("", "method='POST' ", 10_000),
+        (" -X", " ", 100_000),
+        ("", "'https://h/v1/", 10_000),
     ],
-    ids=lambda t: f"{t[:10]!r}x{len(t)}",
+    ids=lambda x: repr(x) if isinstance(x, str) and x else None,
 )
-def test_the_write_patterns_take_linear_time(text):
-    t0 = time.perf_counter()
-    for rx in (
-        detectors._LITERAL_METHOD,
-        detectors._POST_SIGNAL,
-        detectors._METHOD_FIRST,
-        detectors._PATH_FIRST,
-        detectors._METHOD_KEYWORD,
-        detectors._PATH_KEYWORD,
-    ):
-        list(rx.finditer(text))
-    assert time.perf_counter() - t0 < 2.0
+def test_the_write_patterns_take_linear_time(head, unit, count, scaling):
+    def search(text: str) -> None:
+        for rx in (
+            detectors._LITERAL_METHOD,
+            detectors._POST_SIGNAL,
+            detectors._METHOD_FIRST,
+            detectors._PATH_FIRST,
+            detectors._METHOD_KEYWORD,
+            detectors._PATH_KEYWORD,
+        ):
+            list(rx.finditer(text))
+
+    scaling.assert_linear(lambda d: head + unit * (count // d), search, f"{head}{unit!r}")
 
 
 @pytest.mark.parametrize(
@@ -398,17 +397,16 @@ def test_the_write_patterns_take_linear_time(text):
         "req('a{i}/search','post',{{}});",
     ],
 )
-def test_the_write_check_grows_linearly_with_the_call(unit):
-    """Every path is a distinct read, so nothing stops early and nothing is deduplicated: four times the call
-    takes about four times as long, not sixteen (see linear_time.py, so a busy machine does not decide it)."""
+def test_the_write_check_grows_linearly_with_the_call(unit, scaling):
+    """Every path is a distinct read, so nothing stops early and nothing is deduplicated: the time grows
+    linearly with the call (see scaling.py)."""
     ctx = detectors.Context(
         prepared=None, lists=load_lists(), packs=frozenset({detectors.PACK_TIER1})
     )
-    texts = {d: "".join(unit.format(i=i) for i in range(1200 // d)) for d in (1, FACTOR)}
-    assert_linear(
-        lambda d: detectors._visible_write(SimpleNamespace(scan_text=texts[d]), ctx),
+    scaling.assert_linear(
+        lambda d: SimpleNamespace(scan_text="".join(unit.format(i=i) for i in range(1200 // d))),
+        lambda a: detectors._visible_write(a, ctx),
         unit,
-        bound=2.0,
     )
 
 

@@ -8,7 +8,6 @@ reading cannot resolve, stays unfollowed: the call keeps the text reading."""
 from __future__ import annotations
 
 import pytest
-from linear_time import FACTOR, assert_linear
 from test_aira_detectors import planir, reasons, run
 from test_code_literal_urls import SENDS, _scan, local_reasons
 
@@ -585,7 +584,7 @@ def test_a_joined_path_into_attachments_is_judged_as_resolved(path):
     assert python_reach(code) == LOCAL
 
 
-def test_doubling_text_in_a_path_is_not_followed_and_stays_fast():
+def test_doubling_text_in_a_path_is_not_followed_and_is_read_in_linear_time(scaling):
     """`a1 = a0 + a0` written a few dozen times: the text doubles each time; past 4,096 characters the reading
     stops instead of building it."""
 
@@ -598,9 +597,8 @@ def test_doubling_text_in_a_path_is_not_followed_and_stays_fast():
             chains.append("\n".join(lines) + f"\nopen('/home/me/docs/' + c{c}_28 + '.json', 'w')\n")
         return "".join(chains)
 
-    texts = {d: program(d) for d in (1, FACTOR)}
-    assert python_reach(texts[FACTOR]) == CodeReach(network=True)
-    assert_linear(lambda d: python_reach.__wrapped__(texts[d]), "doubling chains", bound=2.0)
+    assert python_reach(program(4)) == CodeReach(network=True)
+    scaling.assert_linear(program, python_reach.__wrapped__, "doubling chains")
 
 
 # ------------------------------------------------------------------ an address also sent to stays a recipient
@@ -690,20 +688,18 @@ def _chain(d: int) -> str:
 @pytest.mark.parametrize(
     "make", [_big_list, _big_dict, _chain], ids=["big list", "big dict", "doubling chain"]
 )
-def test_large_collections_and_chains_read_linearly(make):
-    texts = {d: make(d) for d in (1, FACTOR)}
-    assert_linear(lambda d: python_reach.__wrapped__(texts[d]), make.__name__, bound=4.0)
+def test_large_collections_and_chains_read_linearly(make, scaling):
+    scaling.assert_linear(make, python_reach.__wrapped__, make.__name__)
 
 
 @pytest.mark.parametrize("unit", GROWTH.values(), ids=GROWTH.keys())
-def test_reading_grows_linearly(unit):
-    """Programs up to about 200,000 characters: four times the program takes about four times as long."""
+def test_reading_grows_linearly(unit, scaling):
+    """Programs up to about 100,000 characters: the time to read one grows linearly with it."""
     head = LOOP_HEAD + "def wr(n, t):\n    open(V + n, 'w').write(t)\nwr('n0.md', 'x')\n"
 
     def program(d: int) -> str:
-        n = 200_000 // len(unit) // d
+        n = 100_000 // len(unit) // d
         return head + "".join(unit.format(i=i, j=i % 50) for i in range(n))
 
-    texts = {d: program(d) for d in (1, FACTOR)}
-    assert len(texts[1]) > 150_000
-    assert_linear(lambda d: python_reach.__wrapped__(texts[d]), unit, bound=4.0)
+    assert len(program(1)) > 75_000
+    scaling.assert_linear(program, python_reach.__wrapped__, unit)

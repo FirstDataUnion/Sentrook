@@ -10,6 +10,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import plugin  # noqa: E402
 from plugin import auth, scan_client  # noqa: E402
 
+# The scanner's scaling check (tests are not published with the plugin).
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "sentrook" / "tests"))
+from scaling import Scaling, cpu_call  # noqa: E402
+
+
+@pytest.fixture
+def scaling() -> Scaling:
+    """Checks that work grows linearly with its input (sentrook/tests/scaling.py); the plugin keeps no
+    text caches of the scanner's to clear. A test that uses it is marked `timing`."""
+    return Scaling(call=lambda work, x: cpu_call(work, x, caches=()))
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    for item in items:
+        if "scaling" in getattr(item, "fixturenames", ()):
+            item.add_marker(pytest.mark.timing)
+
 
 class FakeScanner:
     """Risk from markers in the command; 500 when the command says FAIL; FLOOR enforces a review

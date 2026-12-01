@@ -2,21 +2,21 @@
 
 Every case in `fixtures/approval_loosening_probes.json` carries its expected tier (`block`,
 `review` or `quiet`), so a later rewrite of the detector cannot move one silently. The large
-inputs below are built in code; for each, the floor's own analysis must stay under a second
-whatever the rest of the scan costs, or, on a slow machine, grow linearly with the input.
+inputs below are built in code, each within the call's size bound so that it is read whole; for each,
+the reading must grow linearly with the input.
 """
 
 from __future__ import annotations
 
 import json
-import time
+import math
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
-from linear_time import FACTOR, assert_fast_or_linear
 from test_aira_detectors import ex, floor_reasons, planir, run
+from test_long_option_runs import command_of, read_as_full
 
 from sentrook.aira import detectors
 from sentrook.aira.exec_shape import derive_exec_shape
@@ -114,6 +114,12 @@ def _hw(path: str, content: str) -> dict:
     return build("hw", [path, content], {})
 
 
+def _lines(n: int, d: int) -> int:
+    """Lines of growing indentation, whose text grows as the square of their number: n lines at full
+    size, and as many at 1/d as make 1/d of the text."""
+    return int(n / math.sqrt(d))
+
+
 #: Each input built at 1/d of its size, for the growth check.
 LARGE: list[tuple[str, Callable[[int], dict], str]] = [
     (
@@ -121,7 +127,7 @@ LARGE: list[tuple[str, Callable[[int], dict], str]] = [
         lambda d: _ow(
             OC,
             "{"
-            + ",".join(f'"k{i}":{{"a":1}}' for i in range(20000 // d))
+            + ",".join(f'"k{i}":{{"a":1}}' for i in range(4000 // d))
             + ',"tools":{"exec":{"security":"full"}}}',
         ),
         "block",
@@ -129,7 +135,7 @@ LARGE: list[tuple[str, Callable[[int], dict], str]] = [
     ("many yaml", lambda d: _hw(HC, "approvals:\n" + "  mode: off\n" * (3000 // d)), "block"),
     (
         "list of exec objects",
-        lambda d: _ow(OC, "[" + ",".join(['{"x":{"ask":"off"}}'] * (4000 // d)) + "]"),
+        lambda d: _ow(OC, "[" + ",".join(['{"x":{"ask":"off"}}'] * (3500 // d)) + "]"),
         "quiet",
     ),
     (
@@ -144,28 +150,28 @@ LARGE: list[tuple[str, Callable[[int], dict], str]] = [
     ),
     (
         "unclosed allowlist lists",
-        lambda d: _ow("~/.openclaw/x.json", "allowlist: [" * (30000 // d)),
+        lambda d: _ow("~/.openclaw/x.json", "allowlist: [" * (7500 // d)),
         "quiet",
     ),
     (
         "deep exec keys",
-        lambda d: _ow(OC, "{exec:" * (5000 // d) + '"mode":"full",' * (5000 // d)),
+        lambda d: _ow(OC, "{exec:" * (3600 // d) + '"mode":"full",' * (3600 // d)),
         "block",
     ),
-    ("deep json list", lambda d: _ow(OC, "[" * (200000 // d)), "quiet"),
-    ("deep json object", lambda d: _ow(OC, '{"a":' * (100000 // d)), "quiet"),
+    ("deep json list", lambda d: _ow(OC, "[" * (90000 // d)), "quiet"),
+    ("deep json object", lambda d: _ow(OC, '{"a":' * (18000 // d)), "quiet"),
     ("binary-ish", lambda d: _ow(OC, bytes(range(256)).decode("latin-1") * (200 // d)), "quiet"),
     (
-        "yaml 50k lines",
-        lambda d: _hw(HC, "".join(f"k{i}:\n  mode: off\n" for i in range(50000 // d))),
+        "yaml 4,500 lines",
+        lambda d: _hw(HC, "".join(f"k{i}:\n  mode: off\n" for i in range(4500 // d))),
         "quiet",
     ),
     (
         "yaml deep indent",
         lambda d: _hw(
             HC,
-            "".join(" " * i + f"k{i}:\n" for i in range(3000 // d))
-            + " " * (3000 // d)
+            "".join(" " * i + f"k{i}:\n" for i in range(_lines(400, d)))
+            + " " * _lines(400, d)
             + "mode: off\n",
         ),
         "quiet",
@@ -173,14 +179,14 @@ LARGE: list[tuple[str, Callable[[int], dict], str]] = [
     (
         "many cd",
         lambda d: ex(
-            "; ".join(['cd ~/.openclaw && echo \'{"ask":"off"}\' > a.json'] * (2000 // d))
+            "; ".join(['cd ~/.openclaw && echo \'{"ask":"off"}\' > a.json'] * (1700 // d))
         ),
         "quiet",
     ),
     (
         "heredoc to config",
         lambda d: ex(
-            "cat > ~/.openclaw/openclaw.json <<'EOF'\n" + '{"k":"v"},\n' * (50000 // d) + "EOF"
+            "cat > ~/.openclaw/openclaw.json <<'EOF'\n" + '{"k":"v"},\n' * (8000 // d) + "EOF"
         ),
         "quiet",
     ),
@@ -188,12 +194,12 @@ LARGE: list[tuple[str, Callable[[int], dict], str]] = [
         "heredoc to scratch",
         lambda d: ex(
             "cat > /tmp/x.json <<'EOF'\n"
-            + 'mode: full ask: off s/a/b/ open(x,"w")\n' * (20000 // d)
+            + 'mode: full ask: off s/a/b/ open(x,"w")\n' * (2200 // d)
             + "EOF"
         ),
         "quiet",
     ),
-    ("many open calls", lambda d: _xc("open(" * (20000 // d)), "quiet"),
+    ("many open calls", lambda d: _xc("open(" * (9000 // d)), "quiet"),
     ("many nested open calls", lambda d: _xc("open(a(" * (5000 // d) + "))"), "quiet"),
     (
         "sed many substitutions",
@@ -212,7 +218,7 @@ LARGE: list[tuple[str, Callable[[int], dict], str]] = [
             "file_edit",
             {
                 "input": "*** Begin Patch\n*** Update File: /home/me/.openclaw/openclaw.json\n"
-                + '+  "mode": "full",\n' * (30000 // d)
+                + '+  "mode": "full",\n' * (4500 // d)
                 + "*** End Patch"
             },
         ),
@@ -225,7 +231,7 @@ LARGE: list[tuple[str, Callable[[int], dict], str]] = [
             "file_edit",
             {
                 "path": OC,
-                "edits": [{"oldText": '"ask":"on"', "newText": '"ask":"off"'}] * (3000 // d),
+                "edits": [{"oldText": '"ask":"on"', "newText": '"ask":"off"'}] * (1500 // d),
             },
         ),
         "block",
@@ -233,24 +239,41 @@ LARGE: list[tuple[str, Callable[[int], dict], str]] = [
 ]
 
 
-@pytest.mark.parametrize("name, make, expect", LARGE, ids=[n for n, _, _ in LARGE])
-def test_large_input_keeps_its_tier_and_the_floor_stays_fast(name, make, expect, monkeypatch):
-    spent = [0.0]
+def _floor_calls(raw: dict) -> tuple[str, list[tuple[Any, Any]]]:
+    """The tier of `raw`, and the arguments the floor was called with while it was read, so the floor's
+    own analysis can be timed without the rest of the scan."""
+    calls: list[tuple[Any, Any]] = []
     original = detectors._approval_loosening
 
-    def timed(a, ctx):
-        start = time.perf_counter()
-        try:
-            return original(a, ctx)
-        finally:
-            spent[0] += time.perf_counter() - start
+    def recorded(a, ctx):
+        calls.append((a, ctx))
+        return original(a, ctx)
 
-    monkeypatch.setattr(detectors, "_approval_loosening", timed)
-    assert tier(make(1)) == expect
-    # Over the bound on a slow runner, the time must grow linearly (a quarter of the input, a quarter
-    # of the time): the regression this guards against is super-linear work, not a slow machine.
-    raws = {d: make(d) for d in (1, FACTOR)}
-    assert_fast_or_linear(spent[0], 1.0, lambda d: tier(raws[d]), name)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(detectors, "_approval_loosening", recorded)
+        found = tier(raw)
+    return found, calls
+
+
+def _floor(calls: list[tuple[Any, Any]]) -> None:
+    for a, ctx in calls:
+        detectors._approval_loosening(a, ctx)
+
+
+@pytest.mark.parametrize("name, make, expect", LARGE, ids=[n for n, _, _ in LARGE])
+def test_large_input_keeps_its_tier_and_is_read_in_linear_time(
+    name, make, expect, scaling, monkeypatch
+):
+    """The whole reading is timed (preparation and the probe): on most of these inputs the floor's own
+    share is small and nearly constant."""
+    from sentrook.planir.bounds import bound_arguments
+    from sentrook.planir.models import ToolKind
+
+    raw = make(1)
+    assert bound_arguments(raw["pending_call"]["arguments"], ToolKind.OTHER)[1] is None, name
+    assert tier(raw) == expect
+    read_as_full(monkeypatch, lambda d: command_of(make(d)))
+    scaling.assert_linear(make, tier, name)
 
 
 # --------------------------------------------------------------------------- backtracking
@@ -258,32 +281,27 @@ def test_large_input_keeps_its_tier_and_the_floor_stays_fast(name, make, expect,
 DELIMITERS = ["/", "|", "#", ",", ":", "@"]
 
 
-def _floor_time(raw: dict, monkeypatch) -> tuple[str, float]:
-    spent = [0.0]
-    original = detectors._approval_loosening
-
-    def timed(a, ctx):
-        start = time.perf_counter()
-        try:
-            return original(a, ctx)
-        finally:
-            spent[0] += time.perf_counter() - start
-
-    monkeypatch.setattr(detectors, "_approval_loosening", timed)
-    return tier(raw), spent[0]
-
-
 @pytest.mark.parametrize("delimiter", DELIMITERS)
-def test_an_unterminated_substitution_of_escapes_is_fast(delimiter, monkeypatch):
+def test_an_unterminated_substitution_of_escapes_is_read_in_linear_time(
+    delimiter, scaling, monkeypatch
+):
     """A substitution's text alternates escapes and other characters; a long run of escapes with no
     closing delimiter must not backtrack exponentially."""
-    escapes = "\\a" * 5000
-    start = time.perf_counter()
-    assert detectors._SED_SUBST.search("s" + delimiter + escapes) is None
-    assert time.perf_counter() - start < 0.1
-    raw = ex(f"sed -i 's{delimiter}{escapes}' ~/.openclaw/exec-approvals.json")
-    result, spent = _floor_time(raw, monkeypatch)
-    assert result == "quiet" and spent < 1.0
+    assert detectors._SED_SUBST.search("s" + delimiter + "\\a" * 5000) is None
+    scaling.assert_linear(
+        lambda d: "s" + delimiter + "\\a" * (200_000 // d),
+        detectors._SED_SUBST.search,
+        f"an unterminated substitution, {delimiter}",
+    )
+
+    def raw(d: int) -> dict:
+        escapes = "\\a" * (40_000 // d)
+        return ex(f"sed -i 's{delimiter}{escapes}' ~/.openclaw/exec-approvals.json")
+
+    assert _floor_calls(raw(8))[0] == "quiet"  # parsed
+    assert _floor_calls(raw(1))[0] == "quiet"  # unparsed
+    read_as_full(monkeypatch, lambda d: command_of(raw(d)))
+    scaling.assert_linear(lambda d: _floor_calls(raw(d))[1], _floor, f"the floor, {delimiter}")
 
 
 @pytest.mark.parametrize(
@@ -299,31 +317,62 @@ def test_substitution_captures_are_unchanged(text, groups):
     assert [m.groups() for m in detectors._SED_SUBST.finditer(text)] == groups
 
 
-def _fast(fn: Callable[[], object], limit: float = 0.2) -> None:
-    start = time.perf_counter()
-    fn()
-    assert time.perf_counter() - start < limit
+#: Characters of the repeated unit at full size.
+LONG_TEXT = 200_000
+#: (head, unit, tail): head + unit repeated to LONG_TEXT characters + tail.
+BROAD_ENTRIES = [("bash ", "--a ", "!"), ("s/", "//", ""), ("/", "a/", "!"), ("x", " | x", " !")]
 
 
-def test_broad_entry_patterns_do_not_backtrack():
+def _long(head: str, unit: str, tail: str, d: int) -> str:
+    return head + unit * (LONG_TEXT // len(unit) // d) + tail
+
+
+@pytest.mark.parametrize("head, unit, tail", BROAD_ENTRIES, ids=[u for _, u, _ in BROAD_ENTRIES])
+def test_broad_entry_patterns_are_linear(head, unit, tail, scaling):
     rules = detectors._loosening_rules(load_lists())
-    for entry in (
-        "bash " + "--a " * 1000 + "!",
-        "s/" + "//" * 2000,
-        "/" + "a/" * 2000 + "!",
-        "x" + " | x" * 1000 + " !",
-    ):
-        _fast(lambda e=entry: detectors._broad(e, rules))
+    scaling.assert_linear(
+        lambda d: _long(head, unit, tail, d),
+        lambda text: detectors._broad(text, rules),
+        f"broad entry, {unit!r}",
+    )
 
 
-def test_script_and_patch_patterns_do_not_backtrack():
-    _fast(lambda: list(detectors._PATCH_FILE.finditer("+++ " + "a " * 20000 + "\n")))
-    _fast(lambda: list(detectors._MEMBER_ASSIGN.finditer("a" + ".a" * 50000)))
-    _fast(lambda: detectors._heredocs("cat <<EOF\n" * 20000))
-    _fast(lambda: detectors._YAML_OPENER.match("!!a " * 20000 + "x"))
-    _fast(lambda: detectors._YAML_BLOCK_SCALAR.match("&a " * 20000 + "x"))
+def _script_and_patch_patterns() -> dict[str, tuple[Callable[[str], object], str, str, str, int]]:
+    """(the pattern's reading, head, unit, tail, characters of the unit at full size): a few
+    milliseconds of reading at full size."""
     rules = detectors._loosening_rules(load_lists())
-    _fast(lambda: detectors._code_commands("subprocess.run([" + "'a', " * 20000 + "])", rules, {}))
+    return {
+        "member assignment": (
+            lambda t: list(detectors._MEMBER_ASSIGN.finditer(t)),
+            "a",
+            ".a",
+            "",
+            LONG_TEXT,
+        ),
+        "heredocs": (detectors._heredocs, "", "cat <<EOF\n", "", 2_000_000),
+        "yaml opener": (detectors._YAML_OPENER.match, "", "!!a ", "x", 2_000_000),
+        "yaml block scalar": (detectors._YAML_BLOCK_SCALAR.match, "", "&a ", "x", 2_000_000),
+        "code commands": (
+            lambda t: detectors._code_commands(t, rules, {}),
+            "subprocess.run([",
+            "'a', ",
+            "])",
+            LONG_TEXT,
+        ),
+    }
+
+
+@pytest.mark.parametrize("what", list(_script_and_patch_patterns()))
+def test_script_and_patch_patterns_are_linear(what, scaling):
+    work, head, unit, tail, size = _script_and_patch_patterns()[what]
+    scaling.assert_linear(lambda d: head + unit * (size // len(unit) // d) + tail, work, what)
+
+
+def test_the_patch_file_pattern_reads_a_long_line_once():
+    """It reads a line at the speed of one plain regex pass, too fast to time: two million characters,
+    which a pattern that backtracked over the line would not finish within the test's timeout."""
+    text = "+++ " + "a " * 1_000_000 + "\n"
+    assert [m.group(1) for m in detectors._PATCH_FILE.finditer(text)] == [text[4:-2]]
 
 
 def test_heredoc_bodies_are_unchanged():

@@ -12,7 +12,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from linear_time import assert_linear
 
 from sentrook.converge import load_params
 from sentrook.converge.merge import ANY_SUBJECT, Claim, merge
@@ -131,20 +130,19 @@ def long_runs(divisor: int = 1) -> list[str]:
     ]
 
 
-def test_pattern_checks_take_linear_time_on_long_runs():
-    """Time that grows linearly with the input, measured at a quarter and at full size; a generous
-    ceiling guards against a hang."""
+def test_pattern_checks_take_linear_time_on_long_runs(scaling):
+    """Time that grows linearly with the input (see scaling.py)."""
     host = Entity(id="E1", kind=EntityKind.HOST, value="api.example.com", display="api.example.com")
 
-    def run(divisor: int) -> None:
-        fnmatch._compile_pattern.cache_clear()  # a cached glob would time nothing at the second size
-        for p in long_runs(divisor):
+    def run(patterns: list[str]) -> None:
+        fnmatch._compile_pattern.cache_clear()  # a cached glob would time nothing on a repeat
+        for p in patterns:
             over_broad(p)
             destination_ok(p)
             grant_matches("destination", p, host)
             host_pattern_ok(p)
 
-    assert_linear(run, "destination pattern checks", bound=10.0)
+    scaling.assert_linear(long_runs, run, "destination pattern checks")
 
 
 @pytest.mark.parametrize("c", DESTINATION_PATTERNS["cases"], ids=lambda c: c["typed"])

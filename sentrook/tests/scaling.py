@@ -16,6 +16,10 @@ with a number. `Scaling.assert_linear(make, work)` instead:
   super-linear pattern grows the same way every time;
 - fails a full-size call under FLOOR_S as too small to measure, rather than passing it unmeasured.
 
+`Scaling.assert_flat(make, work)` is the same measurement for work a bound caps (a call over the size
+bound, read only as far as the bound): it fails when the time grows with the input at all, above
+FLAT_LIMIT.
+
 Tests get it through the `scaling` fixture (conftest.py), which also marks them `timing` so CI runs them in
 the large-input job. Hangs are caught by the per-test timeout (pytest-timeout), not here.
 
@@ -42,6 +46,9 @@ DIVISORS: tuple[int, ...] = (16, 4, 1)
 #: read across its cap), only 3 checks read over 1.3, and a check's readings spread by 0.09 at most for
 #: 95% of them. Quadratic work read 2.00, and a capped quadratic shape 1.75-1.83.
 THRESHOLD = 1.5
+#: Above this growth exponent, work that a bound should cap is not capped: capped work reads about 0,
+#: linear work 1.0.
+FLAT_LIMIT = 0.5
 #: A sample repeats the call until it has spent this much CPU, so a small size is timed as reliably as a
 #: large one.
 MIN_SAMPLE_S = 0.05
@@ -73,16 +80,19 @@ TEXT_CACHES = (
 Sample = Callable[[Callable[[object], object], object], float]
 
 
-def clear_text_caches() -> None:
-    for path in TEXT_CACHES:
+def clear_text_caches(caches: Sequence[str] = TEXT_CACHES) -> None:
+    for path in caches:
         module, name = path.rsplit(".", 1)
         getattr(importlib.import_module(module), name).cache_clear()
 
 
-def cpu_call(work: Callable[[object], object], x: object) -> float:
+def cpu_call(
+    work: Callable[[object], object], x: object, caches: Sequence[str] = TEXT_CACHES
+) -> float:
     """One call's CPU time, with the text caches cleared and the garbage collector off, as `timeit` does:
-    a full collection costs time in proportion to everything the test process holds, not to the input."""
-    clear_text_caches()
+    a full collection costs time in proportion to everything the test process holds, not to the input.
+    Code outside the scanner (the Hermes plugin) passes its own caches, or none."""
+    clear_text_caches(caches)
     enabled = gc.isenabled()
     gc.disable()
     try:
@@ -156,15 +166,17 @@ class Scaling:
         what: str = "",
         divisors: Sequence[int] = DIVISORS,
         remeasure: bool = True,
+        limit: float | None = None,
     ) -> Reading:
         """Measures without judging (see `assert_linear`); re-measures once if the first reading is over
-        the threshold and `remeasure` is set."""
+        `limit` (the threshold by default) and `remeasure` is set."""
+        limit = self.threshold if limit is None else limit
         inputs = {d: make(d) for d in divisors}
         work(inputs[divisors[0]])  # warm-up: first-call setup, imports, compiled patterns
         seconds = self._measure(work, inputs, divisors)
         growth = exponent(divisors, seconds)
         remeasured = False
-        if remeasure and growth > self.threshold and seconds[-1] >= self.floor_s:
+        if remeasure and growth > limit and seconds[-1] >= self.floor_s:
             again = self._measure(work, inputs, divisors)
             seconds = [min(a, b) for a, b in zip(seconds, again, strict=True)]
             growth = exponent(divisors, seconds)
@@ -178,24 +190,51 @@ class Scaling:
         make: Callable[[int], object],
         work: Callable[[object], object],
         what: str = "",
+        divisors: Sequence[int] = DIVISORS,
     ) -> Reading:
         """`make(d)` builds the input at 1/d of its full size; `work(x)` is the code under test, the only
-        part timed. Fails if the time grows faster than about linearly (see the module docstring)."""
-        reading = self.read(make, work, what)
-        sizes = ", ".join(
-            f"1/{d}: {s * 1e3:.2f} ms"
-            for d, s in zip(reading.divisors, reading.seconds, strict=True)
-        )
-        full = reading.seconds[-1]
-        assert full >= self.floor_s, (
-            f"{what}: the full-size call takes {full * 1e3:.2f} ms of CPU, under the "
-            f"{self.floor_s * 1e3:g} ms floor: too small to show how it grows. Enlarge the input."
-        )
+        part timed. Fails if the time grows faster than about linearly (see the module docstring).
+        `divisors` narrows the span for work capped past a size the smallest default one cannot clear
+        within the call's bounds; a narrower span reads a slow patch on the machine more strongly."""
+        reading = self.read(make, work, what, divisors)
+        self._assert_measurable(reading)
         assert reading.exponent <= self.threshold, (
             f"{what}: time grows as size^{reading.exponent:.2f} (limit {self.threshold}; linear is "
-            f"about 1, quadratic 2), read twice. CPU time per call: {sizes}. Super-linear work?"
+            f"about 1, quadratic 2), read twice. CPU time per call: {_sizes(reading)}. "
+            "Super-linear work?"
         )
         return reading
+
+    def assert_flat(
+        self,
+        make: Callable[[int], object],
+        work: Callable[[object], object],
+        what: str = "",
+    ) -> Reading:
+        """As `assert_linear`, for work a bound caps: fails if the time grows with the input at all, as
+        size^FLAT_LIMIT or faster (capped work reads about 0, linear 1). Every size must be past the
+        bound."""
+        reading = self.read(make, work, what, limit=FLAT_LIMIT)
+        self._assert_measurable(reading)
+        assert reading.exponent <= FLAT_LIMIT, (
+            f"{what}: time grows as size^{reading.exponent:.2f} (limit {FLAT_LIMIT}; capped work is "
+            f"about 0, linear 1), read twice. CPU time per call: {_sizes(reading)}. Is the bound "
+            "still capping the work?"
+        )
+        return reading
+
+    def _assert_measurable(self, reading: Reading) -> None:
+        full = reading.seconds[-1]
+        assert full >= self.floor_s, (
+            f"{reading.what}: the full-size call takes {full * 1e3:.2f} ms of CPU, under the "
+            f"{self.floor_s * 1e3:g} ms floor: too small to show how it grows. Enlarge the input."
+        )
+
+
+def _sizes(reading: Reading) -> str:
+    return ", ".join(
+        f"1/{d}: {s * 1e3:.2f} ms" for d, s in zip(reading.divisors, reading.seconds, strict=True)
+    )
 
 
 def _report(reading: Reading) -> None:
@@ -208,18 +247,6 @@ def _report(reading: Reading) -> None:
     }
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(line) + "\n")
-
-
-def calibrate(run: Callable[[int], object], what: str) -> None:
-    """Reads an old-style growth check's `run(d)` (the work at 1/d of its size, input building included)
-    with this module's method and reports it, never failing: for choosing THRESHOLD from the existing
-    tests. Uses 1/16 when `run` accepts it, else 1/4 and full size only."""
-    for divisors in (DIVISORS, (4, 1)):
-        try:
-            Scaling().read(lambda d: d, run, what, divisors, remeasure=False)  # type: ignore[arg-type]
-            return
-        except Exception:  # noqa: BLE001, S112 - a run that cannot take this divisor; try the next
-            continue
 
 
 def summarize(paths: Sequence[str]) -> str:

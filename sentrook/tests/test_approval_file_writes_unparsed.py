@@ -17,12 +17,11 @@ from __future__ import annotations
 
 import copy
 
-import linear_time
 import pytest
-from linear_time import assert_linear
-from test_aira_detectors import ex, run
+from scaling import DIVISORS
+from test_aira_detectors import ex
 from test_approval_loosening import fires, h_ex, reviews, stays_silent
-from test_approval_loosening_probes import padded_before
+from test_approval_loosening_probes import _floor, _floor_calls, padded_before
 from test_approval_loosening_unparsed import (
     _CLI_WORD,
     ZSH,
@@ -31,8 +30,8 @@ from test_approval_loosening_unparsed import (
     _tier,
     sized,
 )
+from test_long_option_runs import command_of, read_as_full
 
-from sentrook.aira import detectors
 from sentrook.aira.exec_shape import MAX_PARSE_CHARS, derive_exec_shape
 
 HC = "~/.hermes/config.yaml"
@@ -285,43 +284,43 @@ LONG = [
 ]
 
 
-def _floor_linear(build, what: str, monkeypatch) -> None:
-    """The floor's own reading grows linearly: the call is analysed once per size (the rest of the
-    scan has its own checks), then only `_approval_loosening` is timed."""
-    seen: dict[int, tuple] = {}
-    original = detectors._approval_loosening
-    for d in (1, linear_time.FACTOR):
-
-        def capture(a, ctx, d=d):
-            seen[d] = (a, ctx)
-            return original(a, ctx)
-
-        monkeypatch.setattr(detectors, "_approval_loosening", capture)
-        run(build(d))
-    monkeypatch.setattr(detectors, "_approval_loosening", original)
-    assert_linear(lambda d: original(*seen[d]), what=what)
-
-
 @pytest.mark.parametrize("unit", LONG)
-def test_the_unparsed_file_write_reading_grows_linearly(unit, monkeypatch):
-    def build(d: int) -> dict:
-        return ex(unit * (95_000 // len(unit) // d))
+def test_the_unparsed_file_write_reading_grows_linearly(unit, scaling, monkeypatch):
+    """The floor's own reading grows linearly: the call is analysed once per size (the rest of the scan
+    has its own checks), and only the floor is timed."""
 
-    assert not derive_exec_shape(unit * (95_000 // len(unit) // 4)).parse_ok
-    _floor_linear(build, unit, monkeypatch)
+    from sentrook.planir.bounds import MAX_COMMAND_SEGMENTS
+    from sentrook.prepare.entities import shell_segments
+
+    # As many as both bounds allow, so the call is read whole and runs far past any cap.
+    segments = max(1, len(shell_segments(unit)))
+    repeats = min(95_000 // len(unit), MAX_COMMAND_SEGMENTS // segments - 1)
+    # `cd a; ` nests the working folder one level each time, read up to `_PATH_MAX` characters (about
+    # 2,000 of them): the cost per command grows until then, and levels off past it. No size within the
+    # bounds is 16 times past that, so its check reads from a quarter of the size, every size past it.
+    divisors = (4, 2, 1) if unit == "cd a; " else DIVISORS
+
+    def build(d: int) -> dict:
+        return ex(unit * (repeats // d))
+
+    read_as_full(monkeypatch, lambda d: command_of(build(d)))
+    assert not derive_exec_shape(unit * (repeats // 16)).parse_ok
+    scaling.assert_linear(lambda d: _floor_calls(build(d))[1], _floor, unit, divisors)
 
 
 @pytest.mark.parametrize("links", [0, 1], ids=["no link", "a link"])
-def test_a_long_path_word_reads_linearly(links, monkeypatch):
+def test_a_long_path_word_reads_linearly(links, scaling, monkeypatch):
     def build(d: int) -> dict:
         word = "a/" * (45_000 // d)
         return ex("ln -s ~/.hermes h; " * links + f"echo x > {word}")
 
-    _floor_linear(build, "a long path word", monkeypatch)
+    read_as_full(monkeypatch, lambda d: command_of(build(d)))
+    scaling.assert_linear(lambda d: _floor_calls(build(d))[1], _floor, "a long path word")
 
 
-def test_a_long_run_of_symlinks_reads_linearly(monkeypatch):
+def test_a_long_run_of_symlinks_reads_linearly(scaling, monkeypatch):
     def build(d: int) -> dict:
-        return ex("".join(f"ln -s ~/.hermes h{i}; echo a > h{i}/c; " for i in range(3000 // d)))
+        return ex("".join(f"ln -s ~/.hermes h{i}; echo a > h{i}/c; " for i in range(2200 // d)))
 
-    _floor_linear(build, "symlinks", monkeypatch)
+    read_as_full(monkeypatch, lambda d: command_of(build(d)))
+    scaling.assert_linear(lambda d: _floor_calls(build(d))[1], _floor, "symlinks")

@@ -10,7 +10,7 @@ from collections.abc import Callable
 
 import pytest
 import scaling
-from scaling import DIVISORS, THRESHOLD, Scaling, calibrate, exponent, summarize
+from scaling import DIVISORS, FLAT_LIMIT, THRESHOLD, Scaling, exponent, summarize
 
 
 def _scripted(seconds: Callable[[int, int], float], **kw) -> tuple[Scaling, list[int]]:
@@ -223,7 +223,42 @@ def test_every_cache_on_a_text_is_cleared_between_timed_calls():
     assert found == set(scaling.TEXT_CACHES) | config
 
 
-# ------------------------------------------------------------------------- reports and calibration
+def test_a_narrower_span_reads_only_the_sizes_it_names():
+    check, order = _scripted(lambda d, n: 0.1 / d)
+    reading = check.assert_linear(lambda d: d, lambda x: None, "narrow", divisors=(4, 2, 1))
+    assert reading.divisors == (4, 2, 1) and set(order) == {4, 2, 1}
+    assert abs(reading.exponent - 1.0) < 1e-9
+
+
+# --------------------------------------------------------------------------------- capped work
+
+
+def test_capped_work_passes_the_flat_check():
+    check, _ = _scripted(lambda d, n: 0.1 * (1 + 0.01 * (d == 1)))
+    assert abs(check.assert_flat(lambda d: d, lambda x: None, "capped").exponent) < 0.05
+
+
+def test_linear_work_fails_the_flat_check_after_measuring_again():
+    check, order = _scripted(lambda d, n: 0.1 / d)
+    with pytest.raises(AssertionError, match="still capping the work"):
+        check.assert_flat(lambda d: d, lambda x: None, "uncapped")
+    assert len(order) == 2 * scaling.SAMPLES * len(DIVISORS)  # measured twice
+
+
+def test_a_slow_patch_over_the_flat_limit_is_measured_again():
+    """The first full-size readings are slowed; measured again, the work is flat."""
+    check, order = _scripted(lambda d, n: 0.1 * (8 if d == 1 and n <= 4 else 1))
+    reading = check.assert_flat(lambda d: d, lambda x: None, "noisy")
+    assert reading.remeasured and reading.exponent < FLAT_LIMIT
+
+
+def test_the_flat_check_fails_a_call_too_small_to_measure():
+    check, _ = _scripted(lambda d, n: 1e-4)
+    with pytest.raises(AssertionError, match="Enlarge the input"):
+        check.assert_flat(lambda d: d, lambda x: None, "tiny")
+
+
+# ------------------------------------------------------------------------------------- reports
 
 
 def test_a_report_line_is_written_per_check(tmp_path, monkeypatch):
@@ -235,18 +270,6 @@ def test_a_report_line_is_written_per_check(tmp_path, monkeypatch):
     assert row["what"] == "reported" and row["divisors"] == list(DIVISORS)
     assert math.isclose(row["exponent"], 1.0)
     assert "test_a_report_line_is_written_per_check" in row["test"]
-
-
-def test_calibrate_never_fails_and_falls_back_to_the_sizes_a_run_accepts(tmp_path, monkeypatch):
-    """An old-style run built for 1/4 and full size only."""
-    report = tmp_path / "scaling.jsonl"
-    monkeypatch.setenv(scaling.REPORT_ENV, str(report))
-    texts = {d: "a" * (400_000 // d) for d in (1, 4)}
-    calibrate(lambda d: re.search("b", texts[d]), "old style")
-    (row,) = [json.loads(line) for line in report.read_text().splitlines()]
-    assert row["divisors"] == [4, 1]
-    calibrate(lambda d: 1 / 0, "always raises")  # reports nothing, raises nothing
-    assert len(report.read_text().splitlines()) == 1
 
 
 def test_summarize_lists_the_highest_reading_first(tmp_path):
