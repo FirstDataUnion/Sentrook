@@ -362,7 +362,7 @@ export const GROUP_SEGMENT = /(^|:)(group|channel|room|space)(:|$)/i;
 /** Segments that name one person's chat. */
 export const DIRECT_SEGMENT = /(^|:)(direct|dm)(:|$)/i;
 /** A thread or topic: it belongs to the chat its key starts with. */
-const THREAD_SUFFIX = /(?:^|:)(?:thread|topic):.*$/i;
+export const THREAD_SUFFIX = /(?:^|:)(?:thread|topic):.*$/i;
 
 export type ChatKind = "direct" | "group" | "unknown";
 

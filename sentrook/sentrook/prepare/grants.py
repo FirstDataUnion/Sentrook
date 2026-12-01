@@ -12,7 +12,8 @@ Every grant passes the same gates before its kind is consulted:
 - **Not over-broad**: a pattern that would match everything (`*`, `**`, `*.*`, `/`, `~/`) is refused.
   A destination pattern may use a wildcard where it can reach a host or a mail domain only as `*.` and
   one registrable domain (`*.example.com`, `*.example.co.uk`: at least two labels, not a suffix many
-  owners share such as `com`, `co.uk` or a common shared-hosting suffix such as `github.io`, nor part
+  owners share such as `com`, `co.uk` or a common shared-hosting suffix such as `github.io`, nor an AWS
+  region or service with no customer's name in front such as `us-east-1.amazonaws.com`, nor part
   of an address written in numbers), the way a credential grant names its host
   (`credential_home.host_pattern_ok`), or as `*.` and a name that never resolves on the public
   internet (`*.lan`, `*.internal`, `*.test`: `PRIVATE_USE`). A wildcard elsewhere in a

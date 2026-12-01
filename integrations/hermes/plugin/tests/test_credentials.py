@@ -15,7 +15,7 @@ import yaml
 import plugin
 from plugin import auth
 
-from .test_plugin import call, slash, turn
+from .test_plugin import call, local_status, turn
 
 ID, SECRET = "SENTROOK_SCAN_CLIENT_ID", "SENTROOK_SCAN_CLIENT_SECRET"
 
@@ -86,7 +86,7 @@ def test_credentials_set_only_in_hermes_mint_a_token_and_verify_passes(hermes_se
     assert call(h, "c1", "ls") is None
     assert len(h.scans) == 1
     assert {ID, SECRET} <= set(h.secrets.reads)
-    assert "credentials: present" in slash(h, "status").splitlines()
+    assert "credentials: present" in local_status(h).splitlines()
 
     monkeypatch.setattr(plugin.cli, "http_json", lambda *a, **k: (200, {"version": "t"}, {}))
     report = verify(h)
@@ -105,7 +105,7 @@ def test_a_dotenv_hermes_did_not_load_is_never_read(hermes_secrets, opened, monk
     opened.clear()
     turn(h)
     r = call(h, "c1", "ls")
-    out = slash(h, "status")
+    out = local_status(h)
     monkeypatch.setattr(plugin.cli, "http_json", lambda *a, **k: (200, {"version": "t"}, {}))
     report = verify(h)
 
@@ -143,7 +143,7 @@ def test_a_missing_secret_fails_closed_and_status_names_it(hermes_secrets, platf
     assert traffic["decision"] != "allowed"
     assert (
         f"credentials: missing {SECRET} (run hermes sentrook login on the Hermes machine)"
-        in slash(h, "status").splitlines()
+        in local_status(h).splitlines()
     )
 
 
@@ -230,7 +230,7 @@ def test_under_the_plugin_host_status_and_the_startup_warning_name_the_manual_ro
     h = hermes_secrets
     h.secrets.store.clear()
     monkeypatch.setenv(skill_review.HOST_PROCESS_ENV, "1")
-    status = slash(h, "status").splitlines()
+    status = local_status(h).splitlines()
     assert (
         f"credentials: missing {ID} and {SECRET} (set them in Hermes by hand, see the install guide)"
         in status
@@ -248,7 +248,7 @@ def test_both_missing_are_both_named(hermes_secrets):
     line = (
         f"credentials: missing {ID} and {SECRET} (run hermes sentrook login on the Hermes machine)"
     )
-    assert line in slash(h, "status").splitlines()
+    assert line in local_status(h).splitlines()
     assert verify(h)["credentials"][1] == (
         f"not signed in: {ID} and {SECRET} not set (run hermes sentrook login, then restart Hermes)"
     )

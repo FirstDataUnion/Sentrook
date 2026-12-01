@@ -273,7 +273,10 @@ internet (`*.lan`, `*.local`, `*.internal`, `*.localhost`, `*.home.arpa`, `*.tes
 (`*.com`, `*.co.uk`, `*.ne.jp`, `*.github.io`, `*.vercel.app`, `*.amazonaws.com`), a wildcard inside a name
 (`api*.example.com`, `daily-*`) and a wildcard address (`192.168.1.*`: write the exact hosts instead), and Sentrook
 ignores such a grant wherever it comes from. It knows the common shared suffixes, not every one, so grant a
-shared host's own name (`*.myname.github.io`). A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or
+shared host's own name (`*.myname.github.io`). On AWS (`amazonaws.com`, `amazonaws.com.cn`, `on.aws`) a wildcard must start with your
+own bucket, API or load balancer name (`*.mybucket.s3.amazonaws.com`, `*.myapi.execute-api.us-east-1.amazonaws.com`):
+a wildcard over a region or a service (`*.us-east-1.amazonaws.com`, `*.execute-api.us-east-1.amazonaws.com`) is
+refused, as many AWS customers' endpoints sit there. A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or
 before an `@` (`*@example.com`) is fine. `@example.com` means the same as `*@example.com`: any address at that
 domain, not at its subdomains (`@*.example.com` covers those), and the grant is stored as `*@example.com`.
 Anyone can publish on GitHub and Hugging Face, so a script fetched from one and run counts as code from an unknown source until a
@@ -351,7 +354,7 @@ and `hermes sentrook grant` needs `--persistent` or `--session <ref>`.
 
 | Command | What it does |
 | --- | --- |
-| `status` | Plugin version and running build (and `restart needed` when a Hermes process still runs an older one), mode, thresholds, scan host, whether credentials are set, traffic log, grants, whether setup is done (you have set items from `/sentrook setup`), snooze, where notices go, attended platforms, held calls (and the one held most often), passes and denials, and how many of Hermes's own skill and memory saves were allowed, blocked or held |
+| `status` | Plugin version and running build (and `restart needed` when a Hermes process still runs an older one), mode, thresholds, scan host, whether credentials are set, traffic log, grants, whether setup is done (you have set items from `/sentrook setup`), snooze, where notices go, attended platforms, held calls (and the one held most often), passes and denials, and how many of Hermes's own skill and memory saves were allowed, blocked or held. That is for you in a direct message or on the machine; anyone else, and anyone in a group chat or server channel, gets a short form: version, mode and whether the scanner is set up (see below) |
 | `history [n]` | The last n scans (default 10) |
 | `why [request_id\|last]` | One scan in detail: the call itself (secrets masked, long text cut; unless `hide_tool_calls` is on) and the grants that would allow it next time; with the id from a held-call notice, also the hold, the answers it offers and the command of any grant Sentrook suggests |
 | `report [request_id\|last] [--full\|--github\|--save]` | A report of a scan that looks wrong, to send to us (see [Report a wrong scan](#report-a-wrong-scan)) |
@@ -371,8 +374,10 @@ and `hermes sentrook grant` needs `--persistent` or `--session <ref>`.
 | `setup [apply <code> [1,3] \| discard <id>]` | What would stop Sentrook asking about routine work, each item described by Sentrook; `apply` with the code the list ends with sets them, `--expires 90d` or `--until-revoked` changes how long the grants last (see [Set up with /sentrook setup](#set-up-with-sentrook-setup)) |
 | `help` | Lists the commands, and says where notices go and which platforms are attended |
 
-**Owner only.** `status` and `help` are open to anyone the gateway admits. Every other command runs only for the
-owner: a direct message from a sender listed individually in `<PLATFORM>_ALLOWED_USERS` or `GATEWAY_ALLOWED_USERS`,
+**Owner only.** `status` and `help` are open to anyone the gateway admits, but `status` shows the full text only to
+the owner, as below. Everyone else, and everyone in a group chat or server channel (you included), gets the version,
+the mode and whether the scanner is set up, with no file paths, scan host, held-call ids or notice chat. Every other
+command runs only for the owner: a direct message from a sender listed individually in `<PLATFORM>_ALLOWED_USERS` or `GATEWAY_ALLOWED_USERS`,
 or the local terminal (`hermes chat`, the desktop app or `hermes sentrook …`). Group chats and server channels are
 refused, private ones included, even from you: anyone there could see or change your security settings. Open a direct
 message with the bot instead. A direct message admitted only because the gateway allows all users is refused too. Every attempt, allowed or refused, is recorded in
@@ -1050,7 +1055,9 @@ Data Union Ltd:
 
 Secrets such as API keys, tokens and passwords are replaced with placeholders on your machine before anything is
 sent. This is best effort and can miss some. A secret becomes a placeholder such as `⟦secret:github:…⟧`, the whole
-value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`); in a link's query (`?password=…&page=2`) the
+value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`) and, quoted, up to its closing quote with
+any spaces in it (`password='<several words>'`); a value in angle brackets keeps its brackets (`api_key: "<…>"`), and
+one that reads as a placeholder (`"<your-password>"`) is kept; in a link's query (`?password=…&page=2`) the
 next parameter is kept, and a command piped from, substituted or run after a value (`TOKEN=…|curl …`, `TOKEN=…$(…)`,
 `TOKEN=…;curl …`) is kept outside it; a lone word after `|` at the end of a line, or one with a glob or a
 `$@`-style parameter in it (`TOKEN=…|sh`, `TOKEN=…|c*rl …`), is read as part of the value, as a password's tail

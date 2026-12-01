@@ -288,6 +288,31 @@ export const SHARED_HOSTING = new Set([
   "eu.com",
 ])
 /**
+ * Domains under which AWS names each customer's endpoint inside a service and a region (`<bucket>.s3.amazonaws.com`,
+ * `<id>.execute-api.us-east-1.amazonaws.com`, `<id>.lambda-url.us-east-1.on.aws`).
+ */
+export const AWS_DOMAINS = ["amazonaws.com", "amazonaws.com.cn", "on.aws"];
+/** An AWS region label (`us-east-1`, `eu-west-2`, `us-gov-west-1`). */
+const AWS_REGION = /^[a-z]{2}(?:-gov|-iso[a-z]?)?-[a-z]+-[0-9]+$/;
+/**
+ * Labels that name an AWS service in a customer's endpoint; a label starting `s3-` (`s3-website-us-east-1`) is one
+ * too. Not every service: a wildcard under one missing here is refused, never taken. Sentrook keeps the same list.
+ */
+export const AWS_SERVICES = new Set([
+  "s3",
+  "dualstack",
+  "elb",
+  "execute-api",
+  "compute",
+  "compute-1",
+  "rds",
+  "redshift",
+  "es",
+  "ecr",
+  "dkr",
+  "lambda-url",
+]);
+/**
  * Names that never resolve on the public internet (local networks, reserved for tests and examples): a destination
  * wildcard over one reaches no one else's server.
  */
@@ -343,8 +368,30 @@ export function credentialPatternOk(pattern: string): boolean {
   if (labels.every((l) => /^\d+$/.test(l))) return false;
   if (labels.length === 2 && SHARED_SECOND_LEVEL.has(labels[0]!) && labels[1]!.length === 2) return false;
   for (const s of SHARED_HOSTING) if (s === base || s.endsWith(`.${base}`)) return false;
-  // an S3 endpoint in a region or another form (`s3.eu-west-1.amazonaws.com`)
-  return !((base.startsWith("s3.") || base.startsWith("s3-")) && base.endsWith(".amazonaws.com"));
+  // a region or service on AWS (`us-east-1.amazonaws.com`, `s3.eu-west-1.amazonaws.com`)
+  return !awsWildcardTooBroad(base);
+}
+
+const awsService = (label: string): boolean => AWS_SERVICES.has(label) || label.startsWith("s3-");
+const awsSharedLabel = (label: string): boolean => awsService(label) || AWS_REGION.test(label);
+
+/**
+ * `base` (what follows `*.`) is on an AWS domain and does not name one customer: one name must come first that is not
+ * a service or region, then only service and region labels, at least one of them a service
+ * (`example-bucket.s3.amazonaws.com`). A region or service with nothing in front (`us-east-1.amazonaws.com`,
+ * `execute-api.us-east-1.amazonaws.com`) holds many customers' endpoints.
+ */
+function awsWildcardTooBroad(base: string): boolean {
+  for (const domain of AWS_DOMAINS) {
+    if (base === domain || base.endsWith(`.${domain}`)) {
+      const head = base === domain ? "" : base.slice(0, base.length - domain.length - 1);
+      const labels = head ? head.split(".") : [];
+      if (!labels.length || awsSharedLabel(labels[0]!)) return true;
+      const rest = labels.slice(1);
+      return !(rest.every(awsSharedLabel) && rest.some(awsService));
+    }
+  }
+  return false;
 }
 /**
  * `pattern` is `*.` and one domain as a credential grant's host may name it: two or more labels, not a shared country

@@ -113,6 +113,32 @@ export function roomOf(ctx: OwnerContext, hostConfig: unknown, admin: boolean): 
   return "unknown_chat";
 }
 
+/**
+ * Whether `/sentrook status` may show its full text (file paths, the scan host, held-call ids, where notices go) in
+ * this chat: only outside a room (`roomOf`), and only to someone Sentrook can tell is the owner. OpenClaw marks the
+ * owner (`senderIsOwner`) only on commands that require a gateway scope, and `/sentrook` requires none, so on a chat
+ * channel the owner is a sender listed in `commands.ownerAllowFrom` (as `<channel>:<id>`, or `<id>` on every
+ * channel; a wildcard names no one). A gateway client with the admin scope (the Control UI) and the host's own owner
+ * flag, where it gives one, count too. Anyone else, or a chat Sentrook cannot tell from a room, gets the short form.
+ */
+export function fullStatusFor(ctx: OwnerContext, hostConfig: unknown): boolean {
+  const scopes = ctx.gatewayClientScopes;
+  const admin = Array.isArray(scopes) && scopes.includes("operator.admin");
+  if (roomOf(ctx, hostConfig, admin) !== null) return false;
+  return admin || ctx.senderIsOwner === true || listedOwner(ctx, hostConfig);
+}
+
+function listedOwner(ctx: OwnerContext, hostConfig: any): boolean {
+  const sender = typeof ctx.senderId === "string" ? ctx.senderId.trim().toLowerCase() : "";
+  const channel = typeof ctx.channel === "string" ? ctx.channel.trim().toLowerCase() : "";
+  if (!sender || !channel) return false;
+  const raw: unknown = hostConfig?.commands?.ownerAllowFrom;
+  const names = new Set([sender, `${channel}:${sender}`, `${channel}:user:${sender}`]);
+  return (Array.isArray(raw) ? raw : []).some(
+    (e) => typeof e === "string" && !e.includes("*") && names.has(e.trim().toLowerCase()),
+  );
+}
+
 /** Write one `command` record to the traffic log. */
 export function auditCommand(
   audit: OwnerAudit,

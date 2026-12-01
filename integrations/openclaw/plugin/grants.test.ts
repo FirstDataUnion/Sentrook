@@ -592,7 +592,7 @@ test("a too-broad config grant is dropped and the others still load", async () =
   );
   assert.ok(rows["cfg-2"].endsWith("config, read-only; too broad, never sent"), rows["cfg-2"]);
   assert.ok(rows["cfg-1"].endsWith("config, read-only"), rows["cfg-1"]);
-  const status = (await r.commands.sentrook.handler({ args: "status" })).text.split("\n");
+  const status = (await r.commands.sentrook.handler({ args: "status", gatewayClientScopes: ["operator.admin"] })).text.split("\n");
   assert.ok(status.includes("grants: 3 in config (1 never sent), 0 by command"), status.join("\n"));
   const noFetch = (async () => {
     throw new Error("offline");
@@ -714,7 +714,7 @@ test("the CLI forms match the chat forms and are audited as the local terminal",
 test("status counts grants from both sources", async () => {
   fixtureFile();
   const r = await registered(fixtureConfig());
-  const out = (await r.commands.sentrook.handler({ args: "status" })).text.split("\n");
+  const out = (await r.commands.sentrook.handler({ args: "status", gatewayClientScopes: ["operator.admin"] })).text.split("\n");
   assert.ok(out.includes("grants: 2 in config (1 never sent), 8 by command"), out.join("\n"));
   assert.ok(out.includes("channel bindings: 1 in config, 1 by command"));
 });
@@ -795,7 +795,7 @@ test("listing, status and verify flag config grants never sent", async () => {
   assert.ok(rows["cfg-2"].endsWith('config, read-only; unknown scope "persistant", never sent'), rows["cfg-2"]);
   assert.ok(rows["cfg-3"].endsWith("config, read-only"));
   assert.ok(rows["cfg-4"].endsWith("config, read-only"));
-  const status = (await r.commands.sentrook.handler({ args: "status" })).text.split("\n");
+  const status = (await r.commands.sentrook.handler({ args: "status", gatewayClientScopes: ["operator.admin"] })).text.split("\n");
   assert.ok(status.includes("grants: 4 in config (2 never sent), 0 by command"), status.join("\n"));
   const noFetch = (async () => {
     throw new Error("offline");
