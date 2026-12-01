@@ -11,6 +11,16 @@ since the version the catalog pins.
   (`password=12|<rest>`, `password=12$<rest>`, `token: 99#<rest>`). Digits are now read as a port or a count only when
   they end the value: before a space, a quote, `/` or the end, maybe after trailing punctuation (`host.token:8443/`,
   `password=1234`, as before). Digits with more of the value after them, after any symbol, are part of it.
+- A Telegram bot token inside the Bot API link (`https://api.telegram.org/bot<token>/sendMessage`, the way the API
+  is called) is now redacted. The token's digits come straight after `bot`, so the rule for a Telegram token never
+  matched there and the token was sent; on its own it was already redacted. The host, `/bot` and the method are kept,
+  so the scanner still sees where the call goes. A token that ends in `-`, or comes straight after an escaped newline
+  in a JSON-encoded tool result, is now redacted too.
+- Grant and binding replies show patterns as you typed them on platforms that render replies as Markdown, such as
+  Telegram: `grant`, `revoke`, `grants`, `bind` and the refusals for a too-broad destination or provider, or a credential
+  pattern put each pattern (and the example patterns) in a code span, and `why` on a held call shows its suggested grant and
+  the command to set it the same way. Before, two `*` in one reply turned the text between them into italics, so
+  `*.com` and its examples lost their stars.
 - A background save Sentrook staged in Hermes's pending list no longer shows as "pending in Hermes" for good. Once
   you approve or reject it with Hermes's commands, history, `status` and the dashboard show it as approved or
   rejected in Hermes for a new skill (whether the skill now exists), and as resolved in Hermes for any other save;

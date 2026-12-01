@@ -1423,9 +1423,17 @@ Both plugins and the scanner's second pass left raw a quoted value with spaces a
 - The scanner's pass is now `redact-v17`.
 - Tests: cases both plugins and the scanner's pass run from one fixture (`integrations/fixtures/redact-quoted`), plain and JSON-encoded once and twice; one placeholder per passphrase across forms; time that grows linearly on inputs of 200,000 characters; the Hermes plugin's output against the OpenClaw plugin's `redact.ts`; and the scanner's copy of the patterns against the Hermes plugin's.
 
-### Redaction: a value that starts with digits and a symbol, `redact-v18` (2026-12-01)
+### Redaction: Telegram bot tokens in the Bot API link, `redact-v18` (2026-12-01)
+A Telegram bot token (`<bot id>:A` and 34 more characters) is used inside the Bot API link, `https://api.telegram.org/bot<token>/sendMessage`. Both plugins' `telegram` shape started at a word boundary, and the digits come straight after `bot`, so the token in the link was sent raw; on its own it was caught. The scanner's second pass had no Telegram rule at all: the import skips gitleaks' rule for having no fixed prefix, so a token was never masked in a Jev view.
+- Both plugins: the token may start straight after `/bot`, or after an escaped newline or tab in a JSON-encoded result, as well as after a non-word character. It ends where no token character follows (before, a token ending in `-` was missed before `/`). The host, `/bot` and the method stay, so the scanner still sees where the call goes.
+- The scanner's pass: the same rule, written by hand (`_TELEGRAM_BOT_TOKEN`), with a test that holds it equal to the Hermes plugin's.
+- No Rookery fixture holds a Bot API link or a token of this shape, so the suite's views do not change.
+- The scanner's pass is now `redact-v18`.
+- Tests: cases both plugins and the scanner's pass run from one fixture (`integrations/fixtures/redact-telegram`), plain and JSON-encoded: the token in the link with a method, a query, a file path and a filled f-string, and on its own, must go; a variable in the link (`bot$TG`), an unfilled f-string, a time, digit runs with a colon but no token body and a chat id must stay. The Hermes plugin's output against the OpenClaw plugin's `redact.ts`.
+
+### Redaction: a value that starts with digits and a symbol, `redact-v19` (2026-12-01)
 The key rules of both plugins and the scanner's second pass skip a value that looks like a port (`x.token:8443/`). The guard read up to five digits as a port unless a letter, a digit, or `&`, `,` or `;` and more value followed them, so `password=12|<rest>`, `password=12$<rest>`, `password=123!<rest>` and `token: 99#<rest>` were sent raw.
 - Up to five digits after a credential key are a port or a count only when they end the value: before a space, a quote, a backslash (an escaped quote or newline in a JSON-encoded result), `/` or the end, maybe after up to eight characters of trailing punctuation or separators (`.:!?)],;&`). Digits with more of the value after them, after any symbol, are part of it.
 - Kept, as before: `password=1234` (digits alone under a credential key are read as a count), `x.token:8443/`, `x.token:8443 now`, `token: "8443"`, `token=8080, then retry`, `(token=8080)`. `port=8080` and `PORT=5432;` are not credential keys.
-- The scanner's pass is now `redact-v18`.
+- The scanner's pass is now `redact-v19`.
 - Tests: cases both plugins and the scanner's pass run from one fixture (`integrations/fixtures/redact-ports`), plain and JSON-encoded; the Hermes plugin's output against the OpenClaw plugin's `redact.ts`; the scanner's copy of the pattern against the Hermes plugin's; time that grows linearly on inputs of 200,000 characters.
