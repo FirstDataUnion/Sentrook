@@ -1,6 +1,7 @@
-"""The scanner's second redaction pass over the v2 Jev views (`redact-v18`; `redact-v17` took a Bearer token's or an
+"""The scanner's second redaction pass over the v2 Jev views (`redact-v19`; `redact-v18` took a Bearer token's or an
 unquoted command-line flag value's trailing punctuation into it (`Bearer <token>.`, `--password <value>!`),
-`redact-v16` left raw a quoted value with
+`redact-v17` left a Telegram bot token
+raw, on its own and in the Bot API link (`https://api.telegram.org/bot<token>/sendMessage`), `redact-v16` left raw a quoted value with
 spaces after a key (`password='<four words>'`, `passphrase: "<words>"`) and a value in angle brackets
 (`api_key: "<value>"`), `redact-v15` replaced a Google Drive, Docs
 or Sheets id under a key as a random value even where the text or object names Google, so the document or folder a call
@@ -52,7 +53,7 @@ from typing import Any
 from .redact_shapes import load_shapes
 from .redact_shapes import spans as shape_spans
 
-REDACTION_VERSION = "redact-v18"
+REDACTION_VERSION = "redact-v19"
 PLACEHOLDER = "⟦secret:scanner⟧"
 #: Longest private key body searched for its END line; a 4096-bit RSA key is about 3.3k characters.
 PEM_MAX_CHARS = 8000
@@ -63,6 +64,12 @@ PEM_MAX_CHARS = 8000
 
 _JWT_HEAD = re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}")
 _JWT_TAIL = re.compile(r"\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
+#: A Telegram bot token, also straight after `/bot` in the Bot API link (`api.telegram.org/bot<token>/sendMessage`);
+#: the host, `/bot` and the method stay. The import skips gitleaks' rule for having no fixed prefix, so it is written
+#: here, the same as the plugins' `telegram` shape (a parity test holds them equal).
+_TELEGRAM_BOT_TOKEN = re.compile(
+    r"(?:(?<![A-Za-z0-9_])|(?<=\\[nrt])|(?<=/bot))[0-9]{5,16}:A[A-Za-z0-9_-]{34}(?![A-Za-z0-9_-])"
+)
 
 #: The whole block up to its END line, whatever the body holds (escaped `\n` in a JSON-encoded result,
 #: PGP armour headers); a block cut off before its END line runs over the base64 body. The body never
@@ -1133,6 +1140,7 @@ def _spans(text: str, *, cues: bool = True) -> list[tuple[int, int]]:
         tail = _JWT_TAIL.match(text, m.end())
         if tail is not None:
             spans.append((m.start(), tail.end()))
+    spans.extend(m.span() for m in _TELEGRAM_BOT_TOKEN.finditer(text))
     for shape in load_shapes().shapes:
         spans.extend(shape_spans(shape.compiled, text))
     for pattern, check in _CONTEXT:
@@ -1172,6 +1180,7 @@ def protected_spans(text: str) -> list[tuple[int, int]]:
         tail = _JWT_TAIL.match(text, m.end())
         if tail is not None:
             spans.append((m.start(), tail.end()))
+    spans.extend(m.span() for m in _TELEGRAM_BOT_TOKEN.finditer(text))
     for shape in load_shapes().shapes:
         spans.extend(shape_spans(shape.compiled, text))
     for pattern, check in _CONTEXT:

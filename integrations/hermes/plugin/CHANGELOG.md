@@ -14,6 +14,11 @@ since the version the catalog pins.
   sentence already did; a quoted flag value (`--token "<value>!"`) keeps all of it, and so does a word that
   only the punctuation makes a password (`mysql -pchangeme!`). The secret itself was always
   replaced, and still is: a Bearer token counts on the same 20 characters after `bearer` as before.
+- A Telegram bot token inside the Bot API link (`https://api.telegram.org/bot<token>/sendMessage`, the way the API
+  is called) is now redacted. The token's digits come straight after `bot`, so the rule for a Telegram token never
+  matched there and the token was sent; on its own it was already redacted. The host, `/bot` and the method are kept,
+  so the scanner still sees where the call goes. A token that ends in `-`, or comes straight after an escaped newline
+  in a JSON-encoded tool result, is now redacted too.
 - Grant and binding replies show patterns as you typed them on platforms that render replies as Markdown, such as
   Telegram: `grant`, `revoke`, `grants`, `bind` and the refusals for a too-broad destination or provider, or a credential
   pattern put each pattern (and the example patterns) in a code span, and `why` on a held call shows its suggested grant and
