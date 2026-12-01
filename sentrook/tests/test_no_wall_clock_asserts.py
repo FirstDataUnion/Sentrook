@@ -58,11 +58,7 @@ PATTERNS = {
 #: The old helpers count wherever they are called; the comparisons only on a line that asserts.
 _ANY_LINE = {"old growth helper"}
 
-BASELINE: dict[str, int] = {
-    "integrations/openclaw/plugin/backgroundSave.test.ts": 1,
-    "integrations/openclaw/plugin/grants.test.ts": 3,
-    "integrations/openclaw/plugin/redact.test.ts": 7,
-}
+BASELINE: dict[str, int] = {}
 #: A scan answers well inside the probe timeout (test_scan_time.py): one bound, on CPU time.
 PROMISE: dict[str, int] = {"sentrook/tests/test_scan_time.py": 1}
 
