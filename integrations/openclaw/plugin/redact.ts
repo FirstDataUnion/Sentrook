@@ -119,6 +119,20 @@ const QUERY_VALUE_CHAR = `(?:[^\\s"'&,;<>\`\\\\|$]|\\$(?!\\()|${PIPE_CHAR}|(?<![
 const SQ_CHAR = `[^\\s"'<>\`\\\\]`;
 const DQ_CHAR = `(?:[^\\s"'<>\`\\\\$]|\\$(?!\\())`;
 /**
+ * A quoted value with a space or a tab in it (`password='correct horse battery staple'`), from its first character,
+ * `lead`, to the matching quote: eight to 200 characters, spaces included. In double quotes it stops before `$(`, so a
+ * command substitution stays visible.
+ */
+const quotedPhrase = (lead: string) =>
+  `(?:(?<=')(?=[^'\\\\\\n]{0,199}[ \\t])${lead}[^'\\\\\\n]{7,199}(?=')` +
+  `|(?<=")(?=[^"\\\\\\n]{0,199}[ \\t])${lead}(?:[^"\\\\\\n$]|\\$(?!\\()){7,199}(?=\\\\{0,8}"))`;
+/**
+ * A value in angle brackets after a credential key (`api_key: "<value>"`): docs write a placeholder that way, so the
+ * inside is a value only when it is not plain words, maybe with a short number (`<your-password>`, `<api key here>`,
+ * `<your_api_key_1>`), or a token cut short with an ellipsis.
+ */
+const ANGLE_WORDS = /^[A-Za-z]+(?:[ _.-]+(?:[A-Za-z]+|[0-9]{1,2}))*$/;
+/**
  * Digits that start a value: up to five, then the value's end (a space, a quote, a backslash, `/` or the end, maybe
  * after up to eight characters of trailing punctuation or separators), are a port or a count (`x.token:8443/`,
  * `password=1234`), not a value. Digits with more of the value after them, after any symbol, are a value
@@ -303,6 +317,33 @@ const unquotedKeyValue = (v: string) => textKeyValue(v) && !isCodeRead(v);
 const innerKeyValue = (v: string) => v.length >= 12 && textKeyValue(v) && !isCodeRead(v);
 /** The same name with a quoted value: a quoted value is whole, so one shaped like code is still a value. */
 const innerQuotedValue = (v: string) => v.length >= 12 && textKeyValue(v);
+/** A quoted value with spaces after a credential key: as `textKeyValue`. */
+const phraseKeyValue = (v: string) => textKeyValue(v);
+/** A quoted value with spaces after an upper-case name with a credential word inside it: as `innerQuotedValue`. */
+const innerPhraseValue = (v: string) => innerQuotedValue(v);
+/** A quoted key's name, its closing quote (maybe escaped) and its `=` or `:`. */
+const QUOTED_KEY = /^[A-Za-z0-9_.-]{1,80}\\{0,8}(["'])\s*[=:]/;
+/** How many backslashes, up to eight, come straight before `at`. */
+const escapesBefore = (text: string, at: number): number => {
+  let n = 0;
+  while (n < 8 && at - n > 0 && text[at - n - 1] === "\\") n++;
+  return n;
+};
+/**
+ * Whether the key at `keyStart` sits inside a string opened before it that the quote at `quoteAt`, after its `=` or
+ * `:`, closes (`'NOTION_API_KEY='` in code): the same quote, escaped the same way. Then the quote does not open a
+ * value. A quoted key (`'password': '…'`) is not inside a string.
+ */
+const keyInAString = (text: string, keyStart: number, quoteAt: number): boolean => {
+  let i = keyStart;
+  while (i > 0 && keyStart - i < 80 && /[A-Za-z0-9_.-]/.test(text[i - 1])) i--;
+  if (i === 0 || !`"'`.includes(text[i - 1]) || text[quoteAt] !== text[i - 1]) return false;
+  if (escapesBefore(text, i - 1) !== escapesBefore(text, quoteAt)) return false;
+  const quoted = QUOTED_KEY.exec(text.slice(i, i + 120));
+  return quoted === null || quoted[1] !== text[i - 1];
+};
+/** The inside of `"<…>"` after a credential key: a key's value that is not plain words or a token cut short. */
+const angleValue = (v: string) => textKeyValue(v) && !ANGLE_WORDS.test(v) && !ELIDED.test(v);
 /** After "password is" or "token:": six or more characters that are not words, a number or code that reads one. */
 const statedValue = (v: string) =>
   v.length >= 6 && !isOrdinary(v) && !/^[0-9]+$/.test(v) && !NAMED_THING.test(v) && !isCodeRead(v) && !namesAField(v) && !standsIn(v);
@@ -313,7 +354,17 @@ const bareValue = (v: string) =>
  * The checks of the key and sentence rules, whose quoted values may stand in for a secret (`quotedStandIn`). A
  * command-line value is what the command runs with, so the flag rules are not among them.
  */
-const STAND_IN_CHECKS = new Set<(v: string) => boolean>([unquotedKeyValue, textKeyValue, innerKeyValue, innerQuotedValue, statedValue]);
+const STAND_IN_CHECKS = new Set<(v: string) => boolean>([
+  unquotedKeyValue,
+  textKeyValue,
+  innerKeyValue,
+  innerQuotedValue,
+  phraseKeyValue,
+  innerPhraseValue,
+  statedValue,
+]);
+/** The checks of the rules that read a quote after a key's `=` or `:` as opening a value (`keyInAString`). */
+const OPENING_QUOTE_CHECKS = new Set<(v: string) => boolean>([phraseKeyValue, innerPhraseValue, angleValue]);
 /** The checks of the rules whose unquoted value may hold `&` (`VALUE_CHAR`). */
 const UNQUOTED_CHECKS = new Set<(v: string) => boolean>([unquotedKeyValue, innerKeyValue]);
 /**
@@ -487,6 +538,24 @@ const SHAPES: Shape[] = [
     check: textKeyValue,
   },
   {
+    // `password='correct horse battery staple'`, `passphrase: "<words>"`: a quoted value with spaces is all of it
+    // up to the matching quote, as in a JSON pair.
+    kind: "credential",
+    re: new RegExp(`${CREDENTIAL_KEY}\\\\?["']?\\s*[=:]\\s*\\\\{0,8}["'](?<v>${quotedPhrase(`[^\\s"'⟦$*{[<%\`\\\\]`)})`, "gi"),
+    group: "v",
+    check: phraseKeyValue,
+  },
+  {
+    // `api_key: "<value>"`: the brackets stay and the inside is the value, unless it reads as a placeholder.
+    kind: "credential",
+    re: new RegExp(
+      `${CREDENTIAL_KEY}\\\\?["']?\\s*[=:]\\s*\\\\{0,8}["']<(?<v>[^\\s<>"'\\\\⟦$*{[%\`][^<>"'\\\\\\n]{7,199})>\\\\{0,8}["']`,
+      "gi",
+    ),
+    group: "v",
+    check: angleValue,
+  },
+  {
     // An upper-case name with a credential word inside it: `SENTROOK_SECRET_MARKERS=x`. A number or a
     // path is not a value here (`TOKEN_LIMIT=4096`, `GITHUB_TOKEN_PATH=/home/…`), and nor is unquoted
     // code that reads the secret from somewhere (`MY_SECRET_TOKEN = config.token`).
@@ -510,6 +579,17 @@ const SHAPES: Shape[] = [
     ),
     group: "v",
     check: innerQuotedValue,
+  },
+  {
+    // The same name with a quoted value with spaces (`WIFI_PASSWORD_VALUE='<words>'`).
+    kind: "credential",
+    re: new RegExp(
+      `(?<![A-Za-z0-9_])[A-Z0-9_]{0,40}(?:SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE)_[A-Z0-9_]{1,40}\\\\?["']?\\s*[=:]\\s*\\\\{0,8}["']` +
+        `(?<v>${quotedPhrase(`[^\\s"'⟦$*{[<%\`\\\\/~.]`)})`,
+      "g",
+    ),
+    group: "v",
+    check: innerPhraseValue,
   },
   { kind: "credential", re: proseStated(PROSE_CUES), group: "v", check: statedValue },
   { kind: "credential", re: proseRestated(PROSE_CUES), group: "v", check: statedValue },
@@ -850,6 +930,7 @@ function spansOf(text: string): Array<[number, number, string]> {
         const idx = m.indices?.groups?.[shape.group];
         // A quoted value cut short in docs: `"access_token": "ya29.a0..."`.
         if (idx && shape.check && STAND_IN_CHECKS.has(shape.check) && quotedStandIn(text, m.index, idx[0], idx[1])) continue;
+        if (idx && shape.check && OPENING_QUOTE_CHECKS.has(shape.check) && keyInAString(text, m.index, `"'`.includes(text[idx[0] - 1]) ? idx[0] - 1 : idx[0] - 2)) continue;
         let end = idx ? idx[1] : 0;
         if (idx && shape.check && UNQUOTED_CHECKS.has(shape.check)) {
           const queryEnd = queryValueEnd(text, m.index, idx[0], idx[1]);

@@ -56,6 +56,8 @@ def result(h, cid, text, status="ok"):
 _GENERATED = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
     r"|(?:h|gr|p)-[0-9a-f]{6}"
+    # a hashed ref (`s_` and 12 hex digits, a sender's `u_` and 16), salted per install for a sender
+    r"|[a-z]_[0-9a-f]{12}(?:[0-9a-f]{4})?"
     r"|\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:\d{2})?"
 )
 
@@ -86,6 +88,20 @@ def test_generated_ids_are_dropped_and_everything_else_kept():
     assert "6815" not in json.dumps(
         without_generated_ids({k: sent[k] for k in ("request_id", "sent_at", "hold")})
     )
+
+
+def test_hashed_refs_are_dropped_as_generated_ids():
+    """A sender's ref is salted per install, so it can hold a short test value by chance."""
+    refs = {
+        "by": {"sender_ref": "u_6ffa1424260644f0"},
+        "session": {"session_ref": "s_42426b2fc866", "parent_session_ref": "s_6b2fc8664242"},
+        "run_ref": "r_6af9d6534242",
+        "job": "j_4242aa000000",
+    }
+    assert "4242" not in json.dumps(without_generated_ids(refs))
+    # only a whole value of that shape: the same text inside other text is kept
+    kept = {"text": "ref u_6ffa1424260644f0", "name": "u_4242", "role": "a_main"}
+    assert without_generated_ids(kept) == kept
 
 
 def dump_planirs(name, scans):
@@ -495,6 +511,11 @@ def slash(h, raw_args, **context):
     return h.ctx.commands["sentrook"]["handler"](raw_args, **context)
 
 
+def local_status(h, raw_args="status"):
+    """`/sentrook status` in the interactive terminal (Hermes passes the handler its platform, `cli`): the full text."""
+    return slash(h, raw_args, platform="cli")
+
+
 def test_status_shows_config_facts_and_never_credential_values(harness):
     harness.ctx.settings.update(
         {
@@ -507,7 +528,7 @@ def test_status_shows_config_facts_and_never_credential_values(harness):
             "channel_bindings": ["#alerts"],
         }
     )
-    out = slash(harness, "status")
+    out = local_status(harness)
     for line in (
         f"Sentrook plugin {plugin.PLUGIN_VERSION}",
         "mode: observe",
@@ -527,7 +548,7 @@ def test_status_shows_config_facts_and_never_credential_values(harness):
 def test_status_reports_missing_credentials_and_a_disabled_traffic_log(harness, monkeypatch):
     monkeypatch.delenv("SENTROOK_SCAN_CLIENT_SECRET")
     harness.ctx.settings["traffic_log"] = {"enabled": False}
-    out = slash(harness, "status").splitlines()
+    out = local_status(harness).splitlines()
     assert (
         "credentials: missing SENTROOK_SCAN_CLIENT_SECRET (run hermes sentrook login on the Hermes machine)"
         in out
@@ -537,14 +558,14 @@ def test_status_reports_missing_credentials_and_a_disabled_traffic_log(harness, 
 
 def test_status_shows_an_invalid_scan_url_without_scanning(harness, monkeypatch):
     monkeypatch.delenv("SENTROOK_DEV_ENDPOINTS")
-    out = slash(harness, "STATUS ")
+    out = local_status(harness, "STATUS ")
     assert "scan host: invalid (URL must be https" in out
     assert harness.scans == []
 
 
 def test_status_never_echoes_an_unparseable_scan_url(harness):
     harness.ctx.settings["scan_url"] = "https://u:pw-91c7e2@scan.test:99999"
-    out = slash(harness, "status")
+    out = local_status(harness)
     assert "scan host: invalid (invalid URL (could not be parsed))" in out.splitlines()
     assert "pw-91c7e2" not in out
 
@@ -567,7 +588,7 @@ def test_the_cli_status_matches_the_slash_status(harness, capsys):
     parser = argparse.ArgumentParser()
     harness.ctx.cli["setup_fn"](parser)
     harness.ctx.cli["handler_fn"](parser.parse_args(["status"]))
-    assert capsys.readouterr().out == slash(harness, "status") + "\n"
+    assert capsys.readouterr().out == local_status(harness) + "\n"
 
 
 def test_hosts_without_slash_commands_still_register(harness):

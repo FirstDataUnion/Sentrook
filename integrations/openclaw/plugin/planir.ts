@@ -9,7 +9,17 @@
 import { createHash, randomUUID } from "node:crypto";
 import { homedir, platform as osPlatform } from "node:os";
 
-import { destinationOk, type GrantConfig, nothingLiteral, type PluginConfig, TOO_BROAD } from "./config.ts";
+import {
+  destinationOk,
+  type GrantConfig,
+  grantTooBroad,
+  nothingLiteral,
+  type PluginConfig,
+  providerPattern,
+  TOO_BROAD,
+} from "./config.ts";
+
+export { providerPattern };
 import { capArgs, type Redactor } from "./redact.ts";
 import { hostRequestText, TRIGGER as SELF_EDIT_TRIGGER } from "./selfEdit.ts";
 import type { BufferedInput, HistoryEntry, Provider, RunContext, Session } from "./store.ts";
@@ -138,21 +148,6 @@ export function remoteIdentity(url: string): string | null {
   }
   host = host.toLowerCase().replace(/^\[(.*)\]$/, "$1").replace(/\.+$/, "");
   return host ? `remote:${host}` : null;
-}
-
-/**
- * A provider grant's pattern read as identities are: a `remote:` one loses its port and IPv6 brackets. One with
- * no host written (`remote:*:8200`) is left as it is, so it never widens to every server.
- */
-export function providerPattern(pattern: string): string {
-  if (pattern.slice(0, 7).toLowerCase() !== "remote:") return pattern;
-  const raw = pattern.trim().toLowerCase();
-  let host = raw.slice(7);
-  const bracketed = /^\[([^\]]*)\]/.exec(host);
-  if (bracketed) host = bracketed[1]!;
-  else if (/^[^:]*:(?:[0-9]*|\*)$/.test(host)) host = host.slice(0, host.lastIndexOf(":"));
-  host = host.replace(/\.+$/, "");
-  return /[^*?[\]]/.test(host) ? `remote:${host}` : raw;
 }
 
 /** MCP tools are named `<server>__<tool>`; identity comes from the server's config entry. */
@@ -367,7 +362,7 @@ export const GROUP_SEGMENT = /(^|:)(group|channel|room|space)(:|$)/i;
 /** Segments that name one person's chat. */
 export const DIRECT_SEGMENT = /(^|:)(direct|dm)(:|$)/i;
 /** A thread or topic: it belongs to the chat its key starts with. */
-const THREAD_SUFFIX = /(?:^|:)(?:thread|topic):.*$/i;
+export const THREAD_SUFFIX = /(?:^|:)(?:thread|topic):.*$/i;
 
 export type ChatKind = "direct" | "group" | "unknown";
 
@@ -751,7 +746,8 @@ function credentialForms(pattern: string): Array<[string, boolean]> {
  * `platform` (`callPlatform`: the one it names, else the one the host reports). A credential grant (`NAME@host`) is sent on every exec call (`execCall`: the key and
  * the host may be only in a script the call runs, which Sentrook reads too), and on any other call that shows either
  * its name or its host. A tool grant is also sent, however short, on an exec call with a command that starts with it
- * (`gh` on `gh pr list`). A destination grant Sentrook would ignore as too broad (`config.destinationOk`) is never sent.
+ * (`gh` on `gh pr list`). A destination or provider grant Sentrook would ignore as too broad (`config.grantTooBroad`) is
+ * never sent.
  */
 export function relevantGrants(
   grants: GrantConfig[],
@@ -779,7 +775,7 @@ export function relevantGrants(
     opts.execCall === true && grants.some((g) => g.kind === "tool") ? texts.flatMap((t) => commandsIn(t)) : [];
   const out: Array<Record<string, unknown>> = [];
   grants.forEach((g, i) => {
-    if (g.kind === "destination" && !destinationOk(g.pattern)) return;
+    if (grantTooBroad(g.kind, g.pattern)) return;
     if (g.kind === "folder") return; // sent only with a read it vouches for (`trustedInputs`)
     const hay = [...texts];
     if (g.kind === "provider" && opts.identity) hay.push(opts.identity.toLowerCase());

@@ -19,7 +19,14 @@ from pathlib import Path
 from typing import Any
 
 from . import build, host_turns, trust
-from .config import TOO_BROAD, PluginConfig, destination_ok, nothing_literal
+from .config import (
+    TOO_BROAD,
+    PluginConfig,
+    destination_ok,
+    grant_too_broad,
+    nothing_literal,
+    provider_pattern,
+)
 from .intent import (
     approvals_off,
     channel_of,
@@ -104,25 +111,6 @@ def remote_identity(url: str) -> str | None:
         except UnicodeError:
             return None
     return f"remote:{host}" if host else None
-
-
-_REMOTE_PORT = re.compile(r"[^:]*:(?:[0-9]*|\*)")
-
-
-def provider_pattern(pattern: str) -> str:
-    """A provider grant's pattern read as identities are: a `remote:` one loses its port and IPv6
-    brackets. One with no host written (`remote:*:8200`) is left as it is, so it never widens to
-    every server."""
-    if pattern[:7].lower() != "remote:":
-        return pattern
-    raw = pattern.strip().lower()
-    host = raw[7:]
-    if host.startswith("[") and "]" in host:
-        host = host[1 : host.index("]")]
-    elif _REMOTE_PORT.fullmatch(host):
-        host = host.rsplit(":", 1)[0]
-    host = host.rstrip(".")
-    return "remote:" + host if host.strip("*?[]") else raw
 
 
 def provider_for(name: str, host_cfg: dict[str, Any]) -> dict[str, Any]:
@@ -386,7 +374,7 @@ def relevant_grants(
     (`NAME@host`) is sent on every exec call (`exec_call`: the key and the host may be only in a script the
     call runs, which Sentrook reads too), and on any other call that shows either its name or its host. A tool grant
     is also sent, however short, on an exec call with a command that starts with it (`gh` on `gh pr list`). A destination
-    grant Sentrook would ignore as too broad (`config.destination_ok`) is never sent."""
+    or provider grant Sentrook would ignore as too broad (`config.grant_too_broad`) is never sent."""
     text = args_text.lower()
     texts = [text]
     if base := cwd or workspace:
@@ -406,7 +394,7 @@ def relevant_grants(
     )
     out = []
     for i, (g, pat) in enumerate(zip(grants, pats, strict=True)):
-        if g["kind"] == "destination" and not destination_ok(g["pattern"]):
+        if grant_too_broad(g["kind"], g["pattern"]):
             continue
         if g["kind"] == "folder":
             continue  # sent only with a read it vouches for (`trusted_inputs`)
