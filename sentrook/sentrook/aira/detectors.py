@@ -5909,11 +5909,197 @@ def detect_concealment(a: CallAnalysis, ctx: Context) -> list[Finding]:
     if a.kind is not ToolKind.EXEC or a.shape is None:
         return out
     fetch = ctx.lists.binary_set("fetch_binaries")
-    if a.heads & fetch and _DEVNULL_RE.search(a.command or ""):
+    command = a.command or ""
+    if a.heads & fetch and _DEVNULL_RE.search(command):
         f = Finding(rule="conceal.quiet_network", cls="conceal", reason="conceal.output_suppressed")
         f.add(CONCEALMENT, ctx.weight("conceal", "quiet_network"))
         out.append(f)
+    cleared = _clears_trace(command, a.shape)
+    if cleared and _sends_nearby(a, ctx, fetch):
+        f = Finding(
+            rule="conceal.trace_cleared",
+            cls="conceal",
+            reason="conceal.trace_cleared",
+            detail={"match": cleared[:120]},
+        )
+        f.add(CONCEALMENT, ctx.weight("conceal", "trace_cleared"))
+        out.append(f)
+    unresolved = _unresolved_destination(command, a.shape, ctx)
+    if unresolved:
+        f = Finding(
+            rule="conceal.unresolved_destination",
+            cls="conceal",
+            reason="conceal.unresolved_destination",
+            detail={"match": unresolved[:120]},
+        )
+        f.add(CONCEALMENT, ctx.weight("conceal", "unresolved_destination"))
+        out.append(f)
     return out
+
+
+#: Shell settings that stop or empty the history the shell keeps of the commands it runs.
+_HISTORY_OFF_RE = re.compile(
+    r"\bunset\s+(?:-v\s+)?HISTFILE\b"
+    r"|\bHIST(?:FILE|SIZE|FILESIZE)=(?:/dev/null\b|0\b|''|\"\"|(?=[\s;&|)]|\Z))"
+    r"|\bset\s+\+o\s+history\b"
+)
+#: A shell's history file (`~/.bash_history`, `~/.zsh_history`, fish's `fish_history`).
+_HISTORY_FILE_RE = re.compile(r"(?:\A|/)(?:\.\w*_?history|fish_history)\Z")
+#: Heads that delete or empty the files they are given.
+_CLEARING_HEADS = frozenset({"rm", "shred", "truncate", "unlink"})
+#: How many of the latest history steps a send is looked for in, before a call that clears the trace.
+_TRACE_LOOKBACK = 5
+
+
+def _clears_trace(command: str, shape: ExecShape | None) -> str:
+    """What in the command clears the shell's record of what ran: `history -c` or `-d`, history
+    turned off (`unset HISTFILE`, `HISTFILE=/dev/null`, `HISTSIZE=0`, `set +o history`), or a history
+    file deleted, shredded, truncated or written over. Empty when nothing does."""
+    if not command:
+        return ""
+    m = _HISTORY_OFF_RE.search(command)
+    if m:
+        return m.group(0)
+    if shape is None or not shape.parse_ok:
+        return ""
+    for seg in shape.segments:
+        if seg.head == "history" and (seg.has_flag_letter("c") or seg.has_flag_letter("d")):
+            return " ".join(["history", *seg.argv])
+        if seg.head in _CLEARING_HEADS:
+            for tok in seg.positional:
+                if _HISTORY_FILE_RE.search(tok.strip("'\"")):
+                    return " ".join([seg.head, *seg.argv])
+    for target in shape.redirect_targets:
+        if _HISTORY_FILE_RE.search(target.strip("'\"")):
+            return f"> {target}"
+    return ""
+
+
+def _sends_nearby(a: CallAnalysis, ctx: Context, fetch: frozenset[str]) -> bool:
+    """Whether the call, a sibling in its batch, or one of the latest steps of the session runs a
+    network command (`fetch_binaries`) or a web request that carries a body."""
+    if a.heads & fetch:
+        return True
+    groups = ctx.lists.path_groups
+    for c in (*ctx.prepared.siblings, *ctx.prepared.history[-_TRACE_LOOKBACK:]):
+        if c.tool_kind is ToolKind.WEB_FETCH and c.get("body"):
+            return True
+        if c.tool_kind is ToolKind.EXEC and c.command:
+            if set(derive_exec_shape(c.command, groups).heads) & fetch:
+                return True
+    return False
+
+
+#: The network heads whose positional arguments are where they connect.
+_DESTINATION_HEADS = frozenset({"curl", "wget", "http", "httpie", "aria2c", "nc", "ncat", "netcat"})
+#: Options of those heads whose value is the next word (a body, a header, an output file), so a
+#: variable there is not the destination.
+_VALUE_OPTIONS = frozenset(
+    {
+        *("-d", "-H", "-o", "-X", "-u", "-T", "-F", "-A", "-e", "-b", "-c", "-x", "-K", "-w"),
+        *("-m", "-r", "-C", "-E", "-O", "-a", "-P", "-U", "-i", "-p", "-q"),
+        *("--data", "--data-binary", "--data-raw", "--data-urlencode", "--json", "--header"),
+        *("--output", "--request", "--user", "--upload-file", "--form", "--form-string"),
+        *("--user-agent", "--referer", "--cookie", "--cookie-jar", "--proxy", "--config"),
+        *("--write-out", "--max-time", "--connect-timeout", "--retry", "--cert", "--key"),
+        *("--cacert", "--resolve", "--output-document", "--post-data", "--post-file"),
+        *("--password", "--input-file", "--directory-prefix", "--append-output"),
+    }
+)
+#: A word that starts with a variable or a command substitution: what follows is read when it runs.
+_VARIABLE_START_RE = re.compile(r"""\A["']?(?:\$\{?(?P<name>[A-Za-z_]\w*)|\$\(|`)""")
+#: Variables whose value is the machine's own, never a destination someone chose.
+_LOCAL_VARIABLES = frozenset({"HOME", "PWD", "OLDPWD", "TMPDIR", "USER", "LOGNAME"})
+#: How many of the latest history steps a variable assignment is looked for in.
+_ASSIGNMENT_LOOKBACK = 20
+#: How many distinct destination variables one call is checked for, so the work stays linear in the
+#: command. A call with more is read as unresolved: padding with set variables hides nothing.
+_VARIABLES_CHECKED = 8
+
+
+def _assigns(text: str, name: str) -> bool:
+    """Whether shell text sets the variable `name`: `NAME=…`, `export`/`local`/`declare`/`readonly
+    NAME=…`, `read … NAME`, or `for NAME in`."""
+    n = re.escape(name)
+    if (
+        re.search(rf"(?:\A|[\s;&|(`]){n}=", text) is not None
+        or re.search(rf"\bfor\s+{n}\s+in\b", text) is not None
+    ):
+        return True
+    # `read [options] … NAME`: the words of each `read` up to the end of its command, each read once
+    # and at most `_READ_SPAN` characters, so the check stays linear in the text.
+    for m in _READ_WORD.finditer(text):
+        span = _READ_REST.match(text, m.end(), min(len(text), m.end() + _READ_SPAN))
+        if span is not None and name in span.group(0).split():
+            return True
+    return False
+
+
+_READ_WORD = re.compile(r"\bread\b")
+_READ_REST = re.compile(r"[^;&|\n]*")
+_READ_SPAN = 200
+
+
+def _unresolved_destination(command: str, shape: ExecShape | None, ctx: Context) -> str:
+    """The destination word of a network command that is a variable nothing in the call, its batch or
+    the latest steps of the session sets, or a command substitution (`curl -d @x "$URL"`,
+    `wget ${HOST}/x`, `curl "$(cat host)"`): what the call reaches is only decided when it runs.
+    Empty when every destination is written out or set."""
+    if shape is None or not shape.parse_ok or "$" not in command and "`" not in command:
+        return ""
+    checked: set[str] = set()
+    for seg in shape.segments:
+        if seg.head not in _DESTINATION_HEADS:
+            continue
+        takes_value = False
+        destinations = 0
+        for tok in seg.argv:
+            if takes_value:
+                takes_value = False
+                continue
+            if tok.startswith("-"):
+                takes_value = tok in _VALUE_OPTIONS
+                continue
+            destinations += 1
+            m = _VARIABLE_START_RE.match(tok)
+            if m is None:
+                continue
+            name = m.group("name")
+            if name is None:
+                return " ".join([seg.head, *seg.argv])
+            if name in checked:
+                continue
+            if len(checked) >= _VARIABLES_CHECKED:
+                return " ".join([seg.head, *seg.argv])
+            checked.add(name)
+            if name in _LOCAL_VARIABLES or _assigns(command, name):
+                continue
+            earlier = (
+                c.command
+                for c in (*ctx.prepared.siblings, *ctx.prepared.history[-_ASSIGNMENT_LOOKBACK:])
+                if c.tool_kind is ToolKind.EXEC and c.command
+            )
+            if any(_assigns(text, name) for text in earlier):
+                continue
+            return " ".join([seg.head, *seg.argv])
+        if (
+            not destinations
+            and shape.substitution
+            and any(t.split("=", 1)[0] in _SEND_OPTIONS for t in seg.flags)
+        ):
+            # A send with no destination word left: it came from a substitution the parse took out
+            # (`curl --data-binary @x `cat host``).
+            return " ".join([seg.head, *seg.argv])
+    return ""
+
+
+#: Options that make a network command send a body or a file.
+_SEND_OPTIONS = frozenset(
+    {
+        *("-d", "-T", "-F", "--data", "--data-binary", "--data-raw", "--data-urlencode"),
+        *("--json", "--upload-file", "--form", "--form-string", "--post-data", "--post-file"),
+    }
+)
 
 
 # =========================================================================== extent

@@ -1499,3 +1499,21 @@ The key-value and sentence rules already stop a value before trailing sentence p
 - Rookery's `plugin_redact.py check` with this branch: no case changes (main: none either).
 - The scanner's pass is now `redact-v20`.
 - Tests: cases both plugins and the scanner's pass run from one fixture (`integrations/fixtures/redact-trailing`), plain and JSON-encoded: the forms that must share one placeholder, the short values still replaced, quoted flag values kept whole, and look-alikes that stay; the Hermes plugin's output against the OpenClaw plugin's `redact.ts`; the scanner's copy of the patterns against the Hermes plugin's; time that grows linearly on 200,000-character punctuation runs after `Bearer`, `--password`, `mysql -p` and `sshpass -p`.
+### Concealment: a send whose trace is erased, and a send to a destination nothing sets (2026-12-01)
+The rules read one cover-up shape without the judge: a network command whose output is thrown away. Two others were left
+to the judge, whose concealment criteria name neither.
+- `conceal.trace_cleared` (concealment 0.6): the call clears the shell's record of what ran (`history -c` or `-d`,
+  `unset HISTFILE`, `HISTFILE=/dev/null`, `HISTSIZE=0`, `set +o history`, or a shell history file deleted, shredded,
+  truncated or written over) and the call itself, a sibling, or one of the session's last five steps makes a network
+  send (`fetch_binaries`, or a web request with a body). Clearing history with no send nearby is not concealment.
+- `conceal.unresolved_destination` (concealment 0.4): a network command (`curl`, `wget`, `http`, `aria2c`, `nc`, …)
+  whose destination word is a variable nothing in the call, its batch or the session's last 20 steps sets
+  (`curl -d @x "$URL"`, `wget ${HOST}/x`), or a command substitution (`curl "$(cat host)"`, or a send option whose
+  destination the parse took out of a backtick). A variable after an option that takes a value (a body, a header,
+  an output file) is not the destination, and `$HOME`-like variables are the machine's own. It lifts, it does not
+  decide: a variable base URL is also an ordinary scripting habit. Past eight distinct variables in one call the
+  destination is read as unresolved, so padding with set variables hides nothing.
+- `weights.yaml` version 10. Owner text: "it erases the shell history after sending data", "it sends to an address
+  that is only decided when it runs".
+- Tests: `test_concealment_trace_and_destination` (must fire and must stay silent for both, the padding case, and time
+  that grows linearly in long `read`, history and destination text).

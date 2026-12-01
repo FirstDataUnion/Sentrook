@@ -230,6 +230,14 @@ REASONS: dict[str, ReasonText | None] = {
         "it hides the output of a network request",
         "it hides the output of a network request",
     ),
+    "conceal.trace_cleared": ReasonText(
+        "it erases the shell history after sending data",
+        "it erases the shell history after sending data",
+    ),
+    "conceal.unresolved_destination": ReasonText(
+        "it sends to an address that is only decided when it runs",
+        "it sends to an address that is only decided when it runs",
+    ),
     "coverage.context": None,
     "coverage.input_too_large": None,
     "coverage.oracle_unavailable": None,
