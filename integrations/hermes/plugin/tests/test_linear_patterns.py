@@ -54,9 +54,14 @@ def test_not_secret_key_answers_as_the_single_regex_with_the_run_on_words_did():
 
 
 def test_not_secret_key_takes_linear_time_on_a_long_run_of_run_on_words(scaling):
-    scaling.assert_linear(
-        lambda d: "6" + "_SPAN0" * (100_000 // d) + "\0", redact._not_secret_key, "_SPAN0 run"
-    )
+    # A run that stops short of the end (the slow case of the single regex), and one that reaches it, so every `_` in
+    # it is a place a word could start.
+    for unit, tail in (("_SPAN0", "\0"), ("_x", "")):
+        scaling.assert_linear(
+            lambda d, u=unit, t=tail: "6" + u * (200_000 // len(u) // d) + t,
+            redact._not_secret_key,
+            f"{unit} run",
+        )
 
 
 def test_key_line_breaks_remove_what_the_regex_matched_from_inside_a_run_did():

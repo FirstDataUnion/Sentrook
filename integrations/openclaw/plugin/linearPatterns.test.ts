@@ -49,8 +49,12 @@ test("notSecretKey answers as the single regex with the run-on words did", () =>
   assert.ok(yes > 500, `only ${yes} keys were not secret: the inputs do not exercise the words`);
 });
 
-test("notSecretKey takes linear time on a long run of run-on words that never reaches the end", () => {
-  scaling.assertLinear((d) => `6${"_SPAN0".repeat(Math.floor(200_000 / d))}\0`, notSecretKey, "_SPAN0 run");
+test("notSecretKey takes linear time on a long run of word parts, whether or not it reaches the end", () => {
+  // A run that stops short of the end (the slow case of the single regex), and one that reaches it, so every `_` in it
+  // is a place a word could start.
+  for (const [unit, tail] of [["_SPAN0", "\0"], ["_x", ""]] as const) {
+    scaling.assertLinear((d) => `6${unit.repeat(Math.floor(2_000_000 / unit.length / d))}${tail}`, notSecretKey, unit);
+  }
 });
 
 test("KEY_LINE_BREAKS removes what the regex matched from inside a run of backslashes did", () => {
