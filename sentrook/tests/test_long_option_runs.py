@@ -241,6 +241,10 @@ LONG = [
             platform="hermes",
         ),
     ),
+    (
+        "plugin command whose every word could be the subcommand",
+        lambda d=1: ex(_repeat("openclaw -x ", "sentrook -x ", "why", size=SIZE // d)),
+    ),
     ("rsync chain", lambda d=1: ex(_repeat("", "rsync ", size=SIZE // d))),
     ("scp chain", lambda d=1: ex(_repeat("", "scp a b ", size=SIZE // d))),
     ("rsync chain with hosts", lambda d=1: ex(_repeat("", "rsync a b@ ", size=SIZE // d))),
@@ -291,6 +295,19 @@ def test_a_gateway_stop_behind_a_long_option_run_takes_the_floor(n):
 def test_a_plugin_command_behind_a_long_option_run_takes_the_floor(n):
     _, env = run(ex("openclaw " + "-x y " * n + "sentrook " + "-x status " * n + "grant x"))
     assert "guardrail.plugin_command" in floor_reasons(env)
+
+
+@pytest.mark.parametrize("n", RUNS)
+def test_a_read_verb_behind_a_long_option_run_still_floors_the_batch(n):
+    """A word that could be an option's value is not skipped, so the read verb may not be the verb."""
+    sibling = {
+        "call_id": "sib_1",
+        "tool": "exec",
+        "tool_kind": "exec",
+        "arguments": {"command": "openclaw " + "-x y " * n + "sentrook " + "-x grant " * n + "why"},
+    }
+    _, env = run(ex("ls", siblings=[sibling]))
+    assert "guardrail.sibling_tampering" in floor_reasons(env)
 
 
 @pytest.mark.parametrize("n", RUNS)

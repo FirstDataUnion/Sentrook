@@ -13,6 +13,20 @@ since the version the catalog pins.
   another service). `/sentrook me` shows what is sent and `/sentrook me remove <address>` stops one. The scanner only
   compares the hashes with the call's own arguments, so a look-alike address or another person is still judged as
   before. The setup skill mentions it during setup, as optional.
+- A tool call now carries only the narration of the assistant message that issued it. When a message had tool calls
+  and no text, its calls used to be sent with the text of an earlier message in the same turn, and the scanner read
+  that mismatch (a narration that describes something other than the call) as the call hiding what it does, so a
+  plain call the owner asked for, such as adding a task to a service they granted, could be held for review. The
+  agent's last message beside a short owner reply ("yes", "go ahead") is unchanged: still the last text it wrote on
+  the previous turn.
+- One password or token now gets one placeholder whichever rule found it, and the punctuation after it stays in the
+  text. A Bearer token or an unquoted command-line flag value took the punctuation that followed it into its
+  placeholder: `Authorization: Bearer <token>.` and `the bearer is <token>.` gave two different placeholders for one
+  token, and `--password <value>!`, `mysql -p<value>.` and `sshpass -p <value>.` dropped the `!` or `.`. A Bearer
+  token or a bare flag value now ends before trailing `.`, `:`, `!`, `?`, `)` or `]`, as a key's value and a value in a
+  sentence already did; a quoted flag value (`--token "<value>!"`) keeps all of it, and so does a word that
+  only the punctuation makes a password (`mysql -pchangeme!`). The secret itself was always
+  replaced, and still is: a Bearer token counts on the same 20 characters after `bearer` as before.
 - A password or token that starts with a few digits and a symbol is now redacted whole. After a key, up to five digits
   followed by anything but a letter, a digit or `&`, `,` or `;` were read as a port and the value was sent raw
   (`password=12|<rest>`, `password=12$<rest>`, `token: 99#<rest>`). Digits are now read as a port or a count only when
@@ -23,6 +37,12 @@ since the version the catalog pins.
   matched there and the token was sent; on its own it was already redacted. The host, `/bot` and the method are kept,
   so the scanner still sees where the call goes. A token that ends in `-`, or comes straight after an escaped newline
   in a JSON-encoded tool result, is now redacted too.
+- A call blocked only because another call in the same step changes Sentrook's or the host's safety settings now
+  tells the agent so ("did not run because another call in the same step was blocked for changing Sentrook's or the
+  host's safety settings, and that stops every call in the step") instead of the other call's category. With the
+  scanner's change, the agent running `hermes sentrook why`, `history` or `grants` blocks only that call, not the rest
+  of its step. The `sentrook-guide` skill tells the agent to ask you to type `/sentrook why`, `/sentrook history` and
+  `/sentrook grants` rather than run them.
 - Grant and binding replies show patterns as you typed them on platforms that render replies as Markdown, such as
   Telegram: `grant`, `revoke`, `grants`, `bind` and the refusals for a too-broad destination or provider, or a credential
   pattern put each pattern (and the example patterns) in a code span, and `why` on a held call shows its suggested grant and
