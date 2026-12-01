@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { capArgs, capHeadTail, createRedactor } from "./redact.ts";
+import * as scaling from "./scaling.testutil.ts";
 
 const r = createRedactor("standard", "test-salt");
 // Built at run time so no secret-shaped literal sits in the repo.
@@ -442,33 +443,34 @@ test("off leaves everything", () => {
   assert.equal(createRedactor("off", "s").string(gh), gh);
 });
 
-test("long inputs stay fast", () => {
-  for (const long of [
-    `${"a".repeat(200_000)} ${"token_".repeat(20_000)} ${"_".repeat(100_000)}`,
-    `${"mysql ".repeat(30)}-p"${"a".repeat(1_000_000)}`,
-    "sshpass -e ".repeat(100_000),
-    "--password ".repeat(100_000),
-    `token=${"a".repeat(8)}${".".repeat(1_000_000)}`,
-    `token="${"-token=".repeat(140_000)}`,
-    `SECRET_X=${"a".repeat(12)}${")".repeat(1_000_000)}`,
-    "the password changed, it's now ".repeat(30_000),
-    "the token was rotated and".repeat(40_000),
-    "token = " + "get.".repeat(250_000),
-    "token = " + "getSecret".repeat(100_000) + "x",
-    "token = " + "a_".repeat(400_000) + ".",
-    "token: " + "x()".repeat(300_000),
-    "token = " + "a(b.".repeat(200_000),
-    "token = self." + "a.".repeat(300_000) + "x",
-    "token = " + "b64decode.".repeat(100_000) + "-",
-    "token = x(" + "a.".repeat(300_000) + "x",
-    "token = " + "a[1]".repeat(200_000) + "x",
-    "token = " + "aaa1".repeat(200_000) + "(",
-    "token: config." + "a".repeat(1_000_000),
-    "token = " + "a(b".repeat(300_000),
-  ]) {
-    const t0 = performance.now();
-    r.string(long);
-    assert.ok(performance.now() - t0 < 2000, "redaction must be roughly linear");
+/** A long input whose repeated parts are `k(n)` long: the growth check builds it at 1/16, 1/4 and full size. */
+type Shape = (k: (n: number) => number) => string;
+
+test("long inputs stay linear", () => {
+  for (const shape of [
+    (k) => `${"a".repeat(k(200_000))} ${"token_".repeat(k(20_000))} ${"_".repeat(k(100_000))}`,
+    (k) => `${"mysql ".repeat(30)}-p"${"a".repeat(k(1_000_000))}`,
+    (k) => "sshpass -e ".repeat(k(100_000)),
+    (k) => "--password ".repeat(k(100_000)),
+    (k) => `token=${"a".repeat(8)}${".".repeat(k(1_000_000))}`,
+    (k) => `token="${"-token=".repeat(k(140_000))}`,
+    (k) => `SECRET_X=${"a".repeat(12)}${")".repeat(k(1_000_000))}`,
+    (k) => "the password changed, it's now ".repeat(k(30_000)),
+    (k) => "the token was rotated and".repeat(k(40_000)),
+    (k) => "token = " + "get.".repeat(k(250_000)),
+    (k) => "token = " + "getSecret".repeat(k(100_000)) + "x",
+    (k) => "token = " + "a_".repeat(k(400_000)) + ".",
+    (k) => "token: " + "x()".repeat(k(300_000)),
+    (k) => "token = " + "a(b.".repeat(k(200_000)),
+    (k) => "token = self." + "a.".repeat(k(300_000)) + "x",
+    (k) => "token = " + "b64decode.".repeat(k(100_000)) + "-",
+    (k) => "token = x(" + "a.".repeat(k(300_000)) + "x",
+    (k) => "token = " + "a[1]".repeat(k(200_000)) + "x",
+    (k) => "token = " + "aaa1".repeat(k(200_000)) + "(",
+    (k) => "token: config." + "a".repeat(k(1_000_000)),
+    (k) => "token = " + "a(b".repeat(k(300_000)),
+  ] satisfies Shape[]) {
+    scaling.assertLinear((d) => shape((n) => Math.floor(n / d)), (text) => r.string(text), String(shape));
   }
 });
 
@@ -673,19 +675,17 @@ test("recipients and destinations stay when a send is redacted", () => {
 });
 
 test("the cue and key rules stay linear on adversarial input", () => {
-  for (const text of [
-    "gate code for " + "x ".repeat(100_000),
-    "PIN for order ".repeat(20_000),
-    "a=".repeat(100_000),
-    "\\n".repeat(100_000),
-    "PIN is" + " ".repeat(20_000) + "x",
-    "gate code is" + " ".repeat(20_000) + "x",
-    "the gate code, it is" + " ".repeat(20_000) + "x",
-    "PIN is ".repeat(20_000),
-  ]) {
-    const start = performance.now();
-    r.string(text);
-    assert.ok(performance.now() - start < 3000, text.slice(0, 30));
+  for (const shape of [
+    (k) => "gate code for " + "x ".repeat(k(100_000)),
+    (k) => "PIN for order ".repeat(k(20_000)),
+    (k) => "a=".repeat(k(100_000)),
+    (k) => "\\n".repeat(k(100_000)),
+    (k) => "PIN is" + " ".repeat(k(200_000)) + "x",
+    (k) => "gate code is" + " ".repeat(k(200_000)) + "x",
+    (k) => "the gate code, it is" + " ".repeat(k(200_000)) + "x",
+    (k) => "PIN is ".repeat(k(20_000)),
+  ] satisfies Shape[]) {
+    scaling.assertLinear((d) => shape((n) => Math.floor(n / d)), (text) => r.string(text), String(shape));
   }
 });
 
@@ -861,25 +861,23 @@ test("`&`, `,` and `;` end a link's query value, a list item or a command, but n
   for (const code of ["var token=getToken();fetch(u)", "const token=req.query.token;next()", "var token=a.b.c;var y=1"]) {
     assert.equal(r.string(code), code);
   }
-  for (const text of [
-    "token=" + "a&".repeat(50_000),
-    "token=a" + "&b".repeat(50_000) + "&",
-    "password=x" + "&k=".repeat(30_000),
-    "MY_SECRET_TOKEN=" + "ab&".repeat(30_000),
-    "token=" + ("a".repeat(39) + "&").repeat(2_000),
-    "password='" + "a&".repeat(50_000),
-    "password=x" + "&k k k k".repeat(25_000),
-    "token=a" + ",abcdefgh".repeat(22_000),
-    "token=ab;cd ".repeat(18_000),
-    "?token=abcdefg&".repeat(13_000),
-    "TOKEN=abcdefg" + ";$(x".repeat(50_000),
-    "TOKEN=abcdefg" + ";cu''x".repeat(40_000),
-    "TOKEN=abcdefg" + ",;&".repeat(66_000),
-    'MY_SECRET_TOKEN="' + "ab$(".repeat(50_000),
-  ]) {
-    const start = performance.now();
-    r.string(text);
-    assert.ok(performance.now() - start < 3000, text.slice(0, 30));
+  for (const shape of [
+    (k) => "token=" + "a&".repeat(k(150_000)),
+    (k) => "token=a" + "&b".repeat(k(150_000)) + "&",
+    (k) => "password=x" + "&k=".repeat(k(100_000)),
+    (k) => "MY_SECRET_TOKEN=" + "ab&".repeat(k(30_000)),
+    (k) => "token=" + ("a".repeat(39) + "&").repeat(k(2_000)),
+    (k) => "password='" + "a&".repeat(k(200_000)),
+    (k) => "password=x" + "&k k k k".repeat(k(25_000)),
+    (k) => "token=a" + ",abcdefgh".repeat(k(22_000)),
+    (k) => "token=ab;cd ".repeat(k(18_000)),
+    (k) => "?token=abcdefg&".repeat(k(13_000)),
+    (k) => "TOKEN=abcdefg" + ";$(x".repeat(k(50_000)),
+    (k) => "TOKEN=abcdefg" + ";cu''x".repeat(k(40_000)),
+    (k) => "TOKEN=abcdefg" + ",;&".repeat(k(66_000)),
+    (k) => 'MY_SECRET_TOKEN="' + "ab$(".repeat(k(50_000)),
+  ] satisfies Shape[]) {
+    scaling.assertLinear((d) => shape((n) => Math.floor(n / d)), (text) => r.string(text), String(shape));
   }
 });
 
@@ -892,28 +890,6 @@ const PIPE_FIXTURE = (
 );
 /** `known_hidden`: command words a value still takes in by design, pinned so a change is seen. */
 const PIPE_ALL = [...PIPE_FIXTURE.cases, ...PIPE_FIXTURE.known_hidden].map((c) => ({ name: c.name, text: c.text.replaceAll("{v}", PIPE_V), value: c.value.replaceAll("{v}", PIPE_V) }));
-
-/**
- * How the time grows with the input, as the scanner's tests measure it (`sentrook/tests/linear_time.py`): the work at
- * a quarter and at full size, the fastest of a few runs each; linear work takes about 4 times as long, quadratic about
- * 16. A full-size run under 20 ms is too short to time and passes.
- */
-function assertLinear(run: (divisor: number) => void, what: string, limit = 10): void {
-  const ms = (divisor: number) => {
-    const t0 = performance.now();
-    run(divisor);
-    return performance.now() - t0;
-  };
-  let small = ms(4);
-  let large = ms(1);
-  small = Math.min(small, ms(4));
-  for (let attempt = 1; attempt < 5 && large >= 20 && large / Math.max(small, 1e-6) >= 0.8 * limit; attempt++) {
-    small = Math.min(small, ms(4));
-    large = Math.min(large, ms(1));
-  }
-  const growth = large / Math.max(small, 1e-6);
-  assert.ok(large < 20 || growth < limit, `${what}: ${large.toFixed(1)} ms at full size vs ${small.toFixed(1)} ms at 1/4, ${growth.toFixed(1)}x`);
-}
 
 test("a pipe, a command substitution or a redirect after a value ends it where a command follows", () => {
   const ph = "⟦secret:credential:[0-9a-f]{4}⟧";
@@ -942,7 +918,7 @@ test("a pipe, a command substitution or a redirect after a value ends it where a
     ["the password is ", ";ab&", ""],
     ["token: ", "a|{b", ""],
   ]) {
-    assertLinear((d) => createRedactor("standard", "test-salt").string(head + rep(unit, 200_000 / d) + tail), head + unit);
+    scaling.assertLinear((d) => head + rep(unit, 200_000 / d) + tail, (text) => r.string(text), head + unit);
   }
 });
 
@@ -973,7 +949,7 @@ test("a quoted value with spaces is replaced whole; a placeholder in angle brack
   }
   const rep = (unit: string, n: number) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
   for (const unit of ["password='a b ", 'password="a b ', "password: '<a b ", "PASSWORD_X='ab cd ", "password='       "]) {
-    assertLinear((d) => createRedactor("standard", "test-salt").string(rep(unit, 200_000 / d)), unit);
+    scaling.assertLinear((d) => rep(unit, 200_000 / d), (text) => r.string(text), unit);
   }
 });
 
@@ -1061,7 +1037,7 @@ test("trailing punctuation after a Bearer token or a flag value stays outside it
   const rep = (unit: string, n: number) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
   for (const head of ["Authorization: Bearer x", "--password x", "mysql -px", "sshpass -p x"]) {
     for (const unit of [".", ".)!?", "a."]) {
-      assertLinear((d) => createRedactor("standard", "test-salt").string(head + rep(unit, 200_000 / d)), head + unit);
+      scaling.assertLinear((d) => head + rep(unit, 200_000 / d), (text) => r.string(text), head + unit);
     }
   }
 });

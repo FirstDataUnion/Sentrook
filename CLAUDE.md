@@ -35,6 +35,9 @@ CI runners are slower and busier than a laptop, so a test never compares a measu
   `scaling.assert_linear(make, work, what)` (see `sentrook/tests/scaling.py`). `make(d)` builds the input at
   1/d of full size; `work(x)` is the only timed code. It measures CPU time at 1/16, 1/4 and full size and
   fails when the time grows faster than about linearly, on any machine.
+- The OpenClaw plugin's tests use the same check, ported: `scaling.assertLinear(make, work, what)` from
+  `integrations/openclaw/plugin/scaling.testutil.ts` (call it as `scaling.…`; `scaling.test.ts` keeps its
+  constants equal to `scaling.py`'s). It is a test helper and is never packed.
 - Size the full input so one `work` call takes 0.1-1 s on your machine, and keep every size past any cap on
   a match's length. Build inputs and objects in `make`, not in `work`.
 - A hang is the per-test timeout's job (pytest-timeout, 120 s): do not write a time bound for it.

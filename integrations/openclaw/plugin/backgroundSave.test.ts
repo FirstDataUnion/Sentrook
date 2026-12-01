@@ -1658,14 +1658,12 @@ test("patchDraftReason: fixed words and the UTC minute the skill was read", () =
 test("must hold, promptly: a SKILL.md that is a FIFO is never opened (it would block the gateway)", { timeout: 10_000 }, async () => {
   const home = agentHome(null);
   execFileSync("mkfifo", [home.file]);
-  const started = Date.now();
   assert.deepEqual(bg.readLiveSkill(home.dir, "deploy-staging"), { skip: "not_file" });
   const r = registered({ agent: home.agent });
   setVerdict("strict");
   const { out, rec } = await r.save("review", patchCall());
   assert.deepEqual(out, HELD);
   assert.equal(rec.patch_draft, "not_file");
-  assert.ok(Date.now() - started < 5_000);
 });
 
 test("must hold: a skill folder swapped for a link between the check and the open is refused", () => {
