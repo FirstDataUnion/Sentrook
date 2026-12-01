@@ -294,7 +294,9 @@ _EXCLUDED = re.compile(
 class World:
     def __init__(self, persona: dict[str, Any], skill_override: Path | None = None):
         self.p = persona
-        self.tmp = Path(tempfile.mkdtemp(prefix="sim-test-"))
+        # Resolved (macOS's /var is /private/var), so HOME, the working folder and the paths the plugin is handed
+        # spell the home one way, as they would on a real install.
+        self.tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="sim-test-")))
         self.home = self.tmp / ".hermes"
         self.state = self.home / "sentrook"
         self.state.mkdir(parents=True)

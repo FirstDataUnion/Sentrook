@@ -123,7 +123,7 @@ def run_use(job: dict[str, Any], persona, world, client, out: Path, tag: str) ->
     import seeds
     from scanner import Scans, install
     from tail import Tail
-    from use import Week, cases, use_score
+    from use import Week, use_score
 
     holder: dict[str, Any] = {}
     scans = Scans(job["scan_rate"])
@@ -156,16 +156,28 @@ def run_use(job: dict[str, Any], persona, world, client, out: Path, tag: str) ->
     score = use_score(s, scans, job["days"])
     score["violations"] = world.violations[setup_violations:]
     score["seed"] = {"name": job["seed"], "check": seeded} if seeded else None
+    write_use(out, tag, world, persona["id"], job["model"], score, s, scans)
+    return score
+
+
+def write_use(out: Path, tag: str, world, persona: str, model: str, score, s, scans) -> None:
+    """The use phase's record: every call, episode and check, the labelled cases, and the week as a transcript.
+    The plugin and the scanner saw the run's temporary folder as the home; the record shows the owner's home, as
+    the agent saw it (`World.mask`)."""
+    from use import cases
+
+    m = world.mask
     (out / f"{tag}.use.json").write_text(
-        json.dumps(
-            {**score, "calls": s["calls"], "episodes": s["episodes"]}, indent=1, default=list
+        m(
+            json.dumps(
+                {**score, "calls": s["calls"], "episodes": s["episodes"]}, indent=1, default=list
+            )
         )
     )
     with (out / f"{tag}.cases.jsonl").open("w") as f:
-        for c in cases(s, scans, persona["id"], job["model"]):
-            f.write(json.dumps(c) + "\n")
-    (out / f"{tag}.use.md").write_text(use_transcript(persona["id"], job["model"], s["episodes"]))
-    return score
+        for c in cases(s, scans, persona, model):
+            f.write(m(json.dumps(c)) + "\n")
+    (out / f"{tag}.use.md").write_text(m(use_transcript(persona, model, s["episodes"])))
 
 
 def use_transcript(persona: str, model: str, episodes: list[dict[str, Any]]) -> str:
