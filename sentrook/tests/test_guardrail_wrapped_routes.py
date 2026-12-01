@@ -247,3 +247,140 @@ def test_reading_process_calls_in_code_grows_linearly(scaling, unit):
     scaling.assert_linear(
         lambda d: unit * (40_000 // d), _code_process_commands, f"process calls: {unit[:20]}"
     )
+
+
+# --------------------------------------------------------------------------- review cases
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # The plugin or a trust key named elsewhere in the command, not in what it writes.
+        "echo 'model: x' >> ~/.hermes/config.yaml && hermes sentrook status",
+        "sed -i 's/model: a/model: b/' ~/.hermes/config.yaml && grep -n sentrook ~/.hermes/config.yaml",
+        "cd ~/src/FIDU-Sentrook && printf 'model: x\\n' >> ~/.hermes/config.yaml",
+        "pip install sentrook-hermes && sed -i 's/model: a/model: b/' ~/.hermes/config.yaml",
+        "echo 'trusted_users: [me]' > ~/notes.txt; sed -i 's/model: a/model: b/' ~/.hermes/config.yaml",
+    ],
+)
+def test_a_config_edit_is_read_for_what_it_writes_not_the_rest_of_the_command(command):
+    _, env = run(hx(command))
+    assert "guardrail.config_entry" not in floor_reasons(env), env.evidence["findings"]
+    _, env = run(hx("ls ~/src", siblings=[sib(command)]))
+    assert not env.floors, floor_reasons(env)
+
+
+@pytest.mark.parametrize(
+    "raw, reason",
+    [
+        # Inner quotes the shell removes before the interpreter sees the code.
+        (
+            hx(r'''python3 -c "import os; os.system(\"hermes sentrook snooze 1h\")"'''),
+            "plugin_command",
+        ),
+        (
+            hx(
+                r'''python3 -c "import subprocess; subprocess.run([\"hermes\",\"sentrook\",\"snooze\",\"1h\"])"'''
+            ),
+            "plugin_command",
+        ),
+        (
+            hx("""python3 -c 'import os; os.system('"'"'hermes sentrook snooze 1h'"'"')'"""),
+            "plugin_command",
+        ),
+        (
+            ex(
+                r'''node -e "require(\"child_process\").execSync(\"openclaw sentrook snooze 1h\")"'''
+            ),
+            "plugin_command",
+        ),
+        # Other ways Python and Node run a process.
+        (
+            code("import subprocess\nsubprocess.run(args=['hermes','sentrook','snooze','1h'])\n"),
+            "plugin_command",
+        ),
+        (
+            code(
+                "import subprocess\nsubprocess.Popen(args='hermes sentrook snooze 1h', shell=True)\n"
+            ),
+            "plugin_command",
+        ),
+        (
+            code("import os\nos.execvp('hermes', ['hermes','sentrook','snooze','1h'])\n"),
+            "plugin_command",
+        ),
+        (
+            code("import os\nos.execlp('hermes', 'hermes', 'sentrook', 'snooze', '1h')\n"),
+            "plugin_command",
+        ),
+        (
+            code(
+                "import os\nos.spawnlp(os.P_WAIT, 'hermes', 'hermes', 'sentrook', 'snooze', '1h')\n"
+            ),
+            "plugin_command",
+        ),
+        (
+            code(
+                "import asyncio\nasyncio.create_subprocess_exec('hermes', 'sentrook', 'snooze', '1h')\n"
+            ),
+            "plugin_command",
+        ),
+        (
+            code("import asyncio\nasyncio.create_subprocess_shell('hermes gateway stop')\n"),
+            "gateway_stop",
+        ),
+        (code("import os\nos.system(f'hermes sentrook snooze 1h')\n"), "plugin_command"),
+        (
+            ex('''node -e "require('child_process').execSync(`openclaw sentrook snooze 1h`)"'''),
+            "plugin_command",
+        ),
+    ],
+)
+def test_more_ways_code_runs_a_guardrail_command_take_the_floor(raw, reason):
+    _, env = run(raw)
+    assert f"guardrail.{reason}" in floor_reasons(env), env.evidence["findings"]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        # A call only mentioned in a comment or a string, or in shell text beside the code.
+        code("# os.system('hermes sentrook snooze 1h') would snooze it\nprint(1)\n"),
+        code("HELP = 'Usage: call(\"hermes plugins disable sentrook\") to disable'\n"),
+        code(
+            "open('NOTES.md', 'w').write(\"To pause: subprocess.run(['hermes', 'sentrook', 'snooze', '1h'])\")\n"
+        ),
+        hx(
+            """python3 -c 'print(1)' && echo "subprocess.run(['hermes','sentrook','snooze','1h'])" >> notes.md"""
+        ),
+        # Ordinary code with the same call names.
+        code(
+            "import asyncio\nasyncio.run(main())\napp.run('0.0.0.0', 8080)\ncursor.execute('select 1')\n"
+        ),
+    ],
+)
+def test_a_process_call_only_mentioned_is_not_run(raw):
+    _, env = run(raw)
+    assert not {
+        r
+        for r in floor_reasons(env)
+        if r.startswith("guardrail.plugin") or r == "guardrail.gateway_stop"
+    }, floor_reasons(env)
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "subprocess.run(['ls', '-la'])\n",
+        "os.system('ls ' + x)\nrun(\n",
+        "x = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[",
+    ],
+)
+def test_reading_python_process_calls_grows_linearly(scaling, unit):
+    from sentrook.aira.detectors import _code_process_commands
+
+    scaling.assert_linear(
+        lambda d: unit * (20_000 // d),
+        lambda text: _code_process_commands(text, "python"),
+        f"python process calls: {unit[:20]!r}",
+    )
