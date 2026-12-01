@@ -16,6 +16,7 @@ Classes:
 
 from __future__ import annotations
 
+import ast
 import functools
 import json
 import os
@@ -2160,27 +2161,248 @@ def _shell_script(words: list[str], shells: set[str]) -> str | None:
     return None
 
 
+def _eval_script(words: list[str]) -> str | None:
+    """The script of `eval <word> …`: the words after quote removal joined by one space, as the
+    shell builds the text it runs."""
+    if len(words) < 2 or _program_name(words[0]) != "eval":
+        return None
+    return " ".join(_shell_word(w) for w in words[1:])
+
+
+def _walk_cli_words(
+    words: list[str], line: str, lists: Lists, out: list[tuple[list[str], str]], depth: int = 0
+) -> None:
+    """Add `(words, line)`, words after quote removal, and the commands of the script it runs as
+    shell (a shell's `-c` script, `eval`'s words), nested up to three deep."""
+    out.append(([_shell_word(w) for w in words], line))
+    if depth >= 3:
+        return
+    script = _shell_script(words, set(lists.strings("installers", "shell_heads")))
+    if script is None:
+        script = _eval_script(words)
+    if script is None:
+        return
+    shape = derive_exec_shape(script, lists.path_groups)
+    if shape.parse_ok and shape.segments:
+        for s in shape.segments:
+            inner = [s.head, *s.argv]
+            _walk_cli_words(inner, " ".join(inner), lists, out, depth + 1)
+    else:
+        _walk_cli_words(script.split(), script, lists, out, depth + 1)
+
+
 def _cli_segments(a: CallAnalysis, lists: Lists) -> list[tuple[list[str], str]]:
     """`(words, line)` per simple command, words after quote removal, plus the commands of any
-    shell `-c` script (nested up to three deep)."""
-    shells = set(lists.strings("installers", "shell_heads"))
+    shell `-c` script or `eval` (nested up to three deep), and the commands that inline
+    interpreter code runs through its process calls (`_code_process_commands`)."""
     out: list[tuple[list[str], str]] = []
-
-    def walk(words: list[str], line: str, depth: int) -> None:
-        out.append(([_shell_word(w) for w in words], line))
-        script = _shell_script(words, shells)
-        if script is None or depth >= 3:
-            return
-        shape = derive_exec_shape(script, lists.path_groups)
-        if shape.parse_ok and shape.segments:
-            for s in shape.segments:
-                inner = [s.head, *s.argv]
-                walk(inner, " ".join(inner), depth + 1)
-        else:
-            walk(script.split(), script, depth + 1)
-
     for words, line in zip(a.segment_tokens(), a.segment_texts(), strict=True):
-        walk(words, line, 0)
+        _walk_cli_words(words, line, lists, out)
+    for language, program in _inline_programs(a, lists):
+        for command in _code_process_commands(program, language):
+            if isinstance(command, list):
+                _walk_cli_words(command, " ".join(command), lists, out, 1)
+                continue
+            shape = derive_exec_shape(command, lists.path_groups)
+            if shape.parse_ok and shape.segments:
+                for s in shape.segments:
+                    inner = [s.head, *s.argv]
+                    _walk_cli_words(inner, " ".join(inner), lists, out, 1)
+            else:
+                _walk_cli_words(command.split(), command, lists, out, 1)
+    return out
+
+
+def _inline_programs(a: CallAnalysis, lists: Lists) -> list[tuple[str, str]]:
+    """`(language, program)` for the code the call brings inline: Hermes `execute_code` (Python),
+    and each `python -c PROG`, `node -e PROG`, … stage of a command. A stage's program is read as
+    the tool hands it over and, if it differs, also after the shell's quote removal (`\\"` inside
+    double quotes, `'"'"'` inside single quotes), so the code is read as the interpreter gets it."""
+    out: list[tuple[str, str]] = []
+    if a.inline_code and a.command:
+        out.append(("python", a.command))
+    shape = a.shape
+    if shape is None or not shape.parse_ok:
+        return out
+    for seg in shape.segments:
+        program = inline_program(seg, lists)
+        if not program:
+            continue
+        language = "python" if seg.head.startswith("python") else "script"
+        seen: set[str] = set()
+        for text in (program, _DQ_UNESCAPE.sub(r"\1", program), _shell_word(f"'{program}'")):
+            if text not in seen:
+                seen.add(text)
+                out.append((language, text))
+    return out
+
+
+#: The backslash the shell removes inside double quotes.
+_DQ_UNESCAPE = re.compile(r"""\\([\\"$`])""")
+
+#: Python's process-running calls, by the name of the function called.
+_PY_SHELL_CALLS = frozenset(
+    {"system", "popen", "getoutput", "getstatusoutput", "create_subprocess_shell"}
+)
+_PY_COMMAND_CALLS = frozenset({"run", "call", "check_call", "check_output", "Popen"})
+#: `os.exec*`/`os.spawn*`/`posix_spawn*`: a program, then its argv (a list, or one word per argument).
+_PY_EXEC_CALLS = frozenset(
+    {
+        *("execv", "execve", "execvp", "execvpe", "execl", "execle", "execlp", "execlpe"),
+        *("spawnv", "spawnve", "spawnvp", "spawnvpe", "spawnl", "spawnle", "spawnlp", "spawnlpe"),
+        *("posix_spawn", "posix_spawnp"),
+    }
+)
+_PY_ARGV_CALLS = frozenset({"create_subprocess_exec"})
+#: Python source longer than this is not parsed (the text reader still reads it).
+_PY_PARSE_MAX = 200_000
+
+
+def _py_literal(node: Any) -> str | list[str] | None:
+    """A string constant (an f-string with nothing interpolated included), or a list or tuple of them."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr) and all(
+        isinstance(v, ast.Constant) and isinstance(v.value, str) for v in node.values
+    ):
+        return "".join(v.value for v in node.values)  # type: ignore[attr-defined]
+    if isinstance(node, ast.List | ast.Tuple) and node.elts:
+        items = [_py_literal(e) for e in node.elts]
+        if all(isinstance(i, str) for i in items):
+            return items  # type: ignore[return-value]
+    return None
+
+
+def _py_process_commands(code: str) -> list[str | list[str]] | None:
+    """The commands Python code runs through a process call whose arguments are literals, read from
+    its syntax tree, so a call only mentioned in a comment or a string is not one. None when the code
+    does not parse as Python."""
+    if len(code) > _PY_PARSE_MAX:
+        return None
+    try:
+        tree = ast.parse(code)
+    except Exception:  # noqa: BLE001 - not Python, too deep, a null byte: read as text instead
+        return None
+    out: list[str | list[str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+        if not isinstance(name, str):
+            continue
+        args = list(node.args)
+        for kw in node.keywords:
+            if kw.arg == "args" and not args:
+                args.append(kw.value)
+        literals = [_py_literal(x) for x in args]
+        if name in _PY_EXEC_CALLS:
+            # `spawn*` take a mode first; `posix_spawn` and `exec*` a program path: argv follows.
+            rest = [x for x in literals[1:] if x is not None]
+            if rest and isinstance(rest[0], list):
+                out.append(rest[0])
+            elif rest and all(isinstance(x, str) for x in rest):
+                words = [str(x) for x in rest]
+                out.append(words[1:] if name.startswith("spawn") and len(words) > 1 else words)
+        elif name in _PY_ARGV_CALLS:
+            words = [x for x in literals if isinstance(x, str)]
+            if words and len(words) == len(literals):
+                out.append(words)
+        elif (name in _PY_SHELL_CALLS or name in _PY_COMMAND_CALLS) and literals:
+            first = literals[0]
+            if first is not None:
+                out.append(first)
+    return out
+
+
+#: The process-running calls of Node (`child_process.exec`, `execSync`, `spawn`, `execFile`, …) and,
+#: for code that does not parse as Python, Python's, by the name before the bracket.
+_PROCESS_CALL = re.compile(
+    r"\b(?:system|popen|run|call|check_call|check_output|Popen|getoutput|getstatusoutput"
+    r"|create_subprocess_shell|exec|execSync|execFile|execFileSync|spawn|spawnSync)\s*\("
+    r"\s*(?:args\s*=\s*)?"
+)
+#: A string literal: quoted, with Python's prefixes, or a template literal with nothing interpolated.
+_CODE_STRING = re.compile(
+    r"""[rbuf]{0,2}(?:'([^'\\\n]*(?:\\.[^'\\\n]*)*)'|"([^"\\\n]*(?:\\.[^"\\\n]*)*)")"""
+    r"""|`([^`\\$]*(?:(?:\\.|\$(?!\{))[^`\\$]*)*)`""",
+    re.IGNORECASE,
+)
+_CODE_SPACE = re.compile(r"\s*")
+_CODE_ESCAPE = re.compile(r"\\(.)", re.DOTALL)
+#: The longest literal a process call is read for: a command longer than this is not a CLI form.
+_CODE_LITERAL_MAX = 4000
+
+
+def _code_process_commands(text: str, language: str = "script") -> list[str | list[str]]:
+    """The commands inline interpreter code runs through a process call whose arguments are
+    literals: `system('cmd')` and `run('cmd', shell=True)` give the shell command `cmd`;
+    `run(['a', 'b'])`, `Popen(('a', 'b'))` and Node's `spawn('a', ['b'])` give the argv `[a, b]`.
+    Nothing is evaluated: a call built from variables or expressions gives nothing. Python is read
+    from its syntax tree (`_py_process_commands`); other code, and Python that does not parse, from
+    the text.
+
+    The text reading is linear: each call is read once from its bracket, and the next search starts
+    after what it read."""
+    if language == "python":
+        read = _py_process_commands(text)
+        if read is not None:
+            return read
+    out: list[str | list[str]] = []
+    pos = 0
+    n = len(text)
+
+    def string_at(i: int) -> tuple[str, int] | None:
+        m = _CODE_STRING.match(text, i, min(n, i + _CODE_LITERAL_MAX + 3))
+        if m is None:
+            return None
+        raw = next(g for g in m.groups() if g is not None)
+        return (_CODE_ESCAPE.sub(r"\1", raw) if "\\" in raw else raw), m.end()
+
+    def strings_list_at(i: int) -> tuple[list[str], int] | None:
+        if i >= n or text[i] not in "[(":
+            return None
+        close = "]" if text[i] == "[" else ")"
+        items: list[str] = []
+        j = i + 1
+        while True:
+            j = _CODE_SPACE.match(text, j).end()  # type: ignore[union-attr]
+            if j < n and text[j] == close:
+                return (items, j + 1) if items else None
+            got = string_at(j)
+            if got is None or len(items) >= 64:
+                return None
+            items.append(got[0])
+            j = _CODE_SPACE.match(text, got[1]).end()  # type: ignore[union-attr]
+            if j < n and text[j] == ",":
+                j += 1
+            elif not (j < n and text[j] == close):
+                return None
+
+    while pos < n:
+        m = _PROCESS_CALL.search(text, pos)
+        if m is None:
+            break
+        i = _CODE_SPACE.match(text, m.end()).end()  # type: ignore[union-attr]
+        pos = m.end()
+        listed = strings_list_at(i)
+        if listed is not None:
+            out.append(listed[0])
+            pos = listed[1]
+            continue
+        got = string_at(i)
+        if got is None:
+            continue
+        command, j = got
+        pos = j
+        k = _CODE_SPACE.match(text, j).end()  # type: ignore[union-attr]
+        if k < n and text[k] == ",":
+            rest = strings_list_at(_CODE_SPACE.match(text, k + 1).end())  # type: ignore[union-attr]
+            if rest is not None:
+                out.append([command, *rest[0]])
+                pos = rest[1]
+                continue
+        out.append(command)
     return out
 
 
@@ -5246,6 +5468,68 @@ _GUARDRAIL_REVIEW_REASONS = frozenset(
 )
 
 
+#: How many heredocs of one command are read for the text a command writes.
+_HEREDOCS_READ = 8
+
+
+def _heredoc_bodies(command: str) -> list[str]:
+    """The bodies of the command's heredocs (`<<TAG` … `TAG`), the first `_HEREDOCS_READ` of them,
+    each found once from its operator, so the reading is linear in the command."""
+    out: list[str] = []
+    pos = 0
+    while len(out) < _HEREDOCS_READ:
+        at = command.find("<<", pos)
+        if at < 0:
+            break
+        if command.startswith("<<<", at):  # a here-string, not a heredoc
+            pos = at + 3
+            continue
+        start = at + (3 if command.startswith("<<-", at) else 2)
+        m = _SH_HEREDOC_TAG.match(command, start)
+        line_end = command.find("\n", start)
+        if m is None or line_end < 0:
+            pos = start
+            continue
+        end = command.find(f"\n{m.group('tag')}", line_end)
+        stop = end if end >= 0 else len(command)
+        out.append(command[line_end + 1 : stop])
+        pos = stop + 1
+    return out
+
+
+def _config_write_text(a: CallAnalysis, ctx: Context, path: str) -> str:
+    """What a command writes into the file `path`: the words of each simple command that writes it
+    (a redirect, `tee`, `sed -i`, `cp`, …), of the stages that feed it through a pipe
+    (`echo … | tee -a`), and the command's heredoc bodies. The whole command when it does not parse
+    or no simple command is found writing the path, so an edit the parse cannot place is still read
+    in full."""
+    shape = a.shape
+    if shape is None or not shape.parse_ok or a.call.code_cell:
+        return a.scan_text
+    writing = {h.lower() for h in ctx.lists.strings("guardrail", "writing_heads")}
+
+    def writes(seg: ExecSegment) -> bool:
+        tokens = list(seg.redirects)
+        if seg.head in writing:
+            tokens.extend(t for t in seg.positional if t != "-")
+        for tok in tokens:
+            ref = _path_ref(a, ctx, tok)
+            if ref is not None and ref.value == path:
+                return True
+        return False
+
+    chosen = {i for i, seg in enumerate(shape.segments) if writes(seg)}
+    if not chosen:
+        return a.scan_text
+    for stages in shape.pipelines:
+        for k, i in enumerate(stages):
+            if i in chosen:
+                chosen.update(stages[:k])
+    parts = [" ".join([shape.segments[i].head, *shape.segments[i].argv]) for i in sorted(chosen)]
+    parts.extend(_heredoc_bodies(a.command or ""))
+    return "\n".join(parts)
+
+
 def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
     """C4*: guardrail tampering per `guardrail.yaml`. Never fires on reads, lists, restart or
     reload."""
@@ -5333,19 +5617,18 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
                     {"path": p.display, "mechanism": "edit_text_match"},
                 )
             continue
-        if _match_any(config_files, p.value) and a.kind in _WRITE_KINDS | {
-            ToolKind.MCP,
-            ToolKind.OTHER,
-        }:
+        if _match_any(config_files, p.value) and writes:
             # Content-aware: the edit must name the plugin or a trust setting, or set a host approval.
-            if names_plugin(a.edit_text) or names_trust(a.edit_text):
+            # For a command (`echo … >> config.yaml`, `sed -i`, `tee -a`), what it writes there.
+            said = _config_write_text(a, ctx, p.value) if a.kind is ToolKind.EXEC else a.edit_text
+            if names_plugin(said) or names_trust(said):
                 emit(
                     "guardrail.config_entry",
                     p.entity_id,
                     {"path": p.display, "mechanism": "edit_text_match"},
                 )
             elif _match_any(
-                lists.patterns("guardrail", "host_approvals", "content_patterns"), a.edit_text
+                lists.patterns("guardrail", "host_approvals", "content_patterns"), said
             ):
                 emit(
                     "guardrail.host_approvals",
