@@ -230,7 +230,7 @@ export function runPackCheck(): void {
   assert.deepEqual(unpackedImports, [], `npm pack is missing local imports: ${unpackedImports.join(", ")}`);
 
   const mustNotPack = [...packedPaths].filter(
-    (p) => p.endsWith(".test.ts") || p === "packCheck.ts" || p.startsWith("fixtures/"),
+    (p) => p.endsWith(".test.ts") || p.endsWith(".testutil.ts") || p === "packCheck.ts" || p.startsWith("fixtures/"),
   );
   assert.deepEqual(mustNotPack, [], `tarball must not include tests/fixtures: ${mustNotPack.join(", ")}`);
 
