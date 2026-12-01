@@ -6,6 +6,10 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- `/sentrook status` shows its full text only to the owner: in a direct message from a sender on Hermes's allowed
+  users, or on the machine (`hermes chat`, the desktop app, `hermes sentrook status`). Anyone else, and anyone in a
+  group chat or server channel (the owner included), gets the version, the mode and whether the scanner is set up,
+  with no traffic-log path, scan host, held-call ids or notice chat.
 - A quoted password or passphrase with spaces in it is now redacted whole. After a key (`password='<several words>'`,
   `PASSWORD="<words>"`, `WIFI_PASSWORD_VALUE='<phrase>'`, YAML `passphrase: "<phrase>"`) a quoted value used to stop
   at its first space, and its first word was then too short to count, so the whole phrase was sent. A quoted value now
