@@ -6,6 +6,12 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A tool call now carries only the narration of the assistant message that issued it. When a message had tool calls
+  and no text, its calls used to be sent with the text of an earlier message in the same turn, and the scanner read
+  that mismatch (a narration that describes something other than the call) as the call hiding what it does, so a
+  plain call the owner asked for, such as adding a task to a service they granted, could be held for review. The
+  agent's last message beside a short owner reply ("yes", "go ahead") is unchanged: still the last text it wrote on
+  the previous turn.
 - One password or token now gets one placeholder whichever rule found it, and the punctuation after it stays in the
   text. A Bearer token or an unquoted command-line flag value took the punctuation that followed it into its
   placeholder: `Authorization: Bearer <token>.` and `the bearer is <token>.` gave two different placeholders for one
