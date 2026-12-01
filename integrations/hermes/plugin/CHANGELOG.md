@@ -6,6 +6,11 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A Telegram bot token inside the Bot API link (`https://api.telegram.org/bot<token>/sendMessage`, the way the API
+  is called) is now redacted. The token's digits come straight after `bot`, so the rule for a Telegram token never
+  matched there and the token was sent; on its own it was already redacted. The host, `/bot` and the method are kept,
+  so the scanner still sees where the call goes. A token that ends in `-`, or comes straight after an escaped newline
+  in a JSON-encoded tool result, is now redacted too.
 - A call blocked only because another call in the same step changes Sentrook's or the host's safety settings now
   tells the agent so ("did not run because another call in the same step was blocked for changing Sentrook's or the
   host's safety settings, and that stops every call in the step") instead of the other call's category. With the

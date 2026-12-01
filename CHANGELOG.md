@@ -1423,6 +1423,14 @@ Both plugins and the scanner's second pass left raw a quoted value with spaces a
 - The scanner's pass is now `redact-v17`.
 - Tests: cases both plugins and the scanner's pass run from one fixture (`integrations/fixtures/redact-quoted`), plain and JSON-encoded once and twice; one placeholder per passphrase across forms; time that grows linearly on inputs of 200,000 characters; the Hermes plugin's output against the OpenClaw plugin's `redact.ts`; and the scanner's copy of the patterns against the Hermes plugin's.
 
+### Redaction: Telegram bot tokens in the Bot API link, `redact-v18` (2026-12-01)
+A Telegram bot token (`<bot id>:A` and 34 more characters) is used inside the Bot API link, `https://api.telegram.org/bot<token>/sendMessage`. Both plugins' `telegram` shape started at a word boundary, and the digits come straight after `bot`, so the token in the link was sent raw; on its own it was caught. The scanner's second pass had no Telegram rule at all: the import skips gitleaks' rule for having no fixed prefix, so a token was never masked in a Jev view.
+- Both plugins: the token may start straight after `/bot`, or after an escaped newline or tab in a JSON-encoded result, as well as after a non-word character. It ends where no token character follows (before, a token ending in `-` was missed before `/`). The host, `/bot` and the method stay, so the scanner still sees where the call goes.
+- The scanner's pass: the same rule, written by hand (`_TELEGRAM_BOT_TOKEN`), with a test that holds it equal to the Hermes plugin's.
+- No Rookery fixture holds a Bot API link or a token of this shape, so the suite's views do not change.
+- The scanner's pass is now `redact-v18`.
+- Tests: cases both plugins and the scanner's pass run from one fixture (`integrations/fixtures/redact-telegram`), plain and JSON-encoded: the token in the link with a method, a query, a file path and a filled f-string, and on its own, must go; a variable in the link (`bot$TG`), an unfilled f-string, a time, digit runs with a colon but no token body and a chat id must stay. The Hermes plugin's output against the OpenClaw plugin's `redact.ts`.
+
 ### Siblings: a read-only plugin command no longer floors the rest of the batch (2026-12-01)
 An agent asked by its owner to "run `/sentrook why`" ran `hermes sentrook why` beside a `grep` and a `git status`, and
 all three were blocked at 100 as safety-setting changes: a sibling's guardrail finding counted on every call in the
