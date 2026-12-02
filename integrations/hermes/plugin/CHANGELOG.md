@@ -6,6 +6,11 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A scan that ran without some of its checks (the scanner reports it as degraded: one of its checks failed or timed
+  out, a lookup fell back, content was dropped or the session state was lost) now says so. The approval prompt and the
+  block message add "Ran without some checks, so protection was weaker for this call.", `/sentrook why` shows the
+  same line, and `/sentrook history` marks the scan's risk with `*` and explains the mark under the table. An allowed
+  call is not interrupted for it.
 - A memory save a cron job makes to keep track of its last run is no longer held when the scanner finds nothing in it
   a later session could act on: no command, link, address or other destination, secret or permission change, nothing
   but the write into memory for the rules, and no instruction from what the job read, loosened rule or claim about

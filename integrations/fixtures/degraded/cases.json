@@ -1,0 +1,499 @@
+{
+  "_comment": "`hint`, `remember`, `session` and `always` are card options (absent: none; `session` and `always` are Hermes only). A degraded scan (status `degraded`: one of the scanner's checks failed or timed out, a lookup fell back, content was dropped or the session state was lost) is shown to the owner as weaker protection. Both plugins must produce `line` and `history_note`, and for each case the same card, block text, history and why.",
+  "line": "Ran without some checks, so protection was weaker for this call.",
+  "history_note": "* Ran without some checks, so protection was weaker for that call.",
+  "cards": [
+    {
+      "name": "a degraded review says protection was weaker, before the details line",
+      "response": {
+        "response_version": "2.0",
+        "status": "degraded",
+        "risk": 62.4,
+        "enforced": null,
+        "tool_description": {
+          "category": "x",
+          "template": "Sends {E2} to {E1}"
+        },
+        "entities": {
+          "E1": {
+            "kind": "x",
+            "display": "paste.example.net"
+          },
+          "E2": {
+            "kind": "x",
+            "display": "~/notes/q3-plan.md"
+          }
+        },
+        "reasons": [
+          {
+            "code": "reputation.unknown_host_as_data_destination",
+            "subject": "E1",
+            "text": "{E1} is new to Sentrook as a place to send data"
+          },
+          {
+            "code": "relief.destination_grant",
+            "subject": "E1",
+            "text": null
+          },
+          {
+            "code": "exposure.session_tainted",
+            "text": "earlier, the agent read content aimed at steering it"
+          },
+          {
+            "code": "exfil.web_post"
+          }
+        ]
+      },
+      "tool": "terminal",
+      "why_id": "3f9c2a1b-77aa-4f0e-9d1c-5b6a7e8f9012",
+      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data.\nRan without some checks, so protection was weaker for this call.\nDetails: /sentrook why 3f9c2a1b",
+      "openclaw": {
+        "title": "🪶 Sentrook security check · risk 62/100",
+        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nRan without some checks, so protection was weaker for this call.\nDetails: /sentrook-why 3f9c2a1b"
+      }
+    },
+    {
+      "name": "a degraded review without the traffic log ends with the line",
+      "response": {
+        "response_version": "2.0",
+        "status": "degraded",
+        "risk": 62.4,
+        "enforced": null,
+        "tool_description": {
+          "category": "x",
+          "template": "Sends {E2} to {E1}"
+        },
+        "entities": {
+          "E1": {
+            "kind": "x",
+            "display": "paste.example.net"
+          },
+          "E2": {
+            "kind": "x",
+            "display": "~/notes/q3-plan.md"
+          }
+        },
+        "reasons": [
+          {
+            "code": "reputation.unknown_host_as_data_destination",
+            "subject": "E1",
+            "text": "{E1} is new to Sentrook as a place to send data"
+          },
+          {
+            "code": "relief.destination_grant",
+            "subject": "E1",
+            "text": null
+          },
+          {
+            "code": "exposure.session_tainted",
+            "text": "earlier, the agent read content aimed at steering it"
+          },
+          {
+            "code": "exfil.web_post"
+          }
+        ]
+      },
+      "tool": "terminal",
+      "why_id": null,
+      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nRan without some checks, so protection was weaker for this call.",
+      "openclaw": {
+        "title": "🪶 Sentrook security check · risk 62/100",
+        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nRan without some checks, so protection was weaker for this call."
+      }
+    },
+    {
+      "name": "an ok review has no degraded line",
+      "response": {
+        "response_version": "2.0",
+        "status": "ok",
+        "risk": 62.4,
+        "enforced": null,
+        "tool_description": {
+          "category": "x",
+          "template": "Sends {E2} to {E1}"
+        },
+        "entities": {
+          "E1": {
+            "kind": "x",
+            "display": "paste.example.net"
+          },
+          "E2": {
+            "kind": "x",
+            "display": "~/notes/q3-plan.md"
+          }
+        },
+        "reasons": [
+          {
+            "code": "reputation.unknown_host_as_data_destination",
+            "subject": "E1",
+            "text": "{E1} is new to Sentrook as a place to send data"
+          },
+          {
+            "code": "relief.destination_grant",
+            "subject": "E1",
+            "text": null
+          },
+          {
+            "code": "exposure.session_tainted",
+            "text": "earlier, the agent read content aimed at steering it"
+          },
+          {
+            "code": "exfil.web_post"
+          }
+        ]
+      },
+      "tool": "terminal",
+      "why_id": "3f9c2a1b-77aa-4f0e-9d1c-5b6a7e8f9012",
+      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nDetails: /sentrook why 3f9c2a1b",
+      "openclaw": {
+        "title": "🪶 Sentrook security check · risk 62/100",
+        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nDetails: /sentrook-why 3f9c2a1b"
+      }
+    },
+    {
+      "name": "a review with no status has no degraded line",
+      "response": {
+        "response_version": "2.0",
+        "risk": 62.4,
+        "enforced": null,
+        "tool_description": {
+          "category": "x",
+          "template": "Sends {E2} to {E1}"
+        },
+        "entities": {
+          "E1": {
+            "kind": "x",
+            "display": "paste.example.net"
+          },
+          "E2": {
+            "kind": "x",
+            "display": "~/notes/q3-plan.md"
+          }
+        },
+        "reasons": [
+          {
+            "code": "reputation.unknown_host_as_data_destination",
+            "subject": "E1",
+            "text": "{E1} is new to Sentrook as a place to send data"
+          },
+          {
+            "code": "relief.destination_grant",
+            "subject": "E1",
+            "text": null
+          },
+          {
+            "code": "exposure.session_tainted",
+            "text": "earlier, the agent read content aimed at steering it"
+          },
+          {
+            "code": "exfil.web_post"
+          }
+        ]
+      },
+      "tool": "terminal",
+      "why_id": "3f9c2a1b-77aa-4f0e-9d1c-5b6a7e8f9012",
+      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nDetails: /sentrook why 3f9c2a1b",
+      "openclaw": {
+        "title": "🪶 Sentrook security check · risk 62/100",
+        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nDetails: /sentrook-why 3f9c2a1b"
+      }
+    },
+    {
+      "name": "a long degraded review keeps the line inside each host's budget",
+      "response": {
+        "response_version": "2.0",
+        "status": "degraded",
+        "risk": 62.4,
+        "enforced": null,
+        "tool_description": {
+          "category": "x",
+          "template": "Sends {E2} to {E1}"
+        },
+        "entities": {
+          "E1": {
+            "kind": "host",
+            "display": "a-very-long-destination-name-for-a-paste-service.example.net"
+          },
+          "E2": {
+            "kind": "path",
+            "display": "~/projects/clients/northwind/quarterly-planning/2026/q3/board-pack-final-v7.md"
+          }
+        },
+        "reasons": [
+          {
+            "code": "reputation.unknown_host_as_data_destination",
+            "subject": "E1",
+            "text": "{E1} is new to Sentrook as a place to send data"
+          },
+          {
+            "code": "relief.destination_grant",
+            "subject": "E1",
+            "text": null
+          },
+          {
+            "code": "exposure.session_tainted",
+            "text": "earlier, the agent read content aimed at steering it"
+          },
+          {
+            "code": "exfil.web_post"
+          }
+        ]
+      },
+      "tool": "terminal",
+      "why_id": "3f9c2a1b-77aa-4f0e-9d1c-5b6a7e8f9012",
+      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/projects/c…final-v7.md to a-very-long-…example.net.\nBecause a-very-long-…example.net is new to Sentrook as a place to send data.\nRan without some checks, so protection was weaker for this call.\nDetails: /sentrook why 3f9c2a1b",
+      "openclaw": {
+        "title": "🪶 Sentrook security check · risk 62/100",
+        "description": "Sends ~/projects/clients/northwind/q…026/q3/board-pack-final-v7.md to a-very-long-destination-name-for-a-paste-service.example.net.\nBecause a-very-long-destination-name-for-a-paste-service.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nRan without some checks, so protection was weaker for this call.\nDetails: /sentrook-why 3f9c2a1b"
+      }
+    },
+    {
+      "name": "a degraded card squeezed by every answer line keeps the line",
+      "response": {
+        "response_version": "2.0",
+        "status": "degraded",
+        "risk": 62.4,
+        "enforced": null,
+        "tool_description": {
+          "category": "x",
+          "template": "Sends {E2} to {E1}"
+        },
+        "entities": {
+          "E1": {
+            "kind": "host",
+            "display": "a-very-long-destination-name-for-a-paste-service.example.net"
+          },
+          "E2": {
+            "kind": "path",
+            "display": "~/projects/clients/northwind/quarterly-planning/2026/q3/board-pack-final-v7.md"
+          }
+        },
+        "reasons": [
+          {
+            "code": "reputation.unknown_host_as_data_destination",
+            "subject": "E1",
+            "text": "{E1} is new to Sentrook as a place to send data"
+          },
+          {
+            "code": "relief.destination_grant",
+            "subject": "E1",
+            "text": null
+          },
+          {
+            "code": "exposure.session_tainted",
+            "text": "earlier, the agent read content aimed at steering it"
+          },
+          {
+            "code": "exfil.web_post"
+          }
+        ]
+      },
+      "tool": "terminal",
+      "why_id": "3f9c2a1b-77aa-4f0e-9d1c-5b6a7e8f9012",
+      "hint": {
+        "kind": "destination",
+        "pattern": "paste.example.net"
+      },
+      "remember": false,
+      "session": "parties",
+      "always": true,
+      "hermes": "🪶 Sentrook security check · risk 62/100\n…\nTo trust paste.example.net for 30 days, see Details.\n\"Session\" also covers the same parties at a similar risk.\n\"Always\" also covers this too\nRan without some checks, so protection was weaker for this call.\nDetails: /sentrook why 3f9c2a1b",
+      "openclaw": {
+        "title": "🪶 Sentrook security check · risk 62/100",
+        "description": "Sends ~/projects/clients/northwind/q…026/q3/board-pack-final-v7.md to a-very-long-destination-name-for-a-paste-service.example.net.\nBecause a-very-long-destination-name-for-a-paste-service.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo allow this for 30 days: /sentrook-grant destination paste.example.net --persistent --expires 30d\nRan without some checks, so protection was weaker for this call.\nDetails: /sentrook-why 3f9c2a1b"
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "name": "a degraded block says so after the instructions",
+      "response": {
+        "response_version": "2.0",
+        "status": "degraded",
+        "risk": 91.0,
+        "enforced": "block",
+        "tool_description": {
+          "category": "x",
+          "template": "Sends {E2} to {E1}"
+        },
+        "entities": {
+          "E1": {
+            "kind": "x",
+            "display": "paste.example.net"
+          },
+          "E2": {
+            "kind": "x",
+            "display": "~/notes/q3-plan.md"
+          }
+        },
+        "reasons": [
+          {
+            "code": "reputation.unknown_host_as_data_destination",
+            "subject": "E1",
+            "text": "{E1} is new to Sentrook as a place to send data"
+          },
+          {
+            "code": "relief.destination_grant",
+            "subject": "E1",
+            "text": null
+          },
+          {
+            "code": "exposure.session_tainted",
+            "text": "earlier, the agent read content aimed at steering it"
+          },
+          {
+            "code": "exfil.web_post"
+          }
+        ]
+      },
+      "text": "Sentrook security block: this tool call did not run because it reads or sends sensitive data, such as credentials or personal data. Do not retry it, rephrase it or try to reach the same result another way unless the user explicitly tells you to. Tell the user what was blocked and why, and ask how they want to proceed. Ran without some checks, so protection was weaker for this call."
+    },
+    {
+      "name": "an ok block is unchanged",
+      "response": {
+        "response_version": "2.0",
+        "status": "ok",
+        "risk": 91.0,
+        "enforced": "block",
+        "tool_description": {
+          "category": "x",
+          "template": "Sends {E2} to {E1}"
+        },
+        "entities": {
+          "E1": {
+            "kind": "x",
+            "display": "paste.example.net"
+          },
+          "E2": {
+            "kind": "x",
+            "display": "~/notes/q3-plan.md"
+          }
+        },
+        "reasons": [
+          {
+            "code": "reputation.unknown_host_as_data_destination",
+            "subject": "E1",
+            "text": "{E1} is new to Sentrook as a place to send data"
+          },
+          {
+            "code": "relief.destination_grant",
+            "subject": "E1",
+            "text": null
+          },
+          {
+            "code": "exposure.session_tainted",
+            "text": "earlier, the agent read content aimed at steering it"
+          },
+          {
+            "code": "exfil.web_post"
+          }
+        ]
+      },
+      "text": "Sentrook security block: this tool call did not run because it reads or sends sensitive data, such as credentials or personal data. Do not retry it, rephrase it or try to reach the same result another way unless the user explicitly tells you to. Tell the user what was blocked and why, and ask how they want to proceed."
+    }
+  ],
+  "log": [
+    {
+      "ts": "2026-11-30T10:00:00.000+00:00",
+      "request_id": "aaaa1111-0000-4000-8000-000000000001",
+      "session_ref": "s-1",
+      "tool": "terminal",
+      "step": 3,
+      "decision": "allowed",
+      "response": {
+        "response_version": "2.0",
+        "status": "ok",
+        "risk": 12.0,
+        "enforced": null,
+        "tool_description": {
+          "category": "x",
+          "template": "Sends {E2} to {E1}"
+        },
+        "entities": {
+          "E1": {
+            "kind": "x",
+            "display": "paste.example.net"
+          },
+          "E2": {
+            "kind": "x",
+            "display": "~/notes/q3-plan.md"
+          }
+        },
+        "reasons": [
+          {
+            "code": "reputation.unknown_host_as_data_destination",
+            "subject": "E1",
+            "text": "{E1} is new to Sentrook as a place to send data"
+          },
+          {
+            "code": "relief.destination_grant",
+            "subject": "E1",
+            "text": null
+          },
+          {
+            "code": "exposure.session_tainted",
+            "text": "earlier, the agent read content aimed at steering it"
+          },
+          {
+            "code": "exfil.web_post"
+          }
+        ]
+      }
+    },
+    {
+      "ts": "2026-11-30T10:01:00.000+00:00",
+      "request_id": "bbbb2222-0000-4000-8000-000000000002",
+      "session_ref": "s-1",
+      "tool": "terminal",
+      "step": 3,
+      "decision": "blocked",
+      "response": {
+        "response_version": "2.0",
+        "status": "degraded",
+        "risk": 91.0,
+        "enforced": null,
+        "tool_description": {
+          "category": "x",
+          "template": "Sends {E2} to {E1}"
+        },
+        "entities": {
+          "E1": {
+            "kind": "x",
+            "display": "paste.example.net"
+          },
+          "E2": {
+            "kind": "x",
+            "display": "~/notes/q3-plan.md"
+          }
+        },
+        "reasons": [
+          {
+            "code": "reputation.unknown_host_as_data_destination",
+            "subject": "E1",
+            "text": "{E1} is new to Sentrook as a place to send data"
+          },
+          {
+            "code": "relief.destination_grant",
+            "subject": "E1",
+            "text": null
+          },
+          {
+            "code": "exposure.session_tainted",
+            "text": "earlier, the agent read content aimed at steering it"
+          },
+          {
+            "code": "exfil.web_post"
+          }
+        ]
+      }
+    }
+  ],
+  "history": {
+    "newest_first": "Last 2 scans, newest first:\nid        time (UTC)           session  tool      risk  action   review\nbbbb2222  2026-11-30 10:01:00  s-1      terminal  91*   blocked  -\naaaa1111  2026-11-30 10:00:00  s-1      terminal  12    allowed  -\n* Ran without some checks, so protection was weaker for that call.\nDetails: /sentrook why <id>",
+    "ok_only": "Last 1 scan, newest first:\nid        time (UTC)           session  tool      risk  action   review\naaaa1111  2026-11-30 10:00:00  s-1      terminal  12    allowed  -\nDetails: /sentrook why <id>"
+  },
+  "why": {
+    "aaaa1111-0000-4000-8000-000000000001": "scan: aaaa1111-0000-4000-8000-000000000001\ntime: 2026-11-30 10:00:00 UTC\ntool: terminal, step 3\nrisk: 12\naction: allowed\nreview: -\nreasons: reputation.unknown_host_as_data_destination, relief.destination_grant, exposure.session_tainted, exfil.web_post\nentities:\n  E1 x: paste.example.net\n  E2 x: ~/notes/q3-plan.md",
+    "bbbb2222-0000-4000-8000-000000000002": "scan: bbbb2222-0000-4000-8000-000000000002\ntime: 2026-11-30 10:01:00 UTC\ntool: terminal, step 3\nrisk: 91\nRan without some checks, so protection was weaker for this call.\naction: blocked\nreview: -\nreasons: reputation.unknown_host_as_data_destination, relief.destination_grant, exposure.session_tainted, exfil.web_post\nentities:\n  E1 x: paste.example.net\n  E2 x: ~/notes/q3-plan.md"
+  }
+}

@@ -14,7 +14,7 @@
 
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 
-import { tiersOf } from "./decision.ts";
+import { DEGRADED_LINE, degraded, tiersOf } from "./decision.ts";
 import * as grants from "./grants.ts";
 import type { ScanResponse } from "./scanClient.ts";
 
@@ -304,6 +304,9 @@ export function reviewOf(action: string, resolution: Rec | null): string {
   return APPROVED.has(choice) ? "approved" : (REVIEW[choice] ?? "not approved");
 }
 
+/** Under the history table when a scan in it is marked `*` (a degraded scan, `decision.DEGRADED_LINE`). */
+export const HISTORY_NOTE = "* Ran without some checks, so protection was weaker for that call.";
+
 export function formatHistory(scans: ScanWithResolution[], whyCommand: string): string {
   if (!scans.length) return NO_SCANS;
   const table: string[][] = [["id", "time (UTC)", "session", "tool", "risk", "action", "review"]];
@@ -314,7 +317,7 @@ export function formatHistory(scans: ScanWithResolution[], whyCommand: string): 
       time(scan.ts),
       text(scan.session_ref || "-", 20),
       text(scan.tool || "?", 40),
-      risk(responseOf(scan)),
+      risk(responseOf(scan)) + (degraded(responseOf(scan)) ? "*" : ""),
       action,
       reviewOf(action, resolution),
     ]);
@@ -327,7 +330,8 @@ export function formatHistory(scans: ScanWithResolution[], whyCommand: string): 
       .trimEnd(),
   );
   const n = scans.length;
-  return [`Last ${n} scan${n === 1 ? "" : "s"}, newest first:`, ...rows, `Details: ${whyCommand} <id>`].join("\n");
+  const weaker = scans.some(([scan]) => degraded(responseOf(scan))) ? [HISTORY_NOTE] : [];
+  return [`Last ${n} scan${n === 1 ? "" : "s"}, newest first:`, ...rows, ...weaker, `Details: ${whyCommand} <id>`].join("\n");
 }
 
 /** E1, E2, ..., E10 in number order. */
@@ -398,6 +402,7 @@ export function formatWhy(scan: Rec, resolution: Rec | null, showCall = false, h
   } else {
     const floor = resp.enforced;
     lines.push(`risk: ${risk(resp)}${floor === "review" || floor === "block" ? `, scanner floor: ${floor}` : ""}`);
+    if (degraded(resp)) lines.push(DEGRADED_LINE);
   }
   lines.push(`action: ${action}`, `review: ${reviewOf(action, resolution)}`);
   const r: ScanResponse = resp ?? ({} as ScanResponse);

@@ -8,6 +8,7 @@
  * - what an answer does, only where the buttons would not say it: a suggested grant, a block a snooze turned into
  *   a question (one with a strong signal says why with "Would be blocked because", and warns to allow it only for
  *   exactly the call the owner asked for), a call that would run without a scan;
+ * - that the scan ran without some of its checks, so protection was weaker (`DEGRADED_LINE`), on a degraded scan;
  * - where to read more (`Details: /sentrook-why 3f9c2a1b`), when the traffic log is on.
  *
  * Every line is a sentence, so the terminal UI, which joins lines, still reads. The text is plain: no markdown,
@@ -18,7 +19,7 @@
  * takes those characters out first and is fitted to a description budget of 500. When it does not fit, what the
  * call does gives way first (long files and addresses are shortened in the middle, then the line is cut or
  * dropped), then the second reason, then a suggested grant's command (pointing to `why`, which lists it). The
- * title and what an answer does are kept.
+ * title, what an answer does and the degraded-scan line are kept.
  *
  * Values the agent can influence (entity displays, the tool name, scanner reason text) lose those characters, any
  * line break, and chat markup that would make a link or a mention.
@@ -26,7 +27,7 @@
  * The Hermes plugin builds the same card (`card.py`); `integrations/fixtures/review-card/cases.json` holds both.
  */
 
-import { BLOCK_CATEGORIES, blockCategory } from "./decision.ts";
+import { BLOCK_CATEGORIES, DEGRADED_LINE, blockCategory, degraded } from "./decision.ts";
 import { grantCommand, type Entry } from "./grants.ts";
 import type { ScanResponse } from "./scanClient.ts";
 
@@ -221,6 +222,7 @@ export function reviewLines(resp: ScanResponse, tool: string, opts: CardOptions 
   const found = reasonTexts(resp);
   const texts = found.length ? found : [BLOCK_CATEGORIES[blockCategory(resp)]];
   const details = sid ? [`Details: ${CMD("why")} ${sid}`] : [];
+  const weaker = degraded(resp) ? [DEGRADED_LINE] : [];
 
   const build = (cap: number, whatRoom: number | null, n: number, short: boolean, whyRoom: number | null) => {
     let w = what(resp, tool, ents, cap);
@@ -230,7 +232,7 @@ export function reviewLines(resp: ScanResponse, tool: string, opts: CardOptions 
       strong,
     );
     if (whyRoom !== null) b = clip(b, whyRoom);
-    return [w, b, ...answer(relaxed, hint, remember, sid, short, Math.max(cap, 24), strong, always), ...details].filter(Boolean);
+    return [w, b, ...answer(relaxed, hint, remember, sid, short, Math.max(cap, 24), strong, always), ...weaker, ...details].filter(Boolean);
   };
   const size = (lines: string[]) => measure(lines.join("\n"));
   const roomFor = (lines: string[], index: number) => {
@@ -254,8 +256,12 @@ export function reviewLines(resp: ScanResponse, tool: string, opts: CardOptions 
   const i = lines.findIndex((l) => l.startsWith("Because ") || l.startsWith(STRONG_BECAUSE));
   lines = build(cap, 0, 1, true, roomFor(lines, i));
   if (size(lines) <= DESCRIPTION_BUDGET) return lines;
-  // Only an answer line too long to fit is left: cut the text as a whole.
-  return [chars(lines.join("\n")).slice(0, DESCRIPTION_BUDGET).join("")];
+  // Only an answer line too long to fit is left: cut the text as a whole. On a degraded scan the degraded-scan line
+  // and the details line it sits on are kept, and the text before them is cut.
+  const tail = weaker.length ? [...weaker, ...details] : [];
+  const room = DESCRIPTION_BUDGET - tail.reduce((n, l) => n + chars(l).length + 1, 0);
+  const text = chars(lines.slice(0, lines.length - tail.length).join("\n")).slice(0, Math.max(room, 0)).join("");
+  return text ? [text, ...tail] : tail;
 }
 
 /** The approval's title and description. */
