@@ -24,6 +24,7 @@ export { providerPattern };
 import { capArgs, type Redactor } from "./redact.ts";
 import { hostRequestText, TRIGGER as SELF_EDIT_TRIGGER } from "./selfEdit.ts";
 import type { BufferedInput, HistoryEntry, Provider, RunContext, Session } from "./store.ts";
+import { trimEndChars } from "./text.ts";
 import { fromConfig, isTrustedSender, parseRef, SERVER_ID, SERVER_PLATFORMS, type Trust, trustedChat } from "./trust.ts";
 
 /** History decisions sent as `review_timed_out`. */
@@ -147,7 +148,7 @@ export function remoteIdentity(url: string): string | null {
   } catch {
     return null;
   }
-  host = host.toLowerCase().replace(/^\[(.*)\]$/, "$1").replace(/\.+$/, "");
+  host = trimEndChars(host.toLowerCase().replace(/^\[(.*)\]$/, "$1"), ".");
   return host ? `remote:${host}` : null;
 }
 
@@ -362,8 +363,12 @@ export function channelOf(v: unknown): string | null {
 export const GROUP_SEGMENT = /(^|:)(group|channel|room|space)(:|$)/i;
 /** Segments that name one person's chat. */
 export const DIRECT_SEGMENT = /(^|:)(direct|dm)(:|$)/i;
-/** A thread or topic: it belongs to the chat its key starts with. */
-export const THREAD_SUFFIX = /(?:^|:)(?:thread|topic):.*$/i;
+/**
+ * A thread or topic: it belongs to the chat its key starts with. Everything after it is the suffix, line breaks
+ * included (`.*$` without the `s` flag re-read the rest of the key from every `:thread:` in it when a line break
+ * followed).
+ */
+export const THREAD_SUFFIX = /(?:^|:)(?:thread|topic):.*$/is;
 
 export type ChatKind = "direct" | "group" | "unknown";
 
@@ -419,7 +424,9 @@ export function chatKindOfTurn(sessionKey: unknown, channel: string | null, conf
 export function groupChatOfKey(sessionKey: unknown, config: any): { platform: string; id: string } | null {
   const { main, rest } = chatOfKey(sessionKey, config);
   if (main) return null;
-  const m = /^([^:]+):(?:[^:]+:)*?(?:group|channel|room|space):(.+)$/.exec(rest);
+  // The id is everything after the first group segment, line breaks included (without the `s` flag, a line break at
+  // the end re-read the rest of the key from every group segment).
+  const m = /^([^:]+):(?:[^:]+:)*?(?:group|channel|room|space):(.+)$/s.exec(rest);
   return m ? { platform: m[1]!, id: m[2]! } : null;
 }
 
@@ -534,7 +541,7 @@ export function execPolicy(config: any): { exec_mode: string; approval_gating: b
  * the folder or scope itself).
  */
 function pieces(pattern: string): string[] {
-  pattern = pattern.replace(/\/+$/, "");
+  pattern = trimEndChars(pattern, "/");
   return (pattern.startsWith("*.") ? pattern.slice(2) : pattern).split("*").filter(Boolean);
 }
 
@@ -726,7 +733,7 @@ export function callCwd(args: unknown): string | null {
  * host than the one the pattern is written with (`raw.githubusercontent.com` for `github.com`, or a git remote).
  */
 function repoPath(pattern: string): string {
-  const rest = pattern.replace(/^[a-z][a-z0-9+.-]*:\/\//, "").replace(/\/+$/, "").replace(/\.git$/, "");
+  const rest = trimEndChars(pattern.replace(/^[a-z][a-z0-9+.-]*:\/\//, ""), "/").replace(/\.git$/, "");
   const slash = rest.indexOf("/");
   return slash < 0 ? rest : rest.slice(slash + 1);
 }
@@ -765,10 +772,10 @@ export function relevantGrants(
   const text = argsText.toLowerCase();
   let texts = [text];
   const base = opts.cwd || opts.workspace;
-  if (base) texts.push(text.replace(DOT_PATH, () => `${base.replace(/\/+$/, "").toLowerCase()}/`));
+  if (base) texts.push(text.replace(DOT_PATH, () => `${trimEndChars(base, "/").toLowerCase()}/`));
   let pats = grants.map((g) => (g.kind === "provider" ? providerPattern(g.pattern) : g.pattern).toLowerCase());
   if (opts.home) {
-    const root = opts.home.replace(/\/+$/, "").toLowerCase();
+    const root = trimEndChars(opts.home, "/").toLowerCase();
     texts = texts.map((t) => t.replaceAll("~/", `${root}/`).replaceAll("$home/", `${root}/`));
     pats = pats.map((p) => (p.startsWith("~/") ? root + p.slice(1) : p));
   }

@@ -50,6 +50,7 @@ import { actionOf, recordsBackward, reviewOf } from "./history.ts";
 import * as hold from "./hold.ts";
 import { bindingProblem, callPlatform, relevantGrants, serverIdentity } from "./planir.ts";
 import { type GrantsFile, type ProposalsFile, readTime, Store, withFileLock } from "./store.ts";
+import { trimEndChars } from "./text.ts";
 import * as trust from "./trust.ts";
 
 type Entry = Record<string, any>;
@@ -619,7 +620,7 @@ export function hostOf(item: Entry): string | null {
   }
   p = p.split(":")[0]!;
   if (p.startsWith("*.")) p = p.slice(2);
-  p = p.replace(/\.+$/, "");
+  p = trimEndChars(p, ".");
   return p || null;
 }
 
@@ -689,7 +690,7 @@ const HOME_OR_ABOVE = /^\/(?:(?:home|Users)(?:\/[^/*?[\]]+)?|root|var\/root)$/;
 
 /** A file pattern for the home folder or a folder above it. */
 export function aboveHome(pattern: string): boolean {
-  const s = pattern.trim().replace(/[/*]+$/, "");
+  const s = trimEndChars(pattern.trim(), "/*");
   return ["", "~", "$HOME", "${HOME}"].includes(s) || HOME_OR_ABOVE.test(s);
 }
 

@@ -84,7 +84,7 @@ export const PARAMETERS = {
 } as const;
 
 /** A number written as text, as Hermes coerces one to a schema's number type. */
-const NUMBER_TEXT = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\s*$/;
+const NUMBER_TEXT = /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*$/;
 
 /**
  * The `days` argument: a whole number from 1 to `MAX_DAYS` (larger ones read as `MAX_DAYS`), or a string that spells

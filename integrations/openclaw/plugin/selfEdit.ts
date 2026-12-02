@@ -40,6 +40,7 @@ import path from "node:path";
 import { textOf } from "./conversation.ts";
 import { actionOf, isBackgroundSave, recentScans } from "./history.ts";
 import type { RunContext } from "./store.ts";
+import { trimEndChars } from "./text.ts";
 
 export type SelfEditKind = "background_review" | "memory_flush" | "curator";
 export type SelfEditStore = "skills" | "memory";
@@ -57,9 +58,10 @@ const WORKSHOP_DIR = "workshop-skills";
 const DAILY_NOTE = /^(?:\.\/)?memory\/(\d{4}-\d{2}-\d{2})\.md$/;
 /**
  * The files a patch in OpenClaw's `*** Begin Patch` format touches. OpenClaw trims a header line before it reads it,
- * so a header may be indented by any whitespace.
+ * so a header may be indented by any whitespace. The indent stops at the line's start (`\s*` would also cross blank
+ * lines, which finds the same headers but re-reads a long run of blank lines from every line in it).
  */
-const PATCH_FILE = /^\s*\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm;
+const PATCH_FILE = /^[^\S\n\r\u2028\u2029]*\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm;
 
 /** The file tools a review or curator saves skills with, rooted in the Workshop directory. */
 const FILE_SAVES = new Set(["write", "edit", "apply_patch"]);
@@ -78,7 +80,7 @@ export const NO_OWNER_REQUEST =
 /** The PlanIR trigger every call of a recognised run is sent with. */
 export const TRIGGER = { kind: "system", channel: null, sender: { relation: "unknown", basis: ["none"] } };
 
-const isWorkshopDir = (dir: unknown) => typeof dir === "string" && path.basename(dir.replace(/\/+$/, "")) === WORKSHOP_DIR;
+const isWorkshopDir = (dir: unknown) => typeof dir === "string" && path.basename(trimEndChars(dir, "/")) === WORKSHOP_DIR;
 
 /**
  * Which self-editing process a run is, from its `before_prompt_build` (runId, context, prompt); null for any other
@@ -126,7 +128,7 @@ export function contentSave(tool: string, params: any): boolean {
 export function insideRoot(p: unknown, root: unknown): boolean {
   if (typeof p !== "string" || !p.trim() || typeof root !== "string" || !root) return false;
   if (p.trim().startsWith("~")) return false;
-  const r = path.normalize(root).replace(/\/+$/, "");
+  const r = trimEndChars(path.normalize(root), "/");
   const abs = path.isAbsolute(p) ? path.normalize(p) : path.normalize(path.join(r, p));
   return abs.startsWith(`${r}/`);
 }

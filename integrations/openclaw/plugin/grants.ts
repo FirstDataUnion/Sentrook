@@ -51,6 +51,7 @@ import {
   parseGrants,
   type PluginConfig,
   providerOk,
+  trimDots,
 } from "./config.ts";
 import * as folders from "./folders.ts";
 import { bindingProblem, HOST_TASK_KINDS } from "./planir.ts";
@@ -359,7 +360,7 @@ export function parseGrant(rest: string, cmd: Cmd): ParsedGrant | string {
   }
   if (kind === "credential") {
     const at = pattern.indexOf("@");
-    if (at >= 0) pattern = `${pattern.slice(0, at)}@${pattern.slice(at + 1).toLowerCase().replace(/\.+$/, "")}`;
+    if (at >= 0) pattern = `${pattern.slice(0, at)}@${trimDots(pattern.slice(at + 1).toLowerCase())}`;
     if (!credentialPatternOk(pattern)) {
       return (
         `${code(pos[1], 80)} is not a credential pattern: use \`NAME@host\`, such as ` +
