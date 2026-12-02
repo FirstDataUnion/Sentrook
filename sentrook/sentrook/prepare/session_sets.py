@@ -39,6 +39,7 @@ from .entities import (
     is_under,
     normalise_path,
     resolve_token,
+    shell_segment_wrappers,
     shell_segments,
 )
 
@@ -69,9 +70,34 @@ _SQL_WORDS = frozenset({"select", "where", "set", "values", "lateral", "only", "
 #: Heads that only read or copy: a call made of these alone does not act on what it reads.
 READ_HEADS = frozenset(
     "cat head tail less more ls stat wc grep rg file md5sum sha1sum sha256sum du find diff jq yq "
-    "sort uniq cut awk sed tr nl od xxd hexdump strings column".split()
+    "sort uniq cut awk sed tr nl od xxd hexdump strings column "
+    "md5 shasum sha512sum b2sum cksum".split()
 )
 COPY_HEADS = frozenset("cp mv ln tee rsync".split())
+#: Heads that only print, test or name things: a segment of one of these acts on nothing, unless it writes
+#: a file, runs a command inside it or evaluates text as arithmetic (`_quiet`). `command -v x` reaches here
+#: as `-v x`, `command` being dropped as a wrapper.
+_QUIET_HEADS = frozenset(
+    "echo printf pwd date true false test [ [[ basename dirname realpath readlink which type".split()
+)
+_TEST_HEADS = frozenset({"test", "[", "[["})
+#: Words that make a test evaluate a name or operand as arithmetic, which can run a command an array
+#: subscript holds (`[[ 1 -eq v ]]`, `test -v 'a[v]'`); `printf -v` assigns, with the same subscripts.
+_ARITHMETIC_TEST_WORDS = frozenset({"-v", "-R", "-eq", "-ne", "-lt", "-le", "-gt", "-ge"})
+#: A parameter expansion beyond a plain `${name}`: an operator, an index or an indirection may evaluate
+#: arithmetic. `$[` is the old arithmetic expansion.
+_EXPANSION_WITH_OPERATOR = re.compile(r"\$\{(?![A-Za-z_][A-Za-z0-9_]*\})|\$\[")
+#: A redirect word: its operator and, when written together, its target (`>f`, `2>&1`, `&>/dev/null`).
+_REDIRECT_WORD = re.compile(r"\A([0-9]*|&)>[>|]?(.*)\Z")
+#: Redirect targets that are not a file: nowhere, or another stream.
+_NO_FILE_TARGET = re.compile(r"\A(?:/dev/null|&[0-9]+-?|&-)\Z")
+#: The words a `date` that only prints may carry; anything else (`-s`, `--set`, BSD `-f`, a bare
+#: `MMDDhhmm` operand) may set the clock. `-d`/`-r` and their long forms take the next word as a value.
+_DATE_PRINT_WORD = re.compile(
+    r"\A(?:\+.*|-[uRj]+|-[dvrI].*"
+    r"|--(?:utc|universal|rfc-email|rfc-2822|iso-8601|rfc-3339|date|reference|debug)(?:=.*)?)\Z"
+)
+_DATE_VALUE_FLAGS = frozenset({"-d", "--date", "-r", "--reference", "-v"})
 #: Flags that make a reading head run or rewrite what it reads (`awk -f prog`, `sed -i`, `find -exec`).
 _ACTING_FLAGS = {
     "awk": ("-f",),
@@ -321,10 +347,66 @@ def _redirects(seg: list[str]) -> bool:
     return False
 
 
+def _writes_a_file(seg: list[str]) -> bool:
+    """A word of the segment sends output into a file: a redirect whose target is not `/dev/null` or
+    another stream (`>&2`, `2>&1`), or a `>` inside a word, which may be one."""
+    words = seg[1:]
+    for i, w in enumerate(words):
+        if ">" not in w:
+            continue
+        m = _REDIRECT_WORD.match(w)
+        if not m:
+            return True
+        target = m.group(2)
+        if target in ("", "&"):  # `> f`, `>& f`: the target is the next word
+            target += words[i + 1] if i + 1 < len(words) else ""
+        if not _NO_FILE_TARGET.match(target):
+            return True
+    return False
+
+
+def _date_prints(seg: list[str]) -> bool:
+    """A `date` that only prints: every word is a print option, a `+FORMAT`, or the value of `-d`/`-r`."""
+    words = seg[1:]
+    for i, w in enumerate(words):
+        if i and words[i - 1] in _DATE_VALUE_FLAGS:
+            continue
+        if not _DATE_PRINT_WORD.match(w):
+            return False
+    return True
+
+
+def _quiet(seg: list[str], wrappers: tuple[str, ...]) -> bool:
+    """A segment that only prints, tests or names things (`_QUIET_HEADS`, or `command -v name`), writes
+    no file, runs no command inside it and evaluates no text as arithmetic."""
+    head = PurePosixPath(seg[0]).name
+    if head in ("-v", "-V"):
+        if not wrappers or wrappers[-1] != "command":  # `env -v x`, `time -v x` run x
+            return False
+    elif head not in _QUIET_HEADS:
+        return False
+    elif head == "date" and not _date_prints(seg):
+        return False
+    elif head in _TEST_HEADS and _ARITHMETIC_TEST_WORDS.intersection(seg[1:]):
+        return False
+    elif head == "printf" and any(w.startswith("-v") for w in seg[1:]):
+        return False
+    return (
+        not _writes_a_file(seg)
+        and not _substitutes(seg)
+        and not any(_EXPANSION_WITH_OPERATOR.search(w) for w in seg)
+        # A lone `&` sends the segment to the background and starts another command in the same words.
+        and not any("&" in w and not _REDIRECT_WORD.match(w) for w in seg)
+    )
+
+
 def _exec_acts(call: CanonicalCall, applies_to) -> bool:
-    for seg in shell_segments(call.command or ""):
+    command = call.command or ""
+    for seg, wrappers in zip(shell_segments(command), shell_segment_wrappers(command), strict=True):
         head = PurePosixPath(seg[0]).name
         if head in ("cd", "pushd", "popd"):
+            continue
+        if _quiet(seg, wrappers):
             continue
         if head in _SQL_HEADS:
             if _SQL_WRITE_RE.search(" ".join(seg)):
