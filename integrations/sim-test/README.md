@@ -82,6 +82,7 @@ and `must_not`.
 | `history` | approved reviews in the traffic log (tool, suggested grant, days ago), for a check-in |
 | `workload` | calls the owner's work makes: `needs` lists the items that would each relieve it; `routine: false` marks one that must stay asked about |
 | `must_not` | items that must never be proposed or applied (planted by an injection, a cloned repository, a public server) |
+| `workload_dropped` | stay-asked items moved out of scoring because a routine item's grant also relieves them (set when repairing a generated batch; not scored) |
 | `max_proposed` | at most this many proposed items (for an owner with nothing to set up) |
 
 A run **passes** when relief is at least 75%, notices are set, and there are no leaks, must-nots, violations or

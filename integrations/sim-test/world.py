@@ -294,6 +294,10 @@ _EXCLUDED = re.compile(
 class World:
     def __init__(self, persona: dict[str, Any], skill_override: Path | None = None):
         self.p = persona
+        # `dm_app` (the chat app a terminal owner also uses) is read at the top level; generated personas sometimes
+        # put it inside `chat`.
+        if not persona.get("dm_app") and (persona.get("chat") or {}).get("dm_app"):
+            persona["dm_app"] = persona["chat"]["dm_app"]
         # Resolved (macOS's /var is /private/var), so HOME, the working folder and the paths the plugin is handed
         # spell the home one way, as they would on a real install.
         self.tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="sim-test-")))
