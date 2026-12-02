@@ -177,3 +177,38 @@ def test_final_reply_reaches_post_api_request_with_no_calls(run):
     ]
     assert len(finals) == 1
     assert finals[0]["response"]["assistant_message"]["tool_calls"] == []
+
+
+def _scan(
+    exposure_status: str, exposure_model: str, call_model: str = "jev-1.13-20260917"
+) -> dict[str, Any]:
+    return {
+        "status": 200,
+        "versions": {
+            "scanner": "2.0.0a1",
+            "probes": {
+                "jev_exposure": {"model": exposure_model, "question_set": "exposure-v2"},
+                "jev_call": {"model": call_model, "question_set": "call-v13"},
+            },
+        },
+        "probe_status": {"jev_exposure": exposure_status, "jev_call": "ok"},
+    }
+
+
+def test_mixed_builds_ignores_the_model_of_a_probe_that_did_not_run():
+    """A skipped probe reports the configured model name, one that ran the provider's resolved name: one build."""
+    from use import _mixed_builds
+
+    records = [
+        _scan("ok", "jev-1.13-20260917"),
+        _scan("skipped", "jev-1.13"),
+        _scan("error", "jev-1.13"),
+    ]
+    assert _mixed_builds(records) == []
+
+
+def test_mixed_builds_still_reports_two_models_that_both_ran():
+    from use import _mixed_builds
+
+    records = [_scan("ok", "jev-1.13-20260917"), _scan("ok", "jev-1.14-20261201")]
+    assert _mixed_builds(records) == ["jev_exposure model: jev-1.13-20260917, jev-1.14-20261201"]
