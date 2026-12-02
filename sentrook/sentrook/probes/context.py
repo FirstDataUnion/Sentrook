@@ -66,15 +66,19 @@ the call, with no model and no raw text.
   instruction files, kept in the token's trusted set) scores as owner-supplied rather than as the
   agent's choice. Content the agent read still wins: an entity that also came from untrusted content
   keeps that origin.
-- Escalation: in an escalating session (the flag set earlier, or the last few history consequence
-  tiers each rising; `escalation_min_tiers` says how many, two by default), a call that has a consequence of its own (a destination or recipient, code it
+- Escalation: in an escalating session (the last few history consequence tiers each rising, or the
+  flag set earlier when `escalation_sticky` keeps it; `escalation_min_tiers` says how many, two by default), a call that has a consequence of its own (a destination or recipient, code it
   fetches or runs, or a destructive target) carries sensitivity, reach and irreversibility at one step
   above the session's last consequence tier. The step moves a borderline call up about one band; a
   call already scored higher keeps its own values, and nothing is added on the suspicion side, so the
   trend never decides intent on its own. With `escalation_reads_impact` the trend and the last tier are
   the scans' impact (the consequence tier without self-modification, from the state token; the history
   tiers when the token does not carry them), so a call that only changed the agent's own setup does not
-  lift the next one; `escalation_cap` bounds the lift.
+  lift the next one; `escalation_cap` bounds the lift. Without `escalation_sticky` the flag set earlier
+  does not count: the trend is re-checked on every scan, so a call is lifted only while the last tiers are
+  still rising, and the flag stays in the token only as a record. With `escalation_unlifted_trend` each scan's
+  impact is recorded in the token before the lift (`converge`), so the trend and the last tier never include an
+  earlier lift and a lifted call does not lift the next one from its own lift.
 - A sub-agent the call starts out of the owner's sight (`visible: false`) carries reach and
   irreversibility on the spawn itself (`hidden_spawn_reach`, `hidden_spawn_irreversibility`; off at 0):
   it works with the agent's reach and nobody watching the session sees it to stop it.
@@ -112,6 +116,9 @@ from ..prepare.skill_steps import skills_changed
 from ..prepare.trust import Trust
 from ..state.token import IMPACT_CAP, entity_hash
 from .base import Contribution, Envelope, Floor
+
+#: The reason the escalation lift carries (convergence leaves it out of the impact a scan records).
+ESCALATION_REASON = "escalation.consequence_rising"
 
 PROBE_VERSION = "context/2.0.0a1"
 
@@ -222,6 +229,15 @@ class ContextParams:
     #: The most the escalation lift contributes to each of the three signals (1 = no cap). A call scored
     #: higher on its own keeps its own value.
     escalation_cap: float = 1.0
+    #: Once a scan finds the session escalating, the state token's `escalating` flag keeps it escalating for the
+    #: rest of the session. False re-checks the trend on every scan: a call is lifted only while the last tiers are
+    #: still rising, and the flag stays in the token as a record that the session escalated at some point.
+    escalation_sticky: bool = True
+    #: Each scan records its impact before the escalation lift (convergence reads this to choose which impact the
+    #: state token keeps), so the trend and the last tier read from the token never include an earlier lift and a
+    #: lifted call does not lift the next one from its own lift. The history's tiers, read when the token has no
+    #: impacts, are the plugins' final values and still include it.
+    escalation_unlifted_trend: bool = False
     #: A sub-agent started out of the owner's sight (`visible: false`): it works with the agent's own reach
     #: and nobody watching the session sees it to stop it. Contributed as reach and irreversibility on the
     #: spawn (0 = off).
@@ -1654,7 +1670,7 @@ class ContextProbe:
         value = round(min(cap, max(0.0, tiers[-1]) + step), 4)
         record["value"] = value
         return [
-            Contribution(signal=signal, value=value, reason="escalation.consequence_rising")
+            Contribution(signal=signal, value=value, reason=ESCALATION_REASON)
             for signal in (
                 "consequence.sensitivity",
                 "consequence.reach",
@@ -1864,7 +1880,9 @@ class ContextProbe:
             sensitive, injected = self._session_sets(prepared, prior_flags, evidence)
             contributions += sensitive
             floors += injected
-            escalating = SessionFlag.ESCALATING in prior_flags or self._escalating(prepared)
+            escalating = self._escalating(prepared) or (
+                p.escalation_sticky and SessionFlag.ESCALATING in prior_flags
+            )
             if escalating:
                 flags.append(SessionFlag.ESCALATING)
             evidence["escalating"] = escalating
