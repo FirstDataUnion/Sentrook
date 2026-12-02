@@ -18,14 +18,16 @@ credentials to the first scan, and covers grants, channel bindings, commands and
 service (sentrook.firstdataunion.org), run by First International Data Union Ltd. Recognised secrets (API keys, tokens,
 passwords) are replaced with placeholders first; other personal data, including other people's, is sent as it is. The
 service may pass the call to OpenRouter and TypeSafe (United States) to judge it. The scanner does not store scan
-content; metadata logs are kept for up to 60 days. It mints a short-lived token from identity.firstdataunion.org with
-the scan credentials kept in OpenClaw's ~/.openclaw/.env (SENTROOK_SCAN_CLIENT_ID / SENTROOK_SCAN_CLIENT_SECRET).
-openclaw sentrook login, run by the user, signs in through identity.firstdataunion.org in a browser, writes those two
-lines there and keeps a random id for the machine in ~/.openclaw/sentrook/device-id. With skillReview: allow (default)
-the redacted conversation goes with OpenClaw's own background skill and memory saves and is kept redacted on disk for up
-to 7 days for that. Apart from those two lines, writes only its own folder (~/.openclaw/sentrook); runs no shell
-commands and starts no background processes; no telemetry beyond the scans. Sentrook is a beta and does not guarantee
-protection.
+content. It mints a short-lived token from identity.firstdataunion.org with the scan credentials kept in OpenClaw's
+~/.openclaw/.env (SENTROOK_SCAN_CLIENT_ID / SENTROOK_SCAN_CLIENT_SECRET). openclaw sentrook login, run by the user,
+signs in through identity.firstdataunion.org in a browser, writes those two lines there and keeps a random id for the
+machine in ~/.openclaw/sentrook/device-id. With skillReview: allow (default) the redacted conversation goes with
+OpenClaw's own background skill and memory saves and is kept redacted on disk for up to 7 days for that. Apart from
+those two lines, writes only its own folder (~/.openclaw/sentrook). Its other network calls: the scan service's health
+check when the user runs openclaw sentrook verify, and, for a folder grant the owner sets with --follow, git ls-remote
+to that repository's own remote at most every 5 minutes; no telemetry beyond the scans. The programs it runs are git,
+for folder grants the owner sets, and OpenClaw's own openclaw cron run, when the owner allows a held cron call; it runs
+no shell commands and starts no background processes. Sentrook is a beta and does not guarantee protection.
 <!-- disclosure: end -->
 
 In short, for anyone deciding whether to install it:
@@ -36,7 +38,9 @@ In short, for anyone deciding whether to install it:
   the tool results since the last scan (capped at 256 KB), a short history of the session's earlier calls, and host
   facts (platform, versions, home and workspace paths, how OpenClaw is set to run commands). Secrets the plugin
   recognises (API keys, tokens, passwords, private keys) are replaced with placeholders before anything is sent;
-  other content, including personal data in files and messages, is sent as it is. No telemetry beyond the scans
+  other content, including personal data in files and messages, is sent as it is. Its only other network calls are
+  the scan service's health check when you run `openclaw sentrook verify` and, for a folder grant you set with
+  `--follow`, `git ls-remote` to that repository's own remote at most every 5 minutes. No telemetry beyond the scans
   themselves.
 - **OpenClaw's own saves:** with `skillReview: allow` (the default), the skill and memory saves OpenClaw makes on its
   own (the Skill Workshop review, the memory flush) are sent with the redacted part of the conversation they came
@@ -77,7 +81,9 @@ In short, for anyone deciding whether to install it:
   open `/sentrook-setup`, every job's delivery and the MCP servers in OpenClaw's config; and, to
   turn a reviewed background change to a skill into a draft, that skill's `SKILL.md`. To tell a read of its own skill
   files from any other read, it resolves the path a `read` call named; `verify` also lists the skill folders OpenClaw
-  loads for a skill with the name of one of its own. It runs no shell commands and starts no background processes.
+  loads for a skill with the name of one of its own. It runs no shell commands and starts no background processes;
+  the programs it runs are `git`, for a folder grant you set, and OpenClaw's own `openclaw cron run <job>`, when you
+  allow a call held on a cron job.
 - **Agent skills:** it ships two skills, `sentrook-guide` (how Sentrook works, for the agent to explain it) and
   `sentrook-setup` (the agent asks what is routine for you and adds it to your `/sentrook-setup` list), two agent
   tools offered only to the owner (`sentrook_setup_report`, read-only, and `sentrook_propose_setup`, which adds items
@@ -109,7 +115,8 @@ In short, for anyone deciding whether to install it:
    ```
 
 3. Sign in: `openclaw sentrook login`. Open the link it prints on any device, sign in or create a free FIDU account,
-   and approve. Until you do, Sentrook stops every tool call.
+   and approve. Until you do, Sentrook cannot check any call: it asks you about each tool call where you can answer
+   and blocks it where nobody can.
 4. Check: `openclaw sentrook verify`. Every line should start with `ok`.
 
 License: MIT. The Sentrook name and logo, including the package icon, are trademarks of First International Data

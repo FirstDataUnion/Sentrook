@@ -18,9 +18,13 @@ disclosure_details: >-
   run by the user, signs in through identity.firstdataunion.org in a browser and has Hermes store those two
   values with its own writer; it keeps a random id for the machine in HERMES_HOME/sentrook/device-id. With
   skill_review: allow (default) the redacted recent conversation goes with Hermes's own background skill and
-  memory saves and is kept redacted on disk for that. Writes only its own folder (HERMES_HOME/sentrook: traffic
-  log, grants, snooze state, held calls, conversation logs); runs no shell commands, and the only process it
-  starts is Hermes's own hermes send, for a notice; no telemetry beyond the scans. Never approves a call itself;
+  memory saves and is kept redacted on disk for that (a log not changed for 7 days is deleted). Writes only its
+  own folder (HERMES_HOME/sentrook: traffic log, grants, snooze state, held calls, conversation logs). Its other network
+  calls: the scan service's health check when the user runs hermes sentrook verify, and, for a folder grant the
+  owner sets with --follow, git ls-remote to that repository's own remote at most every 5 minutes; no telemetry
+  beyond the scans. Runs no shell commands; the programs it starts are git, for folder grants the owner sets,
+  Hermes's own hermes send, for a notice, hermes cron run, when the owner allows a held cron call, and, where
+  /proc is missing, ps, to read when a Hermes process started. Never approves a call itself;
   where nobody can answer (cron, webhooks, API server) a review holds the call and sends the owner one notice on a
   home channel with hermes send. Observe mode logs without blocking or asking.
 maintainer: FirstDataUnion
@@ -30,7 +34,7 @@ docs_url: https://github.com/FirstDataUnion/Sentrook-hermes#readme
 readme: true
 platforms: []
 known_issues:
-  - "Needs a free FIDU account: run hermes sentrook login after install. Until then, enforce mode stops every tool call."
+  - "Needs a free FIDU account: run hermes sentrook login after install. Until then no call is checked: in enforce mode (with the default on_scan_error: review) each tool call goes to Hermes's approval prompt where someone can answer, and is blocked where nobody can (cron, webhooks, API server)."
   - "YOLO switched on for a session (/yolo, hermes chat --yolo) also auto-approves Sentrook's review prompts; Sentrook's blocks still apply."
 capabilities:
   provides_middleware: []

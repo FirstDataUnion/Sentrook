@@ -31,8 +31,9 @@ Hermes keeps its files in `~/.hermes` (`/opt/data` in the Docker image, or where
 hermes plugins install FirstDataUnion/Sentrook-hermes --enable
 ```
 
-From now until you sign in (next step), Sentrook stops every tool call: it never lets a call through unchecked. Each
-block tells the agent, and you, to run `hermes sentrook login`.
+From now until you sign in (next step), Sentrook cannot check any call. With the default `on_scan_error: review`, it asks you
+about each tool call where you can answer and blocks it where nobody can (cron jobs, for example); it never lets a
+call through unasked. Each prompt and block tells the agent, and you, to run `hermes sentrook login`.
 
 ## 2. Sign in
 
@@ -1035,9 +1036,13 @@ Each scan sends one request to the Sentrook scan service, `sentrook.firstdatauni
 Data Union Ltd:
 
 - **Your request to the agent, the action about to run and its arguments, and the agent's narration** before it,
-  plus any other calls in the same batch. With the request goes whether it came from you, a scheduled job, a
-  subagent, another sender or Hermes's own background skill review, and the kind of channel it arrived on (chat,
-  API, cron and so on).
+  plus any other calls in the same batch, with their arguments. With the request goes what started the turn (your
+  message, a scheduled job, a subagent, another sender or Hermes's own background skill review), the kind of channel
+  it arrived on (chat, API, cron and so on) and whether the sender is you, someone you trust or someone else (that
+  relation and how the plugin knows it, never their id or name).
+  In a group chat or server channel, the recent channel messages and a quoted reply Hermes puts in front of the
+  message go too, with the display names Hermes gives them: they are other people's words, sent as content the agent
+  received, not as your request.
   Hermes also starts turns with its own text: when a sub-agent or a background process the agent started finishes
   (or a process matches a watch, is still running or has its watch turned off), for a kanban task's update or
   next step, and for your heartbeats, `/loop` wakeups and standing goals. None of these is counted as your
@@ -1062,12 +1067,16 @@ Data Union Ltd:
   SHA-256 of the value with a new random salt, never the value itself, and the scanner only compares it with the
   call's own arguments, which are sent anyway. Nothing about you goes on someone else's message but those addresses.
   `/sentrook me` shows what is set; `/sentrook me remove <address>` stops sending one.
-- **New tool results and file contents since the last check** (up to 256 KB; head and tail are kept), **and your
-  last 20 actions** (the session's earlier calls, arguments capped at 4 KB each; `history_limit` changes the
-  number).
+- **New tool results and file contents since the last check** (up to 256 KB each, head and tail kept; the
+  pending call's arguments have the same limit, and `input_cap_bytes` changes it), **and your last 20 actions** (the session's earlier calls, arguments capped at 4 KB each, each with its risk and tier scores, the
+  earlier scan's id, a fingerprint of the action, what happened to it, such as allowed, approved or denied by you or blocked, and whether it succeeded and how much it
+  returned; `history_limit` changes the number).
+- **Who provides the tool**: for an MCP tool, the server's name in your config and what it runs (a remote server's
+  host name, the npm or PyPI package it starts, or for any other local command a hash of it), so the scanner can tell
+  which service a call goes to.
 - **Your operating system, home and workspace folder paths, and the plugin version and build.** Folder paths can
   identify you. The build is a hash of the plugin's files, with the Git revision Hermes installed when it recorded one.
-  Also the platform, and whether Hermes's approvals and secret redaction are on.
+  Also the platform and the Hermes version, and whether Hermes's approvals and secret redaction are on.
 - **Hashed session IDs, and any grants you have set that could apply**: the grants and channel bindings whose
   pattern fits the call's arguments or the MCP server it calls (a `#name` also fits `channel:name`, and a
   `<platform>:` prefix fits a send that names that platform). References to the session and agent go too; session
@@ -1103,7 +1112,7 @@ and so is a quoted example value that only stands in for one, such as `"access_t
 `"token": "REDACTED"`. **Other personal data, including other people's, is sent as it is.**
 
 To judge a call, the scan service may pass it to OpenRouter and TypeSafe (United States). The scan service does not
-store scan content; its metadata logs are kept for up to 60 days. On your machine, the redacted traffic log keeps
+store scan content. On your machine, the redacted traffic log keeps
 records for 30 days (see below) and the conversation copies above are kept for 7 days. Sentrook is a beta and does not guarantee protection.
 
 A local copy of each scan (the redacted request and the response) is kept in `~/.hermes/sentrook/traffic.jsonl`,
@@ -1118,8 +1127,10 @@ In short, for anyone deciding whether to install it:
 
 - **Network:** it calls two services run by First Data Union: the scan service (`sentrook.firstdataunion.org`), once
   per tool call, with the redacted request described in [What is sent](#what-is-sent), and the identity service
-  (`identity.firstdataunion.org`) to exchange the scan credentials for a short-lived token (and, when you run `hermes sentrook login`, to sign in). Nothing else, and no
-  telemetry beyond the scans themselves.
+  (`identity.firstdataunion.org`) to exchange the scan credentials for a short-lived token (and, when you run `hermes sentrook login`, to sign in).
+  Its only other network calls are the scan service's health check (`/healthz`, which carries nothing about you)
+  when you run `hermes sentrook verify`, and, for a [folder grant](#trusted-folders) you set with `--follow`,
+  `git ls-remote` to that repository's own remote at most every 5 minutes. No telemetry beyond the scans themselves.
 - **Hermes's own saves:** with `skill_review: allow` (the default), the redacted recent conversation goes with each of
   Hermes's background skill and memory saves, and a redacted copy of recent messages is kept on disk to send with
   them. Set it to `review` to stop both.
@@ -1134,9 +1145,12 @@ In short, for anyone deciding whether to install it:
   list with its code, and the conversation logs above), or to the paths you set for them (`state_dir`,
   `traffic_log.path`). Besides that folder it reads Hermes's `config.yaml`, for whether approvals and secret redaction
   are on (and, when you open `/sentrook setup`, your MCP servers), and the cron jobs in `cron/jobs.json` (a running
-  job's own prompt, and every job's delivery when you open `/sentrook setup`). It runs no shell commands. The one
-  process it starts is Hermes's own `hermes send`
-  command, to send a notice above; the notice text goes to it on standard input.
+  job's own prompt, and every job's delivery when you open `/sentrook setup`). It runs no shell commands. The
+  programs it starts are Hermes's own `hermes send` command, to send a notice above (the notice text goes to it on
+  standard input); `hermes cron run <job>`, when you allow a call held on a cron job, so the job runs again at once;
+  `git`, for a folder grant you set (to record what the folder holds, and with `--follow` to ask its remote for the
+  branch tip); and, on a system without `/proc` such as macOS, `ps`, to read when a Hermes process started, so
+  `verify` and `status` can tell you which processes still run an older build.
 - **Credentials:** the scan credentials are stored and handed over by Hermes. `hermes sentrook login` (step 2), which
   you run yourself, contacts the identity service and has Hermes store the two `SENTROOK_SCAN_CLIENT_*` values with
   its own writer. It also keeps a random id for this machine in `~/.hermes/sentrook/device-id`, so signing in again
