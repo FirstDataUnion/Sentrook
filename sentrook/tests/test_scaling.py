@@ -305,6 +305,15 @@ def test_a_test_without_it_is_not(request):
     assert request.node.get_closest_marker("timing") is None
 
 
+def test_each_test_is_in_exactly_one_shard_and_the_shards_are_even():
+    from conftest import in_shard
+
+    ids = [f"sentrook/tests/test_x.py::test_{i}[case-{i % 7}]" for i in range(600)]
+    for n in (1, 2, 3):
+        assert all(sum(in_shard(t, i, n) for i in range(1, n + 1)) == 1 for t in ids)
+    assert min(sum(in_shard(t, i, 3) for t in ids) for i in (1, 2, 3)) > 150
+
+
 # ------------------------------------------------------------------------------ real work, once
 
 _QUADRATIC = re.compile(r"QQ\w*?z")  # each start scans to the end of the run of Q

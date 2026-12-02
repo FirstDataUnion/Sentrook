@@ -55,9 +55,15 @@ jobs:
         if: ${{ !cancelled() }}
         run: make test-rest
 
-  # About half the unit tests' time, on a runner of its own, so the two halves run side by side.
+  # The large-input files and the growth checks: most of the unit tests' time, split over three
+  # runners (SENTROOK_TEST_SHARD, sentrook/tests/conftest.py) that run side by side with this one.
   large-inputs:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    name: large-inputs (${{ matrix.shard }}/3)
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,6 +82,8 @@ jobs:
         run: make install
 
       - name: Unit tests, large-input files
+        env:
+          SENTROOK_TEST_SHARD: ${{ matrix.shard }}/3
         run: make test-large
 
   plugins:

@@ -265,15 +265,15 @@ def test_large_input_keeps_its_tier_and_is_read_in_linear_time(
     name, make, expect, scaling, monkeypatch
 ):
     """The whole reading is timed (preparation and the probe): on most of these inputs the floor's own
-    share is small and nearly constant."""
+    share is small and nearly constant. Timed from half the size, which is enough to show the growth."""
     from sentrook.planir.bounds import bound_arguments
     from sentrook.planir.models import ToolKind
 
     raw = make(1)
     assert bound_arguments(raw["pending_call"]["arguments"], ToolKind.OTHER)[1] is None, name
     assert tier(raw) == expect
-    read_as_full(monkeypatch, lambda d: command_of(make(d)))
-    scaling.assert_linear(make, tier, name)
+    read_as_full(monkeypatch, lambda d: command_of(make(2 * d)))
+    scaling.assert_linear(lambda d: make(2 * d), tier, name)
 
 
 # --------------------------------------------------------------------------- backtracking

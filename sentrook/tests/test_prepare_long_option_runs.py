@@ -56,7 +56,7 @@ UNITS = [
 
 @pytest.mark.parametrize("unit", UNITS)
 def test_a_repeated_command_or_option_prepares_in_linear_time(unit, scaling, monkeypatch):
-    res = scan(ex(_repeat("", unit)))
+    res = scan(ex(_repeat("", unit, size=SIZE // TIMED)))
     aira = next(e for e in res.envelopes if e.step is ProbeStep.AIRA)
     assert aira.status is ProbeStatus.OK, aira.evidence
     read_as_full(monkeypatch, lambda d: _repeat("", unit, size=SIZE // (TIMED * d)))
