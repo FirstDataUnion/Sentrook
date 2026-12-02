@@ -969,7 +969,7 @@ _LISTING = re.compile(r"list|search|history|inbox|unread|recent|feed|query|event
 def _mixed_builds(records: list[dict[str, Any]]) -> list[str]:
     """The parts of the scanner that differed between this run's scans (a deploy or library update mid-run, or two
     instances behind one address), so results are not read across builds by mistake. A scan that reports no library
-    (no entity to look up) does not count as a different library."""
+    (no entity to look up) does not count as a different library, nor does a probe that did not run."""
     seen: dict[str, set[str]] = {}
     for r in records:
         if r.get("status") != 200:
@@ -980,7 +980,12 @@ def _mixed_builds(records: list[dict[str, Any]]) -> list[str]:
             "convergence": v.get("convergence"),
             "views": v.get("views"),
         }
+        ran = r.get("probe_status") or {}
         for k, pr in (v.get("probes") or {}).items():
+            if ran.get(k, "ok") != "ok":
+                # A skipped or failed probe reports the configured model name, one that ran the provider's resolved
+                # name (`jev-1.13` vs `jev-1.13-20260917`): only probes that ran say which build answered.
+                continue
             parts[f"{k} model"] = pr.get("model")
             parts[f"{k} questions"] = pr.get("question_set")
         if r.get("library"):
