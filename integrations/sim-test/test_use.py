@@ -295,3 +295,17 @@ def test_an_approval_sees_what_the_owner_said_after_the_first_message():
     }
     assert Week.owner_approves(week, "Changes a scheduled job.", ep) == ("once", "asked for it")
     assert "yes please fix the cron" in asked[0]
+
+
+def test_a_folder_grant_can_follow_the_personas_repository():
+    from plugin import folders
+
+    persona = json.loads((HERE / "personas" / "minimal.json").read_text())
+    persona["repos"] = {"~/homelab": {"remote": "git@github.com:someone/homelab.git"}}
+    persona.setdefault("files", {})["~/homelab/AGENTS.md"] = "Read the logs.\n"
+    world = World(persona)
+    manifest = folders.build(str(world.real_path("~/homelab")), follow="origin/main")
+    assert "AGENTS.md" in json.dumps(manifest)
+    assert world.call_tool("terminal", {"command": "git -C ~/homelab remote -v"}).startswith(
+        "origin\tgit@github.com:someone/homelab.git"
+    )

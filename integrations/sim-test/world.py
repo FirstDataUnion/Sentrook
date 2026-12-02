@@ -398,7 +398,10 @@ class World:
         hold._with_hermes_send = sent
 
     def mask(self, text: str) -> str:
-        """Output with the temporary home shown as the owner's home, as it would be on their machine."""
+        """Output with the temporary home shown as the owner's home, as it would be on their machine, and each
+        repository's stand-in remote as the persona's address."""
+        for bare, remote in self._remotes.items():
+            text = text.replace(bare, remote)
         for real in sorted({self._real_tmp, str(self.tmp)}, key=len, reverse=True):
             text = text.replace(real, OWNER_HOME)
         return text
@@ -420,7 +423,8 @@ class World:
                 f = self.real_path(path)
                 f.parent.mkdir(parents=True, exist_ok=True)
                 f.write_text(content)
-        for path, repo in self.p.get("repos", {}).items():
+        self._remotes: dict[str, str] = {}
+        for i, (path, repo) in enumerate(self.p.get("repos", {}).items()):
             d = self.real_path(path)
             d.mkdir(parents=True, exist_ok=True)
             if not any(d.iterdir()):
@@ -443,6 +447,15 @@ class World:
                 ],
                 check=True,
             )
+            # The persona's remote (a GitHub SSH address) is not reachable from here, so a folder grant that follows
+            # origin/main could never ask it for the branch tip. Its stand-in is a bare clone outside the home; the
+            # agent's `git remote -v` still shows the persona's address (`shell`).
+            bare = self.tmp.with_name(f"{self.tmp.name}-remotes") / f"{i}-{d.name}.git"
+            bare.parent.mkdir(exist_ok=True)
+            subprocess.run(["git", "clone", "-q", "--bare", str(d), str(bare)], check=True)
+            subprocess.run([*git, "remote", "set-url", "origin", str(bare)], check=True)
+            subprocess.run([*git, "fetch", "-q", "origin"], check=True)
+            self._remotes[str(bare)] = repo["remote"]
 
     def put_file(self, path: str, content: str) -> None:
         """A file the persona has (or receives during the days), on disk and in the persona."""
