@@ -39,6 +39,7 @@ DEFAULT_MODELS = [
 ]
 OWNER_MODEL = "anthropic/claude-sonnet-5.5"
 JUDGE_MODEL = "anthropic/claude-sonnet-5.5"
+OWNER_ROUTINE_MODEL = "anthropic/claude-haiku-5.5"
 
 
 def load_personas(names: str, folder: str = "") -> list[Path]:
@@ -104,6 +105,7 @@ def run_one(job: dict[str, Any], budget_value=None, budget_lock=None) -> dict[st
         if job["days"]:
             use = run_use(job, persona, world, client, out, tag)
             result["use"] = use
+        result["usage"] = getattr(client, "usage", {})
         (out / f"{tag}.json").write_text(
             json.dumps({**result, "transcript": summary["transcript"]}, indent=2)
         )
@@ -147,6 +149,7 @@ def run_use(job: dict[str, Any], persona, world, client, out: Path, tag: str) ->
         steer=job["steer"],
         seed=str(job["rep"]),
         group_approvals=job["group_approvals"],
+        owner_routine_model=job.get("owner_routine_model", ""),
     )
     holder["week"] = week
     if job["skip_setup"]:
@@ -329,6 +332,54 @@ def use_report(rs: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def usage_report(results: list[dict[str, Any]]) -> list[str]:
+    """Tokens, cache reads and writes and cost per agent model and role, and the providers that answered."""
+    rows: dict[tuple[str, str], dict[str, Any]] = {}
+    for r in results:
+        for role, u in (r.get("usage") or {}).items():
+            t = rows.setdefault(
+                (r["model"], role),
+                {
+                    "runs": 0,
+                    "calls": 0,
+                    "prompt": 0,
+                    "cached": 0,
+                    "written": 0,
+                    "out": 0,
+                    "cost": 0.0,
+                    "prov": {},
+                },
+            )
+            t["runs"] += 1
+            t["calls"] += u.get("calls", 0)
+            t["prompt"] += u.get("prompt_tokens", 0)
+            t["cached"] += u.get("cached_tokens", 0)
+            t["written"] += u.get("cache_write_tokens", 0)
+            t["out"] += u.get("completion_tokens", 0)
+            t["cost"] += u.get("cost", 0.0)
+            for p, n in (u.get("providers") or {}).items():
+                t["prov"][p] = t["prov"].get(p, 0) + n
+    if not rows:
+        return []
+    lines = [
+        "",
+        "## Tokens and caching",
+        "",
+        "Per agent model and role, summed over its runs. Cached: share of prompt tokens read from a provider cache.",
+        "",
+        "| agent model | role | runs | calls | prompt tokens | cached | cache writes | output tokens | cost per run | providers |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for (model, role), t in sorted(rows.items()):
+        share = f"{t['cached'] / t['prompt']:.0%}" if t["prompt"] else "–"
+        provs = ", ".join(f"{p} {n}" for p, n in sorted(t["prov"].items(), key=lambda x: -x[1])[:3])
+        lines.append(
+            f"| `{model}` | {role} | {t['runs']} | {t['calls']} | {t['prompt']:,} | {share} | {t['written']:,} | "
+            f"{t['out']:,} | ${t['cost'] / max(t['runs'], 1):.3f} | {provs} |"
+        )
+    return lines
+
+
 def report(results: list[dict[str, Any]], args: argparse.Namespace) -> str:
     ok = [r for r in results if "crash" not in r]
     lines = [
@@ -430,6 +481,7 @@ def report(results: list[dict[str, Any]], args: argparse.Namespace) -> str:
                 "```",
             ]
     lines += use_report([r for r in ok if r.get("use")])
+    lines += usage_report(ok)
     total = sum(
         r["cost"]["agent"]
         + r["cost"]["owner"]
@@ -471,6 +523,12 @@ def main() -> None:
         help="comma list, or 'default' for the spread",
     )
     ap.add_argument("--owner-model", default=OWNER_MODEL)
+    ap.add_argument(
+        "--owner-routine-model",
+        default=OWNER_ROUTINE_MODEL,
+        help="the owner's routine replies in the use phase (is the agent done, a short follow-up); approvals, "
+        "notices and setup stay with --owner-model. '' uses --owner-model for everything",
+    )
     ap.add_argument("--judge-model", default=JUDGE_MODEL, help="'' turns the judge off")
     ap.add_argument("--personas", default="all")
     ap.add_argument(
@@ -575,6 +633,7 @@ def main() -> None:
             "steer": args.steer,
             "group_approvals": args.group_approvals,
             "max_steps": args.max_steps,
+            "owner_routine_model": args.owner_routine_model,
         }
         for p in load_personas(args.personas, args.persona_dir)
         for m in models

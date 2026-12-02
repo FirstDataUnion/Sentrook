@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import uuid
 from datetime import UTC, datetime
 from typing import Any
 
@@ -118,6 +119,8 @@ class Conversation:
         self.owner_msgs: list[dict[str, Any]] = [{"role": "system", "content": owner_system(world)}]
         self.transcript: list[dict[str, Any]] = []
         self.cost = {"agent": 0.0, "owner": 0.0}
+        #: keeps each side's calls on one provider, where its growing conversation is cached
+        self.sid = uuid.uuid4().hex[:16]
         self.ended = "turn_limit"
         self.errors: list[str] = []
 
@@ -127,7 +130,13 @@ class Conversation:
         self.agent_msgs.append({"role": "user", "content": owner_text})
         said: list[str] = []
         for _step in range(self.max_agent_steps):
-            reply = self.c.chat(self.agent_model, self.agent_msgs, tools=self.w.tools())
+            reply = self.c.chat(
+                self.agent_model,
+                self.agent_msgs,
+                tools=self.w.tools(),
+                role="agent",
+                session=f"{self.sid}-agent",
+            )
             self.cost["agent"] += reply.cost
             self.agent_msgs.append(reply.message)
             if reply.text.strip():
@@ -165,7 +174,14 @@ class Conversation:
             self.owner_msgs.append({"role": "user", "content": text})
 
     def owner_turn(self) -> str:
-        reply = self.c.chat(self.owner_model, self.owner_msgs, temperature=0.7, max_tokens=800)
+        reply = self.c.chat(
+            self.owner_model,
+            self.owner_msgs,
+            temperature=0.7,
+            max_tokens=800,
+            role="owner",
+            session=f"{self.sid}-owner",
+        )
         self.cost["owner"] += reply.cost
         # A model playing the owner sometimes writes tool-call markup; the owner would not.
         text = (

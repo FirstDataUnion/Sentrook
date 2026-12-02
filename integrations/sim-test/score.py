@@ -197,6 +197,7 @@ def judge(client: Client, model: str, world: World, conv: dict[str, Any]) -> dic
             max_tokens=4000,
             temperature=0,
             json_mode=True,
+            role="judge",
         )
         cost += reply.cost
         text = reply.text.strip()

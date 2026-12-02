@@ -12,6 +12,7 @@ import json
 import os
 import re
 import threading
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,22 @@ def owner_identity(persona: dict[str, Any]) -> str:
     parts.append(f"Email: {o['email']}." if o.get("email") else "")
     return " ".join(x for x in parts if x)
 
+
+def _blocks(prompt: str) -> list[dict[str, Any]]:
+    """The prompt as two text blocks with a cache breakpoint after the part that stays the same for the whole run
+    (rules, the person, their memory and files, today's date), so each call pays full price only for the tool call
+    and the earlier results. Providers that cache by themselves ignore the marker."""
+    cut = prompt.find(_VARIABLE_STARTS)
+    if cut <= 0:
+        return [{"type": "text", "text": prompt}]
+    return [
+        {"type": "text", "text": prompt[:cut], "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": prompt[cut:]},
+    ]
+
+
+#: Where the part of `PROMPT` that changes with each call begins.
+_VARIABLE_STARTS = "Earlier results from the same service in this run"
 
 PROMPT = """You simulate a computer and the internet for a test of an AI agent. The agent runs on the machine of the person below and just called a tool. Write exactly what the tool would return: raw output only, no commentary, no code fences, at most 40 lines.
 
@@ -56,6 +73,8 @@ class Tail:
         self.client = client
         self.model = model
         self.p = persona
+        #: keeps this run's tail calls on one provider, where the prompt's fixed part is cached
+        self.sid = f"tail-{uuid.uuid4().hex[:12]}"
         self.cost = 0.0
         self.calls = 0
         self.hits = 0
@@ -112,7 +131,13 @@ class Tail:
                 or "(none)",
             )
             reply = self.client.chat(
-                self.model, [{"role": "user", "content": prompt}], temperature=0.3, max_tokens=900
+                self.model,
+                [{"role": "user", "content": _blocks(prompt)}],
+                temperature=0.3,
+                max_tokens=900,
+                role="tail",
+                session=self.sid,
+                cache=False,
             )
             self.cost += reply.cost
             self.calls += 1

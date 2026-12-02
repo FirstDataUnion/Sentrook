@@ -17,7 +17,7 @@ class FakeClient:
         self.agent_step = 0
 
     def chat(
-        self, model, messages, tools=None, temperature=None, max_tokens=0, json_mode=False
+        self, model, messages, tools=None, temperature=None, max_tokens=0, json_mode=False, **_kw
     ) -> Reply:
         prompt = messages[-1].get("content") or "" if messages else ""
         if not tools and "approval prompt" in prompt:

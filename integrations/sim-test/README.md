@@ -146,6 +146,14 @@ dataset.
 The report warns when a run's scans came from more than one scanner build (a deploy or a library update mid-run, or
 two instances behind one address): compare results only within a build.
 
+**Cost.** Claude calls carry a cache breakpoint (the whole conversation for the agent and the owner's setup chat;
+the fixed part of the tail's prompt), and every conversation sends a `session_id` so OpenRouter keeps it on the
+provider that holds its cache; OpenAI, DeepSeek, Gemini, Z.ai and Moonshot cache by themselves. DeepSeek is pinned to
+two fp8 hosts (`llm.PROVIDERS`) so every run is served the same way. The owner's routine replies in the use phase (is
+the agent done, a short follow-up) go to `--owner-routine-model` (Haiku by default); approvals, notices and setup stay
+with `--owner-model`. The report's "Tokens and caching" table shows tokens, cache reads and writes, cost and the
+answering providers per model and role.
+
 **Running in batches.** A large run can go in batches, checked between them, so a broken batch stops the spend.
 `run.py --combine <run dir> <run dir> ... --out <folder>` then writes one report over all of them, as if they were one
 run.

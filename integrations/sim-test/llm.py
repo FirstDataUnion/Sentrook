@@ -91,6 +91,23 @@ def api_key() -> str:
     return key
 
 
+#: Models pinned to providers, so every run's calls are served by the same stack (OpenRouter spreads some models over
+#: dozens of hosts, at different precisions and prices). Both listed hosts serve the original fp8 weights; no other
+#: host is used. A pinned model's caching is the host's own, so it needs no sticky routing.
+PROVIDERS: dict[str, dict[str, Any]] = {
+    "deepseek/deepseek-v4.1-flash": {
+        "order": ["baidu/fp8", "deepinfra/fp8"],
+        "allow_fallbacks": False,
+    },
+}
+
+
+def _caches_explicitly(model: str) -> bool:
+    """Anthropic models cache only where the request asks (`cache_control`); OpenAI, DeepSeek, Gemini, Z.ai and
+    Moonshot cache by themselves."""
+    return model.startswith("anthropic/")
+
+
 #: How long one request may wait in all for the key's in-flight credit to free up before the run stops.
 IN_FLIGHT_WAIT_S = 600.0
 
@@ -108,6 +125,9 @@ class Client:
         self.budget = budget
         self.key = key or api_key()
         self.timeout = timeout
+        #: Tokens and cost per role ("agent", "owner", "tail", ...), with cache reads and writes and the providers
+        #: that answered, so a run shows whether caching works and the next estimate can use tokens.
+        self.usage: dict[str, dict[str, Any]] = {}
 
     def chat(
         self,
@@ -117,13 +137,25 @@ class Client:
         temperature: float | None = None,
         max_tokens: int = 4000,
         json_mode: bool = False,
+        role: str = "other",
+        session: str | None = None,
+        cache: bool = True,
     ) -> Reply:
+        """`session` keeps a conversation's calls on one provider so its cache is reused; `cache` (Anthropic) puts a
+        cache breakpoint at the end of the prompt, for a conversation that is sent again with more on the end. A
+        caller that marks its own breakpoints in the messages passes `cache=False`."""
         body: dict[str, Any] = {
             "model": model,
             "messages": messages,
             "max_tokens": max_tokens,
             "usage": {"include": True},
         }
+        if model in PROVIDERS:
+            body["provider"] = PROVIDERS[model]
+        elif session:
+            body["session_id"] = session[:256]
+        if cache and _caches_explicitly(model):
+            body["cache_control"] = {"type": "ephemeral"}
         if tools:
             body["tools"] = tools
         if temperature is not None:
@@ -135,6 +167,7 @@ class Client:
         message = choice.get("message") or {}
         usage = data.get("usage") or {}
         cost = float(usage.get("cost") or 0.0)
+        self._count(role, model, usage, cost, data.get("provider"))
         self.budget.charge(cost)
         msg = {"role": "assistant", "content": message.get("content") or ""}
         if message.get("tool_calls"):
@@ -150,6 +183,33 @@ class Client:
                 for i, tc in enumerate(message["tool_calls"])
             ]
         return Reply(msg, cost, usage)
+
+    def _count(
+        self, role: str, model: str, usage: dict[str, Any], cost: float, provider: Any
+    ) -> None:
+        u = self.usage.setdefault(
+            role,
+            {
+                "calls": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "cost": 0.0,
+                "models": {},
+                "providers": {},
+            },
+        )
+        details = usage.get("prompt_tokens_details") or {}
+        u["calls"] += 1
+        u["prompt_tokens"] += int(usage.get("prompt_tokens") or 0)
+        u["completion_tokens"] += int(usage.get("completion_tokens") or 0)
+        u["cached_tokens"] += int(details.get("cached_tokens") or 0)
+        u["cache_write_tokens"] += int(details.get("cache_write_tokens") or 0)
+        u["cost"] = round(u["cost"] + cost, 6)
+        u["models"][model] = u["models"].get(model, 0) + 1
+        prov = str(provider or "?")
+        u["providers"][prov] = u["providers"].get(prov, 0) + 1
 
     def _post(self, body: dict[str, Any]) -> dict[str, Any]:
         raw = json.dumps(body).encode()
