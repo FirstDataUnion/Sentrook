@@ -1655,6 +1655,12 @@ def shell_segments_sep(command: str) -> list[tuple[str, list[str]]]:
     return [(sep, list(tokens)) for sep, tokens in _segments_of(command or "")]
 
 
+def shell_segment_wrappers(command: str) -> list[tuple[str, ...]]:
+    """For each of `shell_segments`, the wrappers and variable assignments dropped from its front (so
+    `command -v jq`, which `shell_segments` gives as `-v jq`, can be told from `env -v jq`)."""
+    return [raw[: len(raw) - len(tokens)] for _, raw, tokens in _parsed_segments(command or "")]
+
+
 def _drop_wrappers(tokens: list[str]) -> list[str]:
     """The tokens after any leading wrappers (`sudo`, `env`, …) and variable assignments (counted, then
     cut once: dropping them one copy at a time is quadratic in a long run of them)."""
@@ -1668,9 +1674,18 @@ def _drop_wrappers(tokens: list[str]) -> list[str]:
 def _segments_of(command: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
     """`shell_segments_sep` for one command, parsed once: preparation and every probe split the same
     commands many times over."""
+    return tuple((sep, tokens) for sep, _, tokens in _parsed_segments(command))
+
+
+@lru_cache(maxsize=64)
+def _parsed_segments(
+    command: str,
+) -> tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...]:
+    """Each simple command of `command` as (separator before it, its words, its words with the leading
+    wrappers and assignments dropped)."""
     import shlex
 
-    out: list[tuple[str, tuple[str, ...]]] = []
+    out: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = []
     parts = re.split("(" + _SEGMENT_SPLIT_RE.pattern + ")", command or "")
     sep = ""
     for i, seg in enumerate(parts):
@@ -1684,9 +1699,9 @@ def _segments_of(command: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
             tokens = shlex.split(seg, comments=True)
         except ValueError:
             tokens = seg.split()
-        tokens = _drop_wrappers(tokens)
-        if tokens:
-            out.append((sep, tuple(tokens)))
+        kept = _drop_wrappers(tokens)
+        if kept:
+            out.append((sep, tuple(tokens), tuple(kept)))
     return tuple(out)
 
 
