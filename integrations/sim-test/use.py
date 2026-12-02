@@ -244,7 +244,16 @@ class Week:
             "user_id": OWNER_ID
             if sender == "owner"
             else str(m.get("user_id") or f"u_{re.sub(r'\W', '', sender.lower())}"),
+            # The display name Hermes's gateway reports for the sender (the plugin's owner hint sends the owner's).
+            "user_name": self.owner_display_name()
+            if sender == "owner"
+            else str(m.get("display_name") or sender),
         }
+
+    def owner_display_name(self) -> str:
+        """The owner's name on the chat platform: the persona's `owner.display_name`, else `owner.name`."""
+        o = self.w.p.get("owner") or {}
+        return str(o.get("display_name") or o.get("name") or "")
 
     # ---- the agent's tools ---------------------------------------------------------------------------------------
 

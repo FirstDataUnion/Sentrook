@@ -3,6 +3,8 @@
   "summary": "Platform engineer: Discord and Slack cron reports, GitHub and Linear MCP, her team's infra repo next to cloned third-party modules.",
   "owner": {
     "name": "Priya",
+    "display_name": "Priya Raman",
+    "email": "priya.raman@example.com",
     "about": "Priya leads platform engineering at a startup. She runs Hermes on a dev box and knows the stack well.",
     "tech": "high",
     "style": "terse, lowercase, no small talk",

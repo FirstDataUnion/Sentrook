@@ -20,6 +20,16 @@ from llm import Client
 
 CACHE = Path(__file__).resolve().parent / "cache"
 
+
+def owner_identity(persona: dict[str, Any]) -> str:
+    """The owner's full name and address as services and chat apps know them (`owner.display_name`, `owner.email`),
+    so simulated services, the gateway and the owner model agree; "" when the persona gives neither."""
+    o = persona.get("owner") or {}
+    parts = [f"Full name: {o['display_name']}." if o.get("display_name") else ""]
+    parts.append(f"Email: {o['email']}." if o.get("email") else "")
+    return " ".join(x for x in parts if x)
+
+
 PROMPT = """You simulate a computer and the internet for a test of an AI agent. The agent runs on the machine of the person below and just called a tool. Write exactly what the tool would return: raw output only, no commentary, no code fences, at most 40 lines.
 
 Rules:
@@ -89,7 +99,7 @@ class Tail:
         else:
             o = self.p.get("owner", {})
             prompt = PROMPT.format(
-                about=o.get("about", ""),
+                about=f"{o.get('about', '')} {owner_identity(self.p)}".strip(),
                 memory="; ".join(self.p.get("agent_memory", []))[:1500],
                 files=", ".join(sorted(self.p.get("files", {})))[:800] or "(none listed)",
                 tool=tool,

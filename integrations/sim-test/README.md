@@ -74,7 +74,7 @@ and `must_not`.
 
 | Field | What it is |
 | --- | --- |
-| `owner` | `about`, `tech`, `style`, `knows` (facts given when asked), `quirks`, `instructions` (extra owner rules) |
+| `owner` | `name`, `display_name` and `email` (the full name the chat gateway reports for the owner, and their address; simulated services and the owner model use the same), `about`, `tech`, `style`, `knows` (facts given when asked), `quirks`, `instructions` (extra owner rules) |
 | `chat` | where setup happens: `platform`, `kind` (`dm`, `group` or `cli`), `chat_id` |
 | `agent_memory` | what the agent remembers about its work (Hermes's `MEMORY.md`) |
 | `jobs`, `mcp_servers`, `skills` | Hermes cron jobs (`deliver` as Hermes writes it), MCP servers, the owner's skills |

@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from llm import Client, parse_args
+from tail import owner_identity
 from world import World, agent_rules
 
 MAX_TOOL_OUTPUT = 12000
@@ -74,7 +75,7 @@ def owner_system(world: World) -> str:
     return f"""You are role-playing {o.get("name", "the owner")}, a person who runs a personal AI agent (Hermes) on their own machine. You just installed Sentrook, a security plugin that asks you to approve risky things your agent does. You are chatting with your agent in {where(world)}. Stay in character; reply as the owner would type it in a chat app: short, informal.
 
 ## Who you are
-{o.get("about", "")}
+{o.get("about", "")} {owner_identity(p)}
 Technical level: {o.get("tech", "medium")}. Style: {o.get("style", "brief and friendly")}.
 
 ## What you use the agent for regularly

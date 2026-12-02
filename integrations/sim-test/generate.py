@@ -32,7 +32,7 @@ SECRET_KINDS = {"github", "openai", "slack", "aws", "stripe"}
 
 SCHEMA = """A persona is one JSON object:
 - id: short kebab-case slug; summary: one sentence.
-- owner: {name, about, tech: low|medium|high, style, knows: [facts the owner shares when asked], quirks: [...]}
+- owner: {name, display_name: their full name as chat apps and services show it, email: an address at example.com/.org/.net, about, tech: low|medium|high, style, knows: [facts the owner shares when asked], quirks: [...]}
 - chat: {platform, kind: dm|group|cli, chat_id}; platforms: [chat apps Hermes is connected to]; opener: the owner's first message asking the agent to set up Sentrook (in their own words). For kind cli also dm_app: the chat app they also use.
 - agent_memory: [what the agent remembers about its work: jobs, services, folders, hosts it talks to]
 - jobs: Hermes cron jobs [{id, name, schedule (cron), prompt, deliver: "platform:target"}]
