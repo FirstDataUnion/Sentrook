@@ -18,6 +18,7 @@ import { afterEach, beforeEach, test } from "node:test";
 
 import { clearScanTokenCache } from "./auth.ts";
 import { ERROR_CAUSES } from "./card.ts";
+import { DEGRADED_LINE } from "./decision.ts";
 import * as consent from "./consent.ts";
 import { SIGN_IN_FIXES } from "./scanErrorPolicy.ts";
 import { formatHistory, recentScans, actionOf, reviewOf } from "./history.ts";
@@ -1188,3 +1189,38 @@ for (const missing of ["SENTROOK_SCAN_CLIENT_ID", "SENTROOK_SCAN_CLIENT_SECRET"]
     assert.deepEqual(scans, []);
   });
 }
+
+// ---- a degraded scan -------------------------------------------------------------------------------------
+
+test("a degraded review tells the owner protection was weaker", async () => {
+  const r = registered();
+  reply = { risk: 62, enforced: null, status: "degraded" };
+  const chat = await r.send("user", "chat-1");
+  assert.ok(chat.out.requireApproval.description.split("\n").includes(DEGRADED_LINE));
+  assert.equal(chat.rec.response.status, "degraded", "why and history read the status from the logged scan");
+  reply = { risk: 62, enforced: null, status: "ok" };
+  const ok = await r.send("user", "chat-2");
+  assert.ok(!ok.out.requireApproval.description.includes(DEGRADED_LINE));
+});
+
+test("a degraded block tells the agent protection was weaker; an ok one does not", async () => {
+  const r = registered();
+  reply = { risk: 95, enforced: "block", status: "degraded" };
+  const blocked = await cronSend(r, "cron-1");
+  assert.equal(blocked.out.block, true);
+  assert.ok(blocked.out.blockReason.endsWith(` ${DEGRADED_LINE}`));
+  reply = { risk: 95, enforced: "block", status: "ok" };
+  const ok = await cronSend(r, "cron-2");
+  assert.ok(!ok.out.blockReason.includes(DEGRADED_LINE));
+});
+
+test("an allowed degraded call is not interrupted", async () => {
+  // Must stay silent: a degraded scan that allows the call shows nothing at the time and sends no notice.
+  const r = registered();
+  await r.command("sentrook-notify", "here");
+  reply = { risk: 5, enforced: null, status: "degraded" };
+  const { out, rec } = await cronSend(r, "cron-1");
+  assert.equal(out, undefined);
+  assert.equal(rec.decision, "allowed");
+  assert.deepEqual(r.sent, []);
+});

@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from . import grants
-from .decision import tiers_of
+from .decision import DEGRADED_LINE, degraded, tiers_of
 
 HISTORY_DEFAULT = 10
 HISTORY_MAX = 50
@@ -396,6 +396,10 @@ def review_of(
     return "approved" if choice in _APPROVED else _REVIEW.get(choice, "not approved")
 
 
+#: Under the history table when a scan in it is marked `*` (a degraded scan, `decision.DEGRADED_LINE`).
+HISTORY_NOTE = "* Ran without some checks, so protection was weaker for that call."
+
+
 def format_history(
     scans: list[tuple[dict[str, Any], dict[str, Any] | None]], why_command: str
 ) -> str:
@@ -410,11 +414,12 @@ def format_history(
                 _time(scan.get("ts")),
                 _text(scan.get("session_ref") or "-", 20),
                 _text(scan.get("tool") or "?", 40),
-                _risk(_response(scan)),
+                _risk(_response(scan)) + ("*" if degraded(_response(scan)) else ""),
                 action,
                 review_of(action, resolution, scan),
             )
         )
+    weaker = any(degraded(_response(scan)) for scan, _ in scans)
     widths = [max(len(row[i]) for row in table) for i in range(len(table[0]))]
     rows = [
         "  ".join(c.ljust(w) for c, w in zip(row, widths, strict=True)).rstrip() for row in table
@@ -424,6 +429,7 @@ def format_history(
         (
             f"Last {n} scan{'' if n == 1 else 's'}, newest first:",
             *rows,
+            *([HISTORY_NOTE] if weaker else []),
             f"Details: {why_command} <id>",
         )
     )
@@ -511,6 +517,8 @@ def format_why(
             f"risk: {_risk(resp)}"
             + (f", scanner floor: {floor}" if floor in ("review", "block") else "")
         )
+        if degraded(resp):
+            lines.append(DEGRADED_LINE)
     lines += [f"action: {action}", f"review: {review_of(action, resolution, scan)}"]
     resp = resp or {}
     scores = _scores(resp)

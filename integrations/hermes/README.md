@@ -1014,6 +1014,11 @@ the scan failed sends the notice described above. In observe mode the failure is
 traffic log records these scans with decision `blocked_on_error` or `allowed_on_error`, and `/sentrook history` shows
 them as scan errors.
 
+A scan that ran without some of its checks (one failed or timed out, for example) still decides the call, but
+protection was weaker: the approval prompt, the block message and `/sentrook why` add "Ran without some checks, so
+protection was weaker for this call.", `/sentrook history` marks its risk with `*` and explains the mark under the
+table, and an allowed call is not interrupted for it.
+
 ## Observe mode
 
 In observe mode Sentrook scores and logs every call but never blocks or asks. Use it to try Sentrook before trusting

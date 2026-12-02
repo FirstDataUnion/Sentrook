@@ -8,6 +8,7 @@ One fact per line, in this order:
   answer covers, a block a snooze turned into a question (one with a strong signal says why with "Would be blocked
   because", and warns to allow it only for exactly the call the owner asked for), a call that would run without a
   scan;
+- that the scan ran without some of its checks, so protection was weaker (`DEGRADED_LINE`), on a degraded scan;
 - where to read more (`Details: /sentrook why 3f9c2a1b`), when the traffic log is on.
 
 Every line is a sentence, so a surface that joins lines (the OpenClaw terminal UI) still reads. The text is plain:
@@ -17,8 +18,8 @@ Each host bounds the text, and a card over the bound is cut by the host (Hermes 
 refused (OpenClaw, over 80 for the title or 512 for the description, which blocks the call). The card is fitted
 to the host's budget, measured the way the strictest surface measures it. When it does not fit, what the call
 does gives way first (long files and addresses are shortened in the middle, then the line is cut or dropped), then
-the second reason, then a suggested grant's command (pointing to `why`, which lists it). The header and what an
-answer does are kept.
+the second reason, then a suggested grant's command (pointing to `why`, which lists it). The header, what an
+answer does and the degraded-scan line are kept.
 
 Values the agent can influence (entity displays, the tool name, scanner reason text) lose characters that some host
 escapes into visible codes or that would start a new line, and chat markup that would make a link or a mention.
@@ -35,7 +36,7 @@ import unicodedata
 from typing import Any
 
 from . import grants
-from .decision import BLOCK_CATEGORIES, block_category
+from .decision import BLOCK_CATEGORIES, DEGRADED_LINE, block_category, degraded
 
 MARK = "🪶 Sentrook"
 GRANT_DAYS = 30
@@ -292,6 +293,7 @@ def review_lines(
     ents = _entities(resp)
     texts = _reason_texts(resp) or [BLOCK_CATEGORIES[block_category(resp)]]
     details = [f"Details: {HOSTS[host]['cmd'].format('why')} {sid}"] if sid else []
+    weaker = [DEGRADED_LINE] if degraded(resp) else []
 
     def build(
         cap: int, what_room: int | None, n: int, short: bool, why_room: int | None
@@ -305,7 +307,7 @@ def review_lines(
         answer = _answer(
             host, relaxed, hint, remember, sid, short, max(cap, 24), session, strong, always
         )
-        lines = [what, because, *answer, *details]
+        lines = [what, because, *answer, *weaker, *details]
         return [line for line in lines if line]
 
     def size(lines: list[str]) -> int:
@@ -336,11 +338,13 @@ def review_lines(
     lines = build(cap, 0, 1, True, room_for(lines, i))
     if size(lines) <= budget:
         return lines
-    # Only an answer line too long to fit is left: cut the text as a whole.
-    text = "\n".join(lines)
-    while text and size([text]) > budget:
+    # Only an answer line too long to fit is left: cut the text as a whole. On a degraded scan the degraded-scan line
+    # and the details line it sits on are kept, and the text before them is cut.
+    tail = [*weaker, *details] if weaker else []
+    text = "\n".join(lines[: len(lines) - len(tail)])
+    while text and size([text, *tail]) > budget:
         text = text[:-1]
-    return [text]
+    return [text, *tail] if text else tail
 
 
 def hermes_message(

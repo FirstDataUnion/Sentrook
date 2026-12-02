@@ -163,10 +163,23 @@ def block_category(resp: dict[str, Any]) -> str:
     return "general"
 
 
+#: Said wherever a degraded scan is shown: the review card, the block text, `why` and `history`. A scan is degraded
+#: when one of the scanner's checks failed or timed out, a lookup fell back, content was dropped or the session
+#: state was lost: it was scored without part of its evidence. Kept identical to `line` in
+#: `integrations/fixtures/degraded/cases.json` and to `DEGRADED_LINE` in the OpenClaw plugin's `decision.ts`.
+DEGRADED_LINE = "Ran without some checks, so protection was weaker for this call."
+
+
+def degraded(resp: dict[str, Any] | None) -> bool:
+    """True when the scanner says the scan ran without some of its checks (`status: degraded`)."""
+    return isinstance(resp, dict) and resp.get("status") == "degraded"
+
+
 def block_reason(resp: dict[str, Any]) -> str:
-    return (
+    text = (
         "Sentrook security block: this tool call did not run because "
         f"{BLOCK_CATEGORIES[block_category(resp)]}. Do not retry it, rephrase it or try to reach the "
         "same result another way unless the user explicitly tells you to. Tell the user what was "
         "blocked and why, and ask how they want to proceed."
     )
+    return f"{text} {DEGRADED_LINE}" if degraded(resp) else text
