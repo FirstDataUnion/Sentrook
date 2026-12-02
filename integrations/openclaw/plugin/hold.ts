@@ -81,6 +81,7 @@ import { roomPattern } from "./cronDelivery.ts";
 import * as grants from "./grants.ts";
 import { OwnerRefused } from "./owner.ts";
 import * as passes from "./passes.ts";
+import { THREAD_SUFFIX } from "./planir.ts";
 import type { ScanResponse } from "./scanClient.ts";
 import { type HoldsFile, type NotifyTarget, readTime, Store, withFileLock } from "./store.ts";
 
@@ -1191,12 +1192,12 @@ export function whyText(
     const grant = grants.hintGrant(waiting.hint);
     const trig = (found[0] as Entry)?.planir?.trigger ?? {};
     if (waiting.v !== 2) {
-      lines.push(`suggested grant: ${grant ? `${grants.describeGrant(grant)} (persistent, 30 days)` : "none"}`);
+      lines.push(`suggested grant: ${grant ? `${grants.describeGrant(grant, true)} (persistent, 30 days)` : "none"}`);
     } else {
       const offered: string[] = Array.isArray(waiting.offers) ? waiting.offers : [];
       lines.push(`answers: ${offered.length ? offered.join(", ") : "none offered"}`);
       // an answer never sets a wider grant: the owner may set it by hand
-      if (grant) lines.push(`suggested grant: ${grants.describeGrant(grant)}; to set it yourself: ${grants.grantCommand(grant, cmd)}`);
+      if (grant) lines.push(`suggested grant: ${grants.describeGrant(grant, true)}; to set it yourself: ${grants.code(grants.grantCommand(grant, cmd), 400)}`);
     }
     if (grant && grants.HOST_TASK_KINDS.has(trig.kind)) {
       // nobody asked for this in a chat: say which run did, before the owner approves it
@@ -1340,11 +1341,15 @@ const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim
 /**
  * Whether a command came from a direct message, as far as the context says: OpenClaw names the chat in the session
  * key and the reply address (`...:direct:...` or `user:` for one person, `...:group:...`, `channel:` and the like
- * for many). `unknown` when neither says, as in the agent's main session.
+ * for many). A thread or topic belongs to the chat named before it, so a topic in a direct chat is that direct chat.
+ * `unknown` when neither says, as in the agent's main session.
  */
 export function chatKindOf(ctx: NotifyContext): "direct" | "group" | "unknown" {
-  const said = [ctx.sessionKey, ctx.to, ctx.from].map(str).filter((v): v is string => v !== undefined);
-  if (said.some((v) => /(^|:)(group|channel|room|space|thread|topic)(:|$)/i.test(v))) return "group";
+  const said = [ctx.sessionKey, ctx.to, ctx.from]
+    .map(str)
+    .filter((v): v is string => v !== undefined)
+    .map((v) => v.replace(THREAD_SUFFIX, ""));
+  if (said.some((v) => /(^|:)(group|channel|room|space)(:|$)/i.test(v))) return "group";
   if (said.some((v) => /(^|:)(direct|dm|user)(:|$)/i.test(v))) return "direct";
   return "unknown";
 }

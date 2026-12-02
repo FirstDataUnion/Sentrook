@@ -13,7 +13,9 @@
  * changes. Its pattern is checked here as Sentrook reads it, so a typo is refused at once rather than
  * relieving nothing. A `destination` grant is checked the same way (`config.destinationOk`): a wildcard that can
  * reach a host or a mail domain may only be `*.` and one registrable domain, so `*.com` or `*.co.uk` is refused, and
- * one in the config, or in the file from before, is listed as too broad and never sent.
+ * one in the config, or in the file from before, is listed as too broad and never sent. A `provider` grant for a remote
+ * MCP server (`remote:<host>`) is held to the same rule for its host (`config.providerOk`): `remote:*.example.com` is
+ * taken, `remote:*.com` is refused.
  *
  * A session grant is bound to one session: the one the command was sent from, or the one `--session`
  * names (a `session_ref` as `history` shows it). It stores that `session_ref`, the same hash a scan of
@@ -40,7 +42,17 @@ import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { credentialPatternOk, destinationOk, type GrantConfig, parseGrants, type PluginConfig } from "./config.ts";
+import {
+  credentialPatternOk,
+  destinationOk,
+  type GrantConfig,
+  grantTooBroad,
+  mailDomainPattern,
+  parseGrants,
+  type PluginConfig,
+  providerOk,
+  trimDots,
+} from "./config.ts";
 import * as folders from "./folders.ts";
 import { bindingProblem, HOST_TASK_KINDS } from "./planir.ts";
 import { type GrantsFile, readTime, Store, withFileLock } from "./store.ts";
@@ -48,9 +60,14 @@ import { type GrantsFile, readTime, Store, withFileLock } from "./store.ts";
 export const KINDS = ["destination", "file", "provider", "repo", "credential", "folder"];
 /** Why the grant command refuses a destination `destinationOk` refuses; `{pattern}` is the pattern as typed. */
 export const TOO_BROAD =
-  '"{pattern}" is too broad for a destination grant: a wildcard may cover only one registrable domain ' +
-  "(*.example.com), a channel's name (discord:#ops-*) or the name before an @ (*@example.com), never a suffix " +
-  "many owners share, such as *.com or *.co.uk.";
+  "`{pattern}` is too broad for a destination grant: a wildcard may cover only one registrable domain " +
+  "(`*.example.com`), a channel's name (`discord:#ops-*`) or the name before an @ (`*@example.com`), never a suffix " +
+  "many owners share, such as `*.com` or `*.co.uk`.";
+/** Why the grant command refuses a provider `providerOk` refuses; `{pattern}` is the pattern as typed. */
+export const PROVIDER_TOO_BROAD =
+  "`{pattern}` is too broad for a provider grant: a remote server's host may use a wildcard only as `*.` and one " +
+  "registrable domain (`remote:*.example.com`), never a suffix many owners share, such as `remote:*.com` or " +
+  "`remote:*.co.uk`.";
 export const ALLOWS = ["read", "write", "edit", "delete", "exec"];
 export const SCOPES = ["session", "persistent"];
 export const SESSION_REF = /^s_[0-9a-f]{12}$/;
@@ -93,6 +110,19 @@ export function clean(s: unknown, cap = 200): string {
   return Array.from(String(s), (c) => (printable(c) ? c : "?"))
     .slice(0, cap)
     .join("");
+}
+
+/**
+ * `s`, cleaned and capped, in a code span. Chat apps that render a reply as Markdown (Telegram, Slack) show a pattern
+ * there as typed: outside one, two `*` turn the text between them into italics. A pattern holding backticks gets a
+ * longer fence, padded with spaces, as Markdown reads one. The Hermes plugin prints the same.
+ */
+export function code(s: unknown, cap = 200): string {
+  const text = clean(s, cap);
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  if (longest === 0) return `\`${text}\``;
+  const fence = "`".repeat(longest + 1);
+  return `${fence} ${text} ${fence}`;
 }
 
 /** Past its expiry. An expiry that cannot be read counts as past, so it never widens relief. */
@@ -187,7 +217,7 @@ export function formatGrants(
     `cfg-${i + 1}`,
     g.kind,
     g.scope ?? "persistent",
-    g.pattern,
+    code(g.pattern),
     [
       ...(g.allows?.length ? [`allows ${g.allows.join(",")}`] : []),
       "config, read-only",
@@ -197,7 +227,7 @@ export function formatGrants(
   const file = fileGrants(data);
   for (const [raw, g] of file) {
     const details = g.scope === "session" ? [sessionOf(raw, ref)] : [];
-    if (g.kind === "destination" && !destinationOk(g.pattern)) details.push("too broad, never sent");
+    if (grantTooBroad(g.kind, g.pattern)) details.push("too broad, never sent");
     if (g.allows?.length) details.push(`allows ${g.allows.join(",")}`);
     if (g.kind === "folder" && stateDir !== null && typeof raw.id === "string") {
       details.push(folders.describe(folders.load(stateDir, raw.id)));
@@ -206,11 +236,12 @@ export function formatGrants(
       const at = readTime(raw.expires_at);
       details.push(`${expired(raw, now) ? "expired" : "expires"} ${at ? show(at) : "?"}`);
     }
-    rows.push([String(raw.id || "-"), g.kind, g.scope ?? "session", g.pattern, [...details, ...setBy(raw)].join("; ")]);
+    rows.push([String(raw.id || "-"), g.kind, g.scope ?? "session", code(g.pattern), [...details, ...setBy(raw)].join("; ")]);
   }
   const lines = [`Grants: ${cfg.grants.length} in config, ${file.length} by command`];
   if (data === null) lines.push("The grants file could not be read, so no grants set by command apply.");
-  if (rows.length) lines.push(...table(["id", "kind", "scope", "pattern", "details"], rows.map((r) => r.map((c) => clean(c)))));
+  // the pattern is already cleaned, in its code span (`code`)
+  if (rows.length) lines.push(...table(["id", "kind", "scope", "pattern", "details"], rows.map((r) => r.map((c, i) => (i === 3 ? c : clean(c))))));
   lines.push(
     `Channel bindings: ${cfg.channelBindings.length} in config, ${fileBindings(data).length} by command; see ${cmd("bind")} list`,
   );
@@ -225,12 +256,12 @@ function withProblem(pattern: string, details: string[]): string {
 
 export function formatBindings(cfg: PluginConfig, data: GrantsFile | null): string {
   const rows = [
-    ...cfg.channelBindings.map((p) => [p, withProblem(p, ["config, read-only"])]),
-    ...fileBindings(data).map((b) => [b.pattern.trim(), withProblem(b.pattern, setBy(b))]),
+    ...cfg.channelBindings.map((p) => [code(p), withProblem(p, ["config, read-only"])]),
+    ...fileBindings(data).map((b) => [code(b.pattern.trim()), withProblem(b.pattern, setBy(b))]),
   ];
   const lines = [`Channel bindings: ${cfg.channelBindings.length} in config, ${fileBindings(data).length} by command`];
   if (data === null) lines.push("The grants file could not be read, so no bindings set by command apply.");
-  if (rows.length) lines.push(...table(["channel", "details"], rows.map((r) => r.map((c) => clean(c)))));
+  if (rows.length) lines.push(...table(["channel", "details"], rows.map((r) => r.map((c, i) => (i === 0 ? c : clean(c))))));
   return lines.join("\n");
 }
 
@@ -329,16 +360,19 @@ export function parseGrant(rest: string, cmd: Cmd): ParsedGrant | string {
   }
   if (kind === "credential") {
     const at = pattern.indexOf("@");
-    if (at >= 0) pattern = `${pattern.slice(0, at)}@${pattern.slice(at + 1).toLowerCase().replace(/\.+$/, "")}`;
+    if (at >= 0) pattern = `${pattern.slice(0, at)}@${trimDots(pattern.slice(at + 1).toLowerCase())}`;
     if (!credentialPatternOk(pattern)) {
       return (
-        `"${clean(pos[1], 80)}" is not a credential pattern: use NAME@host, such as ` +
-        "MY_SERVICE_TOKEN@api.myservice.example (NAME may end in * after three or more characters, " +
-        "host may be *.example.com)."
+        `${code(pos[1], 80)} is not a credential pattern: use \`NAME@host\`, such as ` +
+        "`MY_SERVICE_TOKEN@api.myservice.example` (`NAME` may end in `*` after three or more characters, " +
+        "host may be `*.example.com`)."
       );
     }
   }
-  if (kind === "destination" && !destinationOk(pattern)) return TOO_BROAD.replace("{pattern}", clean(pattern, 80));
+  if (kind === "destination" && !destinationOk(pattern)) return TOO_BROAD.replace("`{pattern}`", code(pattern, 80));
+  if (kind === "provider" && !providerOk(pattern))
+    return PROVIDER_TOO_BROAD.replace("`{pattern}`", code(pattern, 80));
+  if (kind === "destination") pattern = mailDomainPattern(pattern); // `@example.com`: any address at that domain
   if (opts.follow !== undefined) {
     if (kind !== "folder") return "--follow applies to folder grants only.";
     try {
@@ -493,7 +527,7 @@ export function addGrant(
           : "";
       const note = entry.scope === "session" ? " Cron jobs, subagents and other chats need a --persistent grant (add --expires to end it)." : "";
       return {
-        reply: `Granted ${id}: ${entry.kind} ${entry.pattern} (${details.join(", ")}).${trusted}${note}`,
+        reply: `Granted ${id}: ${entry.kind} ${code(entry.pattern)} (${details.join(", ")}).${trusted}${note}`,
         change: { op: "grant", entry },
       };
     },
@@ -607,9 +641,13 @@ export function mayRemember(planir: Entry): boolean {
   );
 }
 
-/** `destination discord:#ops`, with `(allows read)` for a file grant that limits them. */
-export function describeGrant(grant: Entry): string {
+/**
+ * `destination discord:#ops`, with `(allows read)` for a file grant that limits them; with `spanned`, the pattern in
+ * a code span, for a reply to a command.
+ */
+export function describeGrant(grant: Entry, spanned = false): string {
   const allows = grant.allows ? ` (allows ${grant.allows.join(",")})` : "";
+  if (spanned) return `${clean(grant.kind, 40)} ${code(grant.pattern)}${clean(allows, 60)}`;
   return clean(`${grant.kind} ${grant.pattern}${allows}`, 300);
 }
 
@@ -639,7 +677,7 @@ export function addSuggested(
       if (prior) {
         const at = readTime(prior.expires_at);
         return {
-          reply: `Granted ${prior.id}: ${describeGrant(prior)} (persistent, expires ${at ? show(at) : "?"}).`,
+          reply: `Granted ${prior.id}: ${describeGrant(prior, true)} (persistent, expires ${at ? show(at) : "?"}).`,
           change: { op: "grant", entry: prior, existing: true },
         };
       }
@@ -658,7 +696,7 @@ export function addSuggested(
       };
       data.grants.push(entry);
       return {
-        reply: `Granted ${id}: ${describeGrant(entry)} (persistent, expires ${show(expires)}).`,
+        reply: `Granted ${id}: ${describeGrant(entry, true)} (persistent, expires ${show(expires)}).`,
         change: { op: "grant", entry },
       };
     },
@@ -682,7 +720,7 @@ export function revoke(stateDir: string, cfg: PluginConfig, rest: string, now: D
       if (i < 0) return { reply: `No grant ${clean(id, 40)}; see ${cmd("grants")}.`, change: null };
       const [entry] = data.grants.splice(i, 1) as Entry[];
       if (entry?.kind === "folder") folders.remove(stateDir, id);
-      return { reply: `Revoked ${id}: ${clean(entry!.kind)} ${clean(entry!.pattern)}.`, change: { op: "revoke", entry: entry! } };
+      return { reply: `Revoked ${id}: ${clean(entry!.kind)} ${code(entry!.pattern)}.`, change: { op: "revoke", entry: entry! } };
     },
     beforeWrite,
   );
@@ -709,7 +747,7 @@ export function bind(
   }
   if (cfg.channelBindings.includes(channel)) {
     return {
-      reply: op === "add" ? `${channel} is already bound in the plugin config.` : `${channel} is bound in the plugin config; remove it there.`,
+      reply: op === "add" ? `${code(channel)} is already bound in the plugin config.` : `${code(channel)} is bound in the plugin config; remove it there.`,
       change: null,
     };
   }
@@ -719,15 +757,15 @@ export function bind(
     (data) => {
       const found = data.bindings.findIndex((b) => (b as Entry)?.pattern === channel);
       if (op === "add") {
-        if (found >= 0) return { reply: `${channel} is already bound.`, change: null };
+        if (found >= 0) return { reply: `${code(channel)} is already bound.`, change: null };
         const entry: Entry = { pattern: channel, granted_at: iso(now), set_by: by };
         data.bindings.push(entry);
         const problem = bindingProblem(channel);
-        return { reply: `Channel binding added: ${channel}${problem ? ` (${problem}).` : "."}`, change: { op: "bind_add", entry } };
+        return { reply: `Channel binding added: ${code(channel)}${problem ? ` (${problem}).` : "."}`, change: { op: "bind_add", entry } };
       }
-      if (found < 0) return { reply: `${channel} is not bound.`, change: null };
+      if (found < 0) return { reply: `${code(channel)} is not bound.`, change: null };
       const [entry] = data.bindings.splice(found, 1) as Entry[];
-      return { reply: `Channel binding removed: ${channel}.`, change: { op: "bind_remove", entry: entry! } };
+      return { reply: `Channel binding removed: ${code(channel)}.`, change: { op: "bind_remove", entry: entry! } };
     },
     beforeWrite,
   );

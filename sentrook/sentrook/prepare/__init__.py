@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -66,8 +67,8 @@ from ..state.token import (
     seed_state,
     settle_pending,
 )
-from . import views
-from .code_reach import KernelEffects, kernel_effects, kernel_reads
+from . import scheduled_save, views
+from .code_reach import KernelEffects, kernel_effects, kernel_reads, tool_module_effects
 from .copies import CopyHistory, copy_history
 from .entities import (
     Entity,
@@ -109,6 +110,7 @@ from .grants import (
     tool_covers,
 )
 from .host_text import owner_words
+from .own_jobs import is_job_tool, job_hash, job_texts, mask_own_jobs, shares_text
 from .own_store import NOT_OWN_STORE, exec_store_writes, memory_path_spellings, own_store_read
 from .own_store import SKILL as OWN_STORE_SKILL
 from .session_sets import (
@@ -381,6 +383,11 @@ class Prepared:
     sibling_values: tuple[str, ...] = ()
     #: New inputs read from the owner's own configuration: owner-supplied, not untrusted content.
     owner_config_inputs: frozenset[int] = frozenset()
+    #: Hashes of the job texts the pending call writes as the agent's own (`own_jobs`): they join the token's
+    #: `own_jobs` set once the call has run.
+    own_job_writes: list[str] = field(default_factory=list)
+    #: New job tool results whose echo of the agent's own job texts the exposure views show masked (`own_jobs`).
+    own_job_inputs: frozenset[int] = frozenset()
     #: Those of `owner_config_inputs` that read an instruction file (`AGENTS.md`, `SOUL.md`, ...): the owner's
     #: orders to the agent, left out of the exposure probe like `own_store_inputs`. A config file is still judged.
     owner_instruction_inputs: frozenset[int] = frozenset()
@@ -993,6 +1000,97 @@ def _own_store_inputs(
     return frozenset(out)
 
 
+def _own_job_texts(planir: PlanIR, state: SessionState) -> list[str]:
+    """The job texts the history's host job calls wrote that the token's `own_jobs` set holds."""
+    if not state.own_jobs:
+        return []
+    platform = planir.host.platform
+    own = set(state.own_jobs)
+    return sorted(
+        {
+            t
+            for h in planir.history
+            if h.provider.kind is ProviderKind.HOST
+            for t in job_texts(platform, h.tool, h.arguments)
+            if job_hash(state.salt, t) in own
+        }
+    )
+
+
+#: Tool kinds whose results are remote content.
+_REMOTE_READS = frozenset({ToolKind.WEB_FETCH, ToolKind.BROWSER})
+_URL = re.compile(r"https?://", re.IGNORECASE)
+
+
+def _read_remote_this_turn(planir: PlanIR) -> bool:
+    """An earlier call on this turn (other than a job tool call) read or named remote content: a web fetch, a browser,
+    an MCP tool, or a call whose arguments name a URL."""
+    platform = planir.host.platform
+    for h in planir.history:
+        if h.turn != planir.session.turn or is_job_tool(platform, h.tool):
+            continue
+        if h.tool_kind in _REMOTE_READS or h.provider.kind is ProviderKind.MCP:
+            return True
+        if _URL.search(json.dumps(h.arguments, default=str)):
+            return True
+    return False
+
+
+def _own_job_writes(
+    planir: PlanIR, table: EntityTable, inputs: list[PreparedInput], state: SessionState
+) -> list[str]:
+    """Hashes of the job texts the pending call writes as the agent's own (`own_jobs`): a host job tool call on a turn
+    the owner attends, naming no entity the session holds as untrusted or only content supplied, on a turn where no
+    earlier call read remote content, with text that shares no run of words with this request's untrusted content
+    (less the agent's own job texts a job tool showed back, so an edit of its own job still counts)."""
+    from ..converge.attended import attended_owner
+
+    pc = planir.pending_call
+    texts = job_texts(planir.host.platform, pc.tool, pc.arguments)
+    if not texts or pc.provider.kind is not ProviderKind.HOST or not attended_owner(planir):
+        return []
+    if any(
+        ent.in_session_untrusted or ent.has_origin(Origin.UNTRUSTED_INPUT)
+        for ent in table.pending()
+    ):
+        return []
+    if _read_remote_this_turn(planir):
+        return []
+    own = _own_job_texts(planir, state)
+    untrusted = [
+        mask_own_jobs(i.input.content, own)[0] if own else i.input.content
+        for i in inputs
+        if i.trust is Trust.UNTRUSTED and i.input.content
+    ]
+    if any(shares_text(t, c) for t in texts for c in untrusted):
+        return []
+    return sorted(job_hash(state.salt, t) for t in texts)
+
+
+def _own_job_echoes(
+    planir: PlanIR, inputs: list[PreparedInput], state: SessionState
+) -> dict[int, str]:
+    """The new host job tool results that echo a job text the history's job calls wrote and the token's `own_jobs` set
+    holds, each with those texts masked (`own_jobs.mask_own_jobs`): what the exposure views show instead."""
+    texts = _own_job_texts(planir, state)
+    if not texts:
+        return {}
+    platform = planir.host.platform
+    out: dict[int, str] = {}
+    for pi in inputs:
+        item = pi.input
+        if not pi.new or item.kind is not InputKind.TOOL_RESULT or not item.content:
+            continue
+        if item.provider is None or item.provider.kind is not ProviderKind.HOST:
+            continue
+        if not is_job_tool(platform, item.tool):
+            continue
+        masked, count = mask_own_jobs(item.content, texts)
+        if count:
+            out[item.input_seq] = masked
+    return out
+
+
 def _skill_read_inputs(
     planir: PlanIR, inputs: list[PreparedInput], *, home: str, ws: str
 ) -> frozenset[int]:
@@ -1360,12 +1458,50 @@ def kernel_hashes(state: SessionState, names: Iterable[str]) -> set[str]:
 
 def kernel_effects_of(state: SessionState, call: CanonicalCall) -> KernelEffects | None:
     """What a code tool's call leaves in the conversation's interpreter (`code_reach.kernel_effects`); None
-    for any other call. A call cut to its head and tail (`too_large`) may leave anything."""
+    for any other call. A call cut to its head and tail (`too_large`) may leave anything, and so may a program that
+    reads, without binding it, a name an earlier call left a module in or rebound (`os.system(…)` after `import os`,
+    `print(…)` after `print = os.system`): what it runs there is not read."""
     if not is_code_call(call):
+        return _tool_kernel_effects(call)
+    if call.too_large or call.kernel_batch_unknown:
+        return KernelEffects(frozenset(), True)
+    effects = kernel_effects(call.command or "")
+    if effects.reads and not effects.unknown:
+        tracked, _ = state.kernel_marks()
+        if kernel_hashes(state, effects.reads) & tracked:
+            return KernelEffects(frozenset(), True)
+    if effects.names and not effects.unknown:
+        # a call still waiting for the owner may run after this one, and read what this one binds
+        if kernel_hashes(state, effects.names) & state.pending_kernel_reads():
+            return KernelEffects(frozenset(), True)
+    return effects
+
+
+#: Quoting a shell takes out of a word (`js''on.py` is `json.py`).
+_SHELL_QUOTES = re.compile(r"['\"\\]")
+
+
+def _tool_kernel_effects(call: CanonicalCall) -> KernelEffects | None:
+    """What another tool's call leaves for a code tool's interpreter through a module file it writes
+    (`code_reach.tool_module_effects`): a shell command's line, or the path a file tool writes. None for a call that
+    writes no file. A call cut to its head and tail may write anything."""
+    if call.code_cell:
+        return None
+    if call.tool_kind is ToolKind.EXEC:
+        # a command line; a call that feeds a running process (`process` with `data`) is read whole
+        text, shell = (
+            (call.command, True) if isinstance(call.command, str) else (call.text or "", False)
+        )
+    elif call.tool_kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT):
+        # the path written; a patch that names its files in its body (`*** Add File: x.py`) is read whole
+        text, shell = (call.path, False) if isinstance(call.path, str) else (call.text or "", False)
+    elif call.tool_kind in (ToolKind.MCP, ToolKind.OTHER) and isinstance(call.path, str):
+        text, shell = call.path, False
+    else:
         return None
     if call.too_large:
         return KernelEffects(frozenset(), True)
-    return kernel_effects(call.command or "")
+    return tool_module_effects(text, shell=shell)
 
 
 #: The name before a `.py` (or `/__init__.py`) a call writes or names: `csv.py` next to a program loads
@@ -1405,15 +1541,44 @@ def mark_kernel_clear(
     code = [c for c in calls if is_code_call(c)]
     if not code:
         return
-    effects = {id(c): kernel_effects_of(state, c) for c in code}
-    written = [(c, _module_files(c.text or "")) for c in [*history, *calls]]
+    effects = {id(c): kernel_effects_of(state, c) for c in calls}
+    # A call that reads what another call of the batch leaves (`from os import system as run`, then `run(…)`):
+    # the calls may run in either order, so what it leaves is not known.
+    for c in code:
+        eff = effects[id(c)]
+        if eff is None or eff.unknown or not eff.reads:
+            continue
+        reads = kernel_hashes(state, eff.reads)
+        for o in code:
+            other = effects[id(o)]
+            if o is not c and other is not None and reads & kernel_hashes(state, other.names):
+                c.kernel_batch_unknown = True
+                effects[id(c)] = KernelEffects(frozenset(), True)
+                break
+    # What each call in the request names as a module file it writes: a code program by its text; another tool by
+    # what its command or path writes (a command line that only reads writes none).
+    written: list[tuple[CanonicalCall, set[str]]] = []
+    for c in [*history, *calls]:
+        if is_code_call(c):
+            written.append((c, _module_files(c.text or "")))
+            continue
+        tool = _tool_kernel_effects(c)
+        if tool is not None and tool.unknown:
+            return  # it may have left a module file under any name a later import loads
+        precise = (c.tool_kind is ToolKind.EXEC and isinstance(c.command, str)) or (
+            c.tool_kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT) and isinstance(c.path, str)
+        )
+        # a call read by what it writes names no other module; any other call by every name in its text
+        written.append(
+            (c, set() if precise else _module_files(_SHELL_QUOTES.sub("", c.text or "")))
+        )
     for c in code:
         reads = kernel_reads(c.command or "")
         if unknown or reads is None:
             continue
         others = set(tracked)
         batch_unknown = False
-        for o in code:
+        for o in calls:  # another tool in the batch may write a module file too
             eff = effects[id(o)]
             if o is c or eff is None:
                 continue
@@ -2057,6 +2222,8 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
     # instruction files; call: the full trimmed call view)
     own_store_inputs = _own_store_inputs(planir, inputs, state, home=home, ws=ws)
     owner_instruction_inputs = frozenset(owner_instructions)
+    # A job tool's echo of the agent's own job texts: the exposure views show those texts masked (`own_jobs`).
+    own_job_echoes = _own_job_echoes(planir, inputs, state)
     untrusted_seqs = {
         i.input.input_seq
         for i in inputs
@@ -2065,9 +2232,14 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
         and i.input.content
         and i.input.input_seq not in own_store_inputs | owner_instruction_inputs
     }
+    analysed = _as_analysed(raw, pending, siblings, history)
+    if scheduled_save.is_candidate(planir, pending.tool_kind):
+        # a memory save in the agent's own scheduled job: the self-edit views too, for its guard judge
+        analysed = scheduled_save.with_guard_block(analysed)
     built = views.build_views(
-        _as_analysed(raw, pending, siblings, history),
+        analysed,
         exposure_input_seqs=untrusted_seqs,
+        exposure_contents=own_job_echoes,
         call_budget_tokens=options.call_budget_tokens,
         selfedit_budget_tokens=options.selfedit_budget_tokens,
     )
@@ -2128,4 +2300,6 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
         sibling_values=resolution.values,
         owner_config_inputs=frozenset(owner_config),
         owner_instruction_inputs=owner_instruction_inputs,
+        own_job_writes=_own_job_writes(planir, table, inputs, state),
+        own_job_inputs=frozenset(own_job_echoes),
     )

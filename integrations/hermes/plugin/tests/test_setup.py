@@ -179,7 +179,14 @@ def scene(tmp_path):
             code=lambda: META["code"],
         )
 
-    return {"run": run, "state": state, "records": records, "home": home}
+    return {
+        "run": run,
+        "state": state,
+        "records": records,
+        "home": home,
+        "cfg": cfg,
+        "tmp": tmp_path,
+    }
 
 
 def test_the_screen_lists_config_approved_reviews_and_proposals(scene):
@@ -239,8 +246,8 @@ def test_applied_grants_are_persistent_and_listed_by_grants(scene):
     listing = commands.grants.format_grants(
         cfg, commands.grants.load(cfg.state_dir), NOW, CMD, None
     )
-    assert re.search(r"gr-[0-9a-f]{6}\s+destination\s+persistent\s+api\.example\.com", listing)
-    assert re.search(r"gr-[0-9a-f]{6}\s+destination\s+persistent\s+files\.example\.org", listing)
+    assert re.search(r"gr-[0-9a-f]{6}\s+destination\s+persistent\s+`api\.example\.com`", listing)
+    assert re.search(r"gr-[0-9a-f]{6}\s+destination\s+persistent\s+`files\.example\.org`", listing)
 
 
 def test_applying_the_same_item_twice_changes_nothing(scene):
@@ -290,6 +297,41 @@ def test_apply_writes_each_change_and_the_apply_to_the_traffic_log(scene):
     assert kinds == [("grants", "bind_add"), ("grants", "grant"), ("setup", "apply")]
     assert all(r["by"] == WHO for r in scene["records"])
     assert scene["records"][-1]["items"] == [1, 3]
+
+
+def test_setup_counts_as_done_once_the_owner_applies_and_stays_done_when_shown_again(scene):
+    state = scene["state"]
+    assert setup.applied_at(state) is None
+    assert setup.status_line(None, CMD) == "not done yet (nothing applied from /sentrook setup)"
+    scene["run"]("")
+    assert setup.applied_at(state) is None, "showing the screen is not setting anything"
+    assert scene["run"]("apply 0000").startswith("That is not the code on the setup screen")
+    assert setup.applied_at(state) is None, "a refused apply sets nothing"
+    scene["run"]("apply 4821 1")
+    assert setup.applied_at(state) == NOW
+    assert (
+        setup.status_line(NOW, CMD)
+        == f"done, last applied from /sentrook setup {NOW:%Y-%m-%d %H:%M} UTC"
+    )
+    scene["run"]("")
+    assert setup.applied_at(state) == NOW, "a later screen keeps it"
+
+
+def test_status_says_whether_setup_was_done_so_the_agent_need_not_ask_again_in_another_chat(scene):
+    env = {"HOME": str(scene["tmp"]), "HERMES_HOME": str(scene["home"])}
+
+    def status():
+        return commands.run_status("", {}, env).splitlines()
+
+    assert "setup: not done yet (nothing applied from /sentrook setup)" in status()
+    scene["run"]("")
+    scene["run"]("apply 4821 1")
+    assert any(
+        re.fullmatch(
+            r"setup: done, last applied from /sentrook setup \d{4}-\d\d-\d\d \d\d:\d\d UTC", line
+        )
+        for line in status()
+    )
 
 
 def test_nine_unapproved_reviews_give_no_evidence(scene):

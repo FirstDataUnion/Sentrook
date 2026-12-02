@@ -12,7 +12,8 @@ Scope is `session` unless the owner asks for `persistent`; any other value is re
 Sentrook reads it, so a typo is refused at once rather than relieving nothing. A `destination` grant is checked the
 same way (`config.destination_ok`): a wildcard that can reach a host or a mail domain may only be `*.` and one
 registrable domain, so `*.com` or `*.co.uk` is refused, and one in the settings, or in the file from before, is
-listed as too broad and never sent.
+listed as too broad and never sent. A `provider` grant for a remote MCP server (`remote:<host>`) is held to the same
+rule for its host (`config.provider_ok`): `remote:*.example.com` is taken, `remote:*.com` is refused.
 
 A session grant is bound to one session: the one the command was sent from, or the one `--session`
 names (a `session_ref` as `history` shows it). It stores that `session_ref`, the same hash a scan
@@ -47,16 +48,30 @@ from pathlib import Path
 from typing import Any
 
 from . import folders
-from .config import PluginConfig, credential_pattern_ok, destination_ok, parse_grants
+from .config import (
+    PluginConfig,
+    credential_pattern_ok,
+    destination_ok,
+    grant_too_broad,
+    mail_domain_pattern,
+    parse_grants,
+    provider_ok,
+)
 from .planir import binding_problem
 from .store import Store, file_lock, read_time
 
 KINDS = ("destination", "file", "provider", "repo", "credential", "folder")
 #: Why the grant command refuses a destination `destination_ok` refuses; `{pattern}` is the pattern as typed.
 TOO_BROAD = (
-    '"{pattern}" is too broad for a destination grant: a wildcard may cover only one registrable domain '
-    "(*.example.com), a channel's name (discord:#ops-*) or the name before an @ (*@example.com), never a suffix "
-    "many owners share, such as *.com or *.co.uk."
+    "`{pattern}` is too broad for a destination grant: a wildcard may cover only one registrable domain "
+    "(`*.example.com`), a channel's name (`discord:#ops-*`) or the name before an @ (`*@example.com`), never a "
+    "suffix many owners share, such as `*.com` or `*.co.uk`."
+)
+#: Why the grant command refuses a provider `provider_ok` refuses; `{pattern}` is the pattern as typed.
+PROVIDER_TOO_BROAD = (
+    "`{pattern}` is too broad for a provider grant: a remote server's host may use a wildcard only as `*.` and "
+    "one registrable domain (`remote:*.example.com`), never a suffix many owners share, such as `remote:*.com` "
+    "or `remote:*.co.uk`."
 )
 ALLOWS = ("read", "write", "edit", "delete", "exec")
 SCOPES = ("session", "persistent")
@@ -87,6 +102,21 @@ def _show(dt: datetime) -> str:
 
 def _clean(s: Any, cap: int = 200) -> str:
     return "".join(c if c.isprintable() else "?" for c in str(s))[:cap]
+
+
+def code(s: Any, cap: int = 200) -> str:
+    """`s`, cleaned and capped, in a code span.
+
+    Chat platforms that render a reply as Markdown (Telegram, Slack) show a pattern there as typed: outside one, two
+    `*` turn the text between them into italics. A pattern holding backticks gets a longer fence, padded with spaces,
+    as Markdown reads one. The OpenClaw plugin prints the same.
+    """
+    text = _clean(s, cap)
+    longest = max((len(m) for m in re.findall(r"`+", text)), default=0)
+    if longest == 0:
+        return f"`{text}`"
+    fence = "`" * (longest + 1)
+    return f"{fence} {text} {fence}"
 
 
 def expired(entry: dict[str, Any], now: datetime) -> bool:
@@ -201,7 +231,7 @@ def format_grants(
     file_rows = _file_grants(data)
     for raw, g in file_rows:
         details = [_session_of(raw, ref)] if g["scope"] == "session" else []
-        if g["kind"] == "destination" and not destination_ok(g["pattern"]):
+        if grant_too_broad(g["kind"], g["pattern"]):
             details.append("too broad, never sent")
         if g.get("allows"):
             details.append(f"allows {','.join(g['allows'])}")
@@ -221,6 +251,7 @@ def format_grants(
             )
         )
     rows = [tuple(_clean(c) for c in r) for r in rows]
+    rows = [(*r[:3], code(r[3]), *r[4:]) for r in rows]
     lines = [f"Grants: {len(cfg.grants)} in config, {len(file_rows)} by command"]
     if data is None:
         lines.append("The grants file could not be read, so no grants set by command apply.")
@@ -245,7 +276,7 @@ def format_bindings(cfg: PluginConfig, data: dict[str, Any] | None) -> str:
         (b["pattern"].strip(), _with_problem(b["pattern"], _set_by(b)))
         for b in _file_bindings(data)
     ]
-    rows = [tuple(_clean(c) for c in r) for r in rows]
+    rows = [(code(r[0]), _clean(r[1])) for r in rows]
     lines = [
         f"Channel bindings: {len(cfg.channel_bindings)} in config, "
         f"{len(_file_bindings(data))} by command"
@@ -340,12 +371,16 @@ def parse_grant(rest: str, cmd: Cmd) -> dict[str, Any] | str:
         pattern = f"{name}@{host.lower().rstrip('.')}"
         if not credential_pattern_ok(pattern):
             return (
-                f'"{_clean(pos[1], 80)}" is not a credential pattern: use NAME@host, such as '
-                "MY_SERVICE_TOKEN@api.myservice.example (NAME may end in * after three or more characters, "
-                "host may be *.example.com)."
+                f"{code(pos[1], 80)} is not a credential pattern: use `NAME@host`, such as "
+                "`MY_SERVICE_TOKEN@api.myservice.example` (`NAME` may end in `*` after three or more "
+                "characters, host may be `*.example.com`)."
             )
     if kind == "destination" and not destination_ok(pattern):
-        return TOO_BROAD.format(pattern=_clean(pattern, 80))
+        return TOO_BROAD.replace("`{pattern}`", code(pattern, 80))
+    if kind == "provider" and not provider_ok(pattern):
+        return PROVIDER_TOO_BROAD.replace("`{pattern}`", code(pattern, 80))
+    if kind == "destination":
+        pattern = mail_domain_pattern(pattern)  # `@example.com`: any address at that domain
     if "follow" in opts:
         if kind != "folder":
             return "--follow applies to folder grants only."
@@ -501,7 +536,7 @@ def add_grant(
             details.append(folders.describe(manifest))
         if replaced:
             details.append(f"replaces {', '.join(str(g.get('id')) for g in replaced)}")
-        reply = f"Granted {gid}: {entry['kind']} {entry['pattern']} ({', '.join(details)})."
+        reply = f"Granted {gid}: {entry['kind']} {code(entry['pattern'])} ({', '.join(details)})."
         if manifest is not None:
             reply += (
                 " A file the agent reads from it counts as yours while it is unchanged; set it again after you "
@@ -635,9 +670,14 @@ def may_remember(planir: dict[str, Any]) -> bool:
     )
 
 
-def describe_grant(grant: dict[str, Any]) -> str:
-    """`destination discord:#ops`, with `(allows read)` for a file grant that limits them."""
+def describe_grant(grant: dict[str, Any], spanned: bool = False) -> str:
+    """`destination discord:#ops`, with `(allows read)` for a file grant that limits them.
+
+    With `spanned`, the pattern in a code span, for a reply to a command.
+    """
     allows = f" (allows {','.join(grant['allows'])})" if grant.get("allows") else ""
+    if spanned:
+        return f"{_clean(grant['kind'], 40)} {code(grant['pattern'])}{_clean(allows, 60)}"
     return _clean(f"{grant['kind']} {grant['pattern']}{allows}", 300)
 
 
@@ -664,7 +704,7 @@ def add_suggested(
             if isinstance(g, dict) and g.get(source) == hold_id and not expired(g, now):
                 at = read_time(g.get("expires_at"))
                 return (
-                    f"Granted {g.get('id')}: {describe_grant(g)} ({g.get('scope', scope)}, expires "
+                    f"Granted {g.get('id')}: {describe_grant(g, True)} ({g.get('scope', scope)}, expires "
                     f"{_show(at) if at else '?'}).",
                     {"op": "grant", "entry": g, "existing": True},
                 )
@@ -684,7 +724,7 @@ def add_suggested(
         }
         data["grants"].append(entry)
         return (
-            f"Granted {gid}: {describe_grant(entry)} ({scope}, expires {_show(now + span)}).",
+            f"Granted {gid}: {describe_grant(entry, True)} ({scope}, expires {_show(now + span)}).",
             {"op": "grant", "entry": entry},
         )
 
@@ -707,7 +747,7 @@ def revoke(
                 if g.get("kind") == "folder":
                     folders.remove(state_dir, gid)
                 return (
-                    f"Revoked {gid}: {_clean(g.get('kind'))} {_clean(g.get('pattern'))}.",
+                    f"Revoked {gid}: {_clean(g.get('kind'))} {code(g.get('pattern'))}.",
                     {"op": "revoke", "entry": g},
                 )
         return f"No grant {_clean(gid, 40)}; see {cmd('grants')}.", None
@@ -729,8 +769,8 @@ def bind(
         return f"The channel must be at most {MAX_PATTERN} printable characters.", None
     if channel in cfg.channel_bindings:
         if op == "add":
-            return f"{channel} is already bound in the plugin config.", None
-        return f"{channel} is bound in the plugin config; remove it there.", None
+            return f"{code(channel)} is already bound in the plugin config.", None
+        return f"{code(channel)} is bound in the plugin config; remove it there.", None
 
     def fn(data: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
         found = next(
@@ -743,15 +783,17 @@ def bind(
         )
         if op == "add":
             if found is not None:
-                return f"{channel} is already bound.", None
+                return f"{code(channel)} is already bound.", None
             entry = {"pattern": channel, "granted_at": _iso(now), "set_by": by}
             data["bindings"].append(entry)
             problem = binding_problem(channel)
-            reply = f"Channel binding added: {channel}" + (f" ({problem})." if problem else ".")
+            reply = f"Channel binding added: {code(channel)}" + (
+                f" ({problem})." if problem else "."
+            )
             return reply, {"op": "bind_add", "entry": entry}
         if found is None:
-            return f"{channel} is not bound.", None
+            return f"{code(channel)} is not bound.", None
         entry = data["bindings"].pop(found)
-        return f"Channel binding removed: {channel}.", {"op": "bind_remove", "entry": entry}
+        return f"Channel binding removed: {code(channel)}.", {"op": "bind_remove", "entry": entry}
 
     return _change(state_dir, now, fn)

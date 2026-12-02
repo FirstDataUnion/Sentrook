@@ -324,7 +324,7 @@ def _base_action(scan: dict[str, Any], resolution: dict[str, Any] | None) -> str
         if decision == "allowed" and scan.get("snoozed") is True:
             return "allowed (snoozed)"
         if decision == "allowed" and scan.get("lenient") is True:
-            # a background save the scanner marked lenient: let through without asking
+            # a background save, or a cron job's memory save, the scanner marked lenient: let through without asking
             return "allowed (let through)"
         if decision == "held":
             return "held"
@@ -354,10 +354,32 @@ def _base_action(scan: dict[str, Any], resolution: dict[str, Any] | None) -> str
     return _text(decision or "?", 30)
 
 
-def review_of(action: str, resolution: dict[str, Any] | None) -> str:
-    """How the review was answered; `-` when there was none."""
+#: How a save the plugin staged was answered in Hermes (`staging.outcome`).
+STAGED_REVIEW = {
+    "pending": "pending in Hermes",
+    "approved": "approved in Hermes",
+    "rejected": "rejected in Hermes",
+    "resolved": "resolved in Hermes",
+}
+
+
+def staged_outcome(scan: dict[str, Any] | None) -> str:
+    """What became of a save the plugin staged (`staging.outcome`), `pending` for any other staged save."""
+    from .staging import PENDING, outcome
+
+    if not isinstance(scan, dict) or scan.get("decision") != "staged":
+        return PENDING
+    return outcome(scan.get("staging")) or PENDING
+
+
+def review_of(
+    action: str, resolution: dict[str, Any] | None, scan: dict[str, Any] | None = None
+) -> str:
+    """How the review was answered; `-` when there was none. With `scan`, a save the plugin staged is looked up in
+    Hermes's pending store (`staging.outcome`)."""
     if action.startswith("staged"):
-        return "pending in Hermes"  # the owner approves or rejects it with Hermes's own commands
+        # the owner approves or rejects it with Hermes's own commands
+        return STAGED_REVIEW[staged_outcome(scan)]
     if action.startswith("saved"):
         return "saved without approval"
     if action.startswith("sent to Hermes (outcome"):
@@ -390,7 +412,7 @@ def format_history(
                 _text(scan.get("tool") or "?", 40),
                 _risk(_response(scan)),
                 action,
-                review_of(action, resolution),
+                review_of(action, resolution, scan),
             )
         )
     widths = [max(len(row[i]) for row in table) for i in range(len(table[0]))]
@@ -489,7 +511,7 @@ def format_why(
             f"risk: {_risk(resp)}"
             + (f", scanner floor: {floor}" if floor in ("review", "block") else "")
         )
-    lines += [f"action: {action}", f"review: {review_of(action, resolution)}"]
+    lines += [f"action: {action}", f"review: {review_of(action, resolution, scan)}"]
     resp = resp or {}
     scores = _scores(resp)
     if scores:

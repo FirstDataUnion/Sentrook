@@ -31,6 +31,8 @@ import {
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { trimChars } from "./text.ts";
+
 /** How long to wait for another process's lock before giving up. Short: the gateway waits on it. */
 export const LOCK_WAIT_MS = 1_000;
 
@@ -151,6 +153,13 @@ export interface SnoozeFile {
   [key: string]: unknown;
 }
 
+/** `me.json` (ownerHint.ts): the addresses the owner set as their own, `{address, set_at, set_by}` each. */
+export interface MeFile {
+  version: number;
+  me: unknown[];
+  [key: string]: unknown;
+}
+
 export interface TrustFile {
   version?: number;
   trusted_chats: unknown[];
@@ -199,7 +208,7 @@ const daysIn = (y: number, mo: number) =>
  * 1-9999. Only ASCII spaces, tabs and line breaks around it are ignored.
  */
 export function readTime(raw: unknown): Date | null {
-  const text = typeof raw === "string" ? raw.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "") : "";
+  const text = typeof raw === "string" ? trimChars(raw, " \t\r\n") : "";
   const m = ISO.exec(text);
   if (!m) return null;
   const [y, mo, d, h, mi, s, oh, om] = m.slice(1).map((v) => Number(v ?? 0)) as number[];
@@ -423,6 +432,22 @@ export class Store {
 
   saveTrust(value: TrustFile): void {
     this.writeJson(path.join(this.dir, "trust.json"), value);
+  }
+
+  /** `me.json`, the addresses the owner set as their own by command (ownerHint.ts), empty when absent; null when it
+   * exists but cannot be read. */
+  loadMe(): MeFile | null {
+    const file = path.join(this.dir, "me.json");
+    if (!existsSync(file)) return { version: 1, me: [] };
+    const data = this.readJson<unknown>(file, null);
+    if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+    const m = data as Record<string, unknown>;
+    if (!Object.hasOwn(m, "me")) m.me = [];
+    return Array.isArray(m.me) ? (m as MeFile) : null;
+  }
+
+  saveMe(value: MeFile): void {
+    this.writeJson(path.join(this.dir, "me.json"), value);
   }
 
   /** `holds.json`, empty when absent; null when it exists but cannot be read. */

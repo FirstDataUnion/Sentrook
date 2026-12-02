@@ -18,12 +18,22 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from . import build, host_turns, trust
-from .config import TOO_BROAD, PluginConfig, destination_ok, nothing_literal
+from . import build, host_turns, owner_hint, trust
+from .config import (
+    TOO_BROAD,
+    PluginConfig,
+    destination_ok,
+    grant_too_broad,
+    nothing_literal,
+    provider_pattern,
+)
 from .intent import (
+    LOCAL_PLATFORMS,
     approvals_off,
     channel_of,
     resolve_platform,
+    sender_id,
+    sender_name,
     sender_of,
     trigger_kind,
 )
@@ -106,25 +116,6 @@ def remote_identity(url: str) -> str | None:
     return f"remote:{host}" if host else None
 
 
-_REMOTE_PORT = re.compile(r"[^:]*:(?:[0-9]*|\*)")
-
-
-def provider_pattern(pattern: str) -> str:
-    """A provider grant's pattern read as identities are: a `remote:` one loses its port and IPv6
-    brackets. One with no host written (`remote:*:8200`) is left as it is, so it never widens to
-    every server."""
-    if pattern[:7].lower() != "remote:":
-        return pattern
-    raw = pattern.strip().lower()
-    host = raw[7:]
-    if host.startswith("[") and "]" in host:
-        host = host[1 : host.index("]")]
-    elif _REMOTE_PORT.fullmatch(host):
-        host = host.rsplit(":", 1)[0]
-    host = host.rstrip(".")
-    return "remote:" + host if host.strip("*?[]") else raw
-
-
 def provider_for(name: str, host_cfg: dict[str, Any]) -> dict[str, Any]:
     host = {"kind": "host", "name": None, "identity": None, "transport": None}
     toolset = None
@@ -194,6 +185,44 @@ def _pieces_in(pattern: str, text: str, *, short_ok: bool = False) -> bool:
     return True
 
 
+#: Where a command starts in a call's arguments (lower-cased JSON): at the start of a string or after a
+#: shell separator or a JSON-escaped newline: the command word, and the rest of its segment.
+_COMMAND_AT = re.compile(r"(?:^|[\"\[(|;&!{`]|\\[ntr])\s*([^\s\"|;&()`\\]+)([^\"|;&()`\\]*)")
+
+
+def _commands(text: str) -> list[tuple[str, str]]:
+    """The commands `text` runs, each as its name (without its path) and the rest of its segment."""
+    return [
+        (m.group(1).rsplit("/", 1)[-1], m.group(2).rstrip()) for m in _COMMAND_AT.finditer(text)
+    ]
+
+
+def _command_starts_with(pattern: str, commands: list[tuple[str, str]]) -> bool:
+    """One of `commands` (`_commands`) starts with the tool pattern's pieces, in order, as the scanner
+    matches a tool grant: a pattern without spaces against the command's name, one with spaces against
+    the whole command. A pattern that starts with `*` need not be at the start."""
+    pieces = [p for p in pattern.strip().split("*") if p]
+    if not pieces:
+        return False
+    spaced = " " in pattern.strip()
+    for name, rest in commands:
+        subject = name + rest if spaced else name
+        at = 0
+        for i, p in enumerate(pieces):
+            if i == 0 and not pattern.startswith("*"):
+                if not subject.startswith(p):
+                    break
+                at = len(p)
+                continue
+            at = subject.find(p, at)
+            if at < 0:
+                break
+            at += len(p)
+        else:
+            return True
+    return False
+
+
 #: The arguments the scanner reads a command's working directory from, in its order.
 _CWD_KEYS = ("cwd", "dir", "working_directory", "workdir")
 #: A path that starts with `./`, where the scanner finds one (also after a JSON-escaped newline or tab).
@@ -206,6 +235,19 @@ _PLATFORM_KEYS = ("channel", "platform", "service")
 _CHANNEL_PREFIXES = ("channel:", "group:", "thread:")
 #: A channel id a send may write bare (`channelId`): with a digit, no glob. A bare name is not one.
 _BARE_ID = re.compile(r"(?=.*\d)[a-z0-9_-]{3,}")
+#: A channel id a binding may write with a glob (`channel:1498*`): a digit in its literal part.
+_GLOB_ID = re.compile(r"(?=.*\d)[a-z0-9_*?-]+")
+
+
+def _id_form(id_: str) -> str | None:
+    """A `channel:<id>` or `#<id>` binding's id as a send writes it bare (`channelId`), a `?` read as `*`
+    (the relevance filter matches only `*`); None for a name. A glob id keeps the minimum length even
+    where the pattern's platform was met: its literal part may be a digit or two."""
+    if _BARE_ID.fullmatch(id_):
+        return id_
+    if _GLOB_ID.fullmatch(id_):
+        return id_.replace("?", "*")
+    return None
 
 
 def call_platform(args: Any, kind: str, reported: str | None = None) -> str | None:
@@ -228,7 +270,7 @@ def _destination_forms(pattern: str, platform: str | None) -> list[tuple[str, bo
     when the send is on that platform (`call_platform`), a bare id left that way only as a channel target
     or a whole argument (never inside a direct message's `user:<id>`); a `#name` as the channel target
     `channel:name` (or `group:`, `thread:`); and a `channel:<id>` (or `group:`, `thread:`) or `#<id>` as
-    the bare id, as a send writes it in `channelId`."""
+    the bare id, as a send writes it in `channelId`, also when the id has a glob (`channel:1498*`)."""
     forms = [(pattern, False)]
     bare_id = None
     head, sep, rest = pattern.partition(":")
@@ -239,13 +281,13 @@ def _destination_forms(pattern: str, platform: str | None) -> list[tuple[str, bo
             forms.append((rest, True))
     for form, short_ok in list(forms):
         prefix = next((p for p in _CHANNEL_PREFIXES if form.startswith(p)), "")
-        if prefix and _BARE_ID.fullmatch(form[len(prefix) :]):
-            forms.append((form[len(prefix) :], short_ok))
+        if prefix and (id_ := _id_form(form[len(prefix) :])):
+            forms.append((id_, short_ok and bool(_BARE_ID.fullmatch(id_))))
     for form, short_ok in list(forms):
         if form.startswith("#"):
             forms += [(prefix + form[1:], short_ok) for prefix in _CHANNEL_PREFIXES]
-            if _BARE_ID.fullmatch(form[1:]):
-                forms.append((form[1:], short_ok))
+            if id_ := _id_form(form[1:]):
+                forms.append((id_, short_ok and bool(_BARE_ID.fullmatch(id_))))
     if bare_id:
         forms += [(prefix + bare_id, True) for prefix in _CHANNEL_PREFIXES]
         forms.append((json.dumps(bare_id), True))
@@ -333,8 +375,9 @@ def relevant_grants(
     A destination is read the way the scanner reads a channel: a `#name` as `channel:name`, and a
     `<platform>:` prefix as met when the send names `platform` (`call_platform`). A credential grant
     (`NAME@host`) is sent on every exec call (`exec_call`: the key and the host may be only in a script the
-    call runs, which Sentrook reads too), and on any other call that shows either its name or its host. A destination
-    grant Sentrook would ignore as too broad (`config.destination_ok`) is never sent."""
+    call runs, which Sentrook reads too), and on any other call that shows either its name or its host. A tool grant
+    is also sent, however short, on an exec call with a command that starts with it (`gh` on `gh pr list`). A destination
+    or provider grant Sentrook would ignore as too broad (`config.grant_too_broad`) is never sent."""
     text = args_text.lower()
     texts = [text]
     if base := cwd or workspace:
@@ -347,9 +390,14 @@ def relevant_grants(
         root = home.rstrip("/").lower()
         texts = [t.replace("~/", root + "/").replace("$home/", root + "/") for t in texts]
         pats = [root + p[1:] if p.startswith("~/") else p for p in pats]
+    commands = (
+        [c for t in texts for c in _commands(t)]
+        if exec_call and any(g["kind"] == "tool" for g in grants)
+        else []
+    )
     out = []
     for i, (g, pat) in enumerate(zip(grants, pats, strict=True)):
-        if g["kind"] == "destination" and not destination_ok(g["pattern"]):
+        if grant_too_broad(g["kind"], g["pattern"]):
             continue
         if g["kind"] == "folder":
             continue  # sent only with a read it vouches for (`trusted_inputs`)
@@ -367,6 +415,10 @@ def relevant_grants(
             # the key's name or the host it is meant for: either may be all the arguments show
             name, _, host = pat.partition("@")
             forms = [(name, False), (host, False)]
+        elif g["kind"] == "tool" and _command_starts_with(pat, commands):
+            # a command name may be short (`gh`, `jq`): no minimum when a command starts with it
+            out.append({"grant_ref": f"g_{i + 1}", **_sendable(g)})
+            continue
         else:
             forms = [(pat, False)]
         if any(_pieces_in(f, h, short_ok=ok) for f, ok in forms for h in hay):
@@ -494,6 +546,7 @@ def build_planir(
     request_turn: dict[str, Any] | None = None,
     last_request: dict[str, Any] | None = None,
     prior_turn: dict[str, Any] | None = None,
+    owner_addresses: list[str] | None = None,
 ) -> dict[str, Any]:
     """Returns the PlanIR plus bookkeeping; mutates `sess` (step, turns, seen call ids).
 
@@ -513,7 +566,9 @@ def build_planir(
     `prior_turn`: the session's turn before this one (`previous_turn_id`). On a turn that began with the owner's own
     message of at most `PRIOR_MESSAGE_REQUEST_MAX_CHARS`, its last assistant text goes as
     `request.prior_agent_message` (`prior_message`): the proposal a reply such as "yes" answers. It is the agent's
-    text, never put in `request.text`."""
+    text, never put in `request.text`.
+    `owner_addresses`: the addresses the owner set with `/sentrook me` (`owner_hint.addresses_of`), sent hashed in the
+    `owner` block on every scan, beside the sender's own id and display name on a turn the owner sent."""
     turn_id = kw.get("turn_id") or sess.get("last_turn_id")
     tool = str(kw.get("tool_name") or "unknown")
     host_id = kw.get("tool_call_id")
@@ -571,7 +626,10 @@ def build_planir(
             and trigger["sender"]["relation"] == "owner"
             and len(request_text.strip()) <= PRIOR_MESSAGE_REQUEST_MAX_CHARS
         )
-        prior_text = str((prior_turn or {}).get("assistant_text") or "").strip()
+        prior = prior_turn or {}
+        prior_text = str(
+            prior.get("last_assistant_text") or prior.get("assistant_text") or ""
+        ).strip()
         if owner_reply and prior_text:
             prior_agent_message = prior_message(prior_text, redactor)
     # A background call's turn is the number of the owner turn its request came from.
@@ -614,6 +672,18 @@ def build_planir(
     ]
     history = [_sent_entry(h) for h in window]
 
+    sent_trigger = copy.deepcopy(LOOP_TRIGGER) if self_edit is not None else trigger
+    # Who the owner is, from the host's record of this turn's sender and the owner's own commands, never from content.
+    owner = owner_hint.hint(
+        sent_trigger["sender"],
+        # a chat message only; the local terminal is the owner by where it runs, with no account to name
+        sender_id(facts, turn.get("sender_id"))
+        if platform and platform not in LOCAL_PLATFORMS and sent_trigger["kind"] == "message"
+        else "",
+        sender_name(facts),
+        list(owner_addresses or []),
+    )
+
     security = host_cfg.get("security") or {}
     narration = (turn.get("assistant_text") or "").strip()
     routing = facts.get("key") or None
@@ -649,7 +719,7 @@ def build_planir(
             "step": step,
             "state": sess["token"],
         },
-        "trigger": copy.deepcopy(LOOP_TRIGGER) if self_edit is not None else trigger,
+        "trigger": sent_trigger,
         "request": {
             "text": redactor.string(request_text),
             "carried_from_turn": carried_from,
@@ -683,6 +753,7 @@ def build_planir(
             exec_call=tk == "exec",
         ),
         **({"self_edit": self_edit} if self_edit is not None else {}),
+        **({"owner": owner} if owner is not None else {}),
         "options": {"packs": cfg.packs, "redaction": redactor.level},
     }
     planir["new_inputs"], planir["grants"] = trusted_inputs(

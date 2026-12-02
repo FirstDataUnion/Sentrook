@@ -52,6 +52,7 @@ BINARY_LISTS: tuple[str, ...] = (
     "interpreter_binaries",
     "fetch_binaries",
     "package_mgmt_binaries",
+    "file_operand_binaries",
 )
 
 

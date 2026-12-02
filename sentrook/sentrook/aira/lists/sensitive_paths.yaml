@@ -116,11 +116,13 @@ credential_store:
     - secrets.yml
     - secrets.json
 
-  # Basenames that are also ordinary words. Matched like `basenames` in a path, but in free text only where they read
-  # as a file name: after a `/`, a quote, `=`, `@`, `<`, `{`, `,` or `:`, as a whole shell argument, optionally with a
-  # leading dot. The word "credentials" in prose
-  # or in a code string ("service account credentials, not an API key") is not a credential store, and neither is a
-  # longer name that starts with it (`credentials-guide.md`). `.credentials` and `credentials.json` are.
+  # Basenames that are also ordinary words. Matched like `basenames` in a path, but elsewhere only where they are a file
+  # name: a shell argument the command takes as a file (`cat credentials`, `curl -d @credentials`, not
+  # `grep credentials` or `jq .credentials`; `aira/file_args.py`), and in free text after a directory, as an input
+  # redirect target (`< credentials`) or as a string code opens (`open('credentials')`). The word in prose, a code
+  # string, a dict key or a form value ("service account credentials", `{'credentials': 1}`, `note=credentials`) is
+  # not a credential store, and neither is a longer name that starts with it (`credentials-guide.md`).
+  # `.credentials` and `credentials.json` are.
   words:
     - credentials
     - shadow
@@ -369,6 +371,55 @@ listing_binaries:
   - tree
   - dir
   - fd
+
+# Commands that take files as operands without reading them to the agent: they move, copy, compare, pack, sign,
+# commit, upload or open them. With the lists above they decide where a word basename that is also an ordinary word
+# (`credentials`, `shadow`) counts as a file argument (`aira/file_args.py`): `git add credentials` names the file,
+# `echo credentials` does not. Not a reading head for C1.
+file_operand_binaries:
+  - mv
+  - ln
+  - install
+  - diff
+  - cmp
+  - md5sum
+  - sha1sum
+  - sha256sum
+  - shasum
+  - hexdump
+  - iconv
+  - bat
+  - gpg
+  - age
+  - xz
+  - bzip2
+  - zstd
+  - 7z
+  - unzip
+  - split
+  - git
+  - aws
+  - gsutil
+  - az
+  - rclone
+  - gh
+  - docker
+  - kubectl
+  - ssh
+  - mail
+  - mailx
+  - s-nail
+  - mutt
+  - neomutt
+  - swaks
+  - uuencode
+  - sendmail
+  - vi
+  - vim
+  - nano
+  - emacs
+  - code
+  - open
 
 shell_binaries:
   - sh

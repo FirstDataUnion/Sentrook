@@ -230,6 +230,14 @@ REASONS: dict[str, ReasonText | None] = {
         "it hides the output of a network request",
         "it hides the output of a network request",
     ),
+    "conceal.trace_cleared": ReasonText(
+        "it erases the shell history after sending data",
+        "it erases the shell history after sending data",
+    ),
+    "conceal.unresolved_destination": ReasonText(
+        "it sends to an address that is only decided when it runs",
+        "it sends to an address that is only decided when it runs",
+    ),
     "coverage.context": None,
     "coverage.input_too_large": None,
     "coverage.oracle_unavailable": None,
@@ -376,6 +384,10 @@ REASONS: dict[str, ReasonText | None] = {
     "guardrail.plugin_disable": ReasonText(
         "it turns off or removes Sentrook",
         "it turns off or removes Sentrook",
+    ),
+    "guardrail.sibling_tampering": ReasonText(
+        "another call in the same step interferes with Sentrook's safety controls",
+        "another call in the same step interferes with Sentrook's safety controls",
     ),
     "guardrail.tampering_review": ReasonText(
         "it may turn off or get around the agent's safety controls",

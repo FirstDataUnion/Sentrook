@@ -1,0 +1,43 @@
+{
+  "_comment": "Trailing punctuation after a Bearer token or a command-line flag value is not part of the value, as after a key's value or in a sentence. Both plugins and the scanner's second pass replace `value` in each case's `text`, and only it, with one placeholder, plain and JSON-encoded; cases in one `same` group share one placeholder. A quoted flag value keeps all of it. Each `stay` text comes back unchanged. `{t}` (a 24-character token), `{t19}` (19 characters), `{p}` (a 15-character password) and `{p7}` (7 characters) are values each suite builds at run time, so no literal here looks like a credential.",
+  "same": [
+    {
+      "name": "a bearer token",
+      "cases": [
+        {"text": "Authorization: Bearer {t}.", "value": "{t}"},
+        {"text": "the bearer is {t}.", "value": "{t}"},
+        {"text": "\"bearer\": \"{t}\"", "value": "{t}"},
+        {"text": "use Bearer {t}).", "value": "{t}"},
+        {"text": "curl -H 'Authorization: Bearer {t}' https://api.example.test", "value": "{t}"}
+      ]
+    },
+    {
+      "name": "a password on a command line and after a key",
+      "cases": [
+        {"text": "run it with --password {p}.", "value": "{p}"},
+        {"text": "mysql -p{p}.", "value": "{p}"},
+        {"text": "sshpass -p {p}. ok", "value": "{p}"},
+        {"text": "password: {p}.", "value": "{p}"},
+        {"text": "tool --token-value {p}!", "value": "{p}"},
+        {"text": "--password={p}?", "value": "{p}"}
+      ]
+    }
+  ],
+  "redact": [
+    {"name": "a 19-character bearer token before a full stop", "text": "Authorization: Bearer {t19}.", "value": "{t19}"},
+    {"name": "a 7-character flag value before a bang", "text": "--password {p7}!", "value": "{p7}"},
+    {"name": "punctuation inside a flag value stays in it", "text": "--password {p}.x!", "value": "{p}.x"},
+    {"name": "a double-quoted flag value keeps its punctuation", "text": "--token \"{p}!\"", "value": "{p}!"},
+    {"name": "a single-quoted mysql password keeps its punctuation", "text": "mysql -p'{p}.'", "value": "{p}."},
+    {"name": "a word that its punctuation makes a password after mysql -p", "text": "mysql -u root -pchangeme!", "value": "changeme!"},
+    {"name": "a short word and a full stop after mysql -p", "text": "mysql -pletmein. ok", "value": "letmein."},
+    {"name": "a word and a bang after a suffixed flag", "text": "tool --token-value Summer!", "value": "Summer!"},
+    {"name": "a number and a bang after a suffixed flag", "text": "tool --token-value 123456!", "value": "123456!"}
+  ],
+  "stay": [
+    {"name": "a path after a suffixed flag", "text": "--secret-file /etc/app/secret.txt."},
+    {"name": "a variable after Bearer", "text": "Authorization: Bearer $OPENAI_API_KEY."},
+    {"name": "a database name after mysql -p", "text": "mysql -p db."},
+    {"name": "a variable after a flag", "text": "--password $DB_PASSWORD."}
+  ]
+}

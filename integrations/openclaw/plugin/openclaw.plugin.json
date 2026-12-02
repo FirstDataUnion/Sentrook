@@ -10,6 +10,13 @@
       "hook"
     ]
   },
+  "cliCommands": [
+    {
+      "name": "sentrook",
+      "description": "Sentrook plugin helpers (verify, status)",
+      "hasSubcommands": true
+    }
+  ],
   "skills": [
     "skills"
   ],

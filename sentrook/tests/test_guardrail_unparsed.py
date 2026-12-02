@@ -24,9 +24,9 @@ import copy
 
 import pytest
 import test_aira_detectors as detector_tests
-from linear_time import assert_linear
 from test_aira_detectors import ex, floor_reasons, planir, run
 from test_approval_loosening_unparsed import _CLI_WORD, FILL, ZSH, padded, sized
+from test_long_option_runs import command_of, read_as_full
 
 from sentrook.aira.exec_shape import MAX_PARSE_CHARS, derive_exec_shape
 from sentrook.enums import Enforce
@@ -334,8 +334,9 @@ def test_every_parsed_guardrail_cli_form_keeps_its_tier_unparsed(raw):
         '"$(openclaw sentrook ',
     ],
 )
-def test_the_unparsed_guardrail_reading_grows_linearly(unit):
+def test_the_unparsed_guardrail_reading_grows_linearly(unit, scaling, monkeypatch):
     def build(d: int) -> dict:
-        return ex(unit * (95_000 // len(unit) // d))
+        return ex(unit * (32_000 // len(unit) // d))
 
-    assert_linear(lambda d: run(build(d)), what=unit)
+    read_as_full(monkeypatch, lambda d: command_of(build(d)))
+    scaling.assert_linear(build, run, unit)

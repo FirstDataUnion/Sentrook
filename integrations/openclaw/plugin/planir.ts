@@ -9,10 +9,22 @@
 import { createHash, randomUUID } from "node:crypto";
 import { homedir, platform as osPlatform } from "node:os";
 
-import { destinationOk, type GrantConfig, nothingLiteral, type PluginConfig, TOO_BROAD } from "./config.ts";
+import {
+  destinationOk,
+  type GrantConfig,
+  grantTooBroad,
+  nothingLiteral,
+  type PluginConfig,
+  providerPattern,
+  TOO_BROAD,
+} from "./config.ts";
+import { hint as ownerHint } from "./ownerHint.ts";
+
+export { providerPattern };
 import { capArgs, type Redactor } from "./redact.ts";
 import { hostRequestText, TRIGGER as SELF_EDIT_TRIGGER } from "./selfEdit.ts";
 import type { BufferedInput, HistoryEntry, Provider, RunContext, Session } from "./store.ts";
+import { trimEndChars } from "./text.ts";
 import { fromConfig, isTrustedSender, parseRef, SERVER_ID, SERVER_PLATFORMS, type Trust, trustedChat } from "./trust.ts";
 
 /** History decisions sent as `review_timed_out`. */
@@ -136,23 +148,8 @@ export function remoteIdentity(url: string): string | null {
   } catch {
     return null;
   }
-  host = host.toLowerCase().replace(/^\[(.*)\]$/, "$1").replace(/\.+$/, "");
+  host = trimEndChars(host.toLowerCase().replace(/^\[(.*)\]$/, "$1"), ".");
   return host ? `remote:${host}` : null;
-}
-
-/**
- * A provider grant's pattern read as identities are: a `remote:` one loses its port and IPv6 brackets. One with
- * no host written (`remote:*:8200`) is left as it is, so it never widens to every server.
- */
-export function providerPattern(pattern: string): string {
-  if (pattern.slice(0, 7).toLowerCase() !== "remote:") return pattern;
-  const raw = pattern.trim().toLowerCase();
-  let host = raw.slice(7);
-  const bracketed = /^\[([^\]]*)\]/.exec(host);
-  if (bracketed) host = bracketed[1]!;
-  else if (/^[^:]*:(?:[0-9]*|\*)$/.test(host)) host = host.slice(0, host.lastIndexOf(":"));
-  host = host.replace(/\.+$/, "");
-  return /[^*?[\]]/.test(host) ? `remote:${host}` : raw;
 }
 
 /** MCP tools are named `<server>__<tool>`; identity comes from the server's config entry. */
@@ -366,8 +363,12 @@ export function channelOf(v: unknown): string | null {
 export const GROUP_SEGMENT = /(^|:)(group|channel|room|space)(:|$)/i;
 /** Segments that name one person's chat. */
 export const DIRECT_SEGMENT = /(^|:)(direct|dm)(:|$)/i;
-/** A thread or topic: it belongs to the chat its key starts with. */
-const THREAD_SUFFIX = /(?:^|:)(?:thread|topic):.*$/i;
+/**
+ * A thread or topic: it belongs to the chat its key starts with. Everything after it is the suffix, line breaks
+ * included (`.*$` without the `s` flag re-read the rest of the key from every `:thread:` in it when a line break
+ * followed).
+ */
+export const THREAD_SUFFIX = /(?:^|:)(?:thread|topic):.*$/is;
 
 export type ChatKind = "direct" | "group" | "unknown";
 
@@ -423,7 +424,9 @@ export function chatKindOfTurn(sessionKey: unknown, channel: string | null, conf
 export function groupChatOfKey(sessionKey: unknown, config: any): { platform: string; id: string } | null {
   const { main, rest } = chatOfKey(sessionKey, config);
   if (main) return null;
-  const m = /^([^:]+):(?:[^:]+:)*?(?:group|channel|room|space):(.+)$/.exec(rest);
+  // The id is everything after the first group segment, line breaks included (without the `s` flag, a line break at
+  // the end re-read the rest of the key from every group segment).
+  const m = /^([^:]+):(?:[^:]+:)*?(?:group|channel|room|space):(.+)$/s.exec(rest);
   return m ? { platform: m[1]!, id: m[2]! } : null;
 }
 
@@ -538,7 +541,7 @@ export function execPolicy(config: any): { exec_mode: string; approval_gating: b
  * the folder or scope itself).
  */
 function pieces(pattern: string): string[] {
-  pattern = pattern.replace(/\/+$/, "");
+  pattern = trimEndChars(pattern, "/");
   return (pattern.startsWith("*.") ? pattern.slice(2) : pattern).split("*").filter(Boolean);
 }
 
@@ -562,12 +565,65 @@ function piecesIn(pattern: string, text: string, shortOk = false): boolean {
   return true;
 }
 
+/**
+ * Where a command starts in a call's arguments (lower-cased JSON): at the start of a string or after a shell
+ * separator or a JSON-escaped newline: the command word, and the rest of its segment.
+ */
+const COMMAND_AT = /(?:^|["[(|;&!{`]|\\[ntr])\s*([^\s"|;&()`\\]+)([^"|;&()`\\]*)/g;
+
+/** The commands `text` runs, each as its name (without its path) and the rest of its segment. */
+function commandsIn(text: string): Array<[string, string]> {
+  return [...text.matchAll(COMMAND_AT)].map((m): [string, string] => [
+    m[1]!.slice(m[1]!.lastIndexOf("/") + 1),
+    m[2]!.trimEnd(),
+  ]);
+}
+
+/**
+ * One of `commands` (`commandsIn`) starts with the tool pattern's pieces, in order, as the scanner matches a tool
+ * grant: a pattern without spaces against the command's name, one with spaces against the whole command. A pattern
+ * that starts with `*` need not be at the start.
+ */
+function commandStartsWith(pattern: string, commands: Array<[string, string]>): boolean {
+  const spaced = pattern.trim().includes(" ");
+  const parts = pattern.trim().split("*").filter(Boolean);
+  if (!parts.length) return false;
+  for (const [name, rest] of commands) {
+    const subject = spaced ? name + rest : name;
+    let at = 0;
+    const found = parts.every((p, i) => {
+      if (i === 0 && !pattern.startsWith("*")) {
+        at = p.length;
+        return subject.startsWith(p);
+      }
+      at = subject.indexOf(p, at);
+      if (at < 0) return false;
+      at += p.length;
+      return true;
+    });
+    if (found) return true;
+  }
+  return false;
+}
+
 /** The arguments the scanner reads a send's chat platform from, in its order. */
 const PLATFORM_KEYS = ["channel", "platform", "service"];
 /** The channel targets a `#name` destination names (`user:` and `dm:` are people, never a channel). */
 const CHANNEL_PREFIXES = ["channel:", "group:", "thread:"];
 /** A channel id a send may write bare (`channelId`): with a digit, no glob. A bare name is not one. */
 const BARE_ID = /^(?=.*\d)[a-z0-9_-]{3,}$/;
+/** A channel id a binding may write with a glob (`channel:1498*`): a digit in its literal part. */
+const GLOB_ID = /^(?=.*\d)[a-z0-9_*?-]+$/;
+
+/**
+ * A `channel:<id>` or `#<id>` binding's id as a send writes it bare (`channelId`), a `?` read as `*` (the relevance
+ * filter matches only `*`); null for a name. A glob id keeps the minimum length even where the pattern's platform
+ * was met: its literal part may be a digit or two.
+ */
+function idForm(id: string): string | null {
+  if (BARE_ID.test(id)) return id;
+  return GLOB_ID.test(id) ? id.replaceAll("?", "*") : null;
+}
 
 /**
  * The chat platform of a message send, lower-cased: the one it names in its own argument (`discord` for
@@ -617,7 +673,8 @@ export function sendPlatformOf(args: unknown, kind: string, hostConfig: any, ses
  * with whether it needs no minimum length: as written; without a `<platform>:` prefix when the send is on that
  * platform (`callPlatform`), a bare id left that way only as a channel target or a whole argument (never inside a
  * direct message's `user:<id>`); a `#name` as the channel target `channel:name` (or `group:`, `thread:`); and a
- * `channel:<id>` (or `group:`, `thread:`) or `#<id>` as the bare id, as a send writes it in `channelId`.
+ * `channel:<id>` (or `group:`, `thread:`) or `#<id>` as the bare id, as a send writes it in `channelId`, also when
+ * the id has a glob (`channel:1498*`).
  */
 function destinationForms(pattern: string, platform: string | null): Array<[string, boolean]> {
   const forms: Array<[string, boolean]> = [[pattern, false]];
@@ -631,13 +688,14 @@ function destinationForms(pattern: string, platform: string | null): Array<[stri
   }
   for (const [form, shortOk] of [...forms]) {
     const prefix = CHANNEL_PREFIXES.find((p) => form.startsWith(p));
-    const id = prefix ? form.slice(prefix.length) : "";
-    if (BARE_ID.test(id)) forms.push([id, shortOk]);
+    const id = prefix ? idForm(form.slice(prefix.length)) : null;
+    if (id) forms.push([id, shortOk && BARE_ID.test(id)]);
   }
   for (const [form, shortOk] of [...forms]) {
     if (!form.startsWith("#")) continue;
     forms.push(...CHANNEL_PREFIXES.map((p): [string, boolean] => [p + form.slice(1), shortOk]));
-    if (BARE_ID.test(form.slice(1))) forms.push([form.slice(1), shortOk]);
+    const id = idForm(form.slice(1));
+    if (id) forms.push([id, shortOk && BARE_ID.test(id)]);
   }
   if (bareId) {
     forms.push(...CHANNEL_PREFIXES.map((p): [string, boolean] => [p + bareId, true]), [JSON.stringify(bareId), true]);
@@ -675,7 +733,7 @@ export function callCwd(args: unknown): string | null {
  * host than the one the pattern is written with (`raw.githubusercontent.com` for `github.com`, or a git remote).
  */
 function repoPath(pattern: string): string {
-  const rest = pattern.replace(/^[a-z][a-z0-9+.-]*:\/\//, "").replace(/\/+$/, "").replace(/\.git$/, "");
+  const rest = trimEndChars(pattern.replace(/^[a-z][a-z0-9+.-]*:\/\//, ""), "/").replace(/\.git$/, "");
   const slash = rest.indexOf("/");
   return slash < 0 ? rest : rest.slice(slash + 1);
 }
@@ -695,7 +753,9 @@ function credentialForms(pattern: string): Array<[string, boolean]> {
  * scanner reads a channel: a `#name` as `channel:name`, and a `<platform>:` prefix as met when the send is on
  * `platform` (`callPlatform`: the one it names, else the one the host reports). A credential grant (`NAME@host`) is sent on every exec call (`execCall`: the key and
  * the host may be only in a script the call runs, which Sentrook reads too), and on any other call that shows either
- * its name or its host. A destination grant Sentrook would ignore as too broad (`config.destinationOk`) is never sent.
+ * its name or its host. A tool grant is also sent, however short, on an exec call with a command that starts with it
+ * (`gh` on `gh pr list`). A destination or provider grant Sentrook would ignore as too broad (`config.grantTooBroad`) is
+ * never sent.
  */
 export function relevantGrants(
   grants: GrantConfig[],
@@ -712,16 +772,18 @@ export function relevantGrants(
   const text = argsText.toLowerCase();
   let texts = [text];
   const base = opts.cwd || opts.workspace;
-  if (base) texts.push(text.replace(DOT_PATH, () => `${base.replace(/\/+$/, "").toLowerCase()}/`));
+  if (base) texts.push(text.replace(DOT_PATH, () => `${trimEndChars(base, "/").toLowerCase()}/`));
   let pats = grants.map((g) => (g.kind === "provider" ? providerPattern(g.pattern) : g.pattern).toLowerCase());
   if (opts.home) {
-    const root = opts.home.replace(/\/+$/, "").toLowerCase();
+    const root = trimEndChars(opts.home, "/").toLowerCase();
     texts = texts.map((t) => t.replaceAll("~/", `${root}/`).replaceAll("$home/", `${root}/`));
     pats = pats.map((p) => (p.startsWith("~/") ? root + p.slice(1) : p));
   }
+  const commands =
+    opts.execCall === true && grants.some((g) => g.kind === "tool") ? texts.flatMap((t) => commandsIn(t)) : [];
   const out: Array<Record<string, unknown>> = [];
   grants.forEach((g, i) => {
-    if (g.kind === "destination" && !destinationOk(g.pattern)) return;
+    if (grantTooBroad(g.kind, g.pattern)) return;
     if (g.kind === "folder") return; // sent only with a read it vouches for (`trustedInputs`)
     const hay = [...texts];
     if (g.kind === "provider" && opts.identity) hay.push(opts.identity.toLowerCase());
@@ -733,7 +795,10 @@ export function relevantGrants(
           : g.kind === "credential"
             ? credentialForms(pats[i]!)
             : [[pats[i]!, false]];
-    const always = g.kind === "credential" && opts.execCall === true;
+    // a command name may be short (`gh`, `jq`): no minimum when a command starts with it
+    const always =
+      (g.kind === "credential" && opts.execCall === true) ||
+      (g.kind === "tool" && commandStartsWith(pats[i]!, commands));
     if (!always && !forms.some(([f, shortOk]) => hay.some((h) => piecesIn(f, h, shortOk)))) return;
     out.push(sendable(g, g.ref ?? `g_${i + 1}`));
   });
@@ -828,6 +893,11 @@ export interface BuildInput {
   trust?: Trust;
   /** The server OpenClaw named for a group room (`Store.serverOf`), for a trusted server; none known when not given. */
   serverOf?: (room: { platform: string; id: string }) => string | null;
+  /**
+   * The addresses the owner set with `/sentrook-me` (`ownerHint.addressesOf`), sent hashed in the `owner` block on every
+   * scan, beside the sender's own id and names on a turn the owner sent.
+   */
+  ownerAddresses?: string[];
 }
 
 export interface Built {
@@ -946,6 +1016,14 @@ export function buildPlanir(b: BuildInput): Built {
     String(requestText).trim().length <= PRIOR_MESSAGE_REQUEST_MAX_CHARS
       ? priorMessage(run.priorAgentText, redactor)
       : undefined;
+  // Who the owner is, from OpenClaw's record of this run's sender and the owner's own commands, never from content.
+  const owner = ownerHint(
+    b.hostProcess ? SELF_EDIT_TRIGGER.sender : sender,
+    // a chat message only: a cron or heartbeat run's requester is its delivery channel and the agent's own account
+    isSub || b.hostProcess || kind !== "message" ? null : (ctx.requester?.senderId ?? run.senderId),
+    run.messageSender,
+    b.ownerAddresses ?? [],
+  );
   const { exec_mode, approval_gating } = execPolicy(b.hostConfig);
   const os = osPlatform() === "darwin" ? "macos" : osPlatform() === "win32" ? "windows" : "linux";
 
@@ -1014,6 +1092,7 @@ export function buildPlanir(b: BuildInput): Built {
     }),
     options: { packs: cfg.packs, redaction: redactor.level },
     ...(b.hostProcess && b.selfEdit ? { self_edit: b.selfEdit } : {}),
+    ...(owner ? { owner } : {}),
   };
   [planir.new_inputs, planir.grants] = trustedInputs(sentInputs, allGrants, planir.grants) as [any, any];
 

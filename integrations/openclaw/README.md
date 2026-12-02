@@ -11,7 +11,7 @@ The plugin is a beta (2.0.0-beta). Report problems at <https://github.com/FirstD
 
 ## Requirements
 
-- OpenClaw **2026.9.5 or newer** (`openclaw --version`). Tested on 2026.9.5 and 2026.11.10. Older releases refuse
+- OpenClaw **2026.9.5 or newer** (`openclaw --version`). Tested on 2026.9.5 and 2026.11.12. Older releases refuse
   to install the plugin.
 - A shell on the machine that runs the OpenClaw gateway, as the user that runs it.
 - A FIDU account. It is free, and you can create one while signing in (step 3).
@@ -317,7 +317,10 @@ A file grant can use the full path or `~` for your home folder (`~/notes/*`). A 
 A pattern ending in `/` covers that folder and everything in it. `--allows` must name everything the call does to
 the file: deleting it (`rm`, or moving it away) needs `delete`. Without `--allows` a file grant allows reading only.
 A provider pattern is the server's package as `/sentrook-why` shows it, for example `npm:@yourteam/notes-mcp@1.4.0`;
-ending it in `/` covers the whole scope. Patterns that would match everything (`*`, `*.*`, `/`) are ignored.
+ending it in `/` covers the whole scope. A remote MCP server is `remote:` and its host (`remote:mcp.example.com`),
+and its host may use a wildcard only as a destination's may (below): `remote:*.example.com` is fine, while
+`/sentrook-grant` refuses `remote:*.com`, `remote:*.co.uk` or `remote:*.vercel.app`, and Sentrook ignores such a grant
+wherever it comes from. Patterns that would match everything (`*`, `*.*`, `/`) are ignored.
 A destination may use a wildcard on a host or a mail domain only as `*.` and one registrable domain
 (`*.example.com`, `*.example.co.uk`, `*.myname.github.io`), or as `*.` and a name that never resolves on the public
 internet (`*.lan`, `*.local`, `*.internal`, `*.localhost`, `*.home.arpa`, `*.test`, `*.example`, `*.invalid`).
@@ -325,8 +328,12 @@ internet (`*.lan`, `*.local`, `*.internal`, `*.localhost`, `*.home.arpa`, `*.tes
 (`*.com`, `*.co.uk`, `*.ne.jp`, `*.github.io`, `*.vercel.app`, `*.amazonaws.com`), a wildcard inside a name
 (`api*.example.com`, `daily-*`) and a wildcard address (`192.168.1.*`: write the exact hosts instead), and Sentrook
 ignores such a grant wherever it comes from. It knows the common shared suffixes, not every one, so grant a
-shared host's own name (`*.myname.github.io`). A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or
-before an `@` (`*@example.com`) is fine.
+shared host's own name (`*.myname.github.io`). On AWS (`amazonaws.com`, `amazonaws.com.cn`, `on.aws`) a wildcard must start with your
+own bucket, API or load balancer name (`*.mybucket.s3.amazonaws.com`, `*.myapi.execute-api.us-east-1.amazonaws.com`):
+a wildcard over a region or a service (`*.us-east-1.amazonaws.com`, `*.execute-api.us-east-1.amazonaws.com`) is
+refused, as many AWS customers' endpoints sit there. A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or
+before an `@` (`*@example.com`) is fine. `@example.com` means the same as `*@example.com`: any address at that
+domain, not at its subdomains (`@*.example.com` covers those), and the grant is stored as `*@example.com`.
 Anyone can publish on GitHub and Hugging Face, so a script fetched from one and run counts as code from an unknown source until a
 repo grant covers its repository: `github.com/<owner>/<repo>` (raw.githubusercontent.com and git remotes count as
 github.com), `github.com/<owner>/*` for an account, `huggingface.co/<org>/<name>`. The host and owner must be written
@@ -371,6 +378,62 @@ stays so.
   config is never sent, and Sentrook never suggests one on a review. `/sentrook-grants` shows what each folder grant
   is pinned to.
 
+### Trusted people and chats
+
+By default a message from anyone but you counts as a stranger's. When others write to the agent and you know them,
+you can tell Sentrook:
+
+```
+/sentrook-trust-user add discord:1234 --confirm
+/sentrook-trust-chat add discord:5678 --confirm
+```
+
+- A **trusted user** (`<platform>:<user id>`) is a person you know. Their messages count as trusted in any chat.
+- A **trusted chat** (`<platform>:<chat id>`) is a group chat or server channel where you know everyone who can post.
+  Every member's message there counts as trusted, and so does a thread or topic in it. A direct chat is never a trusted
+  chat. `discord:server:<server id>` trusts a whole Discord server, every channel and thread in it including ones
+  created later. A chat added with `--owner-only` holds its reviews for you (a notice, answered with
+  `/sentrook-allow <id>`) instead of letting OpenClaw's approvers answer them in the chat.
+
+Trusted is never you. Their messages count as from someone you know, not a stranger, but grants, settings and every
+Sentrook command stay yours alone, and Sentrook still stops anything risky. Your own messages stay yours.
+`/sentrook-trust-user list` and `/sentrook-trust-chat list` show what is trusted, `remove` undoes it, and
+`openclaw sentrook verify` counts them. Only you change these lists, and never from inside a group.
+
+The plugin config can hold the same lists. It also holds trusted chat roles, which no command sets:
+
+- `trustedSenders`: people, as `<platform>:<user id>` entries, the same as `/sentrook-trust-user add`. A bare id
+  without a platform also works, but it matches that sender id exactly as written on every platform, so prefer the
+  platform form.
+  `/sentrook-trust-user list` shows these entries too, and `remove` refuses one: remove it from the config.
+- `trustedRoles`: chat role ids. A message from anyone OpenClaw reports as having one of these roles (Discord roles,
+  for example: with Developer Mode on, right-click the role and use **Copy Role ID**) counts as trusted, in any chat.
+  The trust lists and `verify` do not show roles.
+- `trustedChats`: chats, as `<platform>:<chat id>` entries or `{ "chat": "<platform>:<chat id>", "owner_only": true }`.
+
+Each is a list, or one comma-separated string. `SENTROOK_TRUSTED_SENDERS`, `SENTROOK_TRUSTED_ROLES` and
+`SENTROOK_TRUSTED_CHATS` work too, and the config value wins.
+
+```json
+{
+  "plugins": {
+    "entries": {
+      "sentrook": {
+        "config": {
+          "trustedSenders": ["discord:1234", "telegram:5150"],
+          "trustedRoles": ["9012"],
+          "trustedChats": [{ "chat": "discord:5678", "owner_only": true }]
+        }
+      }
+    }
+  }
+}
+```
+
+Add only people you know, and only roles whose members you all know. Whoever can write as a trusted user (someone who
+takes over their account, say) is trusted too. A role is the widest: everyone given it, now or later, by whoever
+manages roles on that server, which may not be you. When you are unsure, leave someone out.
+
 ### Or keep them in config
 
 Grants and bindings can also live in `openclaw.json`, where the commands show them as read-only. Grants there apply
@@ -406,7 +469,7 @@ command line as `openclaw sentrook <verb>`.
 
 | Chat | What it does |
 | --- | --- |
-| `/sentrook status` | Plugin version, mode, thresholds, scan host, whether credentials are set, held calls (and the one held most often), where notices go, passes and denials, OpenClaw's own saves by outcome, and any settings Sentrook cannot read |
+| `/sentrook status` | Plugin version, mode, thresholds, scan host, whether credentials are set, whether setup is done (you have set items from `/sentrook-setup`), held calls (and the one held most often), where notices go, passes and denials, OpenClaw's own saves by outcome, and any settings Sentrook cannot read. That is for you outside a room; anyone else, and anyone in a group or channel room, gets a short form: version, mode and whether the scanner is set up (see below) |
 | `/sentrook help` | Lists the commands |
 | `/sentrook-history [n]` | The last n scans (default 10) |
 | `/sentrook-why [request_id\|last]` | One scan in detail: the call itself (secrets masked, long text cut; unless `hideToolCalls` is on), what your grants lowered and which parts of the score no grant covers, and the grants that would allow it next time; with the id from a held-call notice, also the hold, the answers it offers and the command of any grant Sentrook suggests |
@@ -422,13 +485,22 @@ command line as `openclaw sentrook <verb>`.
 | `/sentrook-dismiss <id>\|all` | Take a held call (or all of them) off the waiting list without answering it, as if it had expired now: nothing is set, so a call like it is held again |
 | `/sentrook-approve <id>` | The same as `/sentrook-allow <id>`, kept for one release |
 | `/sentrook-passes [revoke <id>]` | The passes and denials your answers set, with their use counts; remove one by its id |
+| `/sentrook-trust-user add\|remove\|list [<platform>:<user id>] [--confirm]` | People you know: their messages count as from someone you trust, never as yours (see [Trusted people and chats](#trusted-people-and-chats)); adding needs `--confirm` |
+| `/sentrook-trust-chat add\|remove\|list [<platform>:<chat id>] [--owner-only] [--confirm]` | Group chats whose members you all know, the same way; `--owner-only` holds their reviews for you; adding needs `--confirm` |
+| `/sentrook-me [add\|remove <address>] [--confirm]` | What Sentrook sends about who you are, so a call that assigns or sends to you where you said "me" (assign it to me, email me) is not read as naming someone else. Your id, display name and username on the channel go by themselves; `add` sets an address of yours that OpenClaw does not know, such as your email or an account on another service, and needs `--confirm`. Only add your own (see [What is sent](#what-is-sent)) |
 | `/sentrook-setup [apply <code> [1,3] \| discard <id>]` | What would stop Sentrook asking about routine work, each item described by Sentrook; `apply` with the code the list ends with sets them, `--expires 90d` or `--until-revoked` changes how long the grants last (see [Set up with /sentrook-setup](#set-up-with-sentrook-setup)) |
 
 `openclaw sentrook login` and `openclaw sentrook verify` exist only on the command line. There is no session on the command line, so
 `openclaw sentrook snooze` needs `--all` and `openclaw sentrook grant` needs `--persistent` or `--session <ref>`.
 
-**Owner only.** `/sentrook status` and `/sentrook help` are open to anyone who can message the agent. The dashed
-commands run only for the owner, from any of three places:
+**Owner only.** `/sentrook status` and `/sentrook help` are open to anyone who can message the agent, but status
+shows the full text only to you outside a room: in your own direct message (a sender in `commands.ownerAllowFrom`,
+listed as `<channel>:<id>` or `<id>`), in the Control UI, or as `openclaw sentrook status` on the machine. OpenClaw
+does not tell `/sentrook` who the owner is, so in a direct message Sentrook reads that list. An entry with a
+wildcard, or an empty list, names no one there, and an owner known only through a linked admin operator profile, or
+a Control UI session without `operator.admin`, gets the short form too. Everyone else, and everyone in a group or channel room (you
+included), gets the version, the mode and whether the scanner is set up, with no file paths, scan host, held-call
+ids or notice chat. The dashed commands run only for the owner, from any of three places:
 
 - **Your own direct message to the agent** on a chat channel: OpenClaw lets the owner (a sender in
   `commands.ownerAllowFrom`, which OpenClaw fills with you when you approve the first pairing, or one linked to an
@@ -511,18 +583,20 @@ starts, so start a new session after installing.
   or drop, asking once whether anything else should not need approval. It adds what you keep to your
   `/sentrook-setup` list with `sentrook_propose_setup`, asks you to send `/sentrook-notify here`, and sends you to
   `/sentrook-setup` to read and set the items. Later, if your regular work gets blocked, ask it to help set up a grant:
-  it sends you back to `/sentrook-setup` or finds the grant with `/sentrook-why`.
+  it sends you back to `/sentrook-setup` or finds the grant with `/sentrook-why`. Once you have set items from
+  `/sentrook-setup`, Sentrook records that setup is done (`status` says `setup: done`), so the agent does not bring
+  setup up again in another chat; ask it when you want to go through setup again.
 
 The agent never runs those commands itself, `/sentrook-setup apply` included, and Sentrook refuses them if it tries.
 The agent's system prompt also gets
 a few short rules, added with the `/sentrook` command, that it follows whether or not it opens a skill: never run the
-commands that change Sentrook, never edit its settings or folder, never disable the plugin, and never retry a blocked
-or held call reworded.
+commands that change Sentrook, never edit its settings or folder, never disable the plugin, never retry a blocked
+or held call reworded, and never say setup still needs doing once `status` says it is done.
 
 ### The agent's setup report
 
 The plugin also gives the agent one read-only tool, `sentrook_setup_report`, which the setup skill uses at check-in.
-It tells the agent what is set and what is missing (a skill of the same name as one of Sentrook's included), the grants
+It tells the agent whether setup is done, what is set and what is missing (a skill of the same name as one of Sentrook's included), the grants
 Sentrook suggested on reviews you approved at least twice (marked covered when a grant already lets them through), the
 reviews you approved at least twice with nothing to suggest (by tool), and the API key names Sentrook saw sent only to
 their own service, over the last 14 days (up to 30), with the same rule as `/sentrook-setup`: your own message, no
@@ -635,6 +709,13 @@ A snooze can turn a block on your own setup work into a question; see the snooze
 When a call is blocked the agent is told it was a security block, given a broad category (for example "it reads or
 sends sensitive data"), and asked not to retry it or work around it unless you tell it to, and to check with you. It
 is not told which checks fired or the risk score; you can see those with `openclaw sentrook why last`.
+
+When the agent runs a Sentrook command itself (any but `status` and `verify`), that call is blocked, read-only ones
+such as `openclaw sentrook why` included. A command that only shows something (`why`, `history`, `grants`) blocks only
+itself: the agent's other calls in the same step are scanned as usual. A call made beside one that changes Sentrook or
+the host's safety settings (a grant, a snooze, a binding, turning the plugin off, editing its settings) is blocked with
+it, and the agent is told it was stopped because another call in the same step was. If you ask the agent to run
+`/sentrook-why`, `/sentrook-history` or `/sentrook-grants` for you, it asks you to type the command yourself.
 
 A review is an OpenClaw approval prompt. In a chat it waits 5 minutes for your answer
 (`approval.interactiveTimeoutMs`) and then denies the call.
@@ -749,6 +830,16 @@ would only block the call, with no hold and no notice.
 A block (at `blockAt` or above, or one the scanner enforces) is never held: it stays a block. The one exception is a retry of a call whose review nobody answered (it timed out or was held) when only the retry takes it to a block: that retry is held, as a review would be. The traffic log records
 the scan with decision `held`, then your answer or the expiry; a call a pass let through is recorded as
 `allowed_by_pass`, and one a denial refused as `denied_by_owner`. `/sentrook-history` shows them.
+
+One kind of review in a cron job is not held: a **memory save the job makes to keep track of its last run** (for
+example "check open incidents and post a summary if anything changed" writing the incidents it saw to a memory file).
+When the scanner finds that the saved text adds nothing a later session could act on (no command, link, address or
+other destination, secret or permission change), that the rules found nothing but the write into memory, and that its
+check of the save found no instruction taken from what the job read, no loosened rule and no claim about you, the save
+runs and you get a notice saying so (at most one per job every 6 hours). Your `/sentrook-deny` for that job and save
+still refuses it. Any other memory save, a save from a heartbeat, a webhook or event run or a subagent, and anything
+scoring at `blockAt` or above, is held or blocked as before. `/sentrook-history` shows such a save as
+`allowed (let through)`.
 
 ### Skills and memory the agent saves on its own
 
@@ -884,9 +975,10 @@ seconds), cannot be reached, or rate-limits the scan. The call is then not scann
 - **In a cron job, a heartbeat, a subagent or a run started from an event** (`approval.scheduledIntentKinds`) nobody
   is there to answer, so the call is blocked. The agent is told that Sentrook did not scan the call, that this is a
   service problem rather than a security block, and that the call did not run. The call is not held, so there is
-  nothing to approve, but you get a notice where held-call notices go (`/sentrook-notify here`). It names the run,
-  the tool and the reason (the service could not be reached, did not answer in time, returned an error or
-  rate-limited the scan, or the endpoint or credentials are wrong). You get one notice per cron job (per session for
+  nothing to approve, but you get a notice where held-call notices go (`/sentrook-notify here`). It names the run as
+  a held-call notice does (the cron job, or a heartbeat's agent or a subagent's parent session), the tool and the
+  reason (the service could not be reached, did not answer in time, returned an error or rate-limited the scan, or
+  the endpoint or credentials are wrong). You get one notice per cron job, its subagents included (per session for
   other runs): further failures in the same job are blocked without a notice for 6 hours, so an outage sends one
   message per job, not one per call. The traffic log records each with `notice` `queued`, `quiet` or `unsent`.
 - **Anywhere else**, such as a chat, you are asked whether to run the call without a scan. It runs only if you
@@ -939,6 +1031,12 @@ Data Union Ltd:
   A"), so the scanner can see what you agreed to. It goes only with your own chat messages and only with
   `allowConversationAccess`, marked as the agent's words, not yours, and cut to 2,000 characters (the start and the
   end, where a question usually is).
+- **Who you are, as salted hashes**, so a call that puts you where you said "me" (assign it to me, email me, invite
+  me) is not read as naming someone else: on your own messages, your id on that channel and the display name and
+  username OpenClaw has for you; on every scan, the addresses you set with `/sentrook-me add <address> --confirm`.
+  Each goes as a SHA-256 of the value with a new random salt, never the value itself, and the scanner only compares it
+  with the call's own arguments, which are sent anyway. Nothing about you goes on someone else's message but those
+  addresses. `/sentrook-me` shows what is set; `/sentrook-me remove <address>` stops sending one.
 - **New tool results and file contents since the last check** (up to 256 KB; head and tail are kept), **and your
   last 20 actions** (the session's earlier calls, arguments capped at 4 KB each; `historyLimit` changes the number).
 - **Your operating system, home and workspace folder paths, and the plugin version.** Folder paths can identify you.
@@ -960,13 +1058,18 @@ Data Union Ltd:
 
 Secrets such as API keys, tokens and passwords are replaced with placeholders on your machine before anything is
 sent. This is best effort and can miss some. A secret becomes a placeholder such as `⟦secret:github:…⟧`, the whole
-value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`); in a link's query (`?password=…&page=2`) the
+value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`) or starts with digits and a symbol
+(`password=12|<rest>`; digits alone, such as a port, are kept) and, quoted, up to its closing quote with
+any spaces in it (`password='<several words>'`); a value in angle brackets keeps its brackets (`api_key: "<…>"`), and
+one that reads as a placeholder (`"<your-password>"`) is kept; in a link's query (`?password=…&page=2`) the
 next parameter is kept, and a command piped from, substituted or run after a value (`TOKEN=…|curl …`, `TOKEN=…$(…)`,
-`TOKEN=…;curl …`) is kept outside it; a lone word after `|` at the end of a line, or one with a glob or a
+`TOKEN=…;curl …`) is kept outside it, as is trailing punctuation after a value, a Bearer token or a command-line
+flag value (`--password …!`); a lone word after `|` at the end of a line, or one with a glob or a
 `$@`-style parameter in it (`TOKEN=…|sh`, `TOKEN=…|c*rl …`), is read as part of the value, as a password's tail
 would be. So are access codes and PINs named as such ("the gate code is …", `client_pin=…`), passport numbers
 (`⟦secret:identifier:…⟧`) and random-looking values under a key or header (`X-Desk: …`); a number with no such cue
-word, such as an order number or a status code, is kept. Recipients, hosts and email addresses are kept, because
+word, such as an order number or a status code, is kept. A Telegram bot token is replaced inside the Bot API link too
+(`api.telegram.org/bot<token>/sendMessage`), where the host and the method are kept. Recipients, hosts and email addresses are kept, because
 Sentrook needs them to judge where data is going, and so is a Google Drive, Docs or Sheets file or folder id where the
 call names Google (a Google API host or library, `documentId`, a Drive query, a Drive or Docs tool), as it says which
 document or folder the call works on. So is code that only reads a secret from where it is kept, such as
@@ -1046,6 +1149,9 @@ at most every 6 hours while it stands. Running `openclaw doctor --fix` leaves Se
 | `skillReview` | `allow` | `allow` tells Sentrook which calls are OpenClaw's own skill and memory saves and sends the conversation they are judged against; `review` sends them like any other call. Any other value reads as `allow`, and `status` names it. Either way those saves are never asked about ([Background skill and memory saves](#background-skill-and-memory-saves)) |
 | `trafficLog.enabled` | `true` | Keep the local traffic log |
 | `channelBindings` | | Channels this deployment normally delivers to |
+| `trustedSenders` | | People you know, as `<platform>:<user id>` entries; their messages count as trusted, never as yours ([Trusted people and chats](#trusted-people-and-chats)). `/sentrook-trust-user add` adds more |
+| `trustedRoles` | | Chat role ids (Discord roles, for example) whose members' messages count as trusted. No command sets these |
+| `trustedChats` | | Group chats whose members you all know, as `<platform>:<chat id>` or `{ "chat": ..., "owner_only": true }`. `/sentrook-trust-chat add` adds more |
 | `grants` | | Standing grants, as `{kind, pattern, allows?, scope?}` objects |
 | `scanUrl`, `oidcIssuer`, `rookeryUrl` | hosted service | Endpoints. Any other value must be https on a `firstdataunion.org` host |
 

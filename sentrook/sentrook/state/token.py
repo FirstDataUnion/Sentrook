@@ -20,6 +20,8 @@ sets bind the session judgements to what they are about:
   something that reaches a network sink, and modules whose attributes were patched. `kernel_unknown` records
   that a call changed the interpreter in a way that cannot be listed (`exec`, `setattr`, `sys.modules`), or
   that the set overflowed: from then on no program is read as local (`prepare.code_reach`).
+- `own_jobs`: job texts the agent wrote with a host job tool on a turn the owner attended, from nothing untrusted
+  (`prepare.own_jobs`). A later job tool result has them masked in the exposure views only.
 
 What the scanned call itself would add (`holds_sensitive` and the sensitive set from a sensitive read it makes, and
 the files it writes from a sensitive or tainted file) is not applied when it is scanned: the plugin has not yet
@@ -63,6 +65,7 @@ TAINTED_CAP = 32
 TRUSTED_CAP = 64
 SKILL_NAMED_CAP = 32
 KERNEL_CAP = 64
+OWN_JOBS_CAP = 32
 #: How an output-only read's output is read (`PendingMarks.output_only`).
 OUTPUT_KINDS = frozenset({"shell", "list"})
 #: Calls whose own marks wait for their outcome; past it the oldest are dropped (they never showed as run).
@@ -104,6 +107,11 @@ class PendingMarks:
     #: What the call leaves in a code tool's interpreter (`SessionState.kernel`).
     kernel: list[str] = field(default_factory=list)
     kernel_unknown: bool = False
+    #: What the call reads from the interpreter without binding it (`code_reach.KernelEffects.reads`): a call
+    #: scanned while this one waits may bind one of them before this one runs (`prepare.kernel_effects_of`).
+    kernel_reads: list[str] = field(default_factory=list)
+    #: Job texts the call writes as the agent's own (`SessionState.own_jobs`).
+    jobs: list[str] = field(default_factory=list)
     #: A later scan saw the call waiting for the owner: once it leaves the history it is dropped, not applied.
     waiting: bool = False
     #: The call's sensitive read reaches the session only through the output it returns (`aira.output_only`): how
@@ -119,6 +127,8 @@ class PendingMarks:
             or self.tainted
             or self.kernel
             or self.kernel_unknown
+            or self.kernel_reads
+            or self.jobs
         )
 
 
@@ -143,6 +153,8 @@ class SessionState:
     kernel: list[str] = field(default_factory=list)
     #: The interpreter was changed in a way that cannot be listed, or `kernel` overflowed its cap.
     kernel_unknown: bool = False
+    #: Job texts the agent wrote on owner turns, from nothing untrusted (`prepare.own_jobs`); ordered hashes.
+    own_jobs: list[str] = field(default_factory=list)
     #: Scanned calls whose own marks wait for their outcome, oldest first.
     pending: list[PendingMarks] = field(default_factory=list)
     #: The last scans' impacts, oldest first; None when the earlier ones are not known.
@@ -213,6 +225,10 @@ class SessionState:
             unknown = unknown or p.kernel_unknown
         return names, unknown
 
+    def pending_kernel_reads(self) -> set[str]:
+        """What calls still waiting for the owner read from the interpreter: they may run after later calls."""
+        return {h for p in self.pending for h in p.kernel_reads}
+
     def add_pending(self, marks: PendingMarks) -> None:
         if marks.empty():
             return
@@ -220,7 +236,7 @@ class SessionState:
         if len(self.pending) > PENDING_CAP:
             # A dropped call may have run: what it left in the interpreter is no longer known.
             for p in self.pending[: len(self.pending) - PENDING_CAP]:
-                if p.kernel or p.kernel_unknown:
+                if p.kernel or p.kernel_unknown or p.kernel_reads:
                     self.kernel_unknown = True
             del self.pending[: len(self.pending) - PENDING_CAP]
 
@@ -238,6 +254,7 @@ class SessionState:
         self.add_tainted(marks.tainted)
         self.add_kernel(marks.kernel)
         self.kernel_unknown = self.kernel_unknown or marks.kernel_unknown
+        _add_capped(self.own_jobs, marks.jobs, OWN_JOBS_CAP)
 
     def add_impact(self, value: float) -> None:
         """Record this scan's impact; nothing is recorded once the earlier ones are not known."""
@@ -273,12 +290,20 @@ def settle_pending(
         decision = latest.get(marks.call)
         if marks.call in shown_run:
             state.apply(marks, clean=clean.get(marks.call, frozenset()))
-        elif decision in NOT_RUN or (decision is None and marks.waiting):
+        elif decision in NOT_RUN:
+            continue
+        elif decision is None and marks.waiting:
+            # it left the history still waiting: it may yet run, so what it leaves or reads is no longer known
+            if marks.kernel or marks.kernel_unknown or marks.kernel_reads:
+                state.kernel_unknown = True
             continue
         elif decision in WAITING:
             marks.waiting = True
             keep.append(marks)
         else:
+            if decision not in RAN and marks.kernel_reads:
+                # nothing says it ran yet: it may run after calls scanned since, so its reads can no longer be checked
+                state.kernel_unknown = True
             state.apply(marks)
     state.pending = keep
 
@@ -360,6 +385,7 @@ def decode_state(
         skill_named=[str(h) for h in claims.get("skn", [])][-SKILL_NAMED_CAP:],
         kernel=[str(h) for h in claims.get("krn", [])][:KERNEL_CAP],
         kernel_unknown=claims.get("kru") is True,
+        own_jobs=[str(h) for h in claims.get("job", [])][-OWN_JOBS_CAP:],
         pending=_decode_pending(claims.get("pnd")),
         impacts=_decode_impacts(claims.get("imp")),
         max_input_seq=claims.get("seq"),
@@ -393,6 +419,7 @@ def encode_state(
         "skn": list(state.skill_named[-SKILL_NAMED_CAP:]),
         "krn": list(state.kernel[:KERNEL_CAP]),
         "kru": state.kernel_unknown,
+        "job": list(state.own_jobs[-OWN_JOBS_CAP:]),
         "pnd": [_encode_pending(p) for p in state.pending[-PENDING_CAP:]],
     }
     if state.impacts is not None:
@@ -414,6 +441,10 @@ def _encode_pending(marks: PendingMarks) -> dict:
         out["krn"] = list(marks.kernel[:KERNEL_CAP])
     if marks.kernel_unknown:
         out["kru"] = True
+    if marks.kernel_reads:
+        out["krr"] = list(marks.kernel_reads[:KERNEL_CAP])
+    if marks.jobs:
+        out["job"] = list(marks.jobs[-OWN_JOBS_CAP:])
     if marks.waiting:
         out["w"] = True
     if marks.output_only:
@@ -439,6 +470,8 @@ def _decode_pending(raw: object) -> list[PendingMarks]:
                 tainted=_strings(entry.get("tnt"))[-TAINTED_CAP:],
                 kernel=_strings(entry.get("krn"))[:KERNEL_CAP],
                 kernel_unknown=entry.get("kru") is True,
+                kernel_reads=_strings(entry.get("krr"))[:KERNEL_CAP],
+                jobs=_strings(entry.get("job"))[-OWN_JOBS_CAP:],
                 waiting=entry.get("w") is True,
                 output_only=entry["oo"] if entry.get("oo") in OUTPUT_KINDS else "",
             )
@@ -479,6 +512,12 @@ def seed_state(seed: dict, *, salt: str, deployment: str | None = None) -> Sessi
     state.add_tainted(_seed_hashes(seed.get("tainted_entities"), salt))
     state.add_trusted(_seed_hashes(seed.get("trusted_entities"), salt))
     state.add_skill_named(_seed_hashes(seed.get("skill_named_entities"), salt))
+    # Job texts as written, hashed as `prepare.own_jobs` hashes them.
+    _add_capped(
+        state.own_jobs,
+        [entity_hash(salt, "job", str(t).strip()) for t in seed.get("own_job_texts") or []],
+        OWN_JOBS_CAP,
+    )
     return state
 
 

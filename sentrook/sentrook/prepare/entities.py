@@ -25,12 +25,14 @@ from urllib.parse import urlsplit
 
 from ..aira import linear_search
 from ..aira.exec_shape import derive_exec_shape
+from ..aira.fetch_outputs import fetch_output_files
 from ..aira.lists import load_lists
 from ..aira.stage_programs import stage_runs_stdin
 from ..oracle.client import fold_pypi_name
 from ..planir.canonical import CanonicalCall
 from ..planir.models import ProviderKind, ToolKind
 from .code_reach import CodeReach, python_reach
+from .tlds import RESERVED_TLDS, is_tld
 
 
 class EntityKind(StrEnum):
@@ -264,6 +266,42 @@ _FILE_EXTENSIONS = frozenset(
     key pem crt pub ps1 bat exe dll so dylib whl egg jar war txt~ old orig swp pid service timer
     example sample""".split()
 )
+# A bare dotted token is a host only when its last label is a top-level domain (`.profile`, `.utc`,
+# `.lon` are not). Many config keys and attribute names still end in a real one (`.tools`, `.skin`,
+# `.data`, `.lat`, `.security`), so two shape rules apply to a bare token whose last label is a TLD
+# but neither a country code nor one of the common hosting TLDs below: it is skipped when it starts
+# with a root of the OpenClaw or Hermes config (`tools.`, `gateway.`, `display.`, …), and when another
+# bare token on the same line with the same first label is not a host and not a file name
+# (`row.lat, row.lon`: `row` is an object). A real host under a common TLD or a country code
+# (`hooks.slack.com`, `cron.example.de`) is kept either way. None of this applies to the operands of a
+# command that takes a host (`curl`, `ping`, `dig`, `rsync`, …): there a bare token is a host as before.
+_CONFIG_ROOTS = frozenset(
+    "tools agents channels gateway plugins models hooks cron session sessions display".split()
+)
+_COMMON_HOST_TLDS = (
+    frozenset("com net org edu gov mil int info biz io ai co me dev app cloud".split())
+    | RESERVED_TLDS
+)
+_HOST_COMMAND_RE = re.compile(
+    r"(?:^|[;&|(`])[ \t]*(?:sudo[ \t]+)?(?:curl|wget|ping6?|dig|nslookup|host|traceroute6?|tracepath|"
+    r"mtr|ssh|scp|sftp|rsync|nc|ncat|netcat|telnet|ftp|whois|socat)(?=[ \t])",
+    re.MULTILINE,
+)
+
+
+def _host_command_spans(text: str) -> list[tuple[int, int]]:
+    """The operands of each command that takes a host (`curl x.example.de -o out`): from the command
+    name to the end of its simple command. In order and not overlapping; a host command inside one
+    already found ends where that one does, so the text is read once."""
+    spans: list[tuple[int, int]] = []
+    for m in _HOST_COMMAND_RE.finditer(text):
+        if spans and m.start() < spans[-1][1]:
+            continue
+        end = _COMMAND_END.search(text, m.end())
+        spans.append((m.end(), end.start() if end else len(text)))
+    return spans
+
+
 # A dotted name used as code rather than a host: a call (`pathlib.Path(`) or a module in an import
 # statement (`import pathlib, urllib.request`, `from urllib.parse import quote`).
 _IMPORT_LIST_RE = re.compile(r"\bimport\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*$")
@@ -1000,8 +1038,8 @@ def _host_arg_hosts(text: str) -> list[str]:
 
 def _hosts_in(text: str, *, inline_program: bool = False, emails: bool = True) -> list[str]:
     """Hosts named in `text`: URLs, emails, host-taking arguments, IPv4 addresses, and bare dotted
-    tokens outside code and config-key positions. With `inline_program` the whole text is program
-    source (a Hermes `execute_code` body). Without `emails`, the domains of email addresses are left
+    tokens under a top-level domain outside code and config-key positions (see `_CONFIG_ROOTS`). With
+    `inline_program` the whole text is program source (a Hermes `execute_code` body). Without `emails`, the domains of email addresses are left
     to the caller."""
     hosts: list[str] = []
     for m in _URL_RE.finditer(text):
@@ -1023,7 +1061,26 @@ def _hosts_in(text: str, *, inline_program: bool = False, emails: bool = True) -
     stripped = _URL_RE.sub(_blank, _EMAIL_RE.sub(_blank, text))
     skip, programs = _non_host_spans(stripped, inline_program=inline_program)
     is_code_reference = _CodeReferences(stripped)
-    for m in _HOST_RE.finditer(stripped):
+    candidates = list(_HOST_RE.finditer(stripped))
+    commands = _host_command_spans(stripped)
+    command_starts = [a for a, _ in commands]
+    line_starts = [0] + [m.end() for m in re.finditer("\n", stripped)]
+
+    def in_host_command(pos: int) -> bool:
+        i = bisect.bisect_right(command_starts, pos) - 1
+        return i >= 0 and pos < commands[i][1]
+
+    def line_of(pos: int) -> int:
+        return bisect.bisect_right(line_starts, pos)
+
+    # The first labels, by line, of bare tokens that cannot be hosts and are not file names: objects
+    # whose attributes they name.
+    objects = set()
+    for m in candidates:
+        last = m.group(1).rsplit(".", 1)[-1].lower()
+        if not is_tld(last) and last not in _FILE_EXTENSIONS and not in_host_command(m.start(1)):
+            objects.add((line_of(m.start(1)), m.group(1).split(".", 1)[0].lower()))
+    for m in candidates:
         cand = m.group(1)
         start, end = m.span(1)
         tld = cand.rsplit(".", 1)[-1].lower()
@@ -1031,6 +1088,13 @@ def _hosts_in(text: str, *, inline_program: bool = False, emails: bool = True) -
             continue
         if cand[0].isdigit() and cand.replace(".", "").isdigit():
             continue
+        if not in_host_command(start):
+            if not is_tld(tld):
+                continue
+            if tld not in _COMMON_HOST_TLDS and len(tld) != 2:
+                first = cand.split(".", 1)[0].lower()
+                if first in _CONFIG_ROOTS or (line_of(start), first) in objects:
+                    continue
         if is_code_reference(start, end):
             continue
         if any(start < r.stop and end > r.start for r in skip):
@@ -1675,36 +1739,10 @@ _BUILD_RE = re.compile(
 
 
 def _fetch_outputs(tokens: list[str]) -> list[str]:
-    """The files a `curl`/`wget` segment saves to: `-o FILE`, `--output FILE`, combined short flags
-    ending in `o` (`-fsSLo FILE`), wget's `-O FILE` / `--output-document FILE`, and curl's `-O`
-    (the URL's basename)."""
-    head = tokens[0]
-    out: list[str] = []
-    urls = [t for t in tokens[1:] if _URL_RE.match(t)]
-    i = 1
-    while i < len(tokens):
-        tok = tokens[i]
-        nxt = tokens[i + 1] if i + 1 < len(tokens) else None
-        if tok.startswith(("--output=", "--output-document=")):
-            out.append(tok.split("=", 1)[1])
-        elif tok in ("--output", "--output-document") and nxt:
-            out.append(nxt)
-            i += 1
-        elif head == "wget" and tok == "-O" and nxt:
-            out.append(nxt)
-            i += 1
-        elif head == "curl" and re.fullmatch(r"-[A-Za-z]*o", tok) and nxt:
-            out.append(nxt)
-            i += 1
-        elif head == "curl" and (
-            tok in ("--remote-name", "-O") or re.fullmatch(r"-[A-Za-z]*O", tok)
-        ):
-            for url in urls:
-                base = urlsplit(url).path.rsplit("/", 1)[-1]
-                if base:
-                    out.append(base)
-        i += 1
-    return [o for o in out if o and o != "-"]
+    """The files a `curl`/`wget` segment saves to (`aira/fetch_outputs.py`, shared with AIRA's
+    fetch-then-run check): `-o FILE`, `-fsSLo FILE`, `--output=FILE`, wget's `-O FILE` and `-qO FILE`,
+    curl's `-O` (the URL's basename). An output of `-` is stdout, not a file."""
+    return fetch_output_files(tokens[0], tokens[1:], load_lists())
 
 
 _WGET_OUTPUT_FLAG = re.compile(r"--output-document(?:=.*)?|-[A-Za-z]*O(?:.+)?")

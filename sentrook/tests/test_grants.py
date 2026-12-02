@@ -12,7 +12,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from linear_time import assert_linear
 
 from sentrook.converge import load_params
 from sentrook.converge.merge import ANY_SUBJECT, Claim, merge
@@ -20,7 +19,13 @@ from sentrook.converge.relief import compute_relief
 from sentrook.prepare import PrepareOptions, prepare
 from sentrook.prepare.credential_home import host_pattern_ok
 from sentrook.prepare.entities import Entity, EntityKind, Origin
-from sentrook.prepare.grants import GRANT_KINDS, destination_ok, grant_matches, over_broad
+from sentrook.prepare.grants import (
+    GRANT_KINDS,
+    destination_ok,
+    grant_matches,
+    over_broad,
+    provider_ok,
+)
 
 KEY = "unit-test-state-key-" * 2  # 40 chars, low entropy on purpose
 CLOCK = datetime(2026, 10, 5, 10, 28, tzinfo=UTC)
@@ -125,20 +130,19 @@ def long_runs(divisor: int = 1) -> list[str]:
     ]
 
 
-def test_pattern_checks_take_linear_time_on_long_runs():
-    """Time that grows linearly with the input, measured at a quarter and at full size; a generous
-    ceiling guards against a hang."""
+def test_pattern_checks_take_linear_time_on_long_runs(scaling):
+    """Time that grows linearly with the input (see scaling.py)."""
     host = Entity(id="E1", kind=EntityKind.HOST, value="api.example.com", display="api.example.com")
 
-    def run(divisor: int) -> None:
-        fnmatch._compile_pattern.cache_clear()  # a cached glob would time nothing at the second size
-        for p in long_runs(divisor):
+    def run(patterns: list[str]) -> None:
+        fnmatch._compile_pattern.cache_clear()  # a cached glob would time nothing on a repeat
+        for p in patterns:
             over_broad(p)
             destination_ok(p)
             grant_matches("destination", p, host)
             host_pattern_ok(p)
 
-    assert_linear(run, "destination pattern checks", bound=10.0)
+    scaling.assert_linear(long_runs, run, "destination pattern checks")
 
 
 @pytest.mark.parametrize("c", DESTINATION_PATTERNS["cases"], ids=lambda c: c["typed"])
@@ -159,6 +163,35 @@ def test_a_wildcard_over_a_public_suffix_is_lapsed_and_relieves_nothing(twin_cas
     assert p.grants_lapsed == {"g0": "too_broad"}
     assert p.grant_hits == {} and Origin.GRANT not in host.origins
     assert [r for r in relief if r.grant_ref is not None] == []
+
+
+def _recipient(value):
+    return Entity(id="E1", kind=EntityKind.RECIPIENT, value=value, display=value)
+
+
+@pytest.mark.parametrize("pattern", ["@example.com", "@EXAMPLE.com", " @example.com "])
+def test_an_at_domain_grant_covers_any_address_at_that_domain(pattern):
+    assert grant_matches("destination", pattern, _recipient("bob@example.com"))
+
+
+@pytest.mark.parametrize(
+    "address", ["bob@evil.example.com", "bob@example.com.evil.test", "bob@notexample.com"]
+)
+def test_an_at_domain_grant_covers_no_other_domain(address):
+    assert not grant_matches("destination", "@example.com", _recipient(address))
+
+
+def test_an_at_domain_grant_on_a_public_suffix_covers_no_address_under_it():
+    assert not grant_matches("destination", "@com", _recipient("bob@example.com"))
+    assert not destination_ok("@*.com")
+    assert not grant_matches("destination", "@*.com", _recipient("bob@example.com"))
+
+
+def test_an_at_handle_is_not_read_as_a_mail_domain():
+    """`@ops` (no dot) and `@alice:matrix.org` are chat handles as written, not every address at a host."""
+    assert grant_matches("destination", "@ops", _recipient("@ops"))
+    assert not grant_matches("destination", "@ops", _recipient("bob@ops"))
+    assert not grant_matches("destination", "@alice:matrix.org", _recipient("x@alice:matrix.org"))
 
 
 def test_too_broad_is_reported_before_an_expiry(twin_case):
@@ -608,6 +641,58 @@ REMOTE = {"kind": "mcp", "name": "notes", "identity": "remote:x.test", "transpor
 def test_remote_provider_grants_match_the_hostname_whatever_the_port(pattern, covers):
     srv = Entity(id="E1", kind=EntityKind.MCP_SERVER, value="remote:x.test", display="notes")
     assert grant_matches("provider", pattern, srv, host_os="linux") is covers
+
+
+PROVIDER_PATTERNS = json.loads(
+    (
+        Path(__file__).resolve().parents[2]
+        / "integrations"
+        / "fixtures"
+        / "grants"
+        / "provider-patterns.json"
+    ).read_text()
+)
+
+
+@pytest.mark.parametrize("c", PROVIDER_PATTERNS["cases"], ids=lambda c: c["typed"])
+def test_the_plugins_and_the_scanner_take_the_same_provider_patterns(c):
+    """Shared with both plugins' grant commands: a remote server's host is held to a destination's
+    wildcard rule, so `remote:*.com` covers nothing."""
+    assert provider_ok(c["typed"]) is c["ok"]
+    if "target" in c:
+        kind = EntityKind.MCP_SERVER
+        srv = Entity(id="E1", kind=kind, value=c["target"], display="notes")
+        assert grant_matches("provider", c["typed"], srv, host_os="linux") is c["ok"]
+
+
+@pytest.mark.parametrize("pattern", ["remote:*.com", "remote:*.co.uk", "remote:*.vercel.app"])
+def test_a_remote_provider_wildcard_over_a_shared_suffix_is_lapsed_and_relieves_nothing(
+    twin_case, pattern
+):
+    p, relief = run(
+        twin_case,
+        [{"kind": "provider", "pattern": pattern, "scope": "persistent"}],
+        tool_kind="mcp",
+        arguments={"query": "groceries"},
+        provider={**REMOTE, "identity": "remote:mcp.example-attacker.com"},
+    )
+    srv = p.entities.get(EntityKind.MCP_SERVER, "remote:mcp.example-attacker.com")
+    assert p.grants_lapsed == {"g0": "too_broad"}
+    assert p.grant_hits == {} and Origin.GRANT not in srv.origins
+    assert [r for r in relief if r.grant_ref is not None] == []
+
+
+def test_a_remote_provider_wildcard_over_one_domain_still_relieves(twin_case):
+    p, relief = run(
+        twin_case,
+        [{"kind": "provider", "pattern": "remote:*.example.com", "scope": "persistent"}],
+        tool_kind="mcp",
+        arguments={"query": "groceries"},
+        provider={**REMOTE, "identity": "remote:mcp.example.com"},
+    )
+    srv = p.entities.get(EntityKind.MCP_SERVER, "remote:mcp.example.com")
+    assert not p.grants_lapsed and Origin.GRANT in srv.origins
+    assert [(r.subject, r.reason) for r in relief] == [(srv.id, "relief.provider_grant")]
 
 
 def test_ipv6_remote_provider_grants_match_without_brackets():

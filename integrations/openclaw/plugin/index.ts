@@ -39,6 +39,7 @@ import * as hold from "./hold.ts";
 import * as alwaysAllow from "./alwaysAllow.ts";
 import * as passes from "./passes.ts";
 import * as runNow from "./runNow.ts";
+import * as scheduledSave from "./scheduledSave.ts";
 import { reviewCard } from "./card.ts";
 import { blockReason, decide, describe as describeCall, severity, tiersOf, unattendedView, type Verdict } from "./decision.ts";
 import {
@@ -59,7 +60,7 @@ import { postScan, type ScanOk } from "./scanClient.ts";
 import { invalidEndpointEffect, type ScanFailure, scanErrorToHookResult } from "./scanErrorPolicy.ts";
 import * as scanFailure from "./scanFailureNotice.ts";
 import * as consent from "./consent.ts";
-import { ownerCommand, type OwnerContext, senderRef } from "./owner.ts";
+import { fullStatusFor, ownerCommand, type OwnerContext, senderRef } from "./owner.ts";
 import * as selfEdit from "./selfEdit.ts";
 import * as setup from "./setup.ts";
 import * as proposals from "./proposals.ts";
@@ -67,6 +68,7 @@ import * as setupReport from "./setupReport.ts";
 import * as snooze from "./snooze.ts";
 import { type HistoryEntry, type JobRunLink, type RunContext, type Session, Store } from "./store.ts";
 import { TrafficLog } from "./traffic.ts";
+import * as ownerHint from "./ownerHint.ts";
 import * as trust from "./trust.ts";
 
 type Json = Record<string, unknown>;
@@ -180,6 +182,18 @@ function resultText(v: unknown): string {
 }
 
 /**
+ * Whether a command ran and exited non-zero. OpenClaw passes such a result with no `error`: the exit code is in the
+ * result's `details.exitCode`, and the text ends with a "(Command exited with code N)" line. The structured code
+ * decides when there is one; otherwise only that trailing line counts, never the same words earlier in the output.
+ */
+export function execExitedNonZero(result: unknown, text: string): boolean {
+  const code = result && typeof result === "object" ? (result as any).details?.exitCode : undefined;
+  if (typeof code === "number") return code !== 0;
+  const m = /(?:^|\n)\(Command exited with code (-?\d+)\)\s*$/.exec(text);
+  return m !== null && Number(m[1]) !== 0;
+}
+
+/**
  * The text a `read` showed the model, when its result is plain text: a string, or exactly one text block. Null for
  * anything else (an image, several blocks, an unknown shape), which a folder grant never vouches for. `text` is the
  * result's full text (from the result middleware when it ran).
@@ -262,7 +276,11 @@ const plugin = {
         acceptsArgs: true,
         ...(rules.length ? { agentPromptGuidance: rules } : {}),
         handler: async (ctx) => ({
-          text: await runSentrookCommand(ctx?.args, { pluginConfig: api.pluginConfig ?? {}, env: process.env }),
+          text: await runSentrookCommand(ctx?.args, {
+            pluginConfig: api.pluginConfig ?? {},
+            env: process.env,
+            statusView: fullStatusFor(ctx ?? {}, hostConfig()) ? "full" : "short",
+          }),
         }),
       });
     } catch (err) {
@@ -423,6 +441,7 @@ const plugin = {
         shadowed_skills: [...new Set(shadowed)],
         traffic_log: cfg.trafficLog.enabled,
         held_waiting: hold.waiting(cfg.stateDir, now),
+        setup_applied_at: setup.appliedAt(cfg.stateDir)?.toISOString() ?? null,
         trusted: (() => {
           const t = trustOf(cfg);
           return { chats: Object.fromEntries(t.chats), users: trust.userCount(t) };
@@ -724,6 +743,19 @@ const plugin = {
           if (!runId) return;
           const patch: Json = {};
           if (hook === "message_received" && !store.loadRun(runId).prompt) patch.prompt = event?.content;
+          // Who OpenClaw says sent the message (its id and the names it has for them), for the owner hint (ownerHint.ts):
+          // the names go only with this same id, and only on a turn whose sender is the owner.
+          if (hook === "message_received") {
+            const meta = event?.metadata ?? {};
+            const id = meta.senderId ?? event?.senderId;
+            if (id !== undefined && id !== null && id !== "") {
+              patch.messageSender = {
+                id: String(id),
+                name: typeof meta.senderName === "string" ? meta.senderName : null,
+                username: typeof meta.senderUsername === "string" ? meta.senderUsername : null,
+              };
+            }
+          }
           remember(runId, ctx, patch);
         }),
       );
@@ -828,7 +860,9 @@ const plugin = {
           fullResults.delete(hostId);
           const sizeBytes = Buffer.byteLength(text, "utf8");
           const ran = !(NOT_RUN.has(entry.decision) && event?.error);
-          entry.result = { status: event?.error || !ran ? "error" : "ok", size_bytes: ran ? sizeBytes : 0 };
+          // A command that ran and exited non-zero failed, though the host reports no error for it.
+          const failed = !!event?.error || (entry.tool_kind === "exec" && execExitedNonZero(event?.result, text));
+          entry.result = { status: failed || !ran ? "error" : "ok", size_bytes: ran ? sizeBytes : 0 };
           // A read of one of the plugin's own skill files that succeeded goes to the scanner as a read of the agent's
           // own skills (`agentSkills.ts`).
           if (entry.tool === "read" || entry.tool === SKILL_READ_TOOL) {
@@ -866,7 +900,7 @@ const plugin = {
               tool: entry.tool,
               tool_kind: entry.tool_kind,
               provider: entry.provider,
-              status: event?.error ? "error" : "ok",
+              status: failed ? "error" : "ok",
               content_type: "text",
               content: capped.text,
               size_bytes: sizeBytes,
@@ -1045,6 +1079,7 @@ const plugin = {
         selfEdit: selfEditBlock,
         trust: trustOf(cfg),
         serverOf: (room) => store.serverOf(`${room.platform}:${room.id}`),
+        ownerAddresses: ownerHint.addressesOf(cfg.stateDir),
       });
       const body = JSON.stringify(built.planir);
       const triggerKind: string = built.planir.trigger.kind;
@@ -1287,6 +1322,12 @@ const plugin = {
             entry.decision = "allowed_by_pass";
             byPass = { id: settled.id, kind: "allow", uses: settled.uses, use_count: settled.use_count };
             if (rerunId && settled.id === rerunId) noteRun(cfg, rerunId, { passed: true });
+          } else if (jobId !== null && jobRun === null && scheduledSave.lenientOf(resp, triggerKind, cfg.blockAt)) {
+            // A memory save of the job's own run that the scanner found inert (scheduledSave.ts): it runs and the owner
+            // is told, so the job keeps what it saw for its next run.
+            entry.decision = "allowed";
+            lenient = true;
+            notice = scheduledSaveNotice(cfg, built, resp, event.toolName, triggerKind, run, jobId);
           } else {
             entry.decision = "held";
             hook = { block: true, blockReason: trustedHold ? hold.HELD_CHAT_TEXT : hold.HELD_TEXT };
@@ -1369,7 +1410,7 @@ const plugin = {
         // One notice for the withdrawal, in either mode, instead of one per job or session.
         if (withdrawn) notice = consentNotice(cfg, oidc!.clientId);
         else if (hook?.block && unattended) {
-          notice = scanFailureCall(cfg, built, result, event.toolName, triggerKind, run, runKind);
+          notice = scanFailureCall(cfg, built, result, event.toolName, triggerKind, run, runKind, ctx);
         }
       }
 
@@ -1833,9 +1874,15 @@ const plugin = {
       triggerKind: string,
       run: any,
       kind: selfEdit.SelfEditKind | null,
+      ctx: any,
     ): Json {
       const sref: string = built.planir.session.session_ref;
-      const { where, jobId } = unattendedRun(sref, triggerKind, run, kind);
+      // The run as a hold from it names it: a sub-agent of a cron run as the job's (quieted with the job), another
+      // run with its source when OpenClaw names one.
+      const jobRun = kind === null && triggerKind === "subagent" && hold.cronJobId(ctx, run) === null ? jobRunOf(ctx) : null;
+      const { where, jobId } = jobRun
+        ? unattendedRun(sref, "scheduled", store.loadRun(jobRun.run_id), null, jobRun.job_id, null, true)
+        : unattendedRun(sref, triggerKind, run, kind, undefined, kind === null ? runSource(triggerKind, ctx, built) : null);
       return quietNotice(
         cfg,
         scanFailure.quietKey(jobId, sref),
@@ -1876,6 +1923,32 @@ const plugin = {
         "background-save",
       );
       if (out.status === "unsent") api.logger.warn(`${LOG} background save ${outcome} but sent no notice: ${String(out.reason)}`);
+      return out;
+    }
+
+    /**
+     * Tells the owner a cron run's memory save was let through without asking (scheduledSave.ts): once per cron job per
+     * quiet period. Never throws.
+     */
+    function scheduledSaveNotice(
+      cfg: PluginConfig,
+      built: { planir: any },
+      resp: any,
+      tool: string,
+      triggerKind: string,
+      run: any,
+      jobId: string,
+    ): Json {
+      const sref: string = built.planir.session.session_ref;
+      const { where } = unattendedRun(sref, triggerKind, run, null, jobId);
+      const rid = cfg.trafficLog.enabled ? built.planir.request_id : null;
+      const out = quietNotice(
+        cfg,
+        scheduledSave.quietKey(jobId),
+        () => scheduledSave.letThroughText(tool, describeCall(resp, tool), where, rid, noticeCall(cfg, built)),
+        "scheduled-save",
+      );
+      if (out.status === "unsent") api.logger.warn(`${LOG} let a ${scheduledSave.WHAT} through but sent no notice: ${String(out.reason)}`);
       return out;
     }
 

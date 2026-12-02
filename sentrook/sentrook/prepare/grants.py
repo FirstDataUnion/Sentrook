@@ -12,7 +12,8 @@ Every grant passes the same gates before its kind is consulted:
 - **Not over-broad**: a pattern that would match everything (`*`, `**`, `*.*`, `/`, `~/`) is refused.
   A destination pattern may use a wildcard where it can reach a host or a mail domain only as `*.` and
   one registrable domain (`*.example.com`, `*.example.co.uk`: at least two labels, not a suffix many
-  owners share such as `com`, `co.uk` or a common shared-hosting suffix such as `github.io`, nor part
+  owners share such as `com`, `co.uk` or a common shared-hosting suffix such as `github.io`, nor an AWS
+  region or service with no customer's name in front such as `us-east-1.amazonaws.com`, nor part
   of an address written in numbers), the way a credential grant names its host
   (`credential_home.host_pattern_ok`), or as `*.` and a name that never resolves on the public
   internet (`*.lan`, `*.internal`, `*.test`: `PRIVATE_USE`). A wildcard elsewhere in a
@@ -26,7 +27,8 @@ Every grant passes the same gates before its kind is consulted:
 Matching, by kind:
 
 - `destination`: a host, recipient or channel against a glob; `*.example.com` also covers
-  `example.com`, and a recipient is matched by its domain when the pattern has no `@`. A host, or a
+  `example.com`, and a recipient is matched by its domain when the pattern has no `@`; `@example.com`
+  reads as `*@example.com`, any address at that domain (`mail_domain_pattern`). A host, or a
   recipient's mail domain, is covered by a wildcard only in those forms, also when the pattern is read
   without the platform a send names. A recipient with no `@` (a chat name such as `general`) is read
   as a channel name. A channel is
@@ -38,7 +40,9 @@ Matching, by kind:
   and everything under it. Letter case follows the host filesystem's default: it counts on Linux
   (and when the host OS is unknown), not on macOS or Windows.
 - `provider`: an MCP server or plugin identity against a glob; a pattern ending in `/` covers the scope.
-  A `remote:` pattern is read without its port or IPv6 brackets, as the identity is.
+  A `remote:` pattern is read without its port or IPv6 brackets, as the identity is, and its host may
+  hold a wildcard only as a destination's host may (`provider_ok`): `remote:*.example.com`, never
+  `remote:*.com`; any other `remote:` wildcard covers nothing and is reported as lapsed (`too_broad`).
 - `repo`: a repository on a host where any account publishes (`installers.multi_tenant_hosts`) against
   a glob written the way the scanner names it: `github.com/<owner>/<repo>` (a raw or archive host's URL
   form, `raw.githubusercontent.com/<owner>/<repo>`, reads as the same), `github.com/<owner>/*` for an
@@ -170,6 +174,8 @@ def lapse(grant: Grant, planir: PlanIR) -> str | None:
     `other_session`), or None when it does."""
     if grant.kind == "destination" and not destination_ok(grant.pattern):
         return "too_broad"
+    if grant.kind == "provider" and not provider_ok(grant.pattern):
+        return "too_broad"
     if (
         grant.kind == "folder"
         and folder_root(grant.pattern, home=planir.host.home, host_os=planir.host.os) is None
@@ -284,6 +290,23 @@ def host_glob_ok(host: str) -> bool:
     return host.startswith("*.") and (host[2:] in PRIVATE_USE or host_pattern_ok(host))
 
 
+def mail_domain_pattern(pattern: str) -> str:
+    """A destination pattern written as `@` and a mail domain (`@example.com`) read as `*@example.com`,
+    any address at that domain (the domain's wildcard rules are the same: `@*.com` is too broad). A
+    domain has a dot and no `:` or `/`: `@ops` and `@alice:matrix.org` are chat handles, kept as
+    written. Any other pattern is returned stripped."""
+    pat = pattern.strip()
+    domain = pat[1:]
+    if (
+        pat.startswith("@")
+        and "." in domain
+        and not any(c in domain for c in "@:/")
+        and not any(c.isspace() for c in domain)
+    ):
+        return "*" + pat
+    return pat
+
+
 def destination_ok(pattern: str) -> bool:
     """A destination pattern that is not too broad (see the module notes): something literal, and a
     wildcard that can reach a host or a mail domain only as `*.` and one registrable domain. A channel's
@@ -302,6 +325,19 @@ def destination_ok(pattern: str) -> bool:
     if prefix and "." not in rest:
         return True  # a channel's name or id: `slack:C0B*`, `channel:ops-*`
     return host_glob_ok(rest)
+
+
+def provider_ok(pattern: str) -> bool:
+    """A provider pattern that is not too broad: something literal, and for a remote MCP server
+    (`remote:<host>`, read without its port or IPv6 brackets as the identity is) a host that may use a
+    wildcard only as a destination's host may (`host_glob_ok`): `remote:*.example.com`, never
+    `remote:*.com` or `remote:*.vercel.app`."""
+    pat = pattern.strip().lower()
+    if over_broad(pat):
+        return False
+    if not pat.startswith("remote:"):
+        return True
+    return host_glob_ok(normalise_remote_identity(pat)[len("remote:") :])
 
 
 def sends_off_host(call: CanonicalCall, pending: Iterable[Entity]) -> bool:
@@ -470,15 +506,18 @@ def grant_matches(
 ) -> bool:
     """Does a grant of `kind` with `pattern` cover `entity` on a `host_os` host, before scope, expiry
     and `allows`? `platform` is the chat platform the send names in its own argument, if any. Over-broad
-    patterns, and destination patterns that are too broad (`destination_ok`), never match."""
+    patterns, and destination and provider patterns that are too broad (`destination_ok`,
+    `provider_ok`), never match."""
     spec = GRANT_KINDS.get(kind)
     matcher = _ENTITY_MATCHERS.get(kind)
     if spec is None or matcher is None or entity.kind not in spec.entity_kinds:
         return False
     if over_broad(pattern) or (kind == "destination" and not destination_ok(pattern)):
         return False
+    if kind == "provider" and not provider_ok(pattern):
+        return False
     if matcher is _destination:
-        return _destination(pattern.strip(), entity, OS(host_os), platform)
+        return _destination(mail_domain_pattern(pattern), entity, OS(host_os), platform)
     return matcher(pattern.strip(), entity, OS(host_os))
 
 

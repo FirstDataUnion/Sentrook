@@ -314,7 +314,7 @@ def test_a_hold_from_before_v2_is_approved_as_before_with_its_suggested_grant(h,
     # The suggestion is for the owner's eyes: in `why`, never in the notice the agent may see.
     assert "discord:#ops-reports" not in h.sent[0]["args"]["message"].split("Tool:")[0]
     assert "grant" not in h.sent[0]["args"]["message"]
-    assert "suggested grant: destination discord:#ops-reports (persistent, 30 days)" in slash(
+    assert "suggested grant: destination `discord:#ops-reports` (persistent, 30 days)" in slash(
         h, f"why {hid}"
     )
     # Only allow (or approve) answers it: a standing pass or a denial needs what a v2 hold keeps.
@@ -372,8 +372,8 @@ def test_approve_is_allow_and_sets_a_one_use_pass_not_a_grant(h, monkeypatch):
     why = slash(h, f"why {hid}")
     assert "answers: allow" in why
     assert (
-        "suggested grant: destination discord:#ops-reports; to set it yourself: /sentrook grant "
-        "destination discord:#ops-reports --persistent --expires 30d"
+        "suggested grant: destination `discord:#ops-reports`; to set it yourself: `/sentrook grant "
+        "destination discord:#ops-reports --persistent --expires 30d`"
     ) in why
     reply = slash(h, f"approve {hid}")
     assert reply.startswith("The next identical call from an unattended run may go through once")
@@ -649,7 +649,7 @@ with file_lock(Path(sys.argv[2])):
 """
 
 
-def test_a_lock_held_by_a_process_that_died_is_free_at_once(tmp_path):
+def test_a_lock_held_by_a_process_that_died_is_free_at_once(tmp_path, monkeypatch):
     holder = subprocess.Popen(
         [
             sys.executable,
@@ -664,10 +664,10 @@ def test_a_lock_held_by_a_process_that_died_is_free_at_once(tmp_path):
     assert holder.stdout.readline().strip() == "held"
     holder.kill()
     holder.wait(10)
-    t0 = time.monotonic()
+    # With no wait allowed, a lock still held would raise at once.
+    monkeypatch.setattr(store, "LOCK_WAIT_S", 0)
     with store.file_lock(tmp_path / "holds.json"):
         pass
-    assert time.monotonic() - t0 < 0.5
 
 
 @contextlib.contextmanager
@@ -927,7 +927,12 @@ def test_scan_failure_notice_text_reason_and_key_match_the_shared_cases():
         assert scan_failure_notice.reason_of(_failure(c["failure"])) == c["reason"], c["failure"]
     for c in FIXTURES["scan_failure_notices"]:
         w = c["where"]
-        where = hold.where_text(w["run"], w["session_ref"], w["job_id"], w["job_name"])
+        # the Run line is built as a hold's is: with the run's source, or as a sub-agent of the cron job
+        src = w.get("source")
+        source = hold.passes.source_of(src["kind"], src["value"]) if src else None
+        where = hold.where_text(
+            w["run"], w["session_ref"], w["job_id"], w["job_name"], source, bool(w.get("subagent"))
+        )
         assert where == c["where_text"], c["name"]
         assert scan_failure_notice.quiet_key(w["job_id"], w["session_ref"]) == c["quiet_key"]
         text = scan_failure_notice.notice_text(

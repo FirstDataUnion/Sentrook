@@ -40,9 +40,11 @@ holds, and the call's credential does not count as sensitive data sent, only whe
   new file (`cat > f <<'EOF'`, not `>>`) that an interpreter later in the same command runs (`python3 f`). Each
   such program must pass the code conditions above. Saving it, and making the folder it goes in (`mkdir -p`), is
   then no file write, but only when the command does nothing else: every command in it is `cat` reading a heredoc,
-  `mkdir`, or a Python or Node interpreter running a saved program or a heredoc, with no stdin redirect (`<`),
-  variable assignment or command substitution. The heredoc must be literal (a quoted tag, or no `$` or backtick in
-  the body), and no other word in the command may name the file under any spelling (`/tmp/./f`). When a heredoc's
+  `mkdir`, a Python or Node interpreter running a saved program or a heredoc, `tail` or `head` taking only a line
+  count and shortening a run's output piped into it (`| tail -50`), or `rm` (at most `-f`) of saved programs after
+  their last run; with no stdin redirect (`<`), variable assignment or command substitution. The heredoc must be
+  literal (a quoted tag, or no `$` or backtick in the body), and no other word in the command may name the file
+  under any spelling (`/tmp/./f`). When a heredoc's
   closing line is not exactly its tag (`EOF `), where the program ends is unclear: the whole command is read as
   its code and nothing counts as saved.
   Every other write still counts: a redirect of the program's output, `tee`, `cp`, a second heredoc to another
@@ -183,6 +185,56 @@ SHARED_HOSTING = frozenset(
         "eu.com",
     }
 )
+#: Domains under which AWS names each customer's endpoint inside a service and a region
+#: (`<bucket>.s3.amazonaws.com`, `<id>.execute-api.us-east-1.amazonaws.com`, `<id>.lambda-url.us-east-1.on.aws`).
+AWS_DOMAINS = ("amazonaws.com", "amazonaws.com.cn", "on.aws")
+#: An AWS region label (`us-east-1`, `eu-west-2`, `us-gov-west-1`).
+_AWS_REGION = re.compile(r"[a-z]{2}(?:-gov|-iso[a-z]?)?-[a-z]+-[0-9]+")
+#: Labels that name an AWS service in a customer's endpoint; a label starting `s3-` (`s3-website-us-east-1`) is one
+#: too. Not every service: a wildcard under one missing here is refused, never taken.
+AWS_SERVICES = frozenset(
+    {
+        "s3",
+        "dualstack",
+        "elb",
+        "execute-api",
+        "compute",
+        "compute-1",
+        "rds",
+        "redshift",
+        "es",
+        "ecr",
+        "dkr",
+        "lambda-url",
+    }
+)
+
+
+def _aws_service(label: str) -> bool:
+    return label in AWS_SERVICES or label.startswith("s3-")
+
+
+def _aws_shared_label(label: str) -> bool:
+    return _aws_service(label) or _AWS_REGION.fullmatch(label) is not None
+
+
+def _aws_wildcard_too_broad(base: str) -> bool:
+    """`base` (what follows `*.`) is on an AWS domain and does not name one customer: one name must come first that
+    is not a service or region, then only service and region labels, at least one of them a service
+    (`example-bucket.s3.amazonaws.com`, `example-api.execute-api.us-east-1.amazonaws.com`). A region or service with
+    nothing in front (`us-east-1.amazonaws.com`, `execute-api.us-east-1.amazonaws.com`, `compute-1.amazonaws.com`)
+    holds many customers' endpoints."""
+    for domain in AWS_DOMAINS:
+        if base == domain or base.endswith("." + domain):
+            head = base[: -len(domain)].rstrip(".")
+            labels = head.split(".") if head else []
+            if not labels or _aws_shared_label(labels[0]):
+                return True
+            rest = labels[1:]
+            return not (
+                all(_aws_shared_label(lb) for lb in rest) and any(_aws_service(lb) for lb in rest)
+            )
+    return False
 
 
 def _wildcard_too_broad(base: str) -> bool:
@@ -193,15 +245,16 @@ def _wildcard_too_broad(base: str) -> bool:
         return True
     if any(s == base or s.endswith("." + base) for s in SHARED_HOSTING):
         return True
-    # an S3 endpoint in a region or another form (`s3.eu-west-1.amazonaws.com`, `s3-website-us-east-1.amazonaws.com`)
-    return base.startswith(("s3.", "s3-")) and base.endswith(".amazonaws.com")
+    # a region or service on AWS (`us-east-1.amazonaws.com`, `s3.eu-west-1.amazonaws.com`, `lambda-url.us-east-1.on.aws`)
+    return _aws_wildcard_too_broad(base)
 
 
 def host_pattern_ok(host: str) -> bool:
     """A host as a grant may name it (lower-cased, no scheme, port or path): exact, or `*.` and one registrable domain,
     with at least two labels after the wildcard and not a shared suffix such as `co.uk`, a common shared-hosting suffix
-    such as `github.io` (`SHARED_HOSTING`) or an address written in numbers. Destination grants read a wildcard host
-    the same way."""
+    such as `github.io` (`SHARED_HOSTING`), an AWS region or service with no customer's name in front
+    (`*.us-east-1.amazonaws.com`) or an address written in numbers. Destination grants read a wildcard host the same
+    way."""
     if not _GRANT_HOST_RE.fullmatch(host):
         return False
     return not (host.startswith("*.") and _wildcard_too_broad(host[2:]))
@@ -353,6 +406,8 @@ def _program_run(seg: Any) -> str | None:
 
 #: A heredoc's tag, and whether its operator is `<<-` (which strips leading tabs from the closing line).
 _HEREDOC_TAG_RE = re.compile(r"<<(-?)[ \t]*(['\"]?)\\?([\w.-]+)\2")
+#: A `>&` or `<&` whose target is not a descriptor number or `-`: `>&out.txt` writes stdout and stderr to a file.
+_FILE_DUP_RE = re.compile(r"[<>]&(?![ \t]*(?:[0-9]+|-)(?![^\s;&|()<>]))")
 #: A variable assignment word (`X=1`, `X+=1`) at the start of a shell word.
 _ASSIGNMENT_RE = re.compile(r"(?:^|[\s;&|(){}])[A-Za-z_]\w*\+?=")
 
@@ -368,13 +423,50 @@ def _heredocs_close_exactly(command: str) -> bool:
     return True
 
 
+#: Commands that only shorten what the command before them prints.
+_TRIMMERS = frozenset({"tail", "head"})
+#: The words a trimmer may take: a line count (`-50`, `-n50`, `-n 50`, `--lines=50`) or `-q`.
+_TRIM_WORD_RE = re.compile(r"-q|-n|-[0-9]+|-n[0-9]+|--lines=[0-9]+")
+
+
+def _trims_output(segments: list[Any], j: int) -> bool:
+    """`segments[j]` is `tail` or `head` shortening the output of the interpreter run (or another such trimmer)
+    piped into it: it reads no file, writes none, and takes only a line count (a bare number only as `-n`'s value)."""
+    s = segments[j]
+    if s.seg.head not in _TRIMMERS or not s.piped or j == 0 or s.seg.redirects or s.heredoc:
+        return False
+    before = segments[j - 1].seg
+    if _program_run(before) is None and before.head not in _TRIMMERS:
+        return False
+    prev = ""
+    for word in s.seg.argv:
+        if not (_TRIM_WORD_RE.fullmatch(word) or (prev == "-n" and word.isdigit())):
+            return False
+        prev = word
+    return True
+
+
+def _removes_files(seg: Any) -> bool:
+    """`seg` is `rm` (with at most `-f`) of the files it names; `_heredoc_programs` checks those are saved programs."""
+    return (
+        seg.head == "rm"
+        and set(seg.flags) <= {"-f"}
+        and bool(seg.positional)
+        and "-" not in seg.positional
+        and not any(
+            set("*?[{") & set(w) for w in seg.positional
+        )  # a glob names more than the saved file
+        and not seg.redirects
+    )
+
+
 def _save_and_run_only(command: str, a: Any, segments: list[Any], bodies: list[str]) -> bool:
     """The command does nothing but save and run programs: every command in it, as both shell readings see it, is
-    `cat` reading a heredoc, `mkdir` or a Python or Node interpreter running a script or its stdin, none reads a file
-    on its stdin (`<`) or has an assignment prefix, and the command assigns no variable and contains no command
-    substitution."""
-    allowed = {"cat", "mkdir"}
-    for s in segments:
+    `cat` reading a heredoc, `mkdir`, a Python or Node interpreter running a script or its stdin, `tail` or `head`
+    shortening a run's output (`_trims_output`), or `rm` of files (`_removes_files`); none reads a file on its stdin
+    (`<`) or has an assignment prefix, and the command assigns no variable and contains no command substitution."""
+    allowed = {"cat", "mkdir", "rm", *_TRIMMERS}
+    for j, s in enumerate(segments):
         head = s.seg.head
         if (head not in allowed and not _INTERPRETER_HEAD_RE.fullmatch(head)) or s.stdin:
             return False
@@ -382,7 +474,11 @@ def _save_and_run_only(command: str, a: Any, segments: list[Any], bodies: list[s
             return False
         if head == "cat" and (s.seg.argv or not s.heredoc.strip()):
             return False  # a `cat` that shows a file rather than saving a heredoc
-        if head != "cat" and head != "mkdir" and _program_run(s.seg) is None:
+        if head in _TRIMMERS and not _trims_output(segments, j):
+            return False
+        if head == "rm" and (s.piped or not _removes_files(s.seg)):
+            return False  # a piped `rm` runs alongside the program, not after it
+        if _INTERPRETER_HEAD_RE.fullmatch(head) and _program_run(s.seg) is None:
             return False  # an interpreter taking its program from an option (`-c`)
     shape = a.shape
     if shape is None or not shape.parse_ok or shape.substitution:
@@ -395,7 +491,7 @@ def _save_and_run_only(command: str, a: Any, segments: list[Any], bodies: list[s
     outside = command
     for body in bodies:
         outside = outside.replace(body, "")
-    return not _ASSIGNMENT_RE.search(outside)
+    return not _ASSIGNMENT_RE.search(outside) and not _FILE_DUP_RE.search(outside)
 
 
 def _heredoc_programs(a: Any, ctx: Any) -> tuple[list[str], set[str]]:
@@ -405,7 +501,7 @@ def _heredoc_programs(a: Any, ctx: Any) -> tuple[list[str], set[str]]:
     those files' paths, resolved as the write check resolves them. A saved file counts only when the command does
     nothing but save and run programs (`_save_and_run_only`), its heredoc is literal (a quoted tag, or a body with no
     `$` or backtick, so the shell put no variable's value into it), and no other word in the command resolves to the
-    file: only the save and the runs after it name it. Linear in the command."""
+    file: only the save, the runs after it and an `rm` after its last run name it. Linear in the command."""
     from ..aira.detectors import _path_ref, _unparsed_segments
 
     command = a.call.command or ""
@@ -444,7 +540,12 @@ def _heredoc_programs(a: Any, ctx: Any) -> tuple[list[str], set[str]]:
         str, int
     ] = {}  # each resolved word's occurrences as an argument, redirect target or stdin
     runs: dict[str, list[int]] = {}  # each resolved program's runs, by segment
+    removed: dict[str, list[int]] = {}  # each resolved file an `rm` removes, by segment
     for j, s in enumerate(segments):
+        if s.seg.head == "rm":
+            for word in s.seg.positional:
+                removed.setdefault(resolve(word), []).append(j)
+            continue
         for word in (*s.seg.argv, *s.seg.redirects, *((s.stdin,) if s.stdin else ())):
             key = resolve(word)
             named[key] = named.get(key, 0) + 1
@@ -464,8 +565,12 @@ def _heredoc_programs(a: Any, ctx: Any) -> tuple[list[str], set[str]]:
         ran = runs.get(path, [])
         if not ran or ran[0] < i or named.get(path, 0) != 1 + len(ran):
             continue  # never run, run before it is saved, or named by another command too
+        if any(j < ran[-1] for j in removed.get(path, [])):
+            continue  # removed before its last run: that run is of some other file
         bodies.append(body)
         saved.add(path)
+    if any(path not in saved for path in removed):
+        return bodies, set()  # an `rm` of a file that is not a saved program
     for j, s in enumerate(segments):
         program = _program_run(s.seg)
         if program is None:

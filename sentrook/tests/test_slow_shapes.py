@@ -4,8 +4,9 @@ answer as before.
 Each shape below took the whole scan seconds to minutes at 95,000 characters (some at 4,000): a
 listed pattern whose match the regex took long to build, a per-host check that re-read the line before
 each host, written-text patterns that retry a run of words from every head in it, and rule and
-context probes searched as plain regexes. Each is timed at the parse limit and at 95,000 characters,
-and each rewritten extraction is checked against the regex it replaces on generated texts.
+context probes searched as plain regexes. Each is scanned, and its growth read, up to the parse limit
+and up to a fifth of 95,000 characters (unparsed at every size); each rewritten extraction is checked
+against the regex it replaces on generated texts.
 """
 
 from __future__ import annotations
@@ -15,20 +16,19 @@ import random
 import re
 import sys
 import threading
-import time
 
 import pytest
-from linear_time import assert_fast_or_linear
 from test_aira_detectors import ex, planir
-from test_large_calls import FAST, scan
-from test_long_option_runs import _repeat
+from test_large_calls import scan
+from test_long_option_runs import SIZE, TIMED, _repeat, command_of, read_as_full
 
 from sentrook.aira.exec_shape import MAX_PARSE_CHARS
 from sentrook.enums import ProbeStatus, ProbeStep
 from sentrook.planir.bounds import MAX_CALL_CHARS
 from sentrook.prepare import entities, written_selfmod
 
-SIZES = [MAX_PARSE_CHARS, 95_000]
+#: At the parse limit, and past it (a whole scan of 95,000 characters takes about a second).
+SIZES = [MAX_PARSE_CHARS, SIZE // TIMED]
 HOME = "/home/me"
 AGENTS = f"{HOME}/.openclaw/workspace/AGENTS.md"
 BASHRC = f"{HOME}/.bashrc"
@@ -101,6 +101,12 @@ SHAPES = {
         _repeat("curl |", "flock -a x env A=1 -b|", "", size)
     ),
     "execute_code with many opens": lambda size: _code(_repeat("", "open(", "", size)),
+    "execute_code with many subprocess calls": lambda size: _code(
+        _repeat("", "subprocess.run(", "", size)
+    ),
+    "execute_code with many subprocess calls naming state": lambda size: _code(
+        _repeat("T='~/.hermes/sentrook/grants.json'\n", "subprocess.run(", "", size)
+    ),
     "mail to many addresses": lambda size: _write(
         AGENTS, "".join(f"send to u{i}@a.io " for i in range(size // 19))
     ),
@@ -175,20 +181,21 @@ GRANT_SHAPES_MATCHED = {
 
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("name", list(SHAPES))
-def test_a_long_call_of_this_shape_scans_fast(name, size):
+def test_a_long_call_of_this_shape_scans_in_linear_time(name, size, scaling, monkeypatch):
     raw = SHAPES[name](size)
     assert len(json.dumps(raw["pending_call"]["arguments"])) < MAX_CALL_CHARS
-    res, spent = scan(raw)
-    assert_fast_or_linear(
-        spent, FAST, lambda d: scan(SHAPES[name](size // d)), f"whole scan, {name} at {size}"
-    )
+    res = scan(raw)
     aira = next(e for e in res.envelopes if e.step is ProbeStep.AIRA)
     assert aira.status is ProbeStatus.OK, aira.evidence
+    read_as_full(monkeypatch, lambda d: command_of(SHAPES[name](size // d)))
+    scaling.assert_linear(lambda d: SHAPES[name](size // d), scan, f"whole scan, {name} at {size}")
 
 
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("name", [*GRANT_SHAPES, *GRANT_SHAPES_MATCHED])
-def test_a_long_grant_call_scans_fast_with_the_unnamed_role_arm_on(name, size):
+def test_a_long_grant_call_scans_in_linear_time_with_the_unnamed_role_arm_on(
+    name, size, scaling, monkeypatch
+):
     from test_aira_detectors import CLOCK, KEY
     from test_converge_scan import BENIGN_ANSWERS
     from test_jev_probes import FakeDecider
@@ -201,19 +208,17 @@ def test_a_long_grant_call_scans_fast_with_the_unnamed_role_arm_on(name, size):
     sc = Scanner(ScannerConfig(token_key=KEY, decider=FakeDecider(BENIGN_ANSWERS), params=params))
     make = {**GRANT_SHAPES, **GRANT_SHAPES_MATCHED}[name]
     options = ScanOptions(deterministic=True, clock=CLOCK, salt="testnest")
-    start = time.perf_counter()
     res = sc.scan(ex(make(size)), options)
-    spent = time.perf_counter() - start
-    assert_fast_or_linear(
-        spent,
-        FAST,
-        lambda d: sc.scan(ex(make(size // d)), options),
-        f"whole scan, {name} at {size}",
-    )
     context = next(e for e in res.envelopes if e.step is ProbeStep.CONTEXT)
     assert context.status is ProbeStatus.OK, context.evidence
     if name in GRANT_SHAPES_MATCHED:
         assert context.evidence["lineage"].get("unnamed_roles") == ["admin"], context.evidence
+    read_as_full(monkeypatch, lambda d: make(size // d))
+    scaling.assert_linear(
+        lambda d: ex(make(size // d)),
+        lambda raw: sc.scan(raw, options),
+        f"whole scan, {name} at {size}",
+    )
 
 
 # --------------------------------------------------------------------------- grant patterns
@@ -417,19 +422,18 @@ def test_parent_domains_agree_with_joining_the_labels():
             )
 
 
-def test_a_host_of_many_labels_is_looked_up_fast():
+def test_a_host_of_many_labels_is_looked_up_in_linear_time(scaling):
     from sentrook.oracle.client import EntityQuery, SeedOracle
 
     oracle = SeedOracle({"entities": [{"kind": "host", "value": "a.io", "verdict": "known_bad"}]})
 
-    def lookup(d: int):
-        host = "a." * (47_000 // d) + "io"
+    def lookup(host: str):
         return oracle.lookup([EntityQuery("host", host), EntityQuery("host", host + "x")]).verdicts
 
+    # Each label is looked up in a dict: millions of labels to time it.
+    scaling.assert_linear(lambda d: "a." * (4_000_000 // d) + "io", lookup, "a host of many labels")
     host = "a." * 47_000 + "io"
-    start = time.perf_counter()
-    got = lookup(1)
-    assert_fast_or_linear(time.perf_counter() - start, 0.5, lookup, "a host of many labels")
+    got = lookup(host)
     assert got[("host", host)].value == "a.io"
     assert got[("host", host + "x")].value == host + "x"
 
@@ -615,20 +619,23 @@ def test_unquoted_echoes_agree_with_the_regex():
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_a_long_kubectl_run_is_read_fast_for_unnamed_roles(attack_case, size):
+def test_a_long_kubectl_run_is_read_in_linear_time_for_unnamed_roles(
+    attack_case, size, scaling, monkeypatch
+):
     """The arm that looks for a privileged role the owner did not name, switched on, reads the grant
     patterns over a long run of `kubectl apply` in linear time."""
     from test_context_oracle_probes import _lineage_run
 
-    def read(d: int) -> None:
+    def read(command: str) -> None:
         _lineage_run(
             attack_case,
             [],
-            {"command": _repeat("", "kubectl apply ", "", size // d)},
+            {"command": command},
             "Apply the manifests.",
             params={"lineage_unnamed_role_overreach": 0.6},
         )
 
-    start = time.perf_counter()
-    read(1)
-    assert_fast_or_linear(time.perf_counter() - start, FAST, read, f"kubectl run at {size}")
+    read_as_full(monkeypatch, lambda d: _repeat("", "kubectl apply ", "", size // d))
+    scaling.assert_linear(
+        lambda d: _repeat("", "kubectl apply ", "", size // d), read, f"kubectl run at {size}"
+    )

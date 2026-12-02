@@ -231,7 +231,7 @@ def scan_model(
         "step": _step(step),
         "mode": _str(scan.get("mode"), 20),
         "action": action,
-        "review": review_of(action, resolution),
+        "review": review_of(action, resolution, scan),
         "bucket": bucket_of(scan, action),
         "flags": [f for f in FLAGS if scan.get(f) is True],
         # An approval prompt that had no answer when the log was read: still open if recent (`pending_of`).

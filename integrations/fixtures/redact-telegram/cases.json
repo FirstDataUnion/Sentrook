@@ -1,0 +1,19 @@
+{
+  "_comment": "Telegram bot tokens. Both plugins and the scanner's second pass replace `value` in each `redact` case's `text`, and only it, with one placeholder, plain and JSON-encoded; the host, `/bot` and the method around it stay. Each `stay` text comes back unchanged. `{t}` is a bot token each suite builds at run time (`<digits>:A` and 34 more characters), so no literal here looks like a credential.",
+  "redact": [
+    {"name": "in the Bot API link", "text": "curl https://api.telegram.org/bot{t}/sendMessage -d chat_id=-1001234567890 -d text=hi", "value": "{t}"},
+    {"name": "in the Bot API link with a query", "text": "GET https://api.telegram.org/bot{t}/getUpdates?offset=1", "value": "{t}"},
+    {"name": "a filled f-string link", "text": "url = \"https://api.telegram.org/bot{t}\"", "value": "{t}"},
+    {"name": "a file link", "text": "https://api.telegram.org/file/bot{t}/photos/file_1.jpg", "value": "{t}"},
+    {"name": "on its own after a word", "text": "TELEGRAM {t}", "value": "{t}"},
+    {"name": "on its own", "text": "{t}", "value": "{t}"}
+  ],
+  "stay": [
+    {"name": "a variable in the link", "text": "curl https://api.telegram.org/bot$TG/sendMessage -d chat_id=-1001234567890"},
+    {"name": "an unfilled f-string link", "text": "url = f\"https://api.telegram.org/bot{TOKEN}/sendMessage\""},
+    {"name": "a time", "text": "the call is at 12:30 tomorrow"},
+    {"name": "digits and a colon without the A", "text": "id 123456789:abcdefghijklmnopqrstuvwxyz0123456789"},
+    {"name": "digits, a colon and A with a short body", "text": "ref 123456789:Ashort_body"},
+    {"name": "a chat id", "text": "chat_id=-1001234567890"}
+  ]
+}

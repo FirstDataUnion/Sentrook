@@ -17,7 +17,9 @@
   context probe owns that signal. The action category goes in evidence for the tool description. A set that asks
   `names_service` (call-v10) gets a `services` block when the scan found hosts the request names by their service
   (`prepare.service_names`); the answer and the hosts sent go in evidence (`names_service`, `services_sent`) for
-  convergence's service-name relief, and contribute no signal.
+  convergence's service-name relief, and contribute no signal. On the `call-v9` view (call-v13) an argument matched
+  to the owner's own handles shows as `me` where the owner's request speaks in the first person
+  (`prepare.owner_named`); the paths shown so go in evidence (`owner_as_me`).
 
 The question set's `state_view` selects which prepared view a probe sends.
 
@@ -37,8 +39,11 @@ from ..jev.client import ApiError, Decider, DecisionResult, JevConfig
 from ..jev.questions import QuestionSet, build_body, load_question_set
 from ..prepare import Prepared
 from ..prepare.entities import EntityKind, Origin, Role
+from ..prepare.owner_named import owner_as_me
 from ..prepare.views import (
     BATCH_VIEWS,
+    CALL_V8,
+    CALL_V9,
     OWNER_CONFIG_VIEWS,
     REPUTATION,
     REPUTATION_CAP_CHARS,
@@ -358,6 +363,8 @@ def _left_out_evidence(prepared: Prepared) -> dict[str, list[int]]:
         out["own_store_skipped"] = sorted(prepared.own_store_inputs)
     if prepared.owner_instruction_inputs:
         out["owner_instructions_skipped"] = sorted(prepared.owner_instruction_inputs)
+    if prepared.own_job_inputs:
+        out["own_job_masked"] = sorted(prepared.own_job_inputs)
     return out
 
 
@@ -401,6 +408,13 @@ class JevCallProbe(_JevProbe):
             ]
             state = with_resolved(state, commands)
         return state
+
+    def _owner_evidence(self, prepared: Prepared) -> dict[str, Any]:
+        """The arguments the call-v9 view showed as `me` (the owner's own value), when it showed any."""
+        if self.view_name != CALL_V9:
+            return {}
+        _, shown = owner_as_me(prepared.views[CALL_V8], prepared.raw)
+        return {"owner_as_me": shown} if shown else {}
 
     @staticmethod
     def _services_evidence(
@@ -495,6 +509,7 @@ class JevCallProbe(_JevProbe):
                 if "untrusted_origin" in answers
                 else None,
                 **self._services_evidence(prepared, state, answers),
+                **self._owner_evidence(prepared),
                 "p_level_ge_2": split,
                 "confidences": confs,
                 "usage": _usage_summary([res]),

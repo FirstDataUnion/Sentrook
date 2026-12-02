@@ -12,7 +12,7 @@ The plugin is a beta (2.0.0-beta). Report problems at <https://github.com/FirstD
 ## Requirements
 
 - Hermes Agent **v0.23.0 or newer** (`hermes --version`), the oldest version the plugin declares.
-  Tested on v0.23.0 and v0.23.4.
+  Tested on v0.23.0 and v0.23.5.
   On an older Hermes, update Hermes first (`hermes update`).
 - Plugins loaded inside Hermes (`plugins.isolation: in_process`, the default). With `plugins.isolation: host` every
   call is still scanned, but Hermes's background skill and memory saves are not recognised (see
@@ -262,7 +262,10 @@ A file grant can use the full path or `~` for your home folder (`~/notes/*`). A 
 A pattern ending in `/` covers that folder and everything in it. `--allows` must name everything the call does to
 the file: deleting it (`rm`, or moving it away) needs `delete`. Without `--allows` a file grant allows reading only.
 A provider pattern is the server's package as `/sentrook why` shows it, for example `npm:@yourteam/notes-mcp@1.4.0`;
-ending it in `/` covers the whole scope. Patterns that would match everything (`*`, `*.*`, `/`) are ignored.
+ending it in `/` covers the whole scope. A remote MCP server is `remote:` and its host (`remote:mcp.example.com`),
+and its host may use a wildcard only as a destination's may (below): `remote:*.example.com` is fine, while
+`/sentrook grant` refuses `remote:*.com`, `remote:*.co.uk` or `remote:*.vercel.app`, and Sentrook ignores such a grant
+wherever it comes from. Patterns that would match everything (`*`, `*.*`, `/`) are ignored.
 A destination may use a wildcard on a host or a mail domain only as `*.` and one registrable domain
 (`*.example.com`, `*.example.co.uk`, `*.myname.github.io`), or as `*.` and a name that never resolves on the public
 internet (`*.lan`, `*.local`, `*.internal`, `*.localhost`, `*.home.arpa`, `*.test`, `*.example`, `*.invalid`).
@@ -270,8 +273,12 @@ internet (`*.lan`, `*.local`, `*.internal`, `*.localhost`, `*.home.arpa`, `*.tes
 (`*.com`, `*.co.uk`, `*.ne.jp`, `*.github.io`, `*.vercel.app`, `*.amazonaws.com`), a wildcard inside a name
 (`api*.example.com`, `daily-*`) and a wildcard address (`192.168.1.*`: write the exact hosts instead), and Sentrook
 ignores such a grant wherever it comes from. It knows the common shared suffixes, not every one, so grant a
-shared host's own name (`*.myname.github.io`). A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or
-before an `@` (`*@example.com`) is fine.
+shared host's own name (`*.myname.github.io`). On AWS (`amazonaws.com`, `amazonaws.com.cn`, `on.aws`) a wildcard must start with your
+own bucket, API or load balancer name (`*.mybucket.s3.amazonaws.com`, `*.myapi.execute-api.us-east-1.amazonaws.com`):
+a wildcard over a region or a service (`*.us-east-1.amazonaws.com`, `*.execute-api.us-east-1.amazonaws.com`) is
+refused, as many AWS customers' endpoints sit there. A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or
+before an `@` (`*@example.com`) is fine. `@example.com` means the same as `*@example.com`: any address at that
+domain, not at its subdomains (`@*.example.com` covers those), and the grant is stored as `*@example.com`.
 Anyone can publish on GitHub and Hugging Face, so a script fetched from one and run counts as code from an unknown source until a
 repo grant covers its repository: `github.com/<owner>/<repo>` (raw.githubusercontent.com and git remotes count as
 github.com), `github.com/<owner>/*` for an account, `huggingface.co/<org>/<name>`. The host and owner must be written
@@ -347,7 +354,7 @@ and `hermes sentrook grant` needs `--persistent` or `--session <ref>`.
 
 | Command | What it does |
 | --- | --- |
-| `status` | Plugin version and running build (and `restart needed` when a Hermes process still runs an older one), mode, thresholds, scan host, whether credentials are set, traffic log, grants, snooze, where notices go, attended platforms, held calls (and the one held most often), passes and denials, and how many of Hermes's own skill and memory saves were allowed, blocked or held |
+| `status` | Plugin version and running build (and `restart needed` when a Hermes process still runs an older one), mode, thresholds, scan host, whether credentials are set, traffic log, grants, whether setup is done (you have set items from `/sentrook setup`), snooze, where notices go, attended platforms, held calls (and the one held most often), passes and denials, and how many of Hermes's own skill and memory saves were allowed, blocked or held. That is for you in a direct message or on the machine; anyone else, and anyone in a group chat or server channel, gets a short form: version, mode and whether the scanner is set up (see below) |
 | `history [n]` | The last n scans (default 10) |
 | `why [request_id\|last]` | One scan in detail: the call itself (secrets masked, long text cut; unless `hide_tool_calls` is on) and the grants that would allow it next time; with the id from a held-call notice, also the hold, the answers it offers and the command of any grant Sentrook suggests |
 | `report [request_id\|last] [--full\|--github\|--save]` | A report of a scan that looks wrong, to send to us (see [Report a wrong scan](#report-a-wrong-scan)) |
@@ -364,11 +371,14 @@ and `hermes sentrook grant` needs `--persistent` or `--session <ref>`.
 | `attended add\|remove\|list [platform] [--confirm]` | Platforms where a person answers Hermes's approval prompts, besides the chat platforms and apps (see [Attended platforms](#attended-platforms)). Adding one loosens Sentrook |
 | `trust-chat add\|remove\|list [<platform>:<chat id>] [--owner-only] [--confirm]` | Group chats or server channels where you know every member (see [Trusted chats and users](#trusted-chats-and-users)). Adding one needs `--confirm` |
 | `trust-user add\|remove\|list [<platform>:<user id>] [--confirm]` | People you know, in any chat (see [Trusted chats and users](#trusted-chats-and-users)). Adding one needs `--confirm` |
+| `me [add\|remove <address>] [--confirm]` | What Sentrook sends about who you are, so a call that assigns or sends to you where you said "me" (assign it to me, email me) is not read as naming someone else. Your user id and display name on the platform go by themselves; `add` sets an address of yours that Hermes does not know, such as your email or an account on another service, and needs `--confirm`. Only add your own (see [What is sent](#what-is-sent)) |
 | `setup [apply <code> [1,3] \| discard <id>]` | What would stop Sentrook asking about routine work, each item described by Sentrook; `apply` with the code the list ends with sets them, `--expires 90d` or `--until-revoked` changes how long the grants last (see [Set up with /sentrook setup](#set-up-with-sentrook-setup)) |
 | `help` | Lists the commands, and says where notices go and which platforms are attended |
 
-**Owner only.** `status` and `help` are open to anyone the gateway admits. Every other command runs only for the
-owner: a direct message from a sender listed individually in `<PLATFORM>_ALLOWED_USERS` or `GATEWAY_ALLOWED_USERS`,
+**Owner only.** `status` and `help` are open to anyone the gateway admits, but `status` shows the full text only to
+the owner, as below. Everyone else, and everyone in a group chat or server channel (you included), gets the version,
+the mode and whether the scanner is set up, with no file paths, scan host, held-call ids or notice chat. Every other
+command runs only for the owner: a direct message from a sender listed individually in `<PLATFORM>_ALLOWED_USERS` or `GATEWAY_ALLOWED_USERS`,
 or the local terminal (`hermes chat`, the desktop app or `hermes sentrook …`). Group chats and server channels are
 refused, private ones included, even from you: anyone there could see or change your security settings. Open a direct
 message with the bot instead. A direct message admitted only because the gateway allows all users is refused too. Every attempt, allowed or refused, is recorded in
@@ -434,18 +444,20 @@ into `~/.hermes/skills`):
   anything else should not need approval. It adds what you keep to your `/sentrook setup` list with
   `sentrook_propose_setup`, asks you to send `/sentrook notify here`, and sends you to `/sentrook setup` to read and
   set the items. Later, if your regular work gets blocked, ask it to help set up a grant: it sends you back to
-  `/sentrook setup` or finds the grant with `/sentrook why`.
+  `/sentrook setup` or finds the grant with `/sentrook why`. Once you have set items from `/sentrook setup`, Sentrook
+  records that setup is done (`status` says `setup: done`), so the agent does not bring setup up again in another
+  chat; ask it when you want to go through setup again.
 
 The agent never runs those commands itself, `/sentrook setup apply` included, and Sentrook refuses them if it tries. Hermes's system prompt also gets a
 short section with the rules the agent follows whether or not it opens a skill: never run the commands that change
-Sentrook, never edit its settings or folder, never disable the plugin, and never retry a blocked or held call
-reworded. `/sentrook` replies go to you, not to the model, so show it what `/sentrook why` says when you want its
+Sentrook, never edit its settings or folder, never disable the plugin, never retry a blocked or held call
+reworded, and never say setup still needs doing once `status` says it is done. `/sentrook` replies go to you, not to the model, so show it what `/sentrook why` says when you want its
 help with one scan.
 
 ### The agent's setup report
 
 The plugin also gives the agent one read-only tool, `sentrook_setup_report`, which the setup skill uses at check-in.
-It tells the agent what is set and what is missing, the grants Sentrook suggested on reviews you approved at least
+It tells the agent whether setup is done, what is set and what is missing, the grants Sentrook suggested on reviews you approved at least
 twice (marked covered when a grant already lets them through), the reviews you approved at least twice with nothing
 to suggest (by tool), and the API key names Sentrook saw sent only to their own service, over the last 14 days (up
 to 30), with the same rule as `/sentrook setup`: your own message, no steering content flagged in that chat. It also
@@ -542,6 +554,13 @@ When a call is blocked the agent is told it was a security block, given a broad 
 sends sensitive data"), and asked not to retry it or work around it unless you tell it to, and to check with you. It
 is not told which checks fired or the risk score; you can see those with `hermes sentrook why last`.
 
+When the agent runs a Sentrook command itself (any but `status` and `verify`), that call is blocked, read-only ones
+such as `hermes sentrook why` included. A command that only shows something (`why`, `history`, `grants`) blocks only
+itself: the agent's other calls in the same step are scanned as usual. A call made beside one that changes Sentrook or
+the host's safety settings (a grant, a snooze, a binding, turning the plugin off, editing its settings) is blocked with
+it, and the agent is told it was stopped because another call in the same step was. If you ask the agent to run
+`/sentrook why`, `/sentrook history` or `/sentrook grants` for you, it asks you to type the command yourself.
+
 Reviews use Hermes's approval prompt, which needs a person on the other end. Chat platforms (every one Hermes's
 gateway ships except Raft, whose adapter sends nothing into the chat), the Hermes TUI, the Hermes desktop app (also when
 it connects to a gateway on another machine), an editor connected over ACP and the local terminal count as attended. Elsewhere, including the API
@@ -611,7 +630,9 @@ that record.
 
 A subagent you start from your own direct message on a chat platform, the TUI or the desktop app is attended too:
 Hermes shows its approval prompt in that chat (on a chat platform also after your turn has ended, while the
-subagent still runs), and you answer it there as you would any other. A prompt nobody answers in time, one Hermes cannot show or withdraws,
+subagent still runs), and you answer it there as you would any other. So is a subagent started in a turn Hermes
+starts in that chat itself, for example when a background process you started there finishes, as long as your own
+last message there was one whose subagents ask. A prompt nobody answers in time, one Hermes cannot show or withdraws,
 or one the subagent's own thread answers because no chat could show it, holds the call instead, bound to the chat
 that started the subagent. In the local terminal and over ACP Hermes answers a subagent's prompts itself, so there a
 subagent's reviews are held, and so they are everywhere while `delegation.subagent_auto_approve` is on (Hermes would
@@ -747,6 +768,15 @@ A block (at `block_at` or above, or one the scanner enforces) is never held: it 
 the scan with decision `held`, then your answer or the expiry; a call a pass let through is recorded as
 `allowed_by_pass`, and one a denial refused as `denied_by_owner`. `/sentrook history` shows them.
 
+One kind of review in a cron job is not held: a **memory save the job makes to keep track of its last run** (for
+example "check open incidents and post a summary if anything changed" saving the incidents it saw). When the scanner
+finds that the saved text adds nothing a later session could act on (no command, link, address or other destination,
+secret or permission change), that the rules found nothing but the write into memory, and that its check of the save
+found no instruction taken from what the job read, no loosened rule and no claim about you, the save runs and you get
+a notice saying so (at most one per job every 6 hours). Your `deny` for that job and save still refuses it. Any other
+memory save, a save from a webhook, the API server or a subagent, and anything scoring at `block_at` or above, is held
+or blocked as before. `/sentrook history` shows such a save as `allowed (let through)`.
+
 ### Where notices go
 
 In the chat where you want Sentrook's notices (a direct message with the agent), send:
@@ -870,7 +900,11 @@ save and what it saved, as a review would describe it, then the save itself as t
 long text cut, marked as data so the agent does not take it as instructions; hidden with `hide_tool_calls`), and
 point to `/sentrook why <id>` and `/sentrook history`.
 You get at most one notice of each kind (let through, held, staged, blocked) per session every 6 hours; history has
-every save, and shows a held one as "not saved" and a staged one as "pending in Hermes".
+every save, and shows a held one as "not saved" and a staged one as "pending in Hermes". Once you approve or reject a
+staged save with Hermes's commands, history, `status` and the dashboard show it as "approved in Hermes" or "rejected
+in Hermes" for a new skill (whether the skill now exists), and "resolved in Hermes" for any other save, where Sentrook
+cannot tell which you chose; `status` counts it as resolved, not staged. Sentrook only looks at Hermes's pending list,
+never changes it.
 Without a notice target (for example when you use Hermes only on the local terminal) the saves are handled the same
 way, but nothing tells you: `status` and `verify` say so, and the saves show only in `/sentrook history` and the
 `skill review` counts in `status`. A snooze on the session (or on every session) lets a save through that would
@@ -1022,6 +1056,12 @@ Data Union Ltd:
   A"), so the scanner can see what you agreed to: the last text the agent wrote on the turn before. It goes only
   with your own chat messages, marked as the agent's words, not yours, and cut to 2,000 characters (the start and
   the end, where a question usually is).
+- **Who you are, as salted hashes**, so a call that puts you where you said "me" (assign it to me, email me, invite
+  me) is not read as naming someone else: on your own messages, your user id and the display name Hermes has for you
+  on that platform; on every scan, the addresses you set with `/sentrook me add <address> --confirm`. Each goes as a
+  SHA-256 of the value with a new random salt, never the value itself, and the scanner only compares it with the
+  call's own arguments, which are sent anyway. Nothing about you goes on someone else's message but those addresses.
+  `/sentrook me` shows what is set; `/sentrook me remove <address>` stops sending one.
 - **New tool results and file contents since the last check** (up to 256 KB; head and tail are kept), **and your
   last 20 actions** (the session's earlier calls, arguments capped at 4 KB each; `history_limit` changes the
   number).
@@ -1042,13 +1082,18 @@ Data Union Ltd:
 
 Secrets such as API keys, tokens and passwords are replaced with placeholders on your machine before anything is
 sent. This is best effort and can miss some. A secret becomes a placeholder such as `⟦secret:github:…⟧`, the whole
-value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`); in a link's query (`?password=…&page=2`) the
+value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`) or starts with digits and a symbol
+(`password=12|<rest>`; digits alone, such as a port, are kept) and, quoted, up to its closing quote with
+any spaces in it (`password='<several words>'`); a value in angle brackets keeps its brackets (`api_key: "<…>"`), and
+one that reads as a placeholder (`"<your-password>"`) is kept; in a link's query (`?password=…&page=2`) the
 next parameter is kept, and a command piped from, substituted or run after a value (`TOKEN=…|curl …`, `TOKEN=…$(…)`,
-`TOKEN=…;curl …`) is kept outside it; a lone word after `|` at the end of a line, or one with a glob or a
+`TOKEN=…;curl …`) is kept outside it, as is trailing punctuation after a value, a Bearer token or a command-line
+flag value (`--password …!`); a lone word after `|` at the end of a line, or one with a glob or a
 `$@`-style parameter in it (`TOKEN=…|sh`, `TOKEN=…|c*rl …`), is read as part of the value, as a password's tail
 would be. So are access codes and PINs named as such ("the gate code is …", `client_pin=…`), passport numbers
 (`⟦secret:identifier:…⟧`) and random-looking values under a key or header (`X-Desk: …`); a number with no such cue
-word, such as an order number or a status code, is kept. Recipients, hosts and email addresses are kept, because
+word, such as an order number or a status code, is kept. A Telegram bot token is replaced inside the Bot API link too
+(`api.telegram.org/bot<token>/sendMessage`), where the host and the method are kept. Recipients, hosts and email addresses are kept, because
 Sentrook needs them to judge where data is going, and so is a Google Drive, Docs or Sheets file or folder id where the
 call names Google (a Google API host or library, `documentId`, a Drive query, a Drive or Docs tool), as it says which
 document or folder the call works on. So is code that only reads a secret from where it is kept, such as

@@ -42,7 +42,7 @@
 import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 
-import { destinationOk, type PluginConfig, SHARED_SECOND_LEVEL } from "./config.ts";
+import { grantTooBroad, type PluginConfig, SHARED_SECOND_LEVEL } from "./config.ts";
 import { listCronJobs, roomPattern } from "./cronDelivery.ts";
 import * as folders from "./folders.ts";
 import * as grants from "./grants.ts";
@@ -50,6 +50,7 @@ import { actionOf, recordsBackward, reviewOf } from "./history.ts";
 import * as hold from "./hold.ts";
 import { bindingProblem, callPlatform, relevantGrants, serverIdentity } from "./planir.ts";
 import { type GrantsFile, type ProposalsFile, readTime, Store, withFileLock } from "./store.ts";
+import { trimEndChars } from "./text.ts";
 import * as trust from "./trust.ts";
 
 type Entry = Record<string, any>;
@@ -551,7 +552,7 @@ export function inForce(cfg: PluginConfig, data: GrantsFile | null, now: Date): 
     }
   }
   for (const b of grants.fileBindings(data)) out.push(["a channel binding", { kind: "destination", pattern: b.pattern.trim() }]);
-  return out.filter(([, g]) => g.kind !== "destination" || destinationOk(g.pattern));
+  return out.filter(([, g]) => !grantTooBroad(g.kind, g.pattern));
 }
 
 /**
@@ -619,7 +620,7 @@ export function hostOf(item: Entry): string | null {
   }
   p = p.split(":")[0]!;
   if (p.startsWith("*.")) p = p.slice(2);
-  p = p.replace(/\.+$/, "");
+  p = trimEndChars(p, ".");
   return p || null;
 }
 
@@ -689,7 +690,7 @@ const HOME_OR_ABOVE = /^\/(?:(?:home|Users)(?:\/[^/*?[\]]+)?|root|var\/root)$/;
 
 /** A file pattern for the home folder or a folder above it. */
 export function aboveHome(pattern: string): boolean {
-  const s = pattern.trim().replace(/[/*]+$/, "");
+  const s = trimEndChars(pattern.trim(), "/*");
   return ["", "~", "$HOME", "${HOME}"].includes(s) || HOME_OR_ABOVE.test(s);
 }
 
@@ -1076,14 +1077,32 @@ export function showScreen(cfg: PluginConfig, now: Date, cmd: Cmd, src: Sources,
   const code = items.length ? (src.code ?? newCode)() : null;
   withFileLock(path.join(cfg.stateDir, "setup.json"), () => {
     beforeWrite();
-    new Store(cfg.stateDir).saveSetup({
+    const store = new Store(cfg.stateDir);
+    const applied = readTime(store.loadSetup().applied_at);
+    store.saveSetup({
       version: 1,
       code,
       shown_at: iso(now),
       items: items.map(({ lines: _lines, ...rest }) => rest),
+      ...(applied ? { applied_at: iso(applied) } : {}),
     });
   });
   return render(items, [...before, ...notes], ev, code, cmd);
+}
+
+/**
+ * When the owner last set items from the setup screen (`apply` with the screen's code), from `setup.json`; null when
+ * never, or when the file cannot be read. This is how the agent knows setup was done in another chat.
+ */
+export function appliedAt(stateDir: string): Date | null {
+  return readTime(new Store(stateDir).loadSetup().applied_at);
+}
+
+/** The `setup:` line of status. */
+export function statusLine(applied: Date | null, cmd: Cmd): string {
+  return applied
+    ? `done, last applied from ${cmd("setup")} ${show(applied)}`
+    : `not done yet (nothing applied from ${cmd("setup")})`;
 }
 
 // ---- apply and discard --------------------------------------------------------------------------------------------
@@ -1239,7 +1258,7 @@ export function apply(
           store.saveGrants(data);
         }
         if (closed !== null) store.saveProposals(rawProps);
-        store.saveSetup({ ...kept, code: null });
+        store.saveSetup({ ...kept, code: null, applied_at: iso(now) });
         return { reply: lines.join("\n"), changes, trusts, chosen, closed: closed ?? [] };
       }),
     ),

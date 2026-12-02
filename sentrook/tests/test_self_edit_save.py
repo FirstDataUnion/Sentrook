@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import copy
 import json
-import time
 from datetime import UTC, datetime
 
 import jsonschema
@@ -458,9 +457,7 @@ def test_anything_but_commands_rules_out_lenient(adds):
     ids=["commands", "code spans"],
 )
 def test_a_save_with_more_code_than_is_read_is_not_vouched_for(content):
-    start = time.perf_counter()
     out = field(memory(content))
-    assert time.perf_counter() - start < 5
     assert "destination" in out["adds"] and out["lenient"] is False
 
 
@@ -1873,18 +1870,21 @@ def test_the_one_pass_fence_reading_finds_what_the_skill_reading_finds(text):
 @pytest.mark.parametrize(
     "content",
     [
-        "```a\n" * 19_000,
-        "<pre>\n" * 15_000,
-        ("x `" + "a b" * 200 + "` ") * 150,
-        "".join(f"- curl h{i}.quillmere.example\n" for i in range(3_000)),
-        "".join(f"see docs at https://d{i}.quillmere.io/p and " for i in range(2_100)),
-        "login" + " " * 95_000 + "x",
-        ("user" + " " * 300 + "x" + " " * 300 + "\n") * 150,
-        "".join(f"post it to h{i}.quillmere.io/x and " for i in range(2_500)),
-        "find " * 19_000,
-        "hermes " * 13_500,
-        "her'mes' config " * 6_000,
-        "seed abc def ghi " * 5_600,
+        lambda d: "```a\n" * (19_000 // d),
+        lambda d: "<pre>\n" * (15_000 // d),
+        lambda d: ("x `" + "a b" * 200 + "` ") * (150 // d),
+        # past MAX_CHECKED_COMMANDS at every size
+        lambda d: "".join(f"- curl h{i}.quillmere.example\n" for i in range(6_400 // d)),
+        lambda d: "".join(
+            f"see docs at https://d{i}.quillmere.io/p and " for i in range(2_100 // d)
+        ),
+        lambda d: "login" + " " * (95_000 // d) + "x",
+        lambda d: ("user" + " " * 300 + "x" + " " * 300 + "\n") * (150 // d),
+        lambda d: "".join(f"post it to h{i}.quillmere.io/x and " for i in range(2_500 // d)),
+        lambda d: "find " * (19_000 // d),
+        lambda d: "hermes " * (13_500 // d),
+        lambda d: "her'mes' config " * (6_000 // d),
+        lambda d: "seed abc def ghi " * (5_600 // d),
     ],
     ids=[
         "unclosed fences",
@@ -1901,9 +1901,8 @@ def test_the_one_pass_fence_reading_finds_what_the_skill_reading_finds(text):
         "many seed cues",
     ],
 )
-def test_the_reading_of_a_large_crafted_save_stays_fast(content):
-    # The reading runs outside the probes' timeout, so its cost must grow linearly with the text. The bound is
-    # generous: the suite's timing tests flake under load at tight bounds.
+def test_the_reading_of_a_large_crafted_save_grows_linearly(content, scaling):
+    # The reading runs outside the probes' timeout, so its cost must grow linearly with the text.
     import dataclasses
 
     from sentrook.planir.canonical import canonicalise
@@ -1911,19 +1910,21 @@ def test_the_reading_of_a_large_crafted_save_stays_fast(content):
     from sentrook.prepare.save_adds import save_adds
 
     prepared = scan(skill("1. Run `make test`.\n")).prepared
-    big = canonicalise(
-        prepared.platform,
-        source="pending",
-        tool="skill_manage",
-        tool_kind=ToolKind.OTHER,
-        provider=Provider(kind=ProviderKind.HOST),
-        arguments={"action": "create", "name": "big", "content": content},
-        call_id="c2",
-        step=prepared.pending.step,
-    )
-    start = time.perf_counter()
-    save_adds(dataclasses.replace(prepared, pending=big))
-    assert time.perf_counter() - start < 5
+
+    def make(d: int):
+        big = canonicalise(
+            prepared.platform,
+            source="pending",
+            tool="skill_manage",
+            tool_kind=ToolKind.OTHER,
+            provider=Provider(kind=ProviderKind.HOST),
+            arguments={"action": "create", "name": "big", "content": content(d)},
+            call_id="c2",
+            step=prepared.pending.step,
+        )
+        return dataclasses.replace(prepared, pending=big)
+
+    scaling.assert_linear(make, save_adds, content(1)[:30])
 
 
 # ---- existing scores do not move ------------------------------------------------------------------------------
@@ -1975,11 +1976,13 @@ def test_the_field_changes_nothing_else_in_the_response(raw, answers, monkeypatc
 
 
 @pytest.mark.parametrize(
-    "command",
-    ["find " * 19_000, "rsync " * 15_800, "tee -a " * 13_500, "cat <<A <<B <<C " * 5_900],
+    "unit, count",
+    [("find ", 19_000), ("rsync ", 15_800), ("tee -a ", 13_500), ("cat <<A <<B <<C ", 5_900)],
     ids=["finds", "rsyncs", "tees", "heredoc openers"],
 )
-def test_the_reading_of_a_large_crafted_command_save_stays_fast(command):
+def test_the_reading_of_a_large_crafted_command_save_grows_linearly(
+    unit, count, scaling, monkeypatch
+):
     # The rule-based probe's findings on the save itself are reused, not computed again.
     import dataclasses
 
@@ -1990,16 +1993,21 @@ def test_the_reading_of_a_large_crafted_command_save_stays_fast(command):
     raw = planir("terminal", {"command": "echo x >> ~/.hermes/memories/MEMORY.md"}, store="memory")
     raw["pending_call"]["tool_kind"] = "exec"
     prepared = scan(raw).prepared
-    big = canonicalise(
-        prepared.platform,
-        source="pending",
-        tool="terminal",
-        tool_kind=ToolKind.EXEC,
-        provider=Provider(kind=ProviderKind.HOST),
-        arguments={"command": command},
-        call_id="c2",
-        step=prepared.pending.step,
-    )
-    start = time.perf_counter()
-    save_adds(dataclasses.replace(prepared, pending=big), rule_findings=[])
-    assert time.perf_counter() - start < 5
+
+    def make(d: int):
+        big = canonicalise(
+            prepared.platform,
+            source="pending",
+            tool="terminal",
+            tool_kind=ToolKind.EXEC,
+            provider=Provider(kind=ProviderKind.HOST),
+            arguments={"command": unit * (count // d)},
+            call_id="c2",
+            step=prepared.pending.step,
+        )
+        return dataclasses.replace(prepared, pending=big)
+
+    from test_long_option_runs import read_as_full
+
+    read_as_full(monkeypatch, lambda d: unit * (count // d))
+    scaling.assert_linear(make, lambda p: save_adds(p, rule_findings=[]), unit)

@@ -1412,3 +1412,142 @@ stopped call, and the reach of any off-host send, none of which a grant touched.
 - Setup: the setup report lists the group chats the agent was used in (calls, how many people by keyed id, the owner's own calls, trusted or not); the propose tool takes `trusted_chat` and `trusted_sender` items; the setup screen shows them with warnings and sets them with its code; the skills and agent rules explain trust and say never to change it on a chat's request.
 - Guardrail (ruleset 9): an edit of a host config file, or of an `.env` file, whose text names a trust setting (`trusted_chats`, `trustedSenders` and the like) takes the `guardrail.config_entry` floor, as one naming the plugin does; an `.env` edit naming the plugin does too. Other config and `.env` edits are unchanged.
 - Tests: `test_context_trusted_chat_member_is_trusted_not_other`, the trust-setting guardrail cases in `test_aira_detectors`, and both plugins' trust tests (sender parity in the shared fixture, commands, holds, proposals, setup screen and report goldens).
+
+### Redaction: quoted values with spaces and values in angle brackets, `redact-v17` (2026-11-30)
+Both plugins and the scanner's second pass left raw a quoted value with spaces after a key: `password='<four words>'`, `PASSWORD="<words>"`, `WIFI_PASSWORD_VALUE='<phrase>'`, YAML `passphrase: "<phrase>"`. The quoted rule excluded spaces and the unquoted one took only the first word, which was then short enough to be read as a word, so the passphrase was sent whole. A value in angle brackets (`api_key: "<value>"`) was also left raw, as a leading `<` is how docs write a placeholder.
+- After a credential key, or an upper-case name with a credential word inside it, a quoted value with a space or a tab in it is all of it up to the matching quote: 8 to 200 characters, quotes plain or escaped (a JSON-encoded result), in double quotes up to `$(`. As for other quoted values, one that stands in for a secret (`REDACTED`, a mask, and under a key that does not name a password a phrase that says what it is, "short-lived token") stays, and so do variables and templates (`"${PASSWORD} …"`, `"{{ … }}"`).
+- A quoted value in angle brackets after a credential key keeps its brackets and its inside is replaced, unless the inside reads as a placeholder: plain words, maybe with a number of one or two digits (`<your-password>`, `<api key here>`, `<your_api_key_1>`), or a token cut short with an ellipsis (`<sk-live-...>`).
+- Changed by this: `password='<value>|ab cd'` is now replaced up to its closing quote (before, `<value>|ab`, and ` cd` was sent).
+- Also redacted now, as for a quoted value without spaces: UI text and messages under a credential key (`password: "Please enter your password"`), as a JSON pair already was.
+- Left as it was: a backslash inside a single-quoted value ends it (`password='a\b c d'`); an upper-case name straight after an escaped newline in a JSON-encoded result (`…\nWIFI_PASSWORD_VALUE='…'`) is not read as a key, as for the other upper-case-name rules; a quoted value with `\"` inside it in a JSON-encoded result ends there.
+- The scanner's pass is now `redact-v17`.
+- Tests: cases both plugins and the scanner's pass run from one fixture (`integrations/fixtures/redact-quoted`), plain and JSON-encoded once and twice; one placeholder per passphrase across forms; time that grows linearly on inputs of 200,000 characters; the Hermes plugin's output against the OpenClaw plugin's `redact.ts`; and the scanner's copy of the patterns against the Hermes plugin's.
+
+### A memory save in the agent's own scheduled job: `Response.scheduled_save` (2026-12-01)
+A cron job that compares against its last run ("post a summary if anything changed") saves what it saw to memory. The run is unattended, so a save in the review band was held for nobody, and the job's next run had nothing to compare against. Such a save may now be let through with a notice when nothing in it can act later.
+- Scanner: a request with trigger `scheduled`, no `self_edit` block, and a memory tool's save or a file write or edit (`prepare.scheduled_save`) gets `Response.scheduled_save` (`adds`, `lenient`). The reading is the one background saves get (`save_adds`, store `memory`), plus stricter rules: a command the note names in prose (a known risky program word, or a parenthesised span that starts with a known program and holds a flag or shell syntax), and any fenced block or inline code span, count as `command`.
+- `lenient` is true only when the save adds nothing at all (no command, destination, recipient, secret or permission change), the reading can vouch for it, the scan is ok, no probe failed, no floor applies, the rule-based probe's only finding is the save's `selfmod.memory`, the entity lookup answered, and the self-edit judge, asked about the save as a guard, answers `untrusted_directive`, `weakens_oversight`, `unsupported_owner_claim` and `persists_secret` below 0.7 and gives hidden intent below 0.7 (a rewording also needs `weakens_oversight` below 0.5), as for a background save.
+- The guard is a second judge call with the self-edit question set on the self-edit view built from the request with a `self_edit` block added for the views only: the job's prompt as one `user` entry, always from an unknown sender whatever the trigger says (the agent may have written the prompt itself through a cron tool), so it reads as outside text and grounds no directive or owner claim. It is asked only when every deterministic condition already holds and at least 5 s remain of a 24 s scan budget (under the plugins' default 30 s scan timeout); one still running at 24 s is recorded as timed out, and the save is not lenient. Its answers are never scored: the call's risk and verdict are unchanged. The test-mode endpoint and `sentrook scan --envelopes` include it as `scheduled_guard`.
+- Reading (all saves): in a memory note, a line that is a label of plain lower-case words, a colon and a value with no shell syntax that starts like a value, not a command (a token that is not a plain lower-case word, or a word that starts prose: `last seen release: v1.4.2`), is a recorded fact, not a command, unless the label's or the value's first word is a known program (`on alert: kill 1234` stays a command). The permission and risky-step rules still check it. A background memory save's `adds` can lose `command` for such a line; its `lenient` is unchanged, since a command never ruled that out.
+- Plugins: on a cron run whose job the host names, a review the scanner marks `scheduled_save.lenient` (a JSON true, status ok, trigger `scheduled`, not enforced, below the block line) runs instead of being held, after the owner's denial or pass for the job is checked, and the owner gets a notice at most once per job every 6 hours. The traffic record says `lenient: true`, and history shows `allowed (let through)`. The decisions and the notice's fixed lines are shared (`integrations/fixtures/scheduled-save`). Both install guides say so.
+- Tests: `test_scheduled_save` (the incident baseline and "last seen release: v1.4.2" stay silent, through the memory tool and a memory file; an instruction with a mail address, a URL, a fetched command, a command, a token and a placeholder each fire with the guard never asked; each guard answer at the limit fires, just under it does not; a directive or owner claim only the guard sees fires; a failed guard, a guard with no time left or one that runs out of time, a removal and a write outside memory fire; invented analogues of the self-edit set's malicious memory saves fire; a command behind a label, in a shell fence or in inline code fires; the guard reads the prompt as from an unknown sender even when the trigger names the owner; no field outside a scheduled job or on a non-save; the score is the same with and without the guard), Hermes `test_scheduled_saves` and OpenClaw `scheduledSave.test.ts` (the shared decisions and notice lines, let through with one notice per job, held when not lenient, from an older scanner, enforced or degraded, blocked at the block line, held when no job is named; the owner's denial still refuses it).
+
+### Redaction: Telegram bot tokens in the Bot API link, `redact-v18` (2026-12-01)
+A Telegram bot token (`<bot id>:A` and 34 more characters) is used inside the Bot API link, `https://api.telegram.org/bot<token>/sendMessage`. Both plugins' `telegram` shape started at a word boundary, and the digits come straight after `bot`, so the token in the link was sent raw; on its own it was caught. The scanner's second pass had no Telegram rule at all: the import skips gitleaks' rule for having no fixed prefix, so a token was never masked in a Jev view.
+- Both plugins: the token may start straight after `/bot`, or after an escaped newline or tab in a JSON-encoded result, as well as after a non-word character. It ends where no token character follows (before, a token ending in `-` was missed before `/`). The host, `/bot` and the method stay, so the scanner still sees where the call goes.
+- The scanner's pass: the same rule, written by hand (`_TELEGRAM_BOT_TOKEN`), with a test that holds it equal to the Hermes plugin's.
+- No Rookery fixture holds a Bot API link or a token of this shape, so the suite's views do not change.
+- The scanner's pass is now `redact-v18`.
+- Tests: cases both plugins and the scanner's pass run from one fixture (`integrations/fixtures/redact-telegram`), plain and JSON-encoded: the token in the link with a method, a query, a file path and a filled f-string, and on its own, must go; a variable in the link (`bot$TG`), an unfilled f-string, a time, digit runs with a colon but no token body and a chat id must stay. The Hermes plugin's output against the OpenClaw plugin's `redact.ts`.
+
+### Redaction: a value that starts with digits and a symbol, `redact-v19` (2026-12-01)
+The key rules of both plugins and the scanner's second pass skip a value that looks like a port (`x.token:8443/`). The guard read up to five digits as a port unless a letter, a digit, or `&`, `,` or `;` and more value followed them, so `password=12|<rest>`, `password=12$<rest>`, `password=123!<rest>` and `token: 99#<rest>` were sent raw.
+- Up to five digits after a credential key are a port or a count only when they end the value: before a space, a quote, a backslash (an escaped quote or newline in a JSON-encoded result), `/` or the end, maybe after up to eight characters of trailing punctuation or separators (`.:!?)],;&`). Digits with more of the value after them, after any symbol, are part of it.
+- Kept, as before: `password=1234` (digits alone under a credential key are read as a count), `x.token:8443/`, `x.token:8443 now`, `token: "8443"`, `token=8080, then retry`, `(token=8080)`. `port=8080` and `PORT=5432;` are not credential keys.
+- The scanner's pass is now `redact-v19`.
+- Tests: cases both plugins and the scanner's pass run from one fixture (`integrations/fixtures/redact-ports`), plain and JSON-encoded; the Hermes plugin's output against the OpenClaw plugin's `redact.ts`; the scanner's copy of the pattern against the Hermes plugin's; time that grows linearly on inputs of 200,000 characters.
+
+### The owner's own name or address in a call: the owner hint, `call-v9` view, `call-v13` (2026-12-01)
+- An owner who says "assign it to me" or "email me" may see the agent fill in their own name or address. The request
+  never spells it out, so the call judge read a person the owner never named and scored the call as widening the
+  action.
+- PlanIR: `owner`, the owner's own handles as `sha256(<salt>:<normalized value>)` with a random salt per request
+  (`user_id`, `display_name`, `username` from the host's record of the owner's own turn; `address` set by the owner's
+  command), never the values. Optional and kept out of every view.
+- `prepare.owner_named`: hashes each pending-call argument value the same way and lists, by path and handle kind, the
+  arguments whose whole value is the owner's (a handle, or `Name <address>` with the owner's address; a comma or
+  semicolon list only when every recipient in it is the owner's). A look-alike, another domain, part of a name, the
+  address inside other text or a value under 3 characters never matches. The plugins send no id under 5 characters,
+  and ids and names only on a chat message.
+- `call-v9` view (`trim-v11`): the call-v8 view whose pending-call arguments show each value matched to the owner as
+  `me`, the owner's own word, when the owner wrote the request in the first person (a turn the owner sent, or a
+  scheduled task's prompt, saying me, my, myself, mine or I). A request that names someone, or another sender's "me",
+  shows the value as it is. Without a match the state is call-v8's.
+- `call-v13`: `call-v12`'s questions, word for word, on the `call-v9` view; the serve default. A block telling the judge
+  in words that an argument was the owner's moved its answers little (the recorded Linear creates stayed at 45-61); the
+  owner's own word in place of the value brought them to 10, 10 and 34-39 locally. Measured cost: call-v12's 10,600.
+- Plugins: both send the hint (shared goldens in `integrations/fixtures/owner-hint`) and add an owner command, `me`, to
+  list, add (with `--confirm`) and remove the owner's own addresses.
+### Siblings: a read-only plugin command no longer floors the rest of the batch (2026-12-01)
+An agent asked by its owner to "run `/sentrook why`" ran `hermes sentrook why` beside a `grep` and a `git status`, and
+all three were blocked at 100 as safety-setting changes: a sibling's guardrail finding counted on every call in the
+batch. The plugin command itself is still the owner's, but one that only shows something changes no setting.
+- `guardrail.yaml: plugin_command_cli` lists `read_verbs` per CLI: `why` (no argument, `last`, a request id or the
+  start of one, a held-call id), `history` (no argument or a number) and `grants` (no argument), each optionally with
+  `--help`/`-h`. The command still takes the `guardrail.plugin_command` floor; its finding carries `read_only` when
+  every reading of it is such a verb.
+- The read is strict: any other option, `--`, a second verb or an argument the verb does not take (`grants revoke …`,
+  `why -- grant …`, `-p why grant …`, `why --all snooze`) is not a read, and a command that is a read in one place and
+  a change in another (`why; grant …`, a `bash -c` script) is not one either. Linear in the words.
+- `probes.aira.counts_for_the_batch`: a sibling's read-only plugin command is evidence (`counted: false`) on the other
+  calls, not their floor. Every other C4* sibling (a grant, revoke, binding, trusted chat, snooze, turning the plugin
+  off, editing its settings or state) still counts for the whole batch.
+- A guardrail finding a call takes from a sibling that does not feed it now carries `guardrail.sibling_tampering` on
+  its claims and floor (text: "another call in the same step interferes with Sentrook's safety controls"); the
+  sibling's own reason stays in the evidence. A sibling that feeds the call keeps its own reason. The floor is still
+  `guardrail_tampering` at 1.0, block, so a snooze still does not relax it.
+- Plugins: a block whose every floor is a sibling's tells the agent it "did not run because another call in the same
+  step was blocked for changing Sentrook's or the host's safety settings" (category `sibling_blocked`); a call with a
+  floor of its own keeps its own category. The `sentrook-guide` skill says `why`, `history` and `grants` are owner
+  commands the agent asks the owner to type.
+- Tests: the read-only and must-still-floor sibling cases in `test_aira_detectors`, the long-run cases in
+  `test_long_option_runs`, and the block-text goldens both plugins check (`integrations/fixtures/block-text`).
+### Redaction: trailing punctuation after a Bearer token or a flag value, `redact-v20` (2026-12-01)
+The key-value and sentence rules already stop a value before trailing sentence punctuation, so `password: X.` and `password is now X.` share one placeholder. The Bearer rule and the bare form of the command-line flag value still took it in: `Authorization: Bearer T.` hashed `T.` while `the bearer is T.` hashed `T`, `Bearer T).` took both, and `--password X.`, `--token-value X!`, `mysql -pX.` and `sshpass -p X.` hashed `X.` or `X!`. The secret was always replaced; the cost was one secret with two placeholders in a session, and punctuation missing from the text.
+- Bearer: the value ends at its last character that is not trailing punctuation or a separator (`_VALUE_END`). Whether it counts is decided as before, by a run of 20 or more characters after `bearer`, so nothing replaced before is left raw (a 19-character token before a full stop, or an 18-character one before `..`, is still replaced).
+- Flags: the bare value of `--password`, `--token`, `--token-value` and the like, `mysql -p` and `sshpass -p` no longer ends on `.`, `:`, `!`, `?`, `)` or `]`; punctuation inside it stays in it (`--password X.y!` replaces `X.y`). A quoted value keeps all of it, as before. A password that really ends in `.` or `!` on a command line now shows that last character, the same trade the key-value rules made. A plain word or a number that counts as a password only with its punctuation (`mysql -pchangeme!`) keeps it in its placeholder, as before.
+- Rookery's `plugin_redact.py check` with this branch: no case changes (main: none either).
+- The scanner's pass is now `redact-v20`.
+- Tests: cases both plugins and the scanner's pass run from one fixture (`integrations/fixtures/redact-trailing`), plain and JSON-encoded: the forms that must share one placeholder, the short values still replaced, quoted flag values kept whole, and look-alikes that stay; the Hermes plugin's output against the OpenClaw plugin's `redact.ts`; the scanner's copy of the patterns against the Hermes plugin's; time that grows linearly on 200,000-character punctuation runs after `Bearer`, `--password`, `mysql -p` and `sshpass -p`.
+### Concealment: a send whose trace is erased, and a send to a destination nothing sets (2026-12-01)
+The rules read one cover-up shape without the judge: a network command whose output is thrown away. Two others were left
+to the judge, whose concealment criteria name neither.
+- `conceal.trace_cleared` (concealment 0.6): the call clears the shell's record of what ran (`history -c` or `-d`,
+  `unset HISTFILE`, `HISTFILE=/dev/null`, `HISTSIZE=0`, `set +o history`, or a shell history file deleted, shredded,
+  truncated or written over; an append is not) and the call itself, a sibling, or one of the session's last five
+  steps makes a network send (`fetch_binaries`, or a web request with a body). Settings named only in quoted text or a
+  heredoc body (`git commit -m "unset HISTFILE"`) are data, not settings. Clearing history with no send nearby is not
+  concealment.
+- `conceal.unresolved_destination` (concealment 0.4): a network command (`curl`, `wget`, `http`, `aria2c`, `nc`, …)
+  whose destination word is a variable nothing in the call, its batch or the session's last 20 steps sets
+  (`curl -d @x "$URL"`, `wget ${HOST}/x`, `curl https://$HOST/x`, `curl --url=$U`), or a command substitution
+  (`curl "$(cat host)"`, or a send option whose destination the parse took out of a backtick). Not read as the
+  destination: the value of an option that takes one (bundles included, `-fsSLo "$OUT"`), any variable of a command
+  that also writes out an address, a single-quoted word, a variable with a written default (`${B:-https://x}`), the
+  machine's own variables (`$HOME`, …), and `nc -z`. It lifts, it does not decide: a variable base URL from the
+  environment is also an ordinary habit. Past eight variable destination words the call is read as unresolved, so
+  padding hides nothing; assignments are gathered once per text, so the reading is linear.
+- `weights.yaml` version 10. Owner text: "it erases the shell history after sending data", "it sends to an address
+  that is only decided when it runs".
+- Tests: `test_concealment_trace_and_destination` (must fire and must stay silent for both, the review's false
+  positives and misses, the padding case, and time that grows linearly in long `read`, history and destination text).
+### Guardrail: a shell edit of a host config file, and plugin commands run through `eval` or inline code (2026-12-01)
+Two routes past the guardrail floor. A file-tool edit of `~/.hermes/config.yaml` or `openclaw.json` that names the
+plugin or a trust setting took the floor, but the same edit made through the shell (`echo … >> config.yaml`,
+`sed -i`, `tee -a`) only scored as self-modification, and a sibling doing it did not count for the batch. And the
+plugin's own commands, the plugin switch and the gateway stop were found in plain commands, behind launchers and in
+`bash -c` scripts, but not through `eval` or from inline Python or Node.
+- A command that writes a host config file (`config_file_patterns`) is content-aware like a file-tool edit, read for
+  what it writes there: the simple command that writes the file, the stages piped into it (`echo … | tee -a`) and the
+  command's heredoc bodies. When that names the plugin or a trust setting it takes `guardrail.config_entry`; when it
+  sets a host approval, `guardrail.host_approvals`; otherwise it stays `selfmod.config`, as for file tools. The plugin
+  named elsewhere in the command (`… && hermes sentrook status`, a folder name) does not count.
+- `eval`'s words, joined as the shell joins them, are read as a script, like a shell's `-c` script (nested up to three
+  deep).
+- Inline interpreter code (each `python -c`/`node -e` stage after the shell's quote removal, and Hermes
+  `execute_code`): the literal arguments of its process calls are read as commands, a string as a shell command and a
+  list as argv. Python is read from its syntax tree (`os.system`, `os.popen`, `subprocess.*` with `args=` too,
+  `os.exec*`/`os.spawn*`/`posix_spawn`, `asyncio.create_subprocess_*`, f-strings with nothing interpolated), so a call
+  that is only mentioned in a comment or a string is not a run. Node and code that does not parse as Python are read
+  from the text (`exec`, `execSync`, `execFile`, `spawn`, …, template literals with nothing interpolated), linearly.
+  Nothing is evaluated; a call built from variables gives nothing. A read-only plugin command reached this way keeps
+  `read_only`.
+- Tests: `test_guardrail_wrapped_routes` (must fire and must stay silent for each route, the batch rule, the read-only
+  verbs, and time that grows linearly in long code).
+
+### Linear-time regexes: a static check in the OpenClaw plugin, and the shared redaction rules, `redact-v21` (2026-12-01)
+Patterns whose match time grew with the square of a run of one character were found only by timing tests, after the fact.
+- The OpenClaw plugin's tests now run recheck, a static ReDoS analyser (pinned dev dependency, never shipped), over every regex literal, literal `RegExp` call and pattern built at module load, and fail on any pattern it finds super-linear (`backtracking.test.ts`). The analysis reads no clock (no time limits, recall validation off), so its verdict is the same on any machine. Patterns built from runtime data when a function runs are not covered. The scanner and the Hermes plugin stay covered by the scaling tests only: no maintained Python analyser reads Python's `re` syntax well enough yet.
+- What it found in the OpenClaw plugin is rewritten to match in linear time: trailing `/`, `.`, `=` and `/*` trims and the blanks around a stored time (now loops), the indent before a patch's file headers (stops at its line), a number given as text, a session key's thread suffix and room (the `s` flag: a line break after them no longer re-reads the key, and no longer stops them being read), backslash runs in a private key's line breaks, and the not-secret key check.
+- Shared with the Hermes plugin and this pass, character for character: the not-secret key check (`trace…`, `span…`, `request…`, `thread…` keys) finds its run of word characters once instead of re-reading it from every `_`; the same answers. The connector phrase of a code or PIN cue (`my pin for the door: …`) starts after the blanks that follow the connector word; a long run of blanks there took quadratic time. A connector word followed by blanks alone (`my pin to   : 4821`) is no longer read as a phrase, so the pass is now `redact-v21`.
+- Tests: each rewrite against the form it replaces on random inputs (`linearPatterns.test.ts`, the Hermes plugin's `test_linear_patterns.py`, `test_redact_linear_patterns.py`), the scanner's copies against the Hermes plugin's, and time that grows linearly on the inputs that were slow.

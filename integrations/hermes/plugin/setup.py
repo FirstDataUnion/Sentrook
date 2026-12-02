@@ -48,7 +48,7 @@ from pathlib import Path
 from typing import Any
 
 from . import folders, grants, history, hold, trust
-from .config import SHARED_SECOND_LEVEL, PluginConfig, destination_ok
+from .config import SHARED_SECOND_LEVEL, PluginConfig, grant_too_broad
 from .planir import binding_problem, call_platform, relevant_grants, server_identity
 from .store import Store, file_lock, read_time
 
@@ -622,7 +622,7 @@ def in_force(
         ("a channel binding", {"kind": "destination", "pattern": b["pattern"].strip()})
         for b in grants._file_bindings(data)
     ]
-    return [(k, g) for k, g in out if g["kind"] != "destination" or destination_ok(g["pattern"])]
+    return [(k, g) for k, g in out if not grant_too_broad(g["kind"], g["pattern"])]
 
 
 def covers(existing: dict[str, Any], cand: dict[str, Any]) -> bool:
@@ -1125,12 +1125,14 @@ def show(
     shown = code() if items else None
     store = Store(cfg.state_dir)
     with file_lock(cfg.state_dir / "setup.json"):
+        applied = read_time(store.load_setup().get("applied_at"))
         store.save_setup(
             {
                 "version": 1,
                 "code": shown,
                 "shown_at": _iso(now),
                 "items": [{k: v for k, v in i.items() if k != "lines"} for i in items],
+                **({"applied_at": _iso(applied)} if applied else {}),
             }
         )
     return render(items, notes_before + notes, ev, shown, cmd)
@@ -1239,6 +1241,19 @@ def _stored_item(raw: Any) -> dict[str, Any] | None:
     }
 
 
+def applied_at(state_dir: Path) -> datetime | None:
+    """When the owner last set items from the setup screen (`apply` with the screen's code), from `setup.json`;
+    None when never, or when the file cannot be read. This is how the agent knows setup was done in another chat."""
+    return read_time(Store(state_dir).load_setup().get("applied_at"))
+
+
+def status_line(applied: datetime | None, cmd: Cmd) -> str:
+    """The `setup:` line of status."""
+    if applied:
+        return f"done, last applied from {cmd('setup')} {_show(applied)}"
+    return f"not done yet (nothing applied from {cmd('setup')})"
+
+
 def apply(
     cfg: PluginConfig,
     rest: str,
@@ -1302,7 +1317,7 @@ def apply(
         closed = _close(raw_props, live, applied, now)
         if closed is not None:
             store.save_proposals(raw_props)
-        store.save_setup({**kept, "code": None})
+        store.save_setup({**kept, "code": None, "applied_at": _iso(now)})
     for change in changes:
         record({"kind": "grants", **change, "by": who})
     for change in trusts:

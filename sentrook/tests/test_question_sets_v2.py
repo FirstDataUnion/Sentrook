@@ -110,6 +110,7 @@ def test_call_v2_view_adds_the_inputs_between_history_and_pending_call(harm_case
         "call-v5": "trim-v8",
         "call-v7": "trim-v9",
         "call-v8": "trim-v10",
+        "call-v9": "trim-v11",
     }
 
 
@@ -334,7 +335,7 @@ def test_scan_reports_the_views_it_used(harm_case):
     assert pv["views"] == {"exposure": EXPOSURE_V2, "call": CALL_V2}
     assert pv["views_version"] == {"exposure": "trim-v2", "call": "trim-v2"}
     assert pv["redaction"] == {
-        "version": "redact-v16",
+        "version": "redact-v21",
         "shapes": SHAPES_VERSION,
         "count": 2,
     }
@@ -354,7 +355,7 @@ def test_scan_defaults_stay_on_trim_v1(harm_case):
     assert pv["views"] == {"exposure": EXPOSURE, "call": CALL}
     assert pv["views_version"] == {"exposure": "trim-v1", "call": "trim-v1"}
     assert pv["redaction"] == {
-        "version": "redact-v16",
+        "version": "redact-v21",
         "shapes": SHAPES_VERSION,
         "count": 0,
     }
@@ -412,7 +413,7 @@ def test_question_set_env_round_trip_and_health():
     default = ServeConfig.from_env({})
     assert (default.jev_exposure_question_set, default.jev_call_question_set) == (
         "exposure-v2",
-        "call-v12",
+        "call-v13",
     )
     assert default.convergence == "conv-v11"
     # the frozen v1 sets and conv-v1 stay selectable for the Jev-only comparison

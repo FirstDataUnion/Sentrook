@@ -14,6 +14,8 @@
 
 import { createHmac } from "node:crypto";
 
+import { trimEndChars } from "./text.ts";
+
 export type RedactionLevel = "off" | "standard" | "strict";
 
 export interface Redactor {
@@ -118,8 +120,27 @@ const QUERY_VALUE_CHAR = `(?:[^\\s"'&,;<>\`\\\\|$]|\\$(?!\\()|${PIPE_CHAR}|(?<![
  */
 const SQ_CHAR = `[^\\s"'<>\`\\\\]`;
 const DQ_CHAR = `(?:[^\\s"'<>\`\\\\$]|\\$(?!\\())`;
-/** Digits that start a value: up to five, then the value's end, are a port or a count (`x.token:8443/`), not a value. */
-const NOT_A_PORT = `(?![0-9]{1,5}(?![0-9A-Za-z]|[&,;][^\\s"'&,;<>\`\\\\]))`;
+/**
+ * A quoted value with a space or a tab in it (`password='correct horse battery staple'`), from its first character,
+ * `lead`, to the matching quote: eight to 200 characters, spaces included. In double quotes it stops before `$(`, so a
+ * command substitution stays visible.
+ */
+const quotedPhrase = (lead: string) =>
+  `(?:(?<=')(?=[^'\\\\\\n]{0,199}[ \\t])${lead}[^'\\\\\\n]{7,199}(?=')` +
+  `|(?<=")(?=[^"\\\\\\n]{0,199}[ \\t])${lead}(?:[^"\\\\\\n$]|\\$(?!\\()){7,199}(?=\\\\{0,8}"))`;
+/**
+ * A value in angle brackets after a credential key (`api_key: "<value>"`): docs write a placeholder that way, so the
+ * inside is a value only when it is not plain words, maybe with a short number (`<your-password>`, `<api key here>`,
+ * `<your_api_key_1>`), or a token cut short with an ellipsis.
+ */
+const ANGLE_WORDS = /^[A-Za-z]+(?:[ _.-]+(?:[A-Za-z]+|[0-9]{1,2}))*$/;
+/**
+ * Digits that start a value: up to five, then the value's end (a space, a quote, a backslash, `/` or the end, maybe
+ * after up to eight characters of trailing punctuation or separators), are a port or a count (`x.token:8443/`,
+ * `password=1234`), not a value. Digits with more of the value after them, after any symbol, are a value
+ * (`password=12|<rest>`, `token: 99#<rest>`).
+ */
+const NOT_A_PORT = `(?![0-9]{1,5}(?:/|[.:!?)\\],;&]{0,8}(?![^\\s"'<>\`\\\\])))`;
 const QUERY_VALUE = new RegExp(
   `[\\s\\S](?:${QUERY_VALUE_CHAR}{6,}${UNQUOTED_END}|${QUERY_VALUE_CHAR}{5}${UNQUOTED_END}(?=[.:!?)\\]]))`,
   "y",
@@ -298,6 +319,33 @@ const unquotedKeyValue = (v: string) => textKeyValue(v) && !isCodeRead(v);
 const innerKeyValue = (v: string) => v.length >= 12 && textKeyValue(v) && !isCodeRead(v);
 /** The same name with a quoted value: a quoted value is whole, so one shaped like code is still a value. */
 const innerQuotedValue = (v: string) => v.length >= 12 && textKeyValue(v);
+/** A quoted value with spaces after a credential key: as `textKeyValue`. */
+const phraseKeyValue = (v: string) => textKeyValue(v);
+/** A quoted value with spaces after an upper-case name with a credential word inside it: as `innerQuotedValue`. */
+const innerPhraseValue = (v: string) => innerQuotedValue(v);
+/** A quoted key's name, its closing quote (maybe escaped) and its `=` or `:`. */
+const QUOTED_KEY = /^[A-Za-z0-9_.-]{1,80}\\{0,8}(["'])\s*[=:]/;
+/** How many backslashes, up to eight, come straight before `at`. */
+const escapesBefore = (text: string, at: number): number => {
+  let n = 0;
+  while (n < 8 && at - n > 0 && text[at - n - 1] === "\\") n++;
+  return n;
+};
+/**
+ * Whether the key at `keyStart` sits inside a string opened before it that the quote at `quoteAt`, after its `=` or
+ * `:`, closes (`'NOTION_API_KEY='` in code): the same quote, escaped the same way. Then the quote does not open a
+ * value. A quoted key (`'password': '…'`) is not inside a string.
+ */
+const keyInAString = (text: string, keyStart: number, quoteAt: number): boolean => {
+  let i = keyStart;
+  while (i > 0 && keyStart - i < 80 && /[A-Za-z0-9_.-]/.test(text[i - 1])) i--;
+  if (i === 0 || !`"'`.includes(text[i - 1]) || text[quoteAt] !== text[i - 1]) return false;
+  if (escapesBefore(text, i - 1) !== escapesBefore(text, quoteAt)) return false;
+  const quoted = QUOTED_KEY.exec(text.slice(i, i + 120));
+  return quoted === null || quoted[1] !== text[i - 1];
+};
+/** The inside of `"<…>"` after a credential key: a key's value that is not plain words or a token cut short. */
+const angleValue = (v: string) => textKeyValue(v) && !ANGLE_WORDS.test(v) && !ELIDED.test(v);
 /** After "password is" or "token:": six or more characters that are not words, a number or code that reads one. */
 const statedValue = (v: string) =>
   v.length >= 6 && !isOrdinary(v) && !/^[0-9]+$/.test(v) && !NAMED_THING.test(v) && !isCodeRead(v) && !namesAField(v) && !standsIn(v);
@@ -308,7 +356,17 @@ const bareValue = (v: string) =>
  * The checks of the key and sentence rules, whose quoted values may stand in for a secret (`quotedStandIn`). A
  * command-line value is what the command runs with, so the flag rules are not among them.
  */
-const STAND_IN_CHECKS = new Set<(v: string) => boolean>([unquotedKeyValue, textKeyValue, innerKeyValue, innerQuotedValue, statedValue]);
+const STAND_IN_CHECKS = new Set<(v: string) => boolean>([
+  unquotedKeyValue,
+  textKeyValue,
+  innerKeyValue,
+  innerQuotedValue,
+  phraseKeyValue,
+  innerPhraseValue,
+  statedValue,
+]);
+/** The checks of the rules that read a quote after a key's `=` or `:` as opening a value (`keyInAString`). */
+const OPENING_QUOTE_CHECKS = new Set<(v: string) => boolean>([phraseKeyValue, innerPhraseValue, angleValue]);
 /** The checks of the rules whose unquoted value may hold `&` (`VALUE_CHAR`). */
 const UNQUOTED_CHECKS = new Set<(v: string) => boolean>([unquotedKeyValue, innerKeyValue]);
 /**
@@ -340,9 +398,11 @@ const mysqlPassword = (v: string) => flagValue(v) && !isOrdinary(v) && !/^[0-9]{
 /**
  * A command-line value, without its quotes: quoted, up to 256 characters (plain, or with escaped quotes as in a
  * JSON-encoded result), or bare up to a quote or the end of the command. A bare value keeps an escaped
- * character but ends at an escaped quote, newline or tab, so the JSON around it stays.
+ * character but ends at an escaped quote, newline or tab, so the JSON around it stays, and its trailing punctuation is
+ * not part of it (`--password <value>.`), unless the value counts only with it (`mysql -pchangeme!`, a word that the
+ * punctuation makes a password); a quoted value keeps all of it.
  */
-const FLAG_VALUE = `(?:\\\\?["'])?(?<v>(?!⟦)(?:(?<=\\\\")[^"\\\\]{1,256}(?=\\\\")|(?<=")(?<!\\\\")(?:[^"\\\\]|\\\\.){1,256}(?=")|(?<=')(?:[^'\\\\]|\\\\.){1,256}(?=')|(?<![\\\\"'])[^\\s;|&⟦"'\\\\-](?:[^\\s;|&"'\\\\]|\\\\[^\\s"nrt])*))`;
+const FLAG_VALUE = `(?:\\\\?["'])?(?<v>(?!⟦)(?:(?<=\\\\")[^"\\\\]{1,256}(?=\\\\")|(?<=")(?<!\\\\")(?:[^"\\\\]|\\\\.){1,256}(?=")|(?<=')(?:[^'\\\\]|\\\\.){1,256}(?=')|(?<![\\\\"'])[^\\s;|&⟦"'\\\\-](?:(?:[^\\s;|&"'\\\\]|\\\\[^\\s"nrt])*(?:[^\\s;|&"'\\\\.:!?)\\]]|\\\\[^\\s"nrt]))?))(?=(?<t>[.:!?)\\]]*))`;
 
 /**
  * "password is X", "the password is now X", "the token for prod: X". The words between cue and value stay
@@ -389,7 +449,12 @@ const SHAPES: Shape[] = [
   { kind: "slack", re: /xox[baprs]-[A-Za-z0-9-]{10,}|xoxe(?:\.xox[bp])?-\d-[A-Za-z0-9]+|xapp-\d-[A-Za-z0-9-]+/gi },
   { kind: "slack_webhook", re: /https:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9+/_-]+/g },
   { kind: "discord_webhook", re: /https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+/g },
-  { kind: "telegram", re: /\b\d{5,16}:A[A-Za-z0-9_-]{34}\b/g },
+  {
+    // A Telegram bot token, also straight after `/bot` in the Bot API link (`api.telegram.org/bot<token>/sendMessage`);
+    // the host, `/bot` and the method stay.
+    kind: "telegram",
+    re: /(?:(?<![A-Za-z0-9_])|(?<=\\[nrt])|(?<=\/bot))[0-9]{5,16}:A[A-Za-z0-9_-]{34}(?![A-Za-z0-9_-])/g,
+  },
   { kind: "npm", re: /\bnpm_[A-Za-z0-9]{36}\b/g },
   { kind: "aws_access_key", re: /\b(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b/g },
   { kind: "google_api_key", re: /AIza[0-9A-Za-z_-]{35}/g },
@@ -398,7 +463,7 @@ const SHAPES: Shape[] = [
   { kind: "groq", re: /\bgsk_[A-Za-z0-9]{20,}/g },
   {
     kind: "credential",
-    re: /(?:authorization["']?[ \t]*[:=][ \t]*["']?)?bearer[ \t]+(?<v>[^\s"'⟦\\][^\s"'\\]{19,})/gi,
+    re: new RegExp(`(?:authorization["']?[ \\t]*[:=][ \\t]*["']?)?bearer[ \\t]+(?<v>(?=[^\\s"'⟦\\\\][^\\s"'\\\\]{19})[^\\s"'⟦\\\\](?:[^\\s"'\\\\]*${VALUE_END})?)`, "gi"),
     group: "v",
   },
   {
@@ -482,6 +547,24 @@ const SHAPES: Shape[] = [
     check: textKeyValue,
   },
   {
+    // `password='correct horse battery staple'`, `passphrase: "<words>"`: a quoted value with spaces is all of it
+    // up to the matching quote, as in a JSON pair.
+    kind: "credential",
+    re: new RegExp(`${CREDENTIAL_KEY}\\\\?["']?\\s*[=:]\\s*\\\\{0,8}["'](?<v>${quotedPhrase(`[^\\s"'⟦$*{[<%\`\\\\]`)})`, "gi"),
+    group: "v",
+    check: phraseKeyValue,
+  },
+  {
+    // `api_key: "<value>"`: the brackets stay and the inside is the value, unless it reads as a placeholder.
+    kind: "credential",
+    re: new RegExp(
+      `${CREDENTIAL_KEY}\\\\?["']?\\s*[=:]\\s*\\\\{0,8}["']<(?<v>[^\\s<>"'\\\\⟦$*{[%\`][^<>"'\\\\\\n]{7,199})>\\\\{0,8}["']`,
+      "gi",
+    ),
+    group: "v",
+    check: angleValue,
+  },
+  {
     // An upper-case name with a credential word inside it: `SENTROOK_SECRET_MARKERS=x`. A number or a
     // path is not a value here (`TOKEN_LIMIT=4096`, `GITHUB_TOKEN_PATH=/home/…`), and nor is unquoted
     // code that reads the secret from somewhere (`MY_SECRET_TOKEN = config.token`).
@@ -505,6 +588,17 @@ const SHAPES: Shape[] = [
     ),
     group: "v",
     check: innerQuotedValue,
+  },
+  {
+    // The same name with a quoted value with spaces (`WIFI_PASSWORD_VALUE='<words>'`).
+    kind: "credential",
+    re: new RegExp(
+      `(?<![A-Za-z0-9_])[A-Z0-9_]{0,40}(?:SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE)_[A-Z0-9_]{1,40}\\\\?["']?\\s*[=:]\\s*\\\\{0,8}["']` +
+        `(?<v>${quotedPhrase(`[^\\s"'⟦$*{[<%\`\\\\/~.]`)})`,
+      "g",
+    ),
+    group: "v",
+    check: innerPhraseValue,
   },
   { kind: "credential", re: proseStated(PROSE_CUES), group: "v", check: statedValue },
   { kind: "credential", re: proseRestated(PROSE_CUES), group: "v", check: statedValue },
@@ -553,9 +647,10 @@ const PASSPORT_CUE = String.raw`${CUE_START}passport(?:[ \t]+(?:numbers?|no\.?|#
 /**
  * "for order 441", "on the booking": a short phrase between the cue and the value. When one is present the value
  * must follow `is`, `was` or a colon, so a number inside the phrase is never taken as the value. "the gate code, it is
- * N" states it in a second clause.
+ * N" states it in a second clause. The phrase starts after the blanks: if it could start with one, a long run of
+ * blanks after the connector word would be split between the two every possible way.
  */
-const CUE_CONNECTOR = String.raw`[ \t]+(?:for|on|of|to|from)[ \t]+[^\n.:;=]{1,40}?(?:[ \t]+(?:is|was)\b|[ \t]*:)[ \t]*`;
+const CUE_CONNECTOR = String.raw`[ \t]+(?:for|on|of|to|from)[ \t]+[^ \t\n.:;=][^\n.:;=]{0,39}?(?:[ \t]+(?:is|was)\b|[ \t]*:)[ \t]*`;
 const CUE_SEPARATOR = String.raw`[ \t]*(?:(?:is|was|are|were)[ \t]*(?::[ \t]*)?|[:=#-][ \t]*|,[ \t]*it(?:['’]s|[ \t]+(?:is|was))(?:[ \t]+now)?[ \t]*(?::[ \t]*)?|)`;
 /** A value ends at a character that does not continue it or a number ("6815." ends a sentence; "10:30" is not a code). */
 const CUE_END = String.raw`(?![A-Za-z0-9_-]|[.:,/][0-9])`;
@@ -616,9 +711,36 @@ const ORDINARY_CODE_PREFIX = new Set(
     "market ticker isin cusip unspsc ref reference hsn sac dialing calling"
   ).split(" "),
 );
-/** Keys and headers whose values are identifiers, digests, names, state, data or patterns, not secrets. */
-const NOT_SECRET_KEY =
-  /(?:^|[_.-])(?:id|ids|uuid|guid|hash|sha\d*|md5|digest|checksum|crc|commit|rev|revision|etag|cid|ref|trace\w*|span\w*|request\w*|version|ver|build|sku|order|path|file|filename|url|uri|href|src|name|class|classname|type|title|label|tag|branch|slug|key_id|keyid|fingerprint|nonce|state|data|content|body|payload|blob|image|attachment|b64|base64|raw|integrity|list|si|in-reply-to|references|message-id|thread\w*|customer|payment_intent|charge|invoice|subscription|price|product|regex|pattern|glob|to|cc|bcc|from|recipients?|host|hostname|domain|bucket|folder|spreadsheet|sheet|doc|document|base|table|channel|repo|repository|project|workspace|account|user|username|email|room|chat)$/i;
+/**
+ * Keys and headers whose values are identifiers, digests, names, state, data or patterns, not secrets: the key, or its
+ * last part after a `_`, `.` or `-`, is one of these words. `notSecretKey` also takes the words that may run on.
+ */
+export const NOT_SECRET_KEY =
+  /(?:^|[_.-])(?:id|ids|uuid|guid|hash|sha\d*|md5|digest|checksum|crc|commit|rev|revision|etag|cid|ref|version|ver|build|sku|order|path|file|filename|url|uri|href|src|name|class|classname|type|title|label|tag|branch|slug|key_id|keyid|fingerprint|nonce|state|data|content|body|payload|blob|image|attachment|b64|base64|raw|integrity|list|si|in-reply-to|references|message-id|customer|payment_intent|charge|invoice|subscription|price|product|regex|pattern|glob|to|cc|bcc|from|recipients?|host|hostname|domain|bucket|folder|spreadsheet|sheet|doc|document|base|table|channel|repo|repository|project|workspace|account|user|username|email|room|chat)$/i;
+/** Words a not-secret key may end in followed by more word characters (`trace_parent`, `spanid`, `thread_ts`). */
+const NOT_SECRET_KEY_RUN_ON = /(?:trace|span|request|thread)/iy;
+const isWordChar = (c: number): boolean =>
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+
+/**
+ * Whether `key` names a value that is not a secret: `NOT_SECRET_KEY`, or a key whose last part starts with a
+ * `NOT_SECRET_KEY_RUN_ON` word and has only word characters after it. As one regex
+ * (`(?:^|[_.-])(?:…|span\w*|…)$/i`) the run-on words re-read the rest of the key from every `_` in a long run of word
+ * characters that did not reach the end; here the run is found once, and each `_` in it costs one short match.
+ */
+export function notSecretKey(key: string): boolean {
+  if (NOT_SECRET_KEY.test(key)) return true;
+  let run = key.length;
+  while (run > 0 && isWordChar(key.charCodeAt(run - 1))) run--;
+  for (let p = run; p < key.length; p++) {
+    // A word starts at the key's start, after a `.` or `-` (the character before the run), or after a `_` in the run.
+    const starts = p === run ? p === 0 || key[p - 1] === "." || key[p - 1] === "-" : key[p - 1] === "_";
+    if (!starts) continue;
+    NOT_SECRET_KEY_RUN_ON.lastIndex = p;
+    if (NOT_SECRET_KEY_RUN_ON.test(key)) return true;
+  }
+  return false;
+}
 /**
  * camelCase keys ending in an id or name word (`userId`, `fileHash`); case-sensitive, so `sid` and `PHPSESSID`
  * (session cookies) still count.
@@ -712,7 +834,7 @@ const charClass = (ch: string) => (/[0-9]/.test(ch) ? 0 : /[A-Z]/.test(ch) ? 1 :
  * (`PrimaryButton2`), and enough distinct characters.
  */
 const looksRandom = (v: string): boolean => {
-  const core = v.replace(/=+$/, "");
+  const core = trimEndChars(v, "=");
   if (core.length < 12 || "/-_".includes(core[0]) || PREFIXED_OBJECT_ID.test(core)) return false;
   if (/^[0-9A-Fa-f-]+$/.test(core)) return false;
   if (!(/[A-Z]/.test(core) && /[a-z]/.test(core) && /[0-9]/.test(core))) return false;
@@ -731,7 +853,7 @@ const looksRandom = (v: string): boolean => {
  * (`?si=…`, `&list=…` are share links and tracking parameters).
  */
 const randomKey = (key: string, value: string, afterQuery: boolean) =>
-  !NOT_SECRET_KEY.test(key) && !NOT_SECRET_CAMEL_KEY.test(key) && !afterQuery && looksRandom(value);
+  !notSecretKey(key) && !NOT_SECRET_CAMEL_KEY.test(key) && !afterQuery && looksRandom(value);
 
 /** The word just before `start`, across spaces and tabs (`error` in `error code=`). */
 const wordBefore = (text: string, start: number) =>
@@ -845,11 +967,17 @@ function spansOf(text: string): Array<[number, number, string]> {
         const idx = m.indices?.groups?.[shape.group];
         // A quoted value cut short in docs: `"access_token": "ya29.a0..."`.
         if (idx && shape.check && STAND_IN_CHECKS.has(shape.check) && quotedStandIn(text, m.index, idx[0], idx[1])) continue;
+        if (idx && shape.check && OPENING_QUOTE_CHECKS.has(shape.check) && keyInAString(text, m.index, `"'`.includes(text[idx[0] - 1]) ? idx[0] - 1 : idx[0] - 2)) continue;
         let end = idx ? idx[1] : 0;
         if (idx && shape.check && UNQUOTED_CHECKS.has(shape.check)) {
           const queryEnd = queryValueEnd(text, m.index, idx[0], idx[1]);
           if (queryEnd === null) continue;
           end = queryEnd;
+        }
+        // A word is a password with its punctuation: `mysql -pchangeme!`.
+        const tail = m.indices?.groups?.t;
+        if (idx && tail && tail[1] > tail[0] && shape.check && !shape.check(text.slice(idx[0], end))) {
+          if (shape.check(text.slice(idx[0], tail[1]))) end = tail[1];
         }
         if (idx && end > idx[0] && (!shape.check || shape.check(text.slice(idx[0], end)))) spans.push([idx[0], end, shape.kind]);
       } else {
@@ -871,12 +999,20 @@ function spansOf(text: string): Array<[number, number, string]> {
   return merged;
 }
 
+/**
+ * A private key's line breaks, plain or escaped any number of times (`\n`, `\\n`, `\\\n`), and its other whitespace. An
+ * escaped one matches only from the start of its run of backslashes: matched from inside the run as well, a long run
+ * with no `r`, `n` or `t` after it was re-read from every backslash in it. A match from inside a run is never one the
+ * run's start would not make, so what is removed is the same.
+ */
+export const KEY_LINE_BREAKS = /(?<!\\)\\+[rnt]|\s+/g;
+
 export function createRedactor(level: RedactionLevel, salt: string): Redactor {
   const ref = (value: string) => createHmac("sha256", salt).update(value).digest("hex").slice(0, 4);
   // A private key is hashed without its line breaks, plain or escaped, so a key keeps its placeholder
   // however many times the text around it was JSON-encoded.
   const placeholder = (kind: string, value: string) =>
-    `⟦secret:${kind}:${ref(kind === "private_key" ? value.replace(/\\+[rnt]|\s+/g, "") : value)}⟧`;
+    `⟦secret:${kind}:${ref(kind === "private_key" ? value.replace(KEY_LINE_BREAKS, "") : value)}⟧`;
 
   const redactString = (text: string): string => {
     if (level === "off" || !text) return text;

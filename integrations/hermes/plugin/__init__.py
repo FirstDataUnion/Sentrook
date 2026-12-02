@@ -36,11 +36,13 @@ from . import (
     host_turns,
     notice_retry,
     owner,
+    owner_hint,
     owner_settings,
     passes,
     proposals,
     run_now,
     scan_failure_notice,
+    scheduled_save,
     session_allow,
     setup,
     setup_report,
@@ -353,6 +355,20 @@ def owner_command(
     return handler
 
 
+def full_status_here(*, platform: str = "") -> bool:
+    """Whether `/sentrook status` may show its full text (file paths, the scan host, held-call ids, where notices go)
+    to whoever sent it: the owner check of `owner_command`, without its audit record, since status stays open to
+    everyone. A group chat or server channel, anyone but the owner, and any failure reading the sender give the short
+    form."""
+    try:
+        _cfg, env = _load()
+        surface = session_surface() or platform
+        return owner.owner_of(session_facts(), env, surface=surface)["owner"] is True
+    except Exception as exc:  # noqa: BLE001 - the short form is always safe
+        logger.warning("status owner check failed: %s", exc)
+        return False
+
+
 # ---- context joins ---------------------------------------------------------------------------------
 
 
@@ -570,7 +586,14 @@ def on_post_api_request(**kw: Any) -> None:
         text = content if isinstance(content, str) else ""
         cfg, _ = _load()
         store = _state(cfg)[0]
-        store.merge_turn(kw.get("turn_id"), {"assistant_text": text, "tool_calls": calls})
+        # `assistant_text` and `tool_calls` are this message's own, so a message with calls and no text sends them
+        # with no narration, never an earlier message's (or another session's under a reused turn id).
+        # `last_assistant_text` is the turn's last text, which a short owner reply on the next turn answers.
+        store.merge_turn(
+            kw.get("turn_id"),
+            {"assistant_text": text, "tool_calls": calls, "last_assistant_text": text},
+            keep_empty=("assistant_text", "tool_calls"),
+        )
         # The review fork's own words are not the conversation it reviews.
         if _capturing(cfg, store) and text.strip() and not skill_review.in_background_review():
             sid = _sid(kw)
@@ -658,6 +681,7 @@ def _scan_one(
         request_turn=last_request if skill_review.in_background_review() else None,
         last_request=last_request,
         prior_turn=prior_turn,
+        owner_addresses=owner_hint.addresses_of(cfg),
     )
     planir = built["planir"]
     built["loop_save"] = loop_save
@@ -712,11 +736,22 @@ def _scan_one(
         or built["trusted_chat_hold"]
         or (not in_parent_chat and is_unattended(built["platform"], env, **attendance))
     )
+    # A turn Hermes starts in the owner's chat itself (a background process's notice, a heartbeat) is not the owner's
+    # message (`host_turns.trigger_for`), but the chat is still attended and the parent still asks here: its sub-agents
+    # keep asking where the chat's last owner turn recorded that they do.
+    owner_record = sess.get("children")
+    keeps_owner_record = (
+        (planir.get("trigger") or {}).get("kind") in ("system", "heartbeat")
+        and isinstance(owner_record, dict)
+        and owner_record.get("ask") is True
+        and owner_record.get("platform") == built["platform"]
+    )
     # Whether a sub-agent of this session asks in this chat, for its own scans (`_parent_chat`).
     sess["children"] = {
         "ask": not unattended
         and (
             in_parent_chat
+            or keeps_owner_record
             or asks_for_children(
                 built["platform"],
                 env,
@@ -910,6 +945,12 @@ def _scan_one(
                 }
                 if rerun is not None and settled["id"] == rerun["id"]:
                     _note_rerun(cfg, rerun["id"], passed=True)
+            elif job_id is not None and scheduled_save.lenient(resp, planir, cfg.block_at):
+                # A memory save of the job's own run that the scanner found inert (`scheduled_save`): it runs and the
+                # owner is told, so the job keeps what it saw for its next run.
+                entry["decision"] = "allowed"
+                let_through = True
+                notice = _scheduled_save_notice(cfg, built, resp, job_id)
             else:
                 entry["decision"] = "held"
                 directive = {
@@ -1387,6 +1428,9 @@ def _report_text(cfg: PluginConfig, env: dict[str, str], days: int, now: datetim
         "shadowed_skills": None,
         "traffic_log": cfg.traffic_log_enabled,
         "held_waiting": hold.waiting(cfg.state_dir, now),
+        "setup_applied_at": applied.isoformat()
+        if (applied := setup.applied_at(cfg.state_dir))
+        else None,
         "approval_routes": _approval_routes(cfg),
     }
     data = grants.load(cfg.state_dir)
@@ -1959,7 +2003,14 @@ def _stage_background(
         if reason != "over_cap":
             logger.warning("sentrook could not stage a held background save: %s", reason)
         return {"status": "held", "reason": reason}
-    return {"status": "staged", "store": p.store, "id": pending_id, "by": "sentrook"}
+    return {
+        "status": "staged",
+        "store": p.store,
+        "id": pending_id,
+        "by": "sentrook",
+        # a new skill only: one already there says nothing about the owner's answer
+        **({"creates": creates} if (creates := staging.creates_new(p.creates)) else {}),
+    }
 
 
 def _background_info(built: dict[str, Any], resp: dict[str, Any]) -> dict[str, Any] | None:
@@ -2082,6 +2133,58 @@ def _send_background_notice(
         release()
         return {"status": "unsent", "target": None, "reason": "notice could not be built"}
     # Not delivered: the next one of this kind in this session is announced instead.
+    _deliver(cfg, target, text, on_fail=release)
+    return {"status": "queued", "target": hold.target_label(target)}
+
+
+def _scheduled_save_notice(
+    cfg: PluginConfig, built: dict[str, Any], resp: dict[str, Any], job_id: str
+) -> dict[str, Any]:
+    """Tells the owner a cron run's memory save was let through without asking (`scheduled_save`): once per cron job
+    per quiet period. Returns what the scan record says about the notice. Never raises: the save runs whatever
+    happens here."""
+    target, why = _notice_target(cfg)
+    if not target:
+        logger.warning("sentrook let a %s through but sent no notice: %s", scheduled_save.WHAT, why)
+        return {"status": "unsent", "target": None, "reason": why}
+    info = _background_info(built, resp)
+    if info is None:
+        return {"status": "unsent", "target": None, "reason": "notice could not be built"}
+    key = scheduled_save.quiet_key(job_id)
+    try:
+        stamp = scan_failure_notice.claim(cfg.state_dir, key, datetime.now(UTC))
+        if stamp is None:
+            return {"status": "quiet"}
+    except LockTimeout:
+        return {"status": "unsent", "target": None, "reason": "notice file locked"}
+    except Exception as exc:  # noqa: BLE001 - the save runs, just not announced
+        logger.warning("sentrook could not read or write scheduled-save notices: %s", exc)
+        return {"status": "unsent", "target": None, "reason": "notice file not written"}
+
+    def release() -> None:
+        scan_failure_notice.release(cfg.state_dir, key, stamp)
+
+    try:
+        call = (
+            ()
+            if cfg.hide_tool_calls
+            else history.call_lines(
+                info.get("call"), history.NOTICE_CALL_TOTAL, history.NOTICE_CALL_HEADER
+            )
+        )
+        details = (
+            f"Details: {commands.CMD('why')} {info['request_id'][:8]}; every call is in "
+            f"{commands.CMD('history')}."
+            if cfg.traffic_log_enabled
+            else None
+        )
+        text = scheduled_save.let_through_text(
+            info["tool"], info["shown"], info["where"], details, call=call
+        )
+    except Exception as exc:  # noqa: BLE001 - a malformed response: not announced
+        logger.warning("sentrook could not build a scheduled-save notice: %s", exc)
+        release()
+        return {"status": "unsent", "target": None, "reason": "notice could not be built"}
     _deliver(cfg, target, text, on_fail=release)
     return {"status": "queued", "target": hold.target_label(target)}
 
@@ -2662,7 +2765,7 @@ def register(ctx: Any) -> None:
     except Exception as exc:  # noqa: BLE001 - older hosts without plugin CLI commands
         logger.info("sentrook CLI not registered: %s", exc)
     try:
-        commands.register_slash(ctx, _settings, owner_command)
+        commands.register_slash(ctx, _settings, owner_command, full_status_here)
     except Exception as exc:  # noqa: BLE001 - older hosts without plugin slash commands
         logger.info("/sentrook not registered: %s", exc)
     agent_skills.register(ctx)

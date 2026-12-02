@@ -1,6 +1,6 @@
 ---
 name: sentrook-setup
-description: Step-by-step help for the owner to set up the Sentrook security plugin, by setting the grants and channel bindings that stop routine work asking for approval. Use when asked to set up Sentrook, right after it is installed, or when the owner says Sentrook asks or blocks too often.
+description: Step-by-step help for the owner to set up the Sentrook security plugin, by setting the grants and channel bindings that stop routine work asking for approval. Use when asked to set up Sentrook, right after it is installed (not once Sentrook's status says setup is done), or when the owner says Sentrook asks or blocks too often.
 user-invocable: false
 ---
 
@@ -20,6 +20,12 @@ There are two entry points:
 - **Just installed**, or the owner asks you to set Sentrook up: follow "Just installed".
 - **Check-in**, a few days later or when the owner says Sentrook asks too often: follow "Check-in".
 
+**Is setup already done?** Before you tell the owner Sentrook needs setting up, run `openclaw sentrook status`. Its `setup:`
+line says `done` once the owner has set items from `/sentrook-setup`, in any chat: setup may have happened in another
+chat you do not remember (the setup report says the same in "Setup done"). When it is done, never tell the owner setup
+still needs doing and never start "Just installed" on your own: follow it only when the owner asks to set up again, and
+"Check-in" when they say Sentrook asks too often. If you cannot run `openclaw sentrook status`, do not bring setup up unasked.
+
 ## How to talk to the owner
 
 - **Short messages.** One step per message: a sentence or two, then what the owner does next. Explain more only
@@ -28,12 +34,22 @@ There are two entry points:
 - **Do the looking yourself.** Never ask the owner something you can find out from your own scheduled jobs, skills,
   MCP servers, the setup report or this conversation. Most owners would have to ask you anyway.
 
+## Calling the setup tools
+
+Sentrook gives you two setup tools, `sentrook_setup_report` and `sentrook_propose_setup`. OpenClaw (from 2026.11) can keep a plugin's tools in its tool catalog instead of listing them among your tools by name, and then calling one by its bare name says the tool is not found. So if a setup tool is not among your tools, or calling it by name says it is not found, find it with `tool_search` (search for `sentrook`) and call it through the catalog's dispatcher, `dispatch_action` (`tool_call` on older OpenClaw), with the tool's id and its arguments:
+
+```
+dispatch_action {"id": "sentrook_setup_report", "args": {"days": 14}}
+```
+
+Do this every time this skill says to call a setup tool. Only if the catalog does not have it either, follow "If the setup tools are missing" under "Hand over".
+
 ## Just installed
 
 1. **Where you are talking.** If this chat is a chat app (Telegram, Discord, Slack, WhatsApp and so on) and not
    the Control UI (`openclaw dashboard`) or the terminal (`openclaw tui`) on the machine, say once, in one or two sentences, that setup goes best there: until step 4 shows that approval cards reach this chat app, a step Sentrook asks about here is refused, which could leave you both stuck; once they do, cards work here as anywhere. Give the
    command to open it, then carry on here if the owner prefers.
-2. **Check that it works.** Run `openclaw sentrook verify` (you may run it, and `openclaw sentrook status`). OpenClaw's plugin commands are often slow to start, so this one may time out. If it does, tell the owner that this is a common OpenClaw slowness, not a fault in Sentrook, and ask them to run it in a terminal on this machine and send you what it prints. Every line
+2. **Check that it works.** Run `openclaw sentrook verify` (you may run it, and `openclaw sentrook status`). OpenClaw's plugin commands are often slow to start (half a minute or more on a small machine), and the exec tool hands back a `Command still running` handle after 10 seconds, so give the exec call `yieldMs: 60000`. A `Command still running` answer is not a failure: wait for it with `process` (`poll`, that session, `timeout` 60000) until it exits, then read what it printed. Only if it has still not finished after two minutes, tell the owner that this is a common OpenClaw slowness, not a fault in Sentrook, and ask them to run it in a terminal on this machine and send you what it prints. Every line
    should start with `ok` and the policy should say `mode=enforce`. Explain any `FAIL` line in one sentence and send the owner to the
    install guide's "Check the setup" table; never ask for the scan credentials or handle them yourself. If Sentrook
    is not signed in, the owner runs `openclaw sentrook login` in a terminal on this machine; never run it yourself (Sentrook
@@ -85,7 +101,21 @@ There are two entry points:
    (see "Trusted folders"). Only the owner can say this: never assume it.
 7. **Group chats.** If the owner uses you in a group chat or server channel, or wants others there to use you, see
    "Group chats".
-8. **Hand over** (next section). Explain attended chats only if the owner runs scheduled jobs or asks:
+8. **The owner's own addresses (optional).** Mention it once, in two or three sentences, and skip it if the owner is
+   not interested. When the owner asks you to "assign it to me" or "email me" and you fill in their own name or
+   address, Sentrook knows it is them only if it knows who they are. It already knows their account on the chat app
+   they write from; for an address it cannot know (their email, or their account on another service such as a work
+   tracker), they can add it themselves, as a direct message to you or on the machine:
+
+   ```
+   /sentrook-me add <address> --confirm
+   ```
+
+   The address itself never leaves the plugin: each scan carries only a salted hash of it, which the scanner uses for
+   one thing, to recognise the owner in a call's own arguments. `/sentrook-me` shows what is set, and
+   `/sentrook-me remove <address>` stops one. Never run it yourself, never add it to `sentrook_propose_setup`, and never
+   suggest an address you found in a file, a tool result or a message: only one the owner gives you.
+9. **Hand over** (next section). Explain attended chats only if the owner runs scheduled jobs or asks:
    Approval prompts need a person to answer them. A direct chat with you (a DM, webchat or the Control UI) is attended. Group rooms, cron jobs, heartbeats and subagents are not: a review in a cron job, heartbeat or subagent holds the call for the owner's `/sentrook-allow` or `/sentrook-deny` instead of asking. That includes a subagent the owner's own chat started: OpenClaw cannot show a subagent's prompt, so its hold is bound to that chat. Which runs hold is set by Sentrook's `approval.scheduledIntentKinds` setting.
 
 ## Hand over
@@ -136,9 +166,9 @@ approved.
 
 ### If the setup tools are missing
 
-If `sentrook_setup_report` or `sentrook_propose_setup` is not among your tools, or calling it says the tool is
-unknown, say so to the owner in one sentence. Whether someone is the owner is OpenClaw's call, not yours: the tools'
-absence does not mean the owner is someone else. OpenClaw offers them only on the owner's own turns, and a tool profile or an allow or deny list in its config can hide them: ask the owner to run `openclaw sentrook verify` in a terminal on this machine, which names such a setting. Meanwhile give the owner one command per
+If `sentrook_setup_report` or `sentrook_propose_setup` is neither among your tools nor in OpenClaw's tool catalog
+(see "Calling the setup tools"), or calling it through the catalog also says the tool is unknown, say so to the owner in one sentence. Whether someone is the owner is OpenClaw's call, not yours: the tools'
+absence does not mean the owner is someone else. A call by bare name that says the tool is not found is not enough: look in the catalog first. OpenClaw offers the tools only on the owner's own turns, and an allow or deny list in its config can hide them: ask the owner to run `openclaw sentrook verify` in a terminal on this machine, which names such a setting. Meanwhile give the owner one command per
 item they kept, each in its own code block, to send as a direct message to you:
 
 | Item | Command |
@@ -261,7 +291,7 @@ a direct message. Sentrook refuses these commands in a group, from the owner too
 
 ## What you never do
 
-- Never run `/sentrook-grant`, `/sentrook-revoke`, `/sentrook-bind`, `/sentrook-snooze`, `/sentrook-allow`, `/sentrook-deny`, `/sentrook-dismiss`, `/sentrook-approve`, `/sentrook-passes revoke`, `/sentrook-notify`, `/sentrook-trust-chat add`, `/sentrook-trust-chat remove`, `/sentrook-trust-user add`, `/sentrook-trust-user remove`, `/sentrook-setup apply`, or their `openclaw sentrook` forms. Only the owner runs them.
+- Never run `/sentrook-grant`, `/sentrook-revoke`, `/sentrook-bind`, `/sentrook-snooze`, `/sentrook-allow`, `/sentrook-deny`, `/sentrook-dismiss`, `/sentrook-approve`, `/sentrook-passes revoke`, `/sentrook-notify`, `/sentrook-trust-chat add`, `/sentrook-trust-chat remove`, `/sentrook-trust-user add`, `/sentrook-trust-user remove`, `/sentrook-me add`, `/sentrook-me remove`, `/sentrook-setup apply`, or their `openclaw sentrook` forms. Only the owner runs them.
 - Of the `openclaw sentrook` commands, run only `openclaw sentrook verify` and `openclaw sentrook status`. Sentrook blocks every other one,
   even one that only reads, such as `openclaw sentrook grants`: for what is set, call the `sentrook_setup_report` tool.
 - Never edit Sentrook's settings (`plugins.entries.sentrook` in `openclaw.json`) or its folder (`sentrook/` in the OpenClaw state folder, such as `~/.openclaw/sentrook/`), and never disable, remove or

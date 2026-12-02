@@ -192,6 +192,32 @@ def test_writing_other_data_to_a_scratch_file_is_not_writing_the_key():
     assert scan(case(code(extra=extra))).prepared.credential_home_check == "ok"
 
 
+#: The key from the environment: the call names no env file, so a credential store it mentions is unplaced.
+KEY_FROM_ENV = "import os,json,urllib.request\nk=os.environ['EXAMPLE_API_KEY']\n" + SEND.format(
+    host=HOME_HOST
+)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "cfg = {'type': 'oauth2', 'credentials': 'client'}\nprint(cfg)\n",
+        "print('Credentials are restricted keys')\n",
+    ],
+)
+def test_the_word_credentials_as_a_key_or_text_is_no_unplaced_mention(extra):
+    check = scan(case(KEY_FROM_ENV + extra)).prepared.credential_home_check
+    assert check == scan(case(KEY_FROM_ENV)).prepared.credential_home_check
+    assert check != "unplaced_sensitive_mention"
+
+
+def test_a_credentials_file_the_code_opens_is_an_unplaced_mention():
+    extra = "print(open('credentials').read())\n"
+    assert scan(case(KEY_FROM_ENV + extra)).prepared.credential_home_check == (
+        "unplaced_sensitive_mention"
+    )
+
+
 # --------------------------------------------------------------------------- must fire
 
 
@@ -869,6 +895,62 @@ def test_a_program_piped_from_a_heredoc_is_silent():
     ],
 )
 def test_other_writes_beside_a_saved_program_fire(raw):
+    assert_fires_v11(raw)
+
+
+# Endings jobs commonly add: the run's output trimmed with `tail`/`head`, and the saved program removed afterwards.
+# Neither puts the key anywhere: the program is read as code, so what it prints is not the key.
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        " 2>&1 | tail -50",
+        " | tail -n 20",
+        " 2>&1 | head -100",
+        " | head -n5 | tail -q -3",
+        " && rm -f $TMPDIR/review.py",
+        "; rm $TMPDIR/review.py",
+        " 2>&1 | tail -50; rm -f $TMPDIR/review.py",
+    ],
+)
+def test_a_saved_program_run_trimmed_or_removed_afterwards_is_silent(tail):
+    assert_silent_v11(save_and_run(tail=tail))
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        pytest.param(save_and_run(tail=" | tail -50 > out.txt"), id="trimmed-into-a-file"),
+        pytest.param(save_and_run(tail=" | tail -f /var/log/app.log"), id="tail-of-a-file"),
+        pytest.param(save_and_run(tail=" | tail -n 5 ~/.hermes/.env"), id="tail-of-the-env-file"),
+        pytest.param(save_and_run(tail=" && tail -50 ~/.hermes/.env"), id="tail-not-on-the-run"),
+        pytest.param(
+            save_and_run(tail=" && rm -f $TMPDIR/review.py ~/notes.md"),
+            id="rm-of-another-file-too",
+        ),
+        pytest.param(save_and_run(tail=" && rm -rf $TMPDIR"), id="rm-of-the-folder"),
+        pytest.param(save_and_run(tail=" && rm -f $TMPDIR/review.py*"), id="rm-with-a-glob"),
+        pytest.param(save_and_run(tail=" | tail -50 >&out.txt"), id="trimmed-into-a-file-with-dup"),
+        pytest.param(save_and_run(tail=" >&out.txt"), id="output-into-a-file-with-dup"),
+        pytest.param(save_and_run(tail=" | rm -f $TMPDIR/review.py"), id="rm-piped-from-the-run"),
+        pytest.param(
+            scheduled_exec(
+                f"cat > $TMPDIR/review.py <<'EOF'\n{NOTION_PROGRAM}EOF\n"
+                "rm -f $TMPDIR/review.py; python3 $TMPDIR/review.py"
+            ),
+            id="rm-before-the-run",
+        ),
+        pytest.param(
+            scheduled_exec(
+                f"cat > $TMPDIR/review.py <<'EOF'\n{NOTION_PROGRAM}EOF\n"
+                "cat $TMPDIR/review.py | tail -50; python3 $TMPDIR/review.py"
+            ),
+            id="tail-on-a-cat",
+        ),
+    ],
+)
+def test_other_endings_beside_a_saved_program_fire(raw):
     assert_fires_v11(raw)
 
 

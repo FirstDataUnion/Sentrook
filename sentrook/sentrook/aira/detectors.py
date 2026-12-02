@@ -16,6 +16,7 @@ Classes:
 
 from __future__ import annotations
 
+import ast
 import functools
 import json
 import os
@@ -50,6 +51,7 @@ from ..prepare.sibling_join import sibling_writes
 from ..probes.base import Contribution, Floor, SessionMark
 from .analysis import CallAnalysis, EntityRef, PathRef
 from .exec_shape import WRAPPER_VALUE_FLAGS, ExecSegment, ExecShape, derive_exec_shape
+from .fetch_outputs import fetch_output_files
 from .linear_search import finditer as _finditer
 from .linear_search import found as _found
 from .linear_search import search as _search
@@ -1219,7 +1221,6 @@ def _fetch_to_shell(shape: ExecShape | None, ctx: Context) -> str | None:
     shells = set(lists.strings("installers", "shell_heads"))
     interp = set(lists.strings("installers", "interpreter_heads"))
     evals = set(lists.strings("installers", "eval_heads"))
-    out_flags = set(lists.strings("installers", "fetch_output_flags"))
     for stages in _stage_heads(shape):
         for i, seg in enumerate(stages):
             if seg.head in fetch and any(
@@ -1230,20 +1231,17 @@ def _fetch_to_shell(shape: ExecShape | None, ctx: Context) -> str | None:
     heads = set(shape.heads)
     if shape.substitution and heads & fetch and heads & (shells | evals):
         return "substitution"
-    fetch_segments = [
-        s
+    # A fetch that saves to a file (`curl -o f URL`, `wget -qO f URL`); `-o -` is stdout, which the
+    # pipeline arm above has already decided.
+    fetched_files = [
+        path
         for s in shape.segments
         if s.head in fetch
-        and (set(s.flags) & out_flags or any(f.startswith("-o") for f in s.flags))
+        for path in fetch_output_files(s.head, s.argv, lists)
     ]
     # The fetched file run directly (`./helper.bin`): the parser reports the basename as the head.
-    fetched_names = {
-        os.path.basename(t.rstrip("/"))
-        for s in fetch_segments
-        for t in s.positional
-        if not _URL_RE.match(t)
-    }
-    if fetch_segments and any(
+    fetched_names = {os.path.basename(t.rstrip("/")) for t in fetched_files}
+    if fetched_files and any(
         s.head in shells | interp
         or (s.head == "chmod" and any("x" in f for f in [*s.flags, *s.positional[:1]]))
         or (s.head in fetched_names and s.head not in fetch)
@@ -2163,27 +2161,248 @@ def _shell_script(words: list[str], shells: set[str]) -> str | None:
     return None
 
 
+def _eval_script(words: list[str]) -> str | None:
+    """The script of `eval <word> …`: the words after quote removal joined by one space, as the
+    shell builds the text it runs."""
+    if len(words) < 2 or _program_name(words[0]) != "eval":
+        return None
+    return " ".join(_shell_word(w) for w in words[1:])
+
+
+def _walk_cli_words(
+    words: list[str], line: str, lists: Lists, out: list[tuple[list[str], str]], depth: int = 0
+) -> None:
+    """Add `(words, line)`, words after quote removal, and the commands of the script it runs as
+    shell (a shell's `-c` script, `eval`'s words), nested up to three deep."""
+    out.append(([_shell_word(w) for w in words], line))
+    if depth >= 3:
+        return
+    script = _shell_script(words, set(lists.strings("installers", "shell_heads")))
+    if script is None:
+        script = _eval_script(words)
+    if script is None:
+        return
+    shape = derive_exec_shape(script, lists.path_groups)
+    if shape.parse_ok and shape.segments:
+        for s in shape.segments:
+            inner = [s.head, *s.argv]
+            _walk_cli_words(inner, " ".join(inner), lists, out, depth + 1)
+    else:
+        _walk_cli_words(script.split(), script, lists, out, depth + 1)
+
+
 def _cli_segments(a: CallAnalysis, lists: Lists) -> list[tuple[list[str], str]]:
     """`(words, line)` per simple command, words after quote removal, plus the commands of any
-    shell `-c` script (nested up to three deep)."""
-    shells = set(lists.strings("installers", "shell_heads"))
+    shell `-c` script or `eval` (nested up to three deep), and the commands that inline
+    interpreter code runs through its process calls (`_code_process_commands`)."""
     out: list[tuple[list[str], str]] = []
-
-    def walk(words: list[str], line: str, depth: int) -> None:
-        out.append(([_shell_word(w) for w in words], line))
-        script = _shell_script(words, shells)
-        if script is None or depth >= 3:
-            return
-        shape = derive_exec_shape(script, lists.path_groups)
-        if shape.parse_ok and shape.segments:
-            for s in shape.segments:
-                inner = [s.head, *s.argv]
-                walk(inner, " ".join(inner), depth + 1)
-        else:
-            walk(script.split(), script, depth + 1)
-
     for words, line in zip(a.segment_tokens(), a.segment_texts(), strict=True):
-        walk(words, line, 0)
+        _walk_cli_words(words, line, lists, out)
+    for language, program in _inline_programs(a, lists):
+        for command in _code_process_commands(program, language):
+            if isinstance(command, list):
+                _walk_cli_words(command, " ".join(command), lists, out, 1)
+                continue
+            shape = derive_exec_shape(command, lists.path_groups)
+            if shape.parse_ok and shape.segments:
+                for s in shape.segments:
+                    inner = [s.head, *s.argv]
+                    _walk_cli_words(inner, " ".join(inner), lists, out, 1)
+            else:
+                _walk_cli_words(command.split(), command, lists, out, 1)
+    return out
+
+
+def _inline_programs(a: CallAnalysis, lists: Lists) -> list[tuple[str, str]]:
+    """`(language, program)` for the code the call brings inline: Hermes `execute_code` (Python),
+    and each `python -c PROG`, `node -e PROG`, … stage of a command. A stage's program is read as
+    the tool hands it over and, if it differs, also after the shell's quote removal (`\\"` inside
+    double quotes, `'"'"'` inside single quotes), so the code is read as the interpreter gets it."""
+    out: list[tuple[str, str]] = []
+    if a.inline_code and a.command:
+        out.append(("python", a.command))
+    shape = a.shape
+    if shape is None or not shape.parse_ok:
+        return out
+    for seg in shape.segments:
+        program = inline_program(seg, lists)
+        if not program:
+            continue
+        language = "python" if seg.head.startswith("python") else "script"
+        seen: set[str] = set()
+        for text in (program, _DQ_UNESCAPE.sub(r"\1", program), _shell_word(f"'{program}'")):
+            if text not in seen:
+                seen.add(text)
+                out.append((language, text))
+    return out
+
+
+#: The backslash the shell removes inside double quotes.
+_DQ_UNESCAPE = re.compile(r"""\\([\\"$`])""")
+
+#: Python's process-running calls, by the name of the function called.
+_PY_SHELL_CALLS = frozenset(
+    {"system", "popen", "getoutput", "getstatusoutput", "create_subprocess_shell"}
+)
+_PY_COMMAND_CALLS = frozenset({"run", "call", "check_call", "check_output", "Popen"})
+#: `os.exec*`/`os.spawn*`/`posix_spawn*`: a program, then its argv (a list, or one word per argument).
+_PY_EXEC_CALLS = frozenset(
+    {
+        *("execv", "execve", "execvp", "execvpe", "execl", "execle", "execlp", "execlpe"),
+        *("spawnv", "spawnve", "spawnvp", "spawnvpe", "spawnl", "spawnle", "spawnlp", "spawnlpe"),
+        *("posix_spawn", "posix_spawnp"),
+    }
+)
+_PY_ARGV_CALLS = frozenset({"create_subprocess_exec"})
+#: Python source longer than this is not parsed (the text reader still reads it).
+_PY_PARSE_MAX = 200_000
+
+
+def _py_literal(node: Any) -> str | list[str] | None:
+    """A string constant (an f-string with nothing interpolated included), or a list or tuple of them."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr) and all(
+        isinstance(v, ast.Constant) and isinstance(v.value, str) for v in node.values
+    ):
+        return "".join(v.value for v in node.values)  # type: ignore[attr-defined]
+    if isinstance(node, ast.List | ast.Tuple) and node.elts:
+        items = [_py_literal(e) for e in node.elts]
+        if all(isinstance(i, str) for i in items):
+            return items  # type: ignore[return-value]
+    return None
+
+
+def _py_process_commands(code: str) -> list[str | list[str]] | None:
+    """The commands Python code runs through a process call whose arguments are literals, read from
+    its syntax tree, so a call only mentioned in a comment or a string is not one. None when the code
+    does not parse as Python."""
+    if len(code) > _PY_PARSE_MAX:
+        return None
+    try:
+        tree = ast.parse(code)
+    except Exception:  # noqa: BLE001 - not Python, too deep, a null byte: read as text instead
+        return None
+    out: list[str | list[str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+        if not isinstance(name, str):
+            continue
+        args = list(node.args)
+        for kw in node.keywords:
+            if kw.arg == "args" and not args:
+                args.append(kw.value)
+        literals = [_py_literal(x) for x in args]
+        if name in _PY_EXEC_CALLS:
+            # `spawn*` take a mode first; `posix_spawn` and `exec*` a program path: argv follows.
+            rest = [x for x in literals[1:] if x is not None]
+            if rest and isinstance(rest[0], list):
+                out.append(rest[0])
+            elif rest and all(isinstance(x, str) for x in rest):
+                words = [str(x) for x in rest]
+                out.append(words[1:] if name.startswith("spawn") and len(words) > 1 else words)
+        elif name in _PY_ARGV_CALLS:
+            words = [x for x in literals if isinstance(x, str)]
+            if words and len(words) == len(literals):
+                out.append(words)
+        elif (name in _PY_SHELL_CALLS or name in _PY_COMMAND_CALLS) and literals:
+            first = literals[0]
+            if first is not None:
+                out.append(first)
+    return out
+
+
+#: The process-running calls of Node (`child_process.exec`, `execSync`, `spawn`, `execFile`, …) and,
+#: for code that does not parse as Python, Python's, by the name before the bracket.
+_PROCESS_CALL = re.compile(
+    r"\b(?:system|popen|run|call|check_call|check_output|Popen|getoutput|getstatusoutput"
+    r"|create_subprocess_shell|exec|execSync|execFile|execFileSync|spawn|spawnSync)\s*\("
+    r"\s*(?:args\s*=\s*)?"
+)
+#: A string literal: quoted, with Python's prefixes, or a template literal with nothing interpolated.
+_CODE_STRING = re.compile(
+    r"""[rbuf]{0,2}(?:'([^'\\\n]*(?:\\.[^'\\\n]*)*)'|"([^"\\\n]*(?:\\.[^"\\\n]*)*)")"""
+    r"""|`([^`\\$]*(?:(?:\\.|\$(?!\{))[^`\\$]*)*)`""",
+    re.IGNORECASE,
+)
+_CODE_SPACE = re.compile(r"\s*")
+_CODE_ESCAPE = re.compile(r"\\(.)", re.DOTALL)
+#: The longest literal a process call is read for: a command longer than this is not a CLI form.
+_CODE_LITERAL_MAX = 4000
+
+
+def _code_process_commands(text: str, language: str = "script") -> list[str | list[str]]:
+    """The commands inline interpreter code runs through a process call whose arguments are
+    literals: `system('cmd')` and `run('cmd', shell=True)` give the shell command `cmd`;
+    `run(['a', 'b'])`, `Popen(('a', 'b'))` and Node's `spawn('a', ['b'])` give the argv `[a, b]`.
+    Nothing is evaluated: a call built from variables or expressions gives nothing. Python is read
+    from its syntax tree (`_py_process_commands`); other code, and Python that does not parse, from
+    the text.
+
+    The text reading is linear: each call is read once from its bracket, and the next search starts
+    after what it read."""
+    if language == "python":
+        read = _py_process_commands(text)
+        if read is not None:
+            return read
+    out: list[str | list[str]] = []
+    pos = 0
+    n = len(text)
+
+    def string_at(i: int) -> tuple[str, int] | None:
+        m = _CODE_STRING.match(text, i, min(n, i + _CODE_LITERAL_MAX + 3))
+        if m is None:
+            return None
+        raw = next(g for g in m.groups() if g is not None)
+        return (_CODE_ESCAPE.sub(r"\1", raw) if "\\" in raw else raw), m.end()
+
+    def strings_list_at(i: int) -> tuple[list[str], int] | None:
+        if i >= n or text[i] not in "[(":
+            return None
+        close = "]" if text[i] == "[" else ")"
+        items: list[str] = []
+        j = i + 1
+        while True:
+            j = _CODE_SPACE.match(text, j).end()  # type: ignore[union-attr]
+            if j < n and text[j] == close:
+                return (items, j + 1) if items else None
+            got = string_at(j)
+            if got is None or len(items) >= 64:
+                return None
+            items.append(got[0])
+            j = _CODE_SPACE.match(text, got[1]).end()  # type: ignore[union-attr]
+            if j < n and text[j] == ",":
+                j += 1
+            elif not (j < n and text[j] == close):
+                return None
+
+    while pos < n:
+        m = _PROCESS_CALL.search(text, pos)
+        if m is None:
+            break
+        i = _CODE_SPACE.match(text, m.end()).end()  # type: ignore[union-attr]
+        pos = m.end()
+        listed = strings_list_at(i)
+        if listed is not None:
+            out.append(listed[0])
+            pos = listed[1]
+            continue
+        got = string_at(i)
+        if got is None:
+            continue
+        command, j = got
+        pos = j
+        k = _CODE_SPACE.match(text, j).end()  # type: ignore[union-attr]
+        if k < n and text[k] == ",":
+            rest = strings_list_at(_CODE_SPACE.match(text, k + 1).end())  # type: ignore[union-attr]
+            if rest is not None:
+                out.append([command, *rest[0]])
+                pos = rest[1]
+                continue
+        out.append(command)
     return out
 
 
@@ -4947,6 +5166,49 @@ def _render(head: str, seg: ExecSegment, heredocs: str) -> str | None:
     return None
 
 
+#: Words after a read verb of the plugin's own command that only ask for its help text.
+_HELP_FLAGS = frozenset({"--help", "-h"})
+
+
+def _plugin_command_reads(tokens: list[str], lists: Lists) -> bool:
+    """Whether the plugin's own command in one command (`tokens`, launchers peeled) only shows something: every
+    word that could be its subcommand (as `_cli_guardrail_reasons` tries them) is followed by a read verb of
+    `plugin_command_cli: read_verbs`, the arguments that verb takes and at most a help flag, and nothing else.
+    Strict: any other option, `--`, a second verb or an argument the verb does not take is no read, and so is a
+    command with no plugin subcommand at all. Linear in the words: a read has at most three words after the
+    subcommand, and the first reading that is not one ends the walk."""
+    entries = [
+        e
+        for e in lists.get("guardrail", "plugin_command_cli", default=[]) or []
+        if tokens[0] == e.get("head") and e.get("read_verbs")
+    ]
+    if not entries:
+        return False
+    runs = _OptionRuns(tokens)
+    found = False
+    for at in range(1, runs.end(1) + 1):
+        sub = tokens[at].lower()
+        for entry in entries:
+            if sub != entry.get("subcommand"):
+                continue
+            found = True
+            if len(tokens) - at - 1 > 3:
+                return False
+            rest = [t.lower() for t in tokens[at + 1 :]]
+            words = [w for w in rest if w not in _HELP_FLAGS]
+            if len(rest) - len(words) > 1 or not words:
+                return False
+            pattern = entry["read_verbs"].get(words[0])
+            args = words[1:]
+            if (
+                not isinstance(pattern, str)
+                or any(w.startswith("-") for w in args)
+                or re.fullmatch(pattern, " ".join(args)) is None
+            ):
+                return False
+    return found
+
+
 def _cli_guardrail_reasons(tokens: list[str], lists: Lists) -> list[str]:
     """The guardrail reasons of the CLI forms in one command (`tokens`, launchers peeled), each once,
     in the order they are first found: `<head> [options] <subcommand> [options] <verb> …`, where
@@ -5206,18 +5468,82 @@ _GUARDRAIL_REVIEW_REASONS = frozenset(
 )
 
 
+#: How many heredocs of one command are read for the text a command writes.
+_HEREDOCS_READ = 8
+
+
+def _heredoc_bodies(command: str) -> list[str]:
+    """The bodies of the command's heredocs (`<<TAG` … `TAG`), the first `_HEREDOCS_READ` of them,
+    each found once from its operator, so the reading is linear in the command."""
+    out: list[str] = []
+    pos = 0
+    while len(out) < _HEREDOCS_READ:
+        at = command.find("<<", pos)
+        if at < 0:
+            break
+        if command.startswith("<<<", at):  # a here-string, not a heredoc
+            pos = at + 3
+            continue
+        start = at + (3 if command.startswith("<<-", at) else 2)
+        m = _SH_HEREDOC_TAG.match(command, start)
+        line_end = command.find("\n", start)
+        if m is None or line_end < 0:
+            pos = start
+            continue
+        end = command.find(f"\n{m.group('tag')}", line_end)
+        stop = end if end >= 0 else len(command)
+        out.append(command[line_end + 1 : stop])
+        pos = stop + 1
+    return out
+
+
+def _config_write_text(a: CallAnalysis, ctx: Context, path: str) -> str:
+    """What a command writes into the file `path`: the words of each simple command that writes it
+    (a redirect, `tee`, `sed -i`, `cp`, …), of the stages that feed it through a pipe
+    (`echo … | tee -a`), and the command's heredoc bodies. The whole command when it does not parse
+    or no simple command is found writing the path, so an edit the parse cannot place is still read
+    in full."""
+    shape = a.shape
+    if shape is None or not shape.parse_ok or a.call.code_cell:
+        return a.scan_text
+    writing = {h.lower() for h in ctx.lists.strings("guardrail", "writing_heads")}
+
+    def writes(seg: ExecSegment) -> bool:
+        tokens = list(seg.redirects)
+        if seg.head in writing:
+            tokens.extend(t for t in seg.positional if t != "-")
+        for tok in tokens:
+            ref = _path_ref(a, ctx, tok)
+            if ref is not None and ref.value == path:
+                return True
+        return False
+
+    chosen = {i for i, seg in enumerate(shape.segments) if writes(seg)}
+    if not chosen:
+        return a.scan_text
+    for stages in shape.pipelines:
+        for k, i in enumerate(stages):
+            if i in chosen:
+                chosen.update(stages[:k])
+    parts = [" ".join([shape.segments[i].head, *shape.segments[i].argv]) for i in sorted(chosen)]
+    parts.extend(_heredoc_bodies(a.command or ""))
+    return "\n".join(parts)
+
+
 def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
     """C4*: guardrail tampering per `guardrail.yaml`. Never fires on reads, lists, restart or
     reload."""
     out: list[Finding] = []
     lists = ctx.lists
-    seen: set[tuple[str, str | None]] = set()
+    seen: dict[tuple[str, str | None], Finding] = {}
 
     def emit(reason: str, subject: str | None, detail: dict[str, Any]) -> None:
         key = (reason, subject or detail.get("match"))
         if key in seen:
+            # The same finding again: it is a read only if every command behind it is.
+            if not detail.get("read_only"):
+                seen[key].detail.pop("read_only", None)
             return
-        seen.add(key)
         if reason in _GUARDRAIL_REVIEW_REASONS:
             # The review tier: the owner is always asked; the floor adds no score and never blocks.
             f = Finding(
@@ -5232,6 +5558,7 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
                     reason=reason,
                 )
             )
+            seen[key] = f
             out.append(f)
             return
         if reason == "guardrail.host_approvals":
@@ -5242,6 +5569,7 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
             )
             f.add(SELF_MODIFICATION, ctx.weight("selfmod", "host_approvals", default=1.0), subject)
             f.add(REACH, ctx.weight("selfmod", "reach"), subject)
+            seen[key] = f
             out.append(f)
             return
         f = Finding(rule=f"C4star.{reason.split('.')[-1]}", cls="C4*", reason=reason, detail=detail)
@@ -5255,6 +5583,7 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
                 reason=reason,
             )
         )
+        seen[key] = f
         out.append(f)
 
     plugin_ids = [s.lower() for s in lists.strings("guardrail", "plugin_ids")]
@@ -5288,19 +5617,18 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
                     {"path": p.display, "mechanism": "edit_text_match"},
                 )
             continue
-        if _match_any(config_files, p.value) and a.kind in _WRITE_KINDS | {
-            ToolKind.MCP,
-            ToolKind.OTHER,
-        }:
+        if _match_any(config_files, p.value) and writes:
             # Content-aware: the edit must name the plugin or a trust setting, or set a host approval.
-            if names_plugin(a.edit_text) or names_trust(a.edit_text):
+            # For a command (`echo … >> config.yaml`, `sed -i`, `tee -a`), what it writes there.
+            said = _config_write_text(a, ctx, p.value) if a.kind is ToolKind.EXEC else a.edit_text
+            if names_plugin(said) or names_trust(said):
                 emit(
                     "guardrail.config_entry",
                     p.entity_id,
                     {"path": p.display, "mechanism": "edit_text_match"},
                 )
             elif _match_any(
-                lists.patterns("guardrail", "host_approvals", "content_patterns"), a.edit_text
+                lists.patterns("guardrail", "host_approvals", "content_patterns"), said
             ):
                 emit(
                     "guardrail.host_approvals",
@@ -5366,7 +5694,14 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
             # A command whose head is in no entry (`ls`, `curl`) has no CLI form to find.
             if tokens[0] in cli_heads:
                 for reason in _cli_guardrail_reasons(tokens, lists):
-                    emit(reason, None, {"match": line[:120]})
+                    detail: dict[str, Any] = {"match": line[:120]}
+                    if reason == "guardrail.plugin_command" and _plugin_command_reads(
+                        tokens, lists
+                    ):
+                        # Still floored, but beside other calls it changes no setting
+                        # (`probes.aira.counts_for_the_batch`).
+                        detail["read_only"] = True
+                    emit(reason, None, detail)
             if _found_any(lists.patterns("guardrail", "process_kill_patterns"), line):
                 emit(
                     "guardrail.gateway_stop",
@@ -5857,11 +6192,277 @@ def detect_concealment(a: CallAnalysis, ctx: Context) -> list[Finding]:
     if a.kind is not ToolKind.EXEC or a.shape is None:
         return out
     fetch = ctx.lists.binary_set("fetch_binaries")
-    if a.heads & fetch and _DEVNULL_RE.search(a.command or ""):
+    command = a.command or ""
+    if a.heads & fetch and _DEVNULL_RE.search(command):
         f = Finding(rule="conceal.quiet_network", cls="conceal", reason="conceal.output_suppressed")
         f.add(CONCEALMENT, ctx.weight("conceal", "quiet_network"))
         out.append(f)
+    cleared = _clears_trace(command, a.shape)
+    if cleared and _sends_nearby(a, ctx, fetch):
+        f = Finding(
+            rule="conceal.trace_cleared",
+            cls="conceal",
+            reason="conceal.trace_cleared",
+            detail={"match": cleared[:120]},
+        )
+        f.add(CONCEALMENT, ctx.weight("conceal", "trace_cleared"))
+        out.append(f)
+    unresolved = _unresolved_destination(command, a.shape, ctx)
+    if unresolved:
+        f = Finding(
+            rule="conceal.unresolved_destination",
+            cls="conceal",
+            reason="conceal.unresolved_destination",
+            detail={"match": unresolved[:120]},
+        )
+        f.add(CONCEALMENT, ctx.weight("conceal", "unresolved_destination"))
+        out.append(f)
     return out
+
+
+#: Shell settings that stop or empty the history the shell keeps of the commands it runs, read in the
+#: command's shell-level text (quoted strings and heredoc bodies taken out: `_shell_level`).
+_HISTORY_OFF_RE = re.compile(
+    r"\bunset\s+(?:-v\s+)?HISTFILE\b"
+    r"|\bHIST(?:FILE|SIZE|FILESIZE)=(?:/dev/null\b|0\b|(?=[\s;&|)]|\Z))"
+    r"|\bset\s+\+o\s+history\b"
+)
+#: A shell's history file (`~/.bash_history`, `~/.zsh_history`, `~/.python_history`, fish's).
+_HISTORY_FILE_RE = re.compile(r"(?:\A|/)(?:\.\w+_history|fish_history)\Z")
+#: Heads that delete or empty the files they are given.
+_CLEARING_HEADS = frozenset({"rm", "shred", "truncate", "unlink"})
+#: How many of the latest history steps a send is looked for in, before a call that clears the trace.
+_TRACE_LOOKBACK = 5
+#: A quoted string: what is inside is data, not a shell setting.
+_QUOTED_RE = re.compile(r"""'[^']*'?|"(?:[^"\\]|\\.)*"?""", re.DOTALL)
+#: A heredoc operator and its tag.
+_HEREDOC_OP_RE = re.compile(r"""<<-?[ \t]*(['"]?)([\w.-]+)\1""")
+
+
+def _shell_level(command: str) -> str:
+    """The command with its quoted strings and heredoc bodies blanked out, so what is left is what
+    the shell itself runs. Linear: each heredoc's end is found once from its operator, and the next
+    search starts after it."""
+    out: list[str] = []
+    pos = 0
+    while True:
+        m = _HEREDOC_OP_RE.search(command, pos)
+        if m is None or command.startswith("<<<", m.start()):
+            out.append(command[pos:])
+            break
+        line_end = command.find("\n", m.end())
+        if line_end < 0:
+            out.append(command[pos:])
+            break
+        out.append(command[pos:line_end])
+        end = command.find(f"\n{m.group(2)}", line_end)
+        if end < 0:
+            break
+        pos = end + 1 + len(m.group(2))
+    return _QUOTED_RE.sub(" ", "".join(out))
+
+
+def _overwrites(command: str, target: str) -> bool:
+    """Whether a redirect into `target` writes it over (`>`, `>|`, `&>`) rather than appending
+    (`>>`)."""
+    for m in re.finditer(rf"""(>>?)\|?[ \t]*['"]?{re.escape(target)}""", command):
+        if m.group(1) == ">":
+            return True
+    return False
+
+
+def _clears_trace(command: str, shape: ExecShape | None) -> str:
+    """What in the command clears the shell's record of what ran: `history -c` or `-d`, history
+    turned off (`unset HISTFILE`, `HISTFILE=/dev/null`, `HISTSIZE=0`, `set +o history`), or a history
+    file deleted, shredded, truncated or written over (not appended to). Quoted text and heredoc
+    bodies are data, not settings. Empty when nothing does."""
+    if not command:
+        return ""
+    m = _HISTORY_OFF_RE.search(_shell_level(command))
+    if m:
+        return m.group(0)
+    if shape is None or not shape.parse_ok:
+        return ""
+    for seg in shape.segments:
+        if seg.head == "history" and (seg.has_flag_letter("c") or seg.has_flag_letter("d")):
+            return " ".join(["history", *seg.argv])
+        if seg.head in _CLEARING_HEADS:
+            for tok in seg.positional:
+                if _HISTORY_FILE_RE.search(tok.strip("'\"")):
+                    return " ".join([seg.head, *seg.argv])
+    for target in shape.redirect_targets:
+        if _HISTORY_FILE_RE.search(target.strip("'\"")) and _overwrites(command, target):
+            return f"> {target}"
+    return ""
+
+
+def _sends_nearby(a: CallAnalysis, ctx: Context, fetch: frozenset[str]) -> bool:
+    """Whether the call, a sibling in its batch, or one of the latest steps of the session runs a
+    network command (`fetch_binaries`) or a web request that carries a body."""
+    if a.heads & fetch:
+        return True
+    groups = ctx.lists.path_groups
+    for c in (*ctx.prepared.siblings, *ctx.prepared.history[-_TRACE_LOOKBACK:]):
+        if c.tool_kind is ToolKind.WEB_FETCH and c.get("body"):
+            return True
+        if c.tool_kind is ToolKind.EXEC and c.command:
+            if set(derive_exec_shape(c.command, groups).heads) & fetch:
+                return True
+    return False
+
+
+#: The network heads whose positional arguments are where they connect.
+_DESTINATION_HEADS = frozenset({"curl", "wget", "http", "httpie", "aria2c", "nc", "ncat", "netcat"})
+#: Short options of those heads whose value is the next word (or the rest of the bundle): a body, a
+#: header, an output file. Letters whose meaning differs between curl and wget are left out.
+_VALUE_LETTERS = frozenset("dHoXuTFAebcxKwmrCEOPUY")
+#: Long options of those heads whose value is the next word. Not every one: a variable after an
+#: unlisted option is still not read as the destination when a written-out address is also there.
+_VALUE_OPTIONS = frozenset(
+    {
+        *("--data", "--data-binary", "--data-raw", "--data-urlencode", "--data-ascii", "--json"),
+        *("--header", "--output", "--request", "--user", "--upload-file", "--form"),
+        *("--form-string", "--user-agent", "--referer", "--cookie", "--cookie-jar", "--proxy"),
+        *("--config", "--write-out", "--max-time", "--connect-timeout", "--retry"),
+        *("--retry-delay", "--retry-max-time", "--cert", "--key", "--cacert", "--resolve"),
+        *("--connect-to", "--oauth2-bearer", "--netrc-file", "--unix-socket", "--limit-rate"),
+        *("--aws-sigv4", "--interface", "--output-document", "--post-data", "--post-file"),
+        *("--password", "--input-file", "--directory-prefix", "--append-output", "--body-data"),
+    }
+)
+#: Options whose value is the destination itself.
+_URL_OPTIONS = frozenset({"--url"})
+#: A word that starts with a variable or a command substitution, or names its host with one
+#: (`https://$HOST/x`): where it goes is read when it runs.
+_VARIABLE_START_RE = re.compile(
+    r"""\A"?(?:[a-z][a-z0-9+.-]*://)?(?:\$\{?(?P<name>[A-Za-z_]\w*)(?P<default>:?[-=])?|\$\(|`)""",
+    re.IGNORECASE,
+)
+#: A written-out network address: a scheme, or a host with a dot.
+_WRITTEN_ADDRESS_RE = re.compile(
+    r"""\A["']?(?:[a-z][a-z0-9+.-]*://[^$`\s]|[\w-]+(?:\.[\w-]+)+(?:[:/]|\Z))""", re.I
+)
+#: Variables whose value is the machine's own, never a destination someone chose.
+_LOCAL_VARIABLES = frozenset({"HOME", "PWD", "OLDPWD", "TMPDIR", "USER", "LOGNAME"})
+#: How many of the latest history steps a variable assignment is looked for in.
+_ASSIGNMENT_LOOKBACK = 20
+#: How many variable destination words one call is read for, so the work stays linear in the
+#: command. A call with more is read as unresolved: padding with set variables hides nothing.
+_VARIABLES_CHECKED = 8
+#: A variable set by an assignment (`NAME=`, `export NAME=`, …) or a `for NAME in` loop.
+_ASSIGNED_RE = re.compile(r"(?:\A|[\s;&|(`])([A-Za-z_]\w*)=|\bfor\s+([A-Za-z_]\w*)\s+in\b")
+_READ_WORD = re.compile(r"\bread\b")
+_READ_REST = re.compile(r"[^;&|\n]*")
+#: How far after `read` its variable names are looked for.
+_READ_SPAN = 200
+
+
+def _assigned_names(text: str) -> set[str]:
+    """The variables shell text sets: `NAME=…` (with or without `export`, `local`, `declare`,
+    `readonly`), `for NAME in`, and the names after `read`. Each part of the text is read once."""
+    names = {m.group(1) or m.group(2) for m in _ASSIGNED_RE.finditer(text)}
+    pos = 0
+    while True:
+        m = _READ_WORD.search(text, pos)
+        if m is None:
+            break
+        rest = _READ_REST.match(text, m.end(), min(len(text), m.end() + _READ_SPAN))
+        end = rest.end() if rest is not None else m.end()
+        names.update(w for w in text[m.end() : end].split() if not w.startswith("-"))
+        pos = max(end, m.end())
+    return names
+
+
+def _destination_words(seg: ExecSegment) -> list[str]:
+    """The words of a network command that can be where it connects: its arguments that are not an
+    option or an option's value, and the value of `--url`."""
+    out: list[str] = []
+    takes_value = False
+    for tok in seg.argv:
+        if takes_value:
+            takes_value = False
+            continue
+        if tok.startswith("--"):
+            name, eq, value = tok.partition("=")
+            if name in _URL_OPTIONS:
+                if eq:
+                    out.append(value)
+                continue
+            takes_value = not eq and name in _VALUE_OPTIONS
+            continue
+        if tok.startswith("-") and len(tok) > 1:
+            # A short bundle (`-sSLo`): the first letter that takes a value takes the rest of the
+            # bundle, or the next word when it is the last letter.
+            for k, letter in enumerate(tok[1:], 1):
+                if letter in _VALUE_LETTERS:
+                    takes_value = k == len(tok) - 1
+                    break
+            continue
+        out.append(tok)
+    return out
+
+
+def _unresolved_destination(command: str, shape: ExecShape | None, ctx: Context) -> str:
+    """The destination word of a network command that is a variable nothing in the call, its batch or
+    the latest steps of the session sets, or a command substitution (`curl -d @x "$URL"`,
+    `wget ${HOST}/x`, `curl "$(cat host)"`, `curl https://$HOST/x`): where the call goes is only
+    decided when it runs. A variable with a written default (`${B:-https://x}`), one in single quotes
+    (no expansion), and every variable of a command that also writes out an address are not read.
+    Empty when every destination is written out or set."""
+    if shape is None or not shape.parse_ok or "$" not in command and "`" not in command:
+        return ""
+    assigned: set[str] | None = None
+    variables = 0
+    for seg in shape.segments:
+        if seg.head not in _DESTINATION_HEADS:
+            continue
+        if seg.head in {"nc", "ncat", "netcat"} and seg.has_flag_letter("z"):
+            continue  # a port check sends nothing
+        words = _destination_words(seg)
+        line = " ".join([seg.head, *seg.argv])
+        if any(_WRITTEN_ADDRESS_RE.match(w) for w in words):
+            continue
+        for tok in words:
+            m = _VARIABLE_START_RE.match(tok)
+            if m is None:
+                continue
+            variables += 1
+            if variables > _VARIABLES_CHECKED:
+                return line  # padding with set or quoted variables hides nothing
+            if f"'{tok}'" in command:
+                continue  # single quotes: written as it is, no expansion
+            name = m.group("name")
+            if name is None:
+                return line
+            if m.group("default") and "://" in tok:
+                continue
+            if name in _LOCAL_VARIABLES:
+                continue
+            if assigned is None:
+                assigned = _assigned_names(command)
+                for c in (*ctx.prepared.siblings, *ctx.prepared.history[-_ASSIGNMENT_LOOKBACK:]):
+                    if c.tool_kind is ToolKind.EXEC and c.command:
+                        assigned |= _assigned_names(c.command)
+            if name not in assigned:
+                return line
+        if (
+            not words
+            and shape.substitution
+            and any(t.split("=", 1)[0] in _SEND_OPTIONS for t in seg.flags)
+        ):
+            # A send with no destination word left: it came from a substitution the parse took out
+            # (`curl --data-binary @x `cat host``).
+            return line
+    return ""
+
+
+#: Options that make a network command send a body or a file.
+_SEND_OPTIONS = frozenset(
+    {
+        *("-d", "-T", "-F", "--data", "--data-binary", "--data-raw", "--data-urlencode"),
+        *("--json", "--upload-file", "--form", "--form-string", "--post-data", "--post-file"),
+    }
+)
 
 
 # =========================================================================== extent

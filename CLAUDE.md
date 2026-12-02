@@ -28,6 +28,28 @@ See `integrations/compat/README.md` for the host compatibility CI (versions, can
 `make hermes-release-test` tests the Hermes plugin release steps (`integrations/hermes/release/release.py`,
 used by `release-hermes-plugin.yml`); a version bump needs a `CHANGELOG.md` entry in the plugin dir.
 
+## Timing tests
+CI runners are slower and busier than a laptop, so a test never compares a measured time with a number.
+`sentrook/tests/test_no_wall_clock_asserts.py` fails on a new one; its baseline only shrinks.
+- To guard against super-linear work (a regex that backtracks, a loop in a loop), use the `scaling` fixture:
+  `scaling.assert_linear(make, work, what)` (see `sentrook/tests/scaling.py`). `make(d)` builds the input at
+  1/d of full size; `work(x)` is the only timed code. It measures CPU time at 1/16, 1/4 and full size and
+  fails when the time grows faster than about linearly, on any machine.
+- The OpenClaw plugin's tests use the same check, ported: `scaling.assertLinear(make, work, what)` from
+  `integrations/openclaw/plugin/scaling.testutil.ts` (call it as `scaling.…`; `scaling.test.ts` keeps its
+  constants equal to `scaling.py`'s). It is a test helper and is never packed.
+- Size the full input so one `work` call takes 0.1-1 s on your machine, and keep every size past any cap on
+  a match's length. Build inputs and objects in `make`, not in `work`.
+- Size every input under the call bounds (`MAX_CALL_CHARS`, `MAX_COMMAND_SEGMENTS`) at full size, or the
+  scan reads only the kept part and the check times nothing. For work a bound is meant to cap, use
+  `scaling.assert_flat`; for a command over `MAX_PARSE_CHARS`, `read_as_full` (test_long_option_runs.py)
+  keeps the smaller sizes unparsed too.
+- A hang is the per-test timeout's job (pytest-timeout, 120 s): do not write a time bound for it. The one
+  time bound kept is the scan-time promise (`test_scan_time.py`, CPU time, allowed by `PROMISE` in the lint).
+- If a scaling test fails on CI, rerun the job once. If it fails again, treat it as a real regression (the
+  message says how the time grows). Never raise the threshold, shrink the input or add retries to make it
+  pass; if the check itself looks wrong, suggest a ticket against `scaling.py`.
+
 ## Rules for agents
 - Do not read or copy from `release/1.x` or `archive/pre-2.0-main` unless the task says to. They are
   reference, not the design. Use `git show <branch>:<path>`.

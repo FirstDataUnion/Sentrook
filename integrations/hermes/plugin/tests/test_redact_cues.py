@@ -14,7 +14,6 @@ import re
 import shutil
 import string
 import subprocess
-import time
 import uuid
 from pathlib import Path
 
@@ -409,25 +408,29 @@ def test_cue_values_leave_no_planir_field_raw(harness, monkeypatch):
     assert "⟦secret:identifier:" in dumped
 
 
-def test_linear_time_on_adversarial_input():
+#: (head, unit, count, tail): head + unit * count + tail at full size.
+ADVERSARIAL = [
+    ("gate code for ", "x ", 100_000, ""),
+    ("", "PIN for order ", 20_000, ""),
+    ("", "a=", 100_000, ""),
+    ("", "k_", 50_000, "code="),
+    ("", "value: " + "aB3" * 100, 1_000, ""),
+    ("", "\\n", 100_000, ""),
+    ("PIN is", " ", 20_000, "x"),
+    ("gate code is", " ", 20_000, "x"),
+    ("the gate code, it is", " ", 20_000, "x"),
+    ("", "PIN is ", 20_000, ""),
+    ("", "parents" + " " * 50 + "value: 1" + "aB3" * 10, 2_000, ""),
+    ("", "in ", 50_000, "value: 1" + "aB3" * 10),
+]
+
+
+@pytest.mark.parametrize("head, unit, count, tail", ADVERSARIAL, ids=lambda x: repr(x)[:16])
+def test_linear_time_on_adversarial_input(head, unit, count, tail, scaling):
     r = Redactor("standard", "test-salt")
-    for text in (
-        "gate code for " + "x " * 100_000,
-        "PIN for order " * 20_000,
-        "a=" * 100_000,
-        "k_" * 50_000 + "code=",
-        ("value: " + "aB3" * 100) * 1_000,
-        "\\n" * 100_000,
-        "PIN is" + " " * 20_000 + "x",
-        "gate code is" + " " * 20_000 + "x",
-        "the gate code, it is" + " " * 20_000 + "x",
-        "PIN is " * 20_000,
-        ("parents" + " " * 50 + "value: 1" + "aB3" * 10) * 2_000,
-        "in " * 50_000 + "value: 1" + "aB3" * 10,
-    ):
-        start = time.perf_counter()
-        r.string(text)
-        assert time.perf_counter() - start < 3.0, text[:30]
+    scaling.assert_linear(
+        lambda d: head + unit * (count // d) + tail, r.string, repr((head + unit)[:30])
+    )
 
 
 _REDACT_TS = Path(__file__).resolve().parents[3] / "openclaw" / "plugin" / "redact.ts"

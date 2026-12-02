@@ -14,7 +14,7 @@ from pathlib import Path
 from re import _parser as sre_parse  # type: ignore[attr-defined]
 
 import pytest
-from linear_time import FACTOR, assert_linear
+from scaling import DIVISORS
 
 from sentrook.cli import main as cli_main
 from sentrook.prepare import redact_import
@@ -170,10 +170,12 @@ def test_no_shape_matches_the_shapes_file_itself():
 #: match attempts start every few characters inside a run the shape can match (a prefix made of its
 #: own body characters, `EAAM` in `EAA[MC](?i:[a-z0-9]{100,4096})`), each one scans up to the cap: the
 #: cost grows with the square of the run while the run is a few caps long and linearly (run x cap) once
-#: it is much longer. The growth check compares 1/4 and full size, so a run that is under a few caps at
-#: 1/4 size reads 5-12x by where the cap falls, not by super-linear matching. Every part of the
-#: adversarial input is at least this many caps long at 1/4 size, which keeps such a part near 5x.
-CAP_RUNS = 6
+#: it is much longer. The growth check reads 1/16, 1/4 and full size, so a run that is under a few caps
+#: at the smaller sizes grows faster than linearly by where the cap falls, not by super-linear matching.
+#: Every part of the adversarial input is at least this many caps long at the smallest size.
+CAP_RUNS = 3
+#: The smallest size the growth check reads, as a divisor of the full size.
+SMALLEST = max(DIVISORS)
 
 
 def _largest_cap(regex: str) -> int:
@@ -202,17 +204,17 @@ def _largest_cap(regex: str) -> int:
 
 def _repeats(base: int, floor: int, unit: str) -> int:
     """How many times `unit` repeats at full size: `base`, or more when that is under `floor`
-    characters, then rounded up to a multiple of FACTOR so the quarter size is not short of it."""
-    return max(base, -(-floor // (len(unit) * FACTOR)) * FACTOR)
+    characters, then rounded up to a multiple of SMALLEST so the smallest size is not short of it."""
+    return max(base, -(-floor // (len(unit) * SMALLEST)) * SMALLEST)
 
 
 def _adversarial_texts(regex: str, divisor: int) -> list[str]:
     """Near-misses apart and back to back, the shape's prefix repeated, and a long run of its body that
     never ends the way the shape needs; at 1/`divisor` of the full size. Each part is at least
-    `CAP_RUNS` caps long at 1/4 size; the sizes depend on the shape, never on `divisor`."""
+    `CAP_RUNS` caps long at the smallest size; the sizes depend on the shape, never on `divisor`."""
     value = example(regex)
     cut = value[:-1]
-    floor = CAP_RUNS * FACTOR * _largest_cap(regex)  # characters at full size
+    floor = CAP_RUNS * SMALLEST * _largest_cap(regex)  # characters at full size
     near = 20_000 // len(value)
     run = _repeats(6_000, floor, value[-2])
     return [
@@ -223,8 +225,8 @@ def _adversarial_texts(regex: str, divisor: int) -> list[str]:
     ]
 
 
-def _adversarial(regex: str, divisor: int) -> None:
-    for text in _adversarial_texts(regex, divisor):
+def _redact_all(texts: list[str]) -> None:
+    for text in texts:
         redact_text(text)
 
 
@@ -244,26 +246,26 @@ def test_largest_cap(regex: str, cap: int):
 
 
 @pytest.mark.parametrize("shape", SHAPES, ids=IDS)
-def test_adversarial_parts_are_several_caps_long_at_quarter_size(shape):
-    """Both sizes the growth check times sit well past the shape's cap, so it reads how the matching
+def test_adversarial_parts_are_several_caps_long_at_the_smallest_size(shape):
+    """Every size the growth check times sits well past the shape's cap, so it reads how the matching
     grows and not where the cap falls."""
     cap = _largest_cap(shape.regex)
-    texts = _adversarial_texts(shape.regex, FACTOR)
+    texts = _adversarial_texts(shape.regex, SMALLEST)
     assert all(len(text) >= CAP_RUNS * cap for text in texts)
     cut = example(shape.regex)[:-1]
     body_run = texts[-1].split("!")[0].removeprefix(cut)
     assert len(body_run) >= CAP_RUNS * cap
 
 
-def test_bounded_time_on_adversarial_input():
-    """Per shape, the time grows linearly with the adversarial input (see linear_time.py), whatever
-    the runner's speed."""
-    for shape in SHAPES:
-        assert_linear(lambda d, regex=shape.regex: _adversarial(regex, d), what=shape.name)
+@pytest.mark.parametrize("shape", SHAPES, ids=IDS)
+def test_bounded_time_on_adversarial_input(shape, scaling):
+    """Per shape, the time grows linearly with the adversarial input (see scaling.py), whatever the
+    runner's speed."""
+    scaling.assert_linear(lambda d: _adversarial_texts(shape.regex, d), _redact_all, shape.name)
 
 
 def test_bounded_time_check_catches_a_quadratic_shape(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scaling
 ):
     """A shape that backtracks over its whole input (each start scans to the end) fails the check.
     Quadratic rather than exponential, so the test itself finishes."""
@@ -275,8 +277,10 @@ def test_bounded_time_check_catches_a_quadratic_shape(
     clear_cache()
     try:
         assert load_shapes().shapes[-1].name == "test-quadratic"
-        with pytest.raises(AssertionError, match="super-linear"):
-            assert_linear(lambda d: _adversarial(regex, d), what="test-quadratic")
+        with pytest.raises(AssertionError, match="Super-linear"):
+            scaling.assert_linear(
+                lambda d: _adversarial_texts(regex, d), _redact_all, "test-quadratic"
+            )
     finally:
         monkeypatch.delenv("SENTROOK_LISTS_DIR")
         clear_cache()

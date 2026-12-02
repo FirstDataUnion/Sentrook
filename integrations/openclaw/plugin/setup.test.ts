@@ -204,8 +204,8 @@ test("applied grants are persistent and listed by grants", () => {
   s.run("apply 4821 3,4");
   const cfg = s.cfg();
   const listing = grants.formatGrants(cfg, grants.load(cfg.stateDir), NOW, CMD, null);
-  assert.match(listing, /^gr-[0-9a-f]{6}\s+destination\s+persistent\s+api\.example\.com\s/m);
-  assert.match(listing, /^gr-[0-9a-f]{6}\s+destination\s+persistent\s+files\.example\.org\s/m);
+  assert.match(listing, /^gr-[0-9a-f]{6}\s+destination\s+persistent\s+`api\.example\.com`\s/m);
+  assert.match(listing, /^gr-[0-9a-f]{6}\s+destination\s+persistent\s+`files\.example\.org`\s/m);
 });
 
 test("applying the same item twice changes nothing", () => {
@@ -243,6 +243,32 @@ test("apply writes each change and the apply to the traffic log", () => {
   );
   for (const r of s.records) assert.deepEqual(r.by, BY);
   assert.deepEqual(s.records.at(-1)!.items, [1, 3]);
+});
+
+test("setup counts as done once the owner applies from the screen, and stays done when it is shown again", () => {
+  const s = scene();
+  const cfg = s.cfg();
+  assert.equal(setup.appliedAt(cfg.stateDir), null);
+  assert.equal(setup.statusLine(null, CMD), "not done yet (nothing applied from /sentrook-setup)");
+  s.run("");
+  assert.equal(setup.appliedAt(cfg.stateDir), null, "showing the screen is not setting anything");
+  assert.ok(s.run("apply 0000").startsWith("That is not the code on the setup screen"));
+  assert.equal(setup.appliedAt(cfg.stateDir), null, "a refused apply sets nothing");
+  s.run("apply 4821 1");
+  assert.deepEqual(setup.appliedAt(cfg.stateDir), NOW);
+  assert.equal(setup.statusLine(NOW, CMD), `done, last applied from /sentrook-setup ${NOW.toISOString().slice(0, 16).replace("T", " ")} UTC`);
+  s.run("");
+  assert.deepEqual(setup.appliedAt(cfg.stateDir), NOW, "a later screen keeps it");
+});
+
+test("status says whether setup was done, so the agent need not ask again in another chat", async () => {
+  const s = scene();
+  const env = { OPENCLAW_STATE_DIR: s.oc, HOME: s.oc };
+  const status = async () => runSentrookCommand("status", { pluginConfig: {}, env });
+  assert.match(await status(), /^setup: not done yet \(nothing applied from \/sentrook-setup\)$/m);
+  s.run("");
+  s.run("apply 4821 1");
+  assert.match(await status(), /^setup: done, last applied from \/sentrook-setup \d{4}-\d\d-\d\d \d\d:\d\d UTC$/m);
 });
 
 test("nine unapproved reviews give no evidence", () => {

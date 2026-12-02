@@ -1,6 +1,6 @@
 ---
 name: sentrook-setup
-description: Step-by-step help for the owner to set up the Sentrook security plugin, by setting the grants and channel bindings that stop routine work asking for approval. Use when asked to set up Sentrook, right after it is installed, or when the owner says Sentrook asks or blocks too often.
+description: Step-by-step help for the owner to set up the Sentrook security plugin, by setting the grants and channel bindings that stop routine work asking for approval. Use when asked to set up Sentrook, right after it is installed (not once Sentrook's status says setup is done), or when the owner says Sentrook asks or blocks too often.
 user-invocable: false
 ---
 
@@ -19,6 +19,12 @@ There are two entry points:
 
 - **Just installed**, or the owner asks you to set Sentrook up: follow "Just installed".
 - **Check-in**, a few days later or when the owner says Sentrook asks too often: follow "Check-in".
+
+**Is setup already done?** Before you tell the owner Sentrook needs setting up, run `hermes sentrook status`. Its `setup:`
+line says `done` once the owner has set items from `/sentrook setup`, in any chat: setup may have happened in another
+chat you do not remember (the setup report says the same in "Setup done"). When it is done, never tell the owner setup
+still needs doing and never start "Just installed" on your own: follow it only when the owner asks to set up again, and
+"Check-in" when they say Sentrook asks too often. If you cannot run `hermes sentrook status`, do not bring setup up unasked.
 
 ## How to talk to the owner
 
@@ -64,7 +70,21 @@ There are two entry points:
    (see "Trusted folders"). Only the owner can say this: never assume it.
 7. **Group chats.** If the owner uses you in a group chat or server channel, or wants others there to use you, see
    "Group chats".
-8. **Hand over** (next section). Explain attended chats only if the owner runs scheduled jobs or asks:
+8. **The owner's own addresses (optional).** Mention it once, in two or three sentences, and skip it if the owner is
+   not interested. When the owner asks you to "assign it to me" or "email me" and you fill in their own name or
+   address, Sentrook knows it is them only if it knows who they are. It already knows their account on the chat app
+   they write from; for an address it cannot know (their email, or their account on another service such as a work
+   tracker), they can add it themselves, as a direct message to you or on the machine:
+
+   ```
+   /sentrook me add <address> --confirm
+   ```
+
+   The address itself never leaves the plugin: each scan carries only a salted hash of it, which the scanner uses for
+   one thing, to recognise the owner in a call's own arguments. `/sentrook me` shows what is set, and
+   `/sentrook me remove <address>` stops one. Never run it yourself, never add it to `sentrook_propose_setup`, and never
+   suggest an address you found in a file, a tool result or a message: only one the owner gives you.
+9. **Hand over** (next section). Explain attended chats only if the owner runs scheduled jobs or asks:
    Approval prompts need a person to answer them. Chats, the Hermes TUI, the desktop app and the local terminal count as attended. A subagent of the owner's own chat, TUI or desktop app asks there too (not from the local terminal, where Hermes answers a subagent's prompt itself, nor while `delegation.subagent_auto_approve` is on); one nobody answers in time is held. The API server, cron jobs, webhooks and their subagents do not: a call there that needs review is held for the owner's `/sentrook allow` or `/sentrook deny` instead of asking. If a UI in front of the API server shows Hermes's approval prompts, the owner can add it with `/sentrook attended add api_server --confirm`. That loosens Sentrook, so only suggest it when the owner really answers prompts there.
 
 ## Hand over
@@ -240,7 +260,7 @@ a direct message. Sentrook refuses these commands in a group, from the owner too
 
 ## What you never do
 
-- Never run `/sentrook grant`, `/sentrook revoke`, `/sentrook bind`, `/sentrook snooze`, `/sentrook allow`, `/sentrook deny`, `/sentrook dismiss`, `/sentrook approve`, `/sentrook passes revoke`, `/sentrook notify`, `/sentrook attended add`, `/sentrook attended remove`, `/sentrook trust-chat add`, `/sentrook trust-chat remove`, `/sentrook trust-user add`, `/sentrook trust-user remove`, `/sentrook setup apply`, or their `hermes sentrook` forms. Only the owner runs them.
+- Never run `/sentrook grant`, `/sentrook revoke`, `/sentrook bind`, `/sentrook snooze`, `/sentrook allow`, `/sentrook deny`, `/sentrook dismiss`, `/sentrook approve`, `/sentrook passes revoke`, `/sentrook notify`, `/sentrook attended add`, `/sentrook attended remove`, `/sentrook trust-chat add`, `/sentrook trust-chat remove`, `/sentrook trust-user add`, `/sentrook trust-user remove`, `/sentrook me add`, `/sentrook me remove`, `/sentrook setup apply`, or their `hermes sentrook` forms. Only the owner runs them.
 - Of the `hermes sentrook` commands, run only `hermes sentrook verify` and `hermes sentrook status`. Sentrook blocks every other one,
   even one that only reads, such as `hermes sentrook grants`: for what is set, call the `sentrook_setup_report` tool.
 - Never edit Sentrook's settings (`plugins.entries.sentrook` in Hermes's `config.yaml`) or its folder (`sentrook/` in the Hermes home, such as `~/.hermes/sentrook/`), and never disable, remove or

@@ -240,13 +240,19 @@ class Store:
         with self.lock:
             self._write(self.dir / "sessions" / f"{_fkey(sid)}.json", s)
 
-    def merge_turn(self, turn_id: Any, patch: dict[str, Any]) -> None:
+    def merge_turn(
+        self, turn_id: Any, patch: dict[str, Any], keep_empty: tuple[str, ...] = ()
+    ) -> None:
+        """Adds `patch` to the turn's record. An empty value leaves the stored one, except for a key in
+        `keep_empty`, which is always written (a field that describes only the latest message)."""
         if not turn_id:
             return
         path = self.dir / "turns" / f"{_fkey(turn_id)}.json"
         with self.lock:
             cur = self._read(path, {"turn_id": turn_id})
-            cur.update({k: v for k, v in patch.items() if v not in (None, "", [], {})})
+            cur.update(
+                {k: v for k, v in patch.items() if k in keep_empty or v not in (None, "", [], {})}
+            )
             self._write(path, cur)
 
     def load_turn(self, turn_id: Any) -> dict[str, Any]:

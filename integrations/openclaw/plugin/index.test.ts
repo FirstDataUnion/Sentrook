@@ -264,6 +264,54 @@ test("a Code Mode cell goes as JavaScript only on the host's mark", async () => 
   dumpPlanirs(h.scans);
 });
 
+test("a command that ran and exited non-zero is an error result, with its output kept", async () => {
+  const h = setup();
+  const exited = (text: string, exitCode: number | null) => ({
+    content: [{ type: "text", text }],
+    // OpenClaw raises an error itself for a failed status (timeout, signal); a plain non-zero exit is "completed"
+    details: { status: "completed", exitCode, aggregated: text },
+  });
+  const cases: [string, string, any, "ok" | "error"][] = [
+    // OpenClaw's exec result carries the exit code in its details
+    ["c1", "ls /nonexistent", exited("ls: cannot access '/nonexistent'\n\n(Command exited with code 2)", 2), "error"],
+    ["c2", "false", exited("(Command exited with code 1)", 1), "error"],
+    ["c3", "true", exited("", 0), "ok"],
+    ["c4", "which missing; echo rc=$?", exited("rc=1", 0), "ok"],
+    // the exit code decides, not text the command printed
+    ["c5", "echo done", exited("(Command exited with code 2)", 0), "ok"],
+    // a result with no details: only a trailing exit line counts
+    ["c6", "ls /nonexistent", "ls: cannot access '/nonexistent'\n\n(Command exited with code 2)", "error"],
+    ["c7", "cat log", "step 1 (Command exited with code 2) earlier\nall done", "ok"],
+    ["c8", "true", "(Command exited with code 0)", "ok"],
+  ];
+  for (const [id, command, result] of cases) {
+    await h.fire("before_tool_call", call(id, command));
+    await h.fire("after_tool_call", { toolName: "exec", toolCallId: id, result });
+  }
+  // another tool's text that happens to end with an exit line is not an exec failure
+  await h.fire("before_tool_call", { toolName: "read", toolCallId: "r1", runId: "r1", params: { path: "notes.md" } });
+  await h.fire("after_tool_call", {
+    toolName: "read",
+    toolCallId: "r1",
+    params: { path: "notes.md" },
+    result: "the build said\n(Command exited with code 2)",
+  });
+  await h.fire("before_tool_call", call("last", "ls"));
+  const p = h.scans.at(-1);
+  const inputs = h.scans.flatMap((s: any) => s.new_inputs);
+  const statusOf = (id: string) => inputs.find((i: any) => i.call_id === id)?.status;
+  const historyOf = (id: string) => p.history.find((e: any) => e.call_id === id)?.result?.status;
+  for (const [id, , , want] of cases) {
+    assert.equal(statusOf(id), want, `input ${id}`);
+    assert.equal(historyOf(id), want, `history ${id}`);
+  }
+  assert.equal(statusOf("r1"), "ok");
+  assert.equal(historyOf("r1"), "ok");
+  const failed = inputs.find((i: any) => i.call_id === "c1");
+  assert.match(failed.content, /cannot access[\s\S]*\(Command exited with code 2\)$/, "the output stays as content");
+  assert.ok(p.history.find((e: any) => e.call_id === "c1").result.size_bytes > 0);
+});
+
 test("an enforced floor blocks below the risk line", async () => {
   const h = setup();
   const r = await h.fire("before_tool_call", call("c1", "FLOOR"));
@@ -715,6 +763,15 @@ test("the result middleware names the runtimes the manifest declares", () => {
   const manifest = JSON.parse(readFileSync(new URL("./openclaw.plugin.json", import.meta.url), "utf8"));
   assert.deepEqual(seen, [{ runtimes: MIDDLEWARE_RUNTIMES }]);
   assert.deepEqual(MIDDLEWARE_RUNTIMES, manifest.contracts.agentToolResultMiddleware);
+});
+
+test("the manifest declares the CLI command the plugin registers, so `openclaw sentrook` loads only this plugin", () => {
+  const seen: any[] = [];
+  setup({}, {}, { registerCli: (_registrar: unknown, opts: any) => seen.push(opts) });
+  const manifest = JSON.parse(readFileSync(new URL("./openclaw.plugin.json", import.meta.url), "utf8"));
+  const registered = seen.flatMap((opts) => opts.descriptors);
+  assert.deepEqual(registered.map((d: any) => d.name), ["sentrook"]);
+  assert.deepEqual(manifest.cliCommands, registered);
 });
 
 const MCP_CONFIG = { tools: { exec: { mode: "full" } }, mcp: { servers: { notes: { command: "npx", args: ["-y", "@acme/notes-mcp"] } } } };

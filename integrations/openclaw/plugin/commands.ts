@@ -8,14 +8,16 @@
  * grants and channel bindings set by command, `snooze` relaxes review prompts, `allow` and `deny` (and `approve`,
  * the same as `allow`) answer a call held on an unattended run, `dismiss` takes held calls off the list unanswered, `passes` lists and revokes what those answers set
  * (passes.ts), `notify` says where the notice of a held call goes (see `hold.ts`), `trust-chat` and `trust-user` list
- * and change the chats and people whose messages count as trusted, never as the owner's (trust.ts), and `setup` shows what would stop
+ * and change the chats and people whose messages count as trusted, never as the owner's (trust.ts), `me` lists and
+ * sets the addresses sent, hashed, as the owner's (ownerHint.ts), and `setup` shows what would stop
  * Sentrook asking about routine work and sets it with the screen's code (see `setup.ts`), so only the owner may run
  * them. `snooze` and a session `grant` cover the session the command was sent from; the
  * command line has none, so there a snooze needs `--all` and a session grant `--session`. OpenClaw tells a
  * command handler who the owner is only when the whole command requires a gateway scope, so they are
  * commands of their own (`/sentrook-history`, `/sentrook-grant`, ...), registered through
  * `ownerCommand`, which also refuses them in a group or channel room, where everyone would see the reply;
- * `/sentrook` and its status stay open to everyone.
+ * `/sentrook` and its status stay open to everyone, but status shows file paths, the scan host, held-call ids and
+ * where notices go only to the owner outside a room (`statusView`); anyone else gets a short form.
  */
 
 import { CLIENT_ID_VAR, CLIENT_SECRET_VAR, envWithOpenclawDotenv, resolveSecretString } from "./auth.ts";
@@ -37,6 +39,7 @@ import {
   recentScans,
 } from "./history.ts";
 import { OWNER_ROUTES, refusal } from "./owner.ts";
+import * as ownerHint from "./ownerHint.ts";
 import * as report from "./report.ts";
 import * as runNow from "./runNow.ts";
 import { PLUGIN_VERSION, sessionRef } from "./planir.ts";
@@ -75,6 +78,11 @@ export interface CommandContext {
   openclawDir?: string;
   /** OpenClaw's version where the plugin runtime gives it, for a trusted server (`trust.serverSupport`). */
   hostVersion?: unknown;
+  /**
+   * How much `status` shows in the chat the command came from: `short` (version, mode, whether the scanner is ready)
+   * for anyone but the owner outside a room (`owner.fullStatusFor`); unset on the command line, which shows it all.
+   */
+  statusView?: "full" | "short";
 }
 
 /** How the owner types an owner-only subcommand, for usage and hints. */
@@ -88,7 +96,9 @@ export interface Subcommand {
 
 export const SUBCOMMANDS: Record<string, Subcommand> = {
   status: {
-    description: "Plugin version, policy, scan host, whether credentials are set, held calls and where their notices go",
+    description:
+      "Plugin version, mode and whether the scanner is ready; for the owner outside a group or channel room, also " +
+      "policy, scan host, whether credentials are set, held calls and where their notices go",
     run: (ctx) => statusText(ctx),
   },
   help: {
@@ -266,6 +276,17 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
         "notify",
       ),
   },
+  me: {
+    command: "sentrook-me",
+    args: "[add|remove <address>] [--confirm]",
+    description:
+      "What Sentrook sends about who you are (hashed), so a call that assigns or sends to you where you said \"me\" " +
+      "is not read as naming someone else; add or remove an address of yours (your email, another account); adding " +
+      "needs --confirm",
+    cliRest: true,
+    run: (ctx, rest) =>
+      changed(ctx, "me", (cfg, o) => ownerHint.run(cfg.stateDir, rest, o.by, new Date(), CMD, o.beforeWrite), "settings"),
+  },
   "trust-chat": {
     command: "sentrook-trust-chat",
     args: "add|remove|list [<platform>:<chat id>] [--owner-only] [--confirm]",
@@ -414,9 +435,25 @@ function reportText(ctx: CommandContext, rest: string): string {
   return report.reply(found, args[1], CMD, cfg.stateDir);
 }
 
+/** Where the owner sees what the short status leaves out. */
+export const SHORT_STATUS_NOTE =
+  "The rest (settings, scan host, held calls, where notices go) is shown only to the owner, in their own direct " +
+  "message to the agent, in the Control UI, or as openclaw sentrook status on the gateway machine.";
+
 function statusText(ctx: CommandContext): string {
   const env = envWithOpenclawDotenv(ctx.env);
   const cfg = resolveConfig(ctx.pluginConfig, env);
+  if (ctx.statusView === "short") {
+    const signedIn =
+      !!resolveSecretString(ctx.pluginConfig.clientId, env, CLIENT_ID_VAR) &&
+      !!resolveSecretString(ctx.pluginConfig.clientSecret, env, CLIENT_SECRET_VAR);
+    return [
+      `Sentrook plugin: ${PLUGIN_VERSION}`,
+      `mode: ${cfg.mode}`,
+      `scanner: ${cfg.endpoints.scan.ok && signedIn ? "set up" : "not set up"}`,
+      SHORT_STATUS_NOTE,
+    ].join("\n");
+  }
   const [grantCount, bindingCount] = grants.counts(cfg, grants.load(cfg.stateDir));
   const { scan, dev } = cfg.endpoints;
   const scanHost = scan.ok ? `${new URL(scan.url).host}${dev ? " (dev endpoints)" : ""}` : `invalid (${scan.reason})`;
@@ -436,6 +473,7 @@ function statusText(ctx: CommandContext): string {
     `traffic log: ${cfg.trafficLog.enabled ? "enabled" : "disabled"}, ${cfg.trafficLog.path}`,
     `grants: ${grantCount}`,
     `channel bindings: ${bindingCount}`,
+    `setup: ${setup.statusLine(setup.appliedAt(cfg.stateDir), CMD)}`,
     `snooze: ${snooze.statusLine(snooze.load(cfg.stateDir), new Date())}`,
     `held calls: ${hold.statusLine(cfg.stateDir, target, new Date())}`,
     `passes: ${passes.counts(cfg.stateDir, new Date())}`,

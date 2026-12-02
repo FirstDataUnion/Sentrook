@@ -256,10 +256,95 @@
       "sent": false
     },
     {
+      "case": "@domain grant on a send to an address at that domain",
+      "grant": { "kind": "destination", "pattern": "@example.com", "scope": "persistent" },
+      "identity": null,
+      "arguments": { "to": "bob@example.com", "subject": "Report" },
+      "sent": true
+    },
+    {
+      "case": "@domain grant on a send to an address at another domain",
+      "grant": { "kind": "destination", "pattern": "@example.com", "scope": "persistent" },
+      "identity": null,
+      "arguments": { "to": "bob@example.org", "subject": "Report" },
+      "sent": false
+    },
+    {
       "case": "pattern too short to be worth sending",
       "grant": { "kind": "destination", "pattern": "*.io", "scope": "persistent" },
       "identity": null,
       "arguments": { "url": "https://cl0ud-sync.io/up" },
+      "sent": false
+    },
+    {
+      "case": "short tool grant on a command it names",
+      "grant": { "kind": "tool", "pattern": "gh", "scope": "persistent" },
+      "tool_kind": "exec",
+      "identity": null,
+      "arguments": { "command": "gh pr list" },
+      "sent": true
+    },
+    {
+      "case": "short tool grant with a glob on a command it names",
+      "grant": { "kind": "tool", "pattern": "gh-*", "scope": "persistent" },
+      "tool_kind": "exec",
+      "identity": null,
+      "arguments": { "command": "gh-dash --config ~/.config/gh-dash.yml" },
+      "sent": true
+    },
+    {
+      "case": "short tool grant on a command later in a pipeline",
+      "grant": { "kind": "tool", "pattern": "jq", "scope": "persistent" },
+      "tool_kind": "exec",
+      "identity": null,
+      "arguments": { "command": "cat a | jq ." },
+      "sent": true
+    },
+    {
+      "case": "short tool grant on a command run by its path after another",
+      "grant": { "kind": "tool", "pattern": "rg", "scope": "persistent" },
+      "tool_kind": "exec",
+      "identity": null,
+      "arguments": { "command": "cd src && /usr/bin/rg -n TODO" },
+      "sent": true
+    },
+    {
+      "case": "short tool grant with a subcommand on that subcommand",
+      "grant": { "kind": "tool", "pattern": "gh pr *", "scope": "persistent" },
+      "tool_kind": "exec",
+      "identity": null,
+      "arguments": { "command": "gh pr view 12\ngh pr list" },
+      "sent": true
+    },
+    {
+      "case": "short tool grant on a command whose argument starts with its name",
+      "grant": { "kind": "tool", "pattern": "gh", "scope": "persistent" },
+      "tool_kind": "exec",
+      "identity": null,
+      "arguments": { "command": "ls ghost/" },
+      "sent": false
+    },
+    {
+      "case": "short tool grant on another command that contains its name",
+      "grant": { "kind": "tool", "pattern": "go", "scope": "persistent" },
+      "tool_kind": "exec",
+      "identity": null,
+      "arguments": { "command": "cargo build" },
+      "sent": false
+    },
+    {
+      "case": "short tool grant with a subcommand on another subcommand",
+      "grant": { "kind": "tool", "pattern": "gh pr *", "scope": "persistent" },
+      "tool_kind": "exec",
+      "identity": null,
+      "arguments": { "command": "gh repo clone a/b" },
+      "sent": false
+    },
+    {
+      "case": "short tool grant on a call that is not a command",
+      "grant": { "kind": "tool", "pattern": "gh", "scope": "persistent" },
+      "identity": null,
+      "arguments": { "command": "gh pr list" },
       "sent": false
     },
     {
@@ -476,6 +561,70 @@
       "tool_kind": "message_send",
       "identity": null,
       "arguments": { "action": "send", "channel": "discord", "channelId": "1498333845953712259", "message": "Daily brief" },
+      "sent": false
+    },
+    {
+      "case": "glob channel:<id> binding on a send that names the channel only in channelId",
+      "grant": { "kind": "destination", "pattern": "channel:1498*", "scope": "persistent" },
+      "tool_kind": "message_send",
+      "identity": null,
+      "arguments": { "action": "send", "channelId": "1498333845953712258", "message": "Daily brief" },
+      "sent": true
+    },
+    {
+      "case": "glob #<id> binding on a send that names the channel only in channelId",
+      "grant": { "kind": "destination", "pattern": "#1498*", "scope": "persistent" },
+      "tool_kind": "message_send",
+      "identity": null,
+      "arguments": { "action": "send", "channelId": "1498333845953712258", "message": "Daily brief" },
+      "sent": true
+    },
+    {
+      "case": "channel:<id> binding with a ? on a send that names the channel only in channelId",
+      "grant": { "kind": "destination", "pattern": "channel:1498?33*", "scope": "persistent" },
+      "tool_kind": "message_send",
+      "identity": null,
+      "arguments": { "action": "send", "channelId": "1498333845953712258", "message": "Daily brief" },
+      "sent": true
+    },
+    {
+      "case": "glob channel:<id> binding on a channelId outside its range",
+      "grant": { "kind": "destination", "pattern": "channel:1498*", "scope": "persistent" },
+      "tool_kind": "message_send",
+      "identity": null,
+      "arguments": { "action": "send", "channelId": "1500000000000000001", "message": "Daily brief" },
+      "sent": false
+    },
+    {
+      "case": "channel binding that matches every channel on a channelId send",
+      "grant": { "kind": "destination", "pattern": "channel:*", "scope": "persistent" },
+      "tool_kind": "message_send",
+      "identity": null,
+      "arguments": { "action": "send", "channelId": "1498333845953712258", "message": "Daily brief" },
+      "sent": false
+    },
+    {
+      "case": "glob #name binding on a channelId send (a name, not an id)",
+      "grant": { "kind": "destination", "pattern": "#ops*", "scope": "persistent" },
+      "tool_kind": "message_send",
+      "identity": null,
+      "arguments": { "action": "send", "channelId": "1498333845953712258", "message": "ops brief" },
+      "sent": false
+    },
+    {
+      "case": "platform-named glob channel:<id> binding too short to be worth sending on a channelId send",
+      "grant": { "kind": "destination", "pattern": "discord:channel:1*", "scope": "persistent" },
+      "tool_kind": "message_send",
+      "identity": null,
+      "arguments": { "action": "send", "channel": "discord", "channelId": "2000", "message": "x1" },
+      "sent": false
+    },
+    {
+      "case": "glob #<id> binding too short to be worth sending on a channelId send",
+      "grant": { "kind": "destination", "pattern": "#14*", "scope": "persistent" },
+      "tool_kind": "message_send",
+      "identity": null,
+      "arguments": { "action": "send", "channelId": "1498333845953712258", "message": "Daily brief" },
       "sent": false
     },
     {

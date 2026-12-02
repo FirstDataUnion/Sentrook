@@ -1,6 +1,6 @@
 # Sentrook 2.0 scanner.
 # Everything runs through uv; `make install` creates .venv with the dev extras.
-.PHONY: help install test test-large test-rest lint lint-fix schema schema-check redact-shapes redact-shapes-check \
+.PHONY: help install test test-large test-rest lint lint-fix schema schema-check redact-shapes redact-shapes-check tlds \
 	plugin-test hermes-plugin-test plugin-planir-check compat-test hermes-compat openclaw-compat \
 	hermes-release-test openclaw-release-test docs-check
 
@@ -16,6 +16,8 @@ help:
 	@echo "redact-shapes regenerate prepare/redact_shapes.yaml from gitleaks $(GITLEAKS_TAG)"
 	@echo "redact-shapes-check  fail if redact_shapes.yaml differs from gitleaks $(GITLEAKS_TAG) (CI;"
 	@echo "              a weekly workflow opens a PR moving GITLEAKS_TAG to each new release)"
+	@echo "tlds          download IANA's current TLD list over prepare/tlds-alpha-by-domain.txt (run it"
+	@echo "              when the other data lists are refreshed; review the diff like any list change)"
 	@echo "plugin-test   OpenClaw plugin: unit tests, typecheck, build and npm pack check (needs npm ci)"
 	@echo "hermes-plugin-test   Hermes plugin unit tests"
 	@echo "plugin-planir-check  validate both plugins' PlanIR requests with the scanner's models"
@@ -44,23 +46,13 @@ PYTEST_WORKERS ?= 4
 test:
 	uv run pytest sentrook/tests -q -n $(PYTEST_WORKERS)
 
-# CI runs the unit tests as two jobs side by side: the files that are mostly large inputs (timing checks
-# and padded calls), and everything else. Together they are `make test`. A file named here that no longer
-# exists fails the large-input half, so the list cannot quietly drift.
-LARGE_INPUT_TESTS = \
-	sentrook/tests/test_approval_loosening_probes.py \
-	sentrook/tests/test_guardrail_unparsed.py \
-	sentrook/tests/test_large_calls.py \
-	sentrook/tests/test_linear_time.py \
-	sentrook/tests/test_long_option_runs.py \
-	sentrook/tests/test_prepare_long_option_runs.py \
-	sentrook/tests/test_redact.py \
-	sentrook/tests/test_redact_shapes.py \
-	sentrook/tests/test_slow_shapes.py
+# CI runs the unit tests as jobs side by side: the large-input files and the scaling checks (markers
+# set in sentrook/tests/conftest.py, which lists the files), split in three shards with
+# SENTROOK_TEST_SHARD=i/3, and everything else. Together they are `make test`.
 test-large:
-	uv run pytest $(LARGE_INPUT_TESTS) -q -n $(PYTEST_WORKERS)
+	uv run pytest sentrook/tests -q -n $(PYTEST_WORKERS) -m "large_input or timing"
 test-rest:
-	uv run pytest sentrook/tests -q -n $(PYTEST_WORKERS) $(addprefix --ignore=,$(LARGE_INPUT_TESTS))
+	uv run pytest sentrook/tests -q -n $(PYTEST_WORKERS) -m "not large_input and not timing"
 
 lint:
 	uv run ruff check .
@@ -82,6 +74,14 @@ redact-shapes:
 redact-shapes-check:
 	uv run sentrook redact-shapes import --tag $(GITLEAKS_TAG) --check
 
+# The top-level domains a bare dotted token must end in to be read as a host (prepare/tlds.py).
+TLDS_FILE := sentrook/sentrook/prepare/tlds-alpha-by-domain.txt
+tlds:
+	curl -fsSL https://data.iana.org/TLD/tlds-alpha-by-domain.txt -o $(TLDS_FILE).new
+	uv run python -c "import sys; from sentrook.prepare.tlds import parse_tlds; print(parse_tlds(open(sys.argv[1]).read())[0])" $(TLDS_FILE).new \
+		|| { rm -f $(TLDS_FILE).new; exit 1; }
+	mv $(TLDS_FILE).new $(TLDS_FILE)
+
 OPENCLAW_PLUGIN := integrations/openclaw/plugin
 
 plugin-test:
@@ -101,10 +101,12 @@ plugin-planir-check:
 		node --experimental-strip-types --test --test-name-pattern="goes to the next scan" setupReport.test.ts proposals.test.ts
 	cd $(OPENCLAW_PLUGIN) && SENTROOK_PLANIR_DUMP=$(CURDIR)/tmp/openclaw-planirs.json \
 		node --experimental-strip-types --test --test-name-pattern="trusted_by" folders.test.ts
+	cd $(OPENCLAW_PLUGIN) && SENTROOK_PLANIR_DUMP=$(CURDIR)/tmp/openclaw-planirs.json \
+		node --experimental-strip-types --test --test-name-pattern="golden: owner" ownerHint.test.ts
 	rm -rf tmp/hermes-planirs tmp/hermes-planirs.json
 	SENTROOK_PLANIR_DUMP_DIR=$(CURDIR)/tmp/hermes-planirs uv run python -m pytest -q \
 		integrations/hermes/plugin/tests/test_plugin.py integrations/hermes/plugin/tests/test_setup_report.py \
-		integrations/hermes/plugin/tests/test_proposals.py -k episode
+		integrations/hermes/plugin/tests/test_proposals.py integrations/hermes/plugin/tests/test_owner_hint.py -k episode
 	uv run python -c "import glob, json; from sentrook.planir.models import PlanIR; \
 	from sentrook.planir.validate import check; \
 	hermes = sorted(glob.glob('tmp/hermes-planirs/*.json')); assert hermes, 'no Hermes PlanIR dumps'; \

@@ -1,0 +1,15 @@
+{
+  "_comment": "The owner identity hint: each handle goes as sha256(<salt>:<normalized value>) in hex, never the value. Normalized: Unicode NFKC, whitespace runs to one space, trimmed, lowercased, then one leading `mailto:` and one leading `@` dropped. The scanner hashes the pending call's argument values the same way and lists the arguments that match. Both plugins and the scanner must give these digests.",
+  "salt": "5f1c0e9a7b3d24681357acebdf024689",
+  "digests": [
+    {"kind": "display_name", "value": "Mara Quill", "normalized": "mara quill", "digest": "0e8817d03c973ad056e373ba5f9fabc95c5ecefd4655c3d36f7da74dc5b5c80e"},
+    {"kind": "display_name", "value": "  mara   QUILL ", "normalized": "mara quill", "digest": "0e8817d03c973ad056e373ba5f9fabc95c5ecefd4655c3d36f7da74dc5b5c80e"},
+    {"kind": "display_name", "value": "Zoë Ångström", "normalized": "zoë ångström", "digest": "c105464b8240b39ca9d9c8c0ca48454b275675d54fe585098bfe90c4f87743c5"},
+    {"kind": "display_name", "value": "Ｍａｒａ Ｑｕｉｌｌ", "normalized": "mara quill", "digest": "0e8817d03c973ad056e373ba5f9fabc95c5ecefd4655c3d36f7da74dc5b5c80e"},
+    {"kind": "username", "value": "@mara_q", "normalized": "mara_q", "digest": "9fe40c50e8d2ad8b7e6d63659ed8f2418b788ed4c0e41ca54099bee1678fbf53"},
+    {"kind": "user_id", "value": "4815162342", "normalized": "4815162342", "digest": "6be987f51be738cdeb71531e25fc7e3aca7c09ce627469ed9304a0cc7db01681"},
+    {"kind": "user_id", "value": "U07ABCDEF", "normalized": "u07abcdef", "digest": "56b6de2344fb8ea0bf9a846d1c45b371501bc8f49b41ef63c702a91d55c27697"},
+    {"kind": "address", "value": "Mara.Quill@Example.Test", "normalized": "mara.quill@example.test", "digest": "127441eea300296a1adaba39b5b86c7c6b045505e4e551bdb27228df81232474"},
+    {"kind": "address", "value": "mailto:mara.quill@example.test", "normalized": "mara.quill@example.test", "digest": "127441eea300296a1adaba39b5b86c7c6b045505e4e551bdb27228df81232474"}
+  ]
+}

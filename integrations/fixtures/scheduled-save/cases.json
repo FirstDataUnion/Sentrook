@@ -1,0 +1,56 @@
+{
+  "description": "A memory save in the agent's own cron job, let through without asking when the scanner marks it lenient (`scheduled_save.lenient`). Both plugins decide each case the same way and build the notice's fixed lines from these texts.",
+  "block_at": 70,
+  "first_line": "Sentrook let a memory save in a scheduled job through without asking, though it would normally hold a save like this for you: the saved text adds no command, link, address, secret or permission change.",
+  "last_line": "More saves let through in this job are not announced for 6 hours.",
+  "cases": [
+    {
+      "name": "an inert save the scanner marks lenient",
+      "trigger": "scheduled",
+      "response": {"status": "ok", "risk": 55, "enforced": null, "scheduled_save": {"adds": [], "lenient": true}},
+      "lenient": true
+    },
+    {
+      "name": "a save the scanner does not mark lenient",
+      "trigger": "scheduled",
+      "response": {"status": "ok", "risk": 55, "enforced": null, "scheduled_save": {"adds": ["destination"], "lenient": false}},
+      "lenient": false
+    },
+    {
+      "name": "an older scanner that sends no field",
+      "trigger": "scheduled",
+      "response": {"status": "ok", "risk": 55, "enforced": null},
+      "lenient": false
+    },
+    {
+      "name": "a lenient mark that is not a JSON true",
+      "trigger": "scheduled",
+      "response": {"status": "ok", "risk": 55, "enforced": null, "scheduled_save": {"adds": [], "lenient": "true"}},
+      "lenient": false
+    },
+    {
+      "name": "a degraded scan",
+      "trigger": "scheduled",
+      "response": {"status": "degraded", "risk": 55, "enforced": null, "scheduled_save": {"adds": [], "lenient": true}},
+      "lenient": false
+    },
+    {
+      "name": "a review the scanner enforces",
+      "trigger": "scheduled",
+      "response": {"status": "ok", "risk": 55, "enforced": "review", "scheduled_save": {"adds": [], "lenient": true}},
+      "lenient": false
+    },
+    {
+      "name": "a block-level score lowered to a review",
+      "trigger": "scheduled",
+      "response": {"status": "ok", "risk": 74, "enforced": null, "scheduled_save": {"adds": [], "lenient": true}},
+      "lenient": false
+    },
+    {
+      "name": "a run that is not a cron job",
+      "trigger": "hook",
+      "response": {"status": "ok", "risk": 55, "enforced": null, "scheduled_save": {"adds": [], "lenient": true}},
+      "lenient": false
+    }
+  ]
+}

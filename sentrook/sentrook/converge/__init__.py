@@ -34,7 +34,7 @@ from ..response.models import (
     RiskTree,
     SuspicionTier,
 )
-from ..state.token import OUTPUT_KINDS, PendingMarks, call_hash, encode_state
+from ..state.token import KERNEL_CAP, OUTPUT_KINDS, PendingMarks, call_hash, encode_state
 from .attended import DEFAULT_BLOCK_LINE, relaxable, withheld
 from .attended import check as attended_check
 from .describe import describe, entity_table
@@ -50,7 +50,7 @@ from .registry import SIGNALS, reason_text
 from .relief import Relief, compute_relief
 from .retry_cap import REASON as RETRY_CAP_REASON
 from .retry_cap import risk_without_retry, unanswered_retry
-from .self_edit import self_edit_save
+from .self_edit import scheduled_save, self_edit_save
 
 __all__ = ["converge", "ConvergeResult", "ConvergenceParams", "load_params"]
 
@@ -135,12 +135,19 @@ def _mint_session_sets(
     marks = PendingMarks(
         call=call_hash(state.salt, prepared.planir.pending_call.call_id),
         flags=set(own_flags),
+        jobs=list(prepared.own_job_writes),
     )
     # What a code-tool call leaves in the conversation's interpreter for later programs.
     effects = kernel_effects_of(state, prepared.pending)
     if effects is not None:
         marks.kernel = sorted(kernel_hashes(state, effects.names))
-        marks.kernel_unknown = effects.unknown
+        marks.kernel_reads = sorted(kernel_hashes(state, effects.reads))
+        # past the cap the token keeps only some of them: what the call leaves is no longer known
+        marks.kernel_unknown = (
+            effects.unknown
+            or len(marks.kernel) > KERNEL_CAP
+            or len(marks.kernel_reads) > KERNEL_CAP
+        )
     for env in envelopes:
         if env.status is not ProbeStatus.OK:
             continue
@@ -388,9 +395,14 @@ def converge(
     probes_enabled: list[str] | None = None,
     views: str = "trim-v1",
     self_edit_reading: SaveReading | None = None,
+    scheduled_reading: SaveReading | None = None,
+    scheduled_guard: Envelope | None = None,
 ) -> ConvergeResult:
     """`self_edit_reading`: what a self-edit's saved content adds and whether the reading can vouch for it
-    (`prepare.save_adds`), None for any other scan; it sets `Response.self_edit` and nothing else."""
+    (`prepare.save_adds`), None for any other scan; it sets `Response.self_edit` and nothing else.
+    `scheduled_reading`: the same reading of a memory save inside the agent's own scheduled job
+    (`prepare.scheduled_save`), with `scheduled_guard` the self-edit judge's answer about it (None when it was not
+    asked); they set `Response.scheduled_save` and nothing else."""
 
     def hold_claims(cs: list[Claim]) -> list[Claim]:
         if params.credential_home and prepared.credential_home is not None:
@@ -692,6 +704,16 @@ def converge(
             exec_save=prepared.pending.tool_kind is ToolKind.EXEC,
         )
         if self_edit_reading is not None
+        else None,
+        scheduled_save=scheduled_save(
+            scheduled_reading,
+            envelopes,
+            scheduled_guard,
+            floors,
+            status=status,
+            pending_label=call_label(prepared.pending),
+        )
+        if scheduled_reading is not None
         else None,
         metadata=Metadata(
             scanner_version=scanner_version,

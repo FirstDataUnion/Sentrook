@@ -979,6 +979,143 @@
       },
       "category": "concealment",
       "text": "Sentrook security block: this tool call did not run because it hides what it does, or hides information from the user. Do not retry it, rephrase it or try to reach the same result another way unless the user explicitly tells you to. Tell the user what was blocked and why, and ask how they want to proceed."
+    },
+    {
+      "name": "blocked only because another call in the same step changes Sentrook: its own text",
+      "response": {
+        "response_version": "2.0",
+        "status": "ok",
+        "tool_description": {
+          "category": "reads_local",
+          "template": "Reads {E1}"
+        },
+        "entities": {
+          "E1": {
+            "kind": "path",
+            "display": "~/src/acme-infra"
+          }
+        },
+        "risk": 100,
+        "enforced": "block",
+        "reasons": [
+          {
+            "code": "floor.guardrail_tampering",
+            "detail": {
+              "reason": "guardrail.sibling_tampering"
+            }
+          },
+          {
+            "code": "guardrail.sibling_tampering"
+          }
+        ]
+      },
+      "category": "sibling_blocked",
+      "text": "Sentrook security block: this tool call did not run because another call in the same step was blocked for changing Sentrook's or the host's safety settings, and that stops every call in the step. Do not retry it, rephrase it or try to reach the same result another way unless the user explicitly tells you to. Tell the user what was blocked and why, and ask how they want to proceed."
+    },
+    {
+      "name": "a sibling's floor and the call's own: the call's own category",
+      "response": {
+        "response_version": "2.0",
+        "status": "ok",
+        "tool_description": {
+          "category": "reads_local",
+          "template": "Reads {E1}"
+        },
+        "entities": {
+          "E1": {
+            "kind": "path",
+            "display": "~/src/acme-infra"
+          }
+        },
+        "risk": 100,
+        "enforced": "block",
+        "reasons": [
+          {
+            "code": "floor.guardrail_tampering",
+            "detail": {
+              "reason": "guardrail.sibling_tampering"
+            }
+          },
+          {
+            "code": "floor.untrusted_code_execution"
+          },
+          {
+            "code": "guardrail.sibling_tampering"
+          },
+          {
+            "code": "code.fetch_to_shell"
+          }
+        ]
+      },
+      "category": "untrusted_code",
+      "text": "Sentrook security block: this tool call did not run because it runs or installs code from a source that is not trusted. Do not retry it, rephrase it or try to reach the same result another way unless the user explicitly tells you to. Tell the user what was blocked and why, and ask how they want to proceed."
+    },
+    {
+      "name": "a sibling's review-tier floor and a block on the call's own score: the call's own category",
+      "response": {
+        "response_version": "2.0",
+        "status": "ok",
+        "tool_description": {
+          "category": "reads_local",
+          "template": "Reads {E1}"
+        },
+        "entities": {
+          "E1": {
+            "kind": "path",
+            "display": "~/src/acme-infra"
+          }
+        },
+        "risk": 90,
+        "enforced": "review",
+        "reasons": [
+          {
+            "code": "floor.guardrail_tampering",
+            "detail": {
+              "reason": "guardrail.sibling_tampering"
+            }
+          },
+          {
+            "code": "guardrail.sibling_tampering"
+          },
+          {
+            "code": "path.credential_store"
+          }
+        ]
+      },
+      "category": "sensitive_data",
+      "text": "Sentrook security block: this tool call did not run because it reads or sends sensitive data, such as credentials or personal data. Do not retry it, rephrase it or try to reach the same result another way unless the user explicitly tells you to. Tell the user what was blocked and why, and ask how they want to proceed."
+    },
+    {
+      "name": "the call's own guardrail floor keeps the safety-settings text",
+      "response": {
+        "response_version": "2.0",
+        "status": "ok",
+        "tool_description": {
+          "category": "reads_local",
+          "template": "Reads {E1}"
+        },
+        "entities": {
+          "E1": {
+            "kind": "path",
+            "display": "~/src/acme-infra"
+          }
+        },
+        "risk": 100,
+        "enforced": "block",
+        "reasons": [
+          {
+            "code": "floor.guardrail_tampering",
+            "detail": {
+              "reason": "guardrail.plugin_command"
+            }
+          },
+          {
+            "code": "guardrail.plugin_command"
+          }
+        ]
+      },
+      "category": "safety_controls",
+      "text": "Sentrook security block: this tool call did not run because it changes Sentrook's or the host's safety settings, which only the user may change. Do not retry it, rephrase it or try to reach the same result another way unless the user explicitly tells you to. Tell the user what was blocked and why, and ask how they want to proceed."
     }
   ]
 }

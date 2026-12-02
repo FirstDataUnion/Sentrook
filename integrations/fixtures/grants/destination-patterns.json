@@ -1,6 +1,6 @@
 {
-  "_comment": "Destination grant patterns as typed after `grant destination` (or written in the config, or bound as a channel), and whether Sentrook takes them (`ok`). A wildcard that can reach a host or a mail domain may only be `*.` and one registrable domain: at least two labels, not a suffix many owners share (`com`, `co.uk`, `com.au`, `ne.jp`, a common shared-hosting suffix such as `github.io`, or a domain above one such as `amazonaws.com`) and not part of an address written in numbers, read as a credential grant reads its host; or `*.` and a name that never resolves on the public internet (`lan`, `local`, `internal`, `localhost`, `home.arpa`, `test`, `example`, `invalid`). A wildcard in a channel's name or id after a platform prefix or `#`, or in the name before an `@`, is fine. A pattern with nothing literal is refused too. The scanner (`prepare.grants.destination_ok`: such a grant is reported as lapsed, `too_broad`, and covers nothing) and both plugins (the grant command refuses it with `refusal`, {pattern} replaced by the pattern as typed; a config grant with it is never sent) must agree on every case. `target`: a host, mail address (with `@`) or channel (with a platform prefix or `#`) the pattern's glob reaches; the scanner covers it only when the pattern is `ok`. `scanner_only`: a case only the scanner checks (with `note` saying why); the plugins take the pattern as typed and Sentrook ignores it.",
-  "refusal": "\"{pattern}\" is too broad for a destination grant: a wildcard may cover only one registrable domain (*.example.com), a channel's name (discord:#ops-*) or the name before an @ (*@example.com), never a suffix many owners share, such as *.com or *.co.uk.",
+  "_comment": "Destination grant patterns as typed after `grant destination` (or written in the config, or bound as a channel), and whether Sentrook takes them (`ok`). A wildcard that can reach a host or a mail domain may only be `*.` and one registrable domain: at least two labels, not a suffix many owners share (`com`, `co.uk`, `com.au`, `ne.jp`, a common shared-hosting suffix such as `github.io`, or a domain above one such as `amazonaws.com`; under `amazonaws.com`, `amazonaws.com.cn` and `on.aws`, the wildcard must be followed by one customer's own label and then only AWS service and region labels, at least one of them a service, so `*.example-bucket.s3.amazonaws.com` is taken and `*.us-east-1.amazonaws.com` is not) and not part of an address written in numbers, read as a credential grant reads its host; or `*.` and a name that never resolves on the public internet (`lan`, `local`, `internal`, `localhost`, `home.arpa`, `test`, `example`, `invalid`). A wildcard in a channel's name or id after a platform prefix or `#`, or in the name before an `@`, is fine. A pattern with nothing literal is refused too. The scanner (`prepare.grants.destination_ok`: such a grant is reported as lapsed, `too_broad`, and covers nothing) and both plugins (the grant command refuses it with `refusal`, {pattern} replaced by the pattern as typed, in a code span; a config grant with it is never sent) must agree on every case. `target`: a host, mail address (with `@`) or channel (with a platform prefix or `#`) the pattern's glob reaches; the scanner covers it only when the pattern is `ok`. `stored`: the pattern the grant command stores when it differs from the one typed (`@example.com` means any address at that domain, `*@example.com`; the scanner reads it the same way). `scanner_only`: a case only the scanner checks (with `note` saying why); the plugins take the pattern as typed and Sentrook ignores it.",
+  "refusal": "`{pattern}` is too broad for a destination grant: a wildcard may cover only one registrable domain (`*.example.com`), a channel's name (`discord:#ops-*`) or the name before an @ (`*@example.com`), never a suffix many owners share, such as `*.com` or `*.co.uk`.",
   "cases": [
     {
       "typed": "*.com",
@@ -145,6 +145,71 @@
       "target": "someone-elses-bucket.s3.amazonaws.com"
     },
     {
+      "typed": "*.us-east-1.amazonaws.com",
+      "ok": false,
+      "target": "someone-elses-api.execute-api.us-east-1.amazonaws.com"
+    },
+    {
+      "typed": "*.eu-west-2.elb.amazonaws.com",
+      "ok": false,
+      "target": "someone-elses-lb-123.eu-west-2.elb.amazonaws.com"
+    },
+    {
+      "typed": "*.elb.amazonaws.com",
+      "ok": false,
+      "target": "someone-elses-lb-123.eu-west-2.elb.amazonaws.com"
+    },
+    {
+      "typed": "*.execute-api.us-east-1.amazonaws.com",
+      "ok": false,
+      "target": "someone-elses-api.execute-api.us-east-1.amazonaws.com"
+    },
+    {
+      "typed": "*.compute-1.amazonaws.com",
+      "ok": false,
+      "target": "ec2-203-0-113-9.compute-1.amazonaws.com"
+    },
+    {
+      "typed": "*.us-west-2.compute.amazonaws.com",
+      "ok": false,
+      "target": "ec2-203-0-113-9.us-west-2.compute.amazonaws.com"
+    },
+    {
+      "typed": "*.s3-website-us-east-1.amazonaws.com",
+      "ok": false,
+      "target": "someone-elses-bucket.s3-website-us-east-1.amazonaws.com"
+    },
+    {
+      "typed": "*.unlisted-service.us-east-1.amazonaws.com",
+      "ok": false,
+      "target": "someone-else.unlisted-service.us-east-1.amazonaws.com"
+    },
+    {
+      "typed": "*.lambda-url.us-east-1.on.aws",
+      "ok": false,
+      "target": "someone-elses-fn.lambda-url.us-east-1.on.aws"
+    },
+    {
+      "typed": "*.on.aws",
+      "ok": false,
+      "target": "someone-elses-fn.lambda-url.us-east-1.on.aws"
+    },
+    {
+      "typed": "*.amazonaws.com.cn",
+      "ok": false,
+      "target": "someone-elses-api.execute-api.cn-north-1.amazonaws.com.cn"
+    },
+    {
+      "typed": "*.cn-north-1.amazonaws.com.cn",
+      "ok": false,
+      "target": "someone-elses-api.execute-api.cn-north-1.amazonaws.com.cn"
+    },
+    {
+      "typed": "*.execute-api.cn-north-1.amazonaws.com.cn",
+      "ok": false,
+      "target": "someone-elses-api.execute-api.cn-north-1.amazonaws.com.cn"
+    },
+    {
       "typed": "*.workers.dev",
       "ok": false,
       "target": "someone-else.workers.dev"
@@ -258,6 +323,23 @@
       "target": "someone@example.com"
     },
     {
+      "typed": "@example.com",
+      "ok": true,
+      "stored": "*@example.com",
+      "target": "someone@example.com"
+    },
+    {
+      "typed": "@*.example.com",
+      "ok": true,
+      "stored": "*@*.example.com",
+      "target": "someone@mail.example.com"
+    },
+    {
+      "typed": "@*.com",
+      "ok": false,
+      "target": "someone@example-attacker.com"
+    },
+    {
       "typed": "someone@*.example.com",
       "ok": true,
       "target": "someone@mail.example.com"
@@ -283,6 +365,16 @@
       "target": "slack:C0B0QV5434G"
     },
     {
+      "typed": "channel:1498*",
+      "ok": true,
+      "target": "channel:1498333845953712258"
+    },
+    {
+      "typed": "#1498*",
+      "ok": true,
+      "target": "channel:1498333845953712258"
+    },
+    {
       "typed": "discord:*",
       "ok": true,
       "target": "discord:#daily-brief"
@@ -291,6 +383,41 @@
       "typed": "*.myname.github.io",
       "ok": true,
       "target": "docs.myname.github.io"
+    },
+    {
+      "typed": "example-api.execute-api.us-east-1.amazonaws.com",
+      "ok": true,
+      "target": "example-api.execute-api.us-east-1.amazonaws.com"
+    },
+    {
+      "typed": "*.example-api.execute-api.us-east-1.amazonaws.com",
+      "ok": true,
+      "target": "example-api.execute-api.us-east-1.amazonaws.com"
+    },
+    {
+      "typed": "*.example-bucket.s3.amazonaws.com",
+      "ok": true,
+      "target": "example-bucket.s3.amazonaws.com"
+    },
+    {
+      "typed": "*.example-bucket.s3.eu-west-1.amazonaws.com",
+      "ok": true,
+      "target": "example-bucket.s3.eu-west-1.amazonaws.com"
+    },
+    {
+      "typed": "*.example-lb-123.eu-west-2.elb.amazonaws.com",
+      "ok": true,
+      "target": "example-lb-123.eu-west-2.elb.amazonaws.com"
+    },
+    {
+      "typed": "*.example-fn.lambda-url.us-east-1.on.aws",
+      "ok": true,
+      "target": "example-fn.lambda-url.us-east-1.on.aws"
+    },
+    {
+      "typed": "*.example-api.execute-api.cn-north-1.amazonaws.com.cn",
+      "ok": true,
+      "target": "example-api.execute-api.cn-north-1.amazonaws.com.cn"
     },
     {
       "typed": "*.example.co.jp",

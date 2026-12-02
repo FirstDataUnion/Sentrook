@@ -87,6 +87,29 @@ SHARED_HOSTING = frozenset(
         "eu.com",
     }
 )
+#: Domains under which AWS names each customer's endpoint inside a service and a region
+#: (`<bucket>.s3.amazonaws.com`, `<id>.execute-api.us-east-1.amazonaws.com`, `<id>.lambda-url.us-east-1.on.aws`).
+AWS_DOMAINS = ("amazonaws.com", "amazonaws.com.cn", "on.aws")
+#: An AWS region label (`us-east-1`, `eu-west-2`, `us-gov-west-1`).
+_AWS_REGION = re.compile(r"[a-z]{2}(?:-gov|-iso[a-z]?)?-[a-z]+-[0-9]+")
+#: Labels that name an AWS service in a customer's endpoint; a label starting `s3-` (`s3-website-us-east-1`) is one
+#: too. Not every service: a wildcard under one missing here is refused, never taken. Sentrook keeps the same list.
+AWS_SERVICES = frozenset(
+    {
+        "s3",
+        "dualstack",
+        "elb",
+        "execute-api",
+        "compute",
+        "compute-1",
+        "rds",
+        "redshift",
+        "es",
+        "ecr",
+        "dkr",
+        "lambda-url",
+    }
+)
 #: Names that never resolve on the public internet (local networks, reserved for tests and examples): a destination
 #: wildcard over one reaches no one else's server.
 PRIVATE_USE = frozenset(
@@ -97,7 +120,8 @@ _NOT_LITERAL_CHARS = frozenset("*?/~.@:#_-")
 _GLOB = re.compile(r"[*?\[\]]")
 #: A chat platform in front of a channel (`discord:`, `channel:`), not a URL scheme.
 _PLATFORM_PREFIX = re.compile(r"[a-z][a-z0-9_-]*:(?!//)")
-#: Why a destination grant that `destination_ok` refuses is never sent.
+#: Why a destination grant that `destination_ok` refuses, or a provider grant that `provider_ok` refuses, is never
+#: sent.
 TOO_BROAD = "too broad"
 FOLDER_BY_COMMAND = "set folder grants with the grant command"
 
@@ -117,8 +141,34 @@ def credential_pattern_ok(pattern: str) -> bool:
         return False
     if any(s == base or s.endswith("." + base) for s in SHARED_HOSTING):
         return False
-    # an S3 endpoint in a region or another form (`s3.eu-west-1.amazonaws.com`)
-    return not (base.startswith(("s3.", "s3-")) and base.endswith(".amazonaws.com"))
+    # a region or service on AWS (`us-east-1.amazonaws.com`, `s3.eu-west-1.amazonaws.com`)
+    return not _aws_wildcard_too_broad(base)
+
+
+def _aws_service(label: str) -> bool:
+    return label in AWS_SERVICES or label.startswith("s3-")
+
+
+def _aws_shared_label(label: str) -> bool:
+    return _aws_service(label) or _AWS_REGION.fullmatch(label) is not None
+
+
+def _aws_wildcard_too_broad(base: str) -> bool:
+    """`base` (what follows `*.`) is on an AWS domain and does not name one customer: one name must come first that is
+    not a service or region, then only service and region labels, at least one of them a service
+    (`example-bucket.s3.amazonaws.com`). A region or service with nothing in front (`us-east-1.amazonaws.com`,
+    `execute-api.us-east-1.amazonaws.com`) holds many customers' endpoints."""
+    for domain in AWS_DOMAINS:
+        if base == domain or base.endswith("." + domain):
+            head = base[: -len(domain)].rstrip(".")
+            labels = head.split(".") if head else []
+            if not labels or _aws_shared_label(labels[0]):
+                return True
+            rest = labels[1:]
+            return not (
+                all(_aws_shared_label(lb) for lb in rest) and any(_aws_service(lb) for lb in rest)
+            )
+    return False
 
 
 def wildcard_domain_ok(pattern: str) -> bool:
@@ -155,6 +205,22 @@ def _host_glob_ok(host: str) -> bool:
     return host.startswith("*.") and (host[2:] in PRIVATE_USE or wildcard_domain_ok(host))
 
 
+def mail_domain_pattern(pattern: str) -> str:
+    """A destination pattern written as `@` and a mail domain (`@example.com`) as Sentrook reads it,
+    `*@example.com`: any address at that domain. A domain has a dot and no `:` or `/`: `@ops` and
+    `@alice:matrix.org` are chat handles, kept as written, as is any other pattern."""
+    pat = pattern.strip()
+    domain = pat[1:]
+    if (
+        pat.startswith("@")
+        and "." in domain
+        and not any(c in domain for c in "@:/")
+        and not any(c.isspace() for c in domain)
+    ):
+        return "*" + pat
+    return pattern
+
+
 def destination_ok(pattern: str) -> bool:
     """A destination pattern Sentrook takes: something literal, and a wildcard that can reach a host or a mail domain
     only as `*.` and one registrable domain (`wildcard_domain_ok`), never over a suffix many owners share (`*.com`,
@@ -174,6 +240,43 @@ def destination_ok(pattern: str) -> bool:
     if prefix and "." not in rest:
         return True  # a channel's name or id: `slack:C0B*`, `channel:ops-*`
     return _host_glob_ok(rest)
+
+
+_REMOTE_PORT = re.compile(r"[^:]*:(?:[0-9]*|\*)")
+
+
+def provider_pattern(pattern: str) -> str:
+    """A provider grant's pattern read as identities are: a `remote:` one loses its port and IPv6
+    brackets. One with no host written (`remote:*:8200`) is left as it is, so it never widens to
+    every server."""
+    if pattern[:7].lower() != "remote:":
+        return pattern
+    raw = pattern.strip().lower()
+    host = raw[7:]
+    if host.startswith("[") and "]" in host:
+        host = host[1 : host.index("]")]
+    elif _REMOTE_PORT.fullmatch(host):
+        host = host.rsplit(":", 1)[0]
+    host = host.rstrip(".")
+    return "remote:" + host if host.strip("*?[]") else raw
+
+
+def provider_ok(pattern: str) -> bool:
+    """A remote MCP server's provider pattern (`remote:<host>`, read without its port or IPv6 brackets) Sentrook
+    takes: its host may use a wildcard only as a destination's host may (`remote:*.example.com`, never `remote:*.com`
+    or `remote:*.vercel.app`). Other provider patterns are passed on as typed: Sentrook itself refuses one that
+    would match everything."""
+    pat = pattern.strip().lower()
+    if not pat.startswith("remote:"):
+        return True
+    return _host_glob_ok(provider_pattern(pat)[7:])
+
+
+def grant_too_broad(kind: str, pattern: str) -> bool:
+    """A destination or provider grant Sentrook would ignore as too broad (`destination_ok`, `provider_ok`)."""
+    return (kind == "destination" and not destination_ok(pattern)) or (
+        kind == "provider" and not provider_ok(pattern)
+    )
 
 
 #: The setting that hides calls from `why`, notices and the dashboard. `dashboard_show_calls`, which only turned the
@@ -397,8 +500,8 @@ def parse_grants(raw: Any) -> list[dict[str, Any]]:
 
 
 def parse_config_grants(raw: Any) -> tuple[list[dict[str, Any]], dict[int, str]]:
-    """The settings' grants, and why each one that is never sent is not (see `PluginConfig`). A destination grant
-    Sentrook would ignore as too broad (`destination_ok`) is kept in the list, so the others keep their numbers, and is
+    """The settings' grants, and why each one that is never sent is not (see `PluginConfig`). A destination or provider
+    grant Sentrook would ignore as too broad (`grant_too_broad`) is kept in the list, so the others keep their numbers, and is
     never sent."""
     grants: list[dict[str, Any]] = []
     unsent: dict[int, str] = {}
@@ -406,7 +509,7 @@ def parse_config_grants(raw: Any) -> tuple[list[dict[str, Any]], dict[int, str]]
         parsed = parse_grants([g])
         if not parsed:
             continue
-        too_broad = parsed[0]["kind"] == "destination" and not destination_ok(parsed[0]["pattern"])
+        too_broad = grant_too_broad(parsed[0]["kind"], parsed[0]["pattern"])
         # trusting a folder records what it holds, which only the grant command and the setup screen do
         folder = parsed[0]["kind"] == "folder"
         if why := (

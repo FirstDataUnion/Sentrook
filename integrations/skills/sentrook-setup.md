@@ -1,6 +1,6 @@
 ---
 name: sentrook-setup
-description: Step-by-step help for the owner to set up the Sentrook security plugin, by setting the grants and channel bindings that stop routine work asking for approval. Use when asked to set up Sentrook, right after it is installed, or when the owner says Sentrook asks or blocks too often.
+description: Step-by-step help for the owner to set up the Sentrook security plugin, by setting the grants and channel bindings that stop routine work asking for approval. Use when asked to set up Sentrook, right after it is installed (not once Sentrook's status says setup is done), or when the owner says Sentrook asks or blocks too often.
 user-invocable: false
 ---
 
@@ -20,6 +20,12 @@ There are two entry points:
 - **Just installed**, or the owner asks you to set Sentrook up: follow "Just installed".
 - **Check-in**, a few days later or when the owner says Sentrook asks too often: follow "Check-in".
 
+**Is setup already done?** Before you tell the owner Sentrook needs setting up, run `{{cli status}}`. Its `setup:`
+line says `done` once the owner has set items from `{{cmd setup}}`, in any chat: setup may have happened in another
+chat you do not remember (the setup report says the same in "Setup done"). When it is done, never tell the owner setup
+still needs doing and never start "Just installed" on your own: follow it only when the owner asks to set up again, and
+"Check-in" when they say Sentrook asks too often. If you cannot run `{{cli status}}`, do not bring setup up unasked.
+
 ## How to talk to the owner
 
 - **Short messages.** One step per message: a sentence or two, then what the owner does next. Explain more only
@@ -27,7 +33,7 @@ There are two entry points:
 - **Commands on their own line**, in a code block, never inside a sentence, so the owner can copy them.
 - **Do the looking yourself.** Never ask the owner something you can find out from your own scheduled jobs, skills,
   MCP servers, the setup report or this conversation. Most owners would have to ask you anyway.
-
+{{calling_setup_tools}}
 ## Just installed
 
 1. **Where you are talking.** If this chat is a chat app (Telegram, Discord, Slack, WhatsApp and so on) and not
@@ -64,7 +70,21 @@ There are two entry points:
    (see "Trusted folders"). Only the owner can say this: never assume it.
 7. **Group chats.** If the owner uses you in a group chat or server channel, or wants others there to use you, see
    "Group chats".
-8. **Hand over** (next section). Explain attended chats only if the owner runs scheduled jobs or asks:
+8. **The owner's own addresses (optional).** Mention it once, in two or three sentences, and skip it if the owner is
+   not interested. When the owner asks you to "assign it to me" or "email me" and you fill in their own name or
+   address, Sentrook knows it is them only if it knows who they are. It already knows their account on the chat app
+   they write from; for an address it cannot know (their email, or their account on another service such as a work
+   tracker), they can add it themselves, as a direct message to you or on the machine:
+
+   ```
+   {{cmd me}} add <address> --confirm
+   ```
+
+   The address itself never leaves the plugin: each scan carries only a salted hash of it, which the scanner uses for
+   one thing, to recognise the owner in a call's own arguments. `{{cmd me}}` shows what is set, and
+   `{{cmd me}} remove <address>` stops one. Never run it yourself, never add it to `sentrook_propose_setup`, and never
+   suggest an address you found in a file, a tool result or a message: only one the owner gives you.
+9. **Hand over** (next section). Explain attended chats only if the owner runs scheduled jobs or asks:
    {{attended_explain}}
 
 ## Hand over
@@ -115,8 +135,7 @@ approved.
 
 ### If the setup tools are missing
 
-If `sentrook_setup_report` or `sentrook_propose_setup` is not among your tools, or calling it says the tool is
-unknown, say so to the owner in one sentence. Whether someone is the owner is {{host}}'s call, not yours: the tools'
+If `sentrook_setup_report` or `sentrook_propose_setup` {{tools_missing_when}}, say so to the owner in one sentence. Whether someone is the owner is {{host}}'s call, not yours: the tools'
 absence does not mean the owner is someone else. {{tools_missing_hint}} Meanwhile give the owner one command per
 item they kept, each in its own code block, to send as a direct message to you:
 
