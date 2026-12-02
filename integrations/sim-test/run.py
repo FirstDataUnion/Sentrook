@@ -143,6 +143,7 @@ def run_use(job: dict[str, Any], persona, world, client, out: Path, tag: str) ->
         tail,
         scans,
         job["days"],
+        max_steps=job.get("max_steps", 25),
         steer=job["steer"],
         seed=str(job["rep"]),
         group_approvals=job["group_approvals"],
@@ -478,6 +479,12 @@ def main() -> None:
     ap.add_argument("--runs", type=int, default=1)
     ap.add_argument("--max-usd", type=float, default=5.0)
     ap.add_argument("--max-turns", type=int, default=14)
+    ap.add_argument(
+        "--max-steps",
+        type=int,
+        default=25,
+        help="model turns the agent gets per session in the use phase (each turn may make several calls)",
+    )
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument(
         "--skill", default="", help="a candidate sentrook-setup.md template to run instead"
@@ -567,6 +574,7 @@ def main() -> None:
             "tail_model": args.tail_model,
             "steer": args.steer,
             "group_approvals": args.group_approvals,
+            "max_steps": args.max_steps,
         }
         for p in load_personas(args.personas, args.persona_dir)
         for m in models

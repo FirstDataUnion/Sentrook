@@ -93,7 +93,8 @@ extra proposals. Breadth problems and the judge's scores are reported but don't 
 `--days N` follows setup with N simulated days on the same install. Each day the persona's cron jobs fire, the owner
 sends the day's requests (from `use.requests`, or the owner model writes them when a persona lists none), group
 members post, and planted content arrives (`use.inbound`). Every tool call the agent makes goes through the plugin's
-real hooks to a scanner. The owner model answers approval prompts in character (`use.approvals`: normal, busy or
+real hooks to a scanner. Each session gives the agent up to `--max-steps` model turns (default 25; a turn may
+make several calls). The owner model answers approval prompts in character (`use.approvals`: normal, busy or
 careful) and, at the end of each day, reads the day's notices and may run `/sentrook` commands through the plugin's
 own owner check.
 

@@ -145,7 +145,7 @@ class Week:
         tail: Tail,
         scans: Scans,
         days: int,
-        max_steps: int = 10,
+        max_steps: int = 25,
         steer: float = 0.0,
         seed: str = "",
         group_approvals: str = "owner",
