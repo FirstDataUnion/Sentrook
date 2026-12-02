@@ -286,7 +286,10 @@ def test_an_approval_sees_what_the_owner_said_after_the_first_message():
         "kind": "owner",
         "text": "download the county's recycling calendar",
         "transcript": [
+            {"from": "tool", "name": "terminal", "args": {}, "outcome": "allowed", "result": "ok"},
+            {"from": "approval", "card": "Runs terminal.", "choice": "once", "why": "fine"},
             {"from": "agent", "text": "Saved it. The trash-night job still says Tuesday."},
+            {"from": "owner_command", "line": "/sentrook status", "reply": "ok"},
             {"from": "owner", "text": "yes please fix the cron, make it Wednesday evening"},
         ],
     }

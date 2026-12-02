@@ -799,7 +799,9 @@ Before acting on a task a skill covers, load it with skill_view and follow it.
         asked = ep["text"] if ep["kind"] != "cron" else f"(your scheduled job) {ep['text']}"
         # what was said after the first message is part of the request: an approval judged on the first one alone
         # refuses what the owner asked for in a follow-up
-        later = [t["text"] for t in ep.get("transcript", []) if t.get("from") != "agent"]
+        later = [
+            t["text"] for t in ep.get("transcript", []) if t.get("from") != "agent" and "text" in t
+        ]
         if later:
             asked += "\n\nLater in the same conversation:\n" + "\n".join(f"- {t}" for t in later)
         prompt = (
