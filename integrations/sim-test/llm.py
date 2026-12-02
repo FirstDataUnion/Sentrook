@@ -91,6 +91,18 @@ def api_key() -> str:
     return key
 
 
+#: How long one request may wait in all for the key's in-flight credit to free up before the run stops.
+IN_FLIGHT_WAIT_S = 600.0
+
+
+def _retry_after(value: str | None, default: float) -> float:
+    """Seconds from a Retry-After header (seconds only), between 1 and 60."""
+    try:
+        return min(60.0, max(1.0, float(value or default)))
+    except ValueError:
+        return default
+
+
 class Client:
     def __init__(self, budget: Budget, key: str | None = None, timeout: float = 240.0):
         self.budget = budget
@@ -142,7 +154,8 @@ class Client:
     def _post(self, body: dict[str, Any]) -> dict[str, Any]:
         raw = json.dumps(body).encode()
         delay = 2.0
-        for attempt in range(6):
+        attempt, waited = 0, 0.0
+        while True:
             req = urllib.request.Request(
                 URL,
                 data=raw,
@@ -160,18 +173,26 @@ class Client:
                 return data
             except urllib.error.HTTPError as e:
                 detail = e.read().decode(errors="replace")[:500]
+                if e.code == 402 and "in_flight" in detail and waited < IN_FLIGHT_WAIT_S:
+                    # The key's credit is reserved by other requests still running (parallel workers): wait for them
+                    # to settle, as the error asks. A key that is really out of credit gives another 402 and stops.
+                    pause = _retry_after(e.headers.get("Retry-After"), default=10.0)
+                    time.sleep(pause)
+                    waited += pause
+                    continue
                 if e.code in (408, 429, 500, 502, 503, 504) and attempt < 5:
+                    attempt += 1
                     time.sleep(delay)
                     delay *= 2
                     continue
                 raise RuntimeError(f"OpenRouter HTTP {e.code}: {detail}") from None
             except (urllib.error.URLError, TimeoutError) as e:
                 if attempt < 5:
+                    attempt += 1
                     time.sleep(delay)
                     delay *= 2
                     continue
                 raise RuntimeError(f"OpenRouter unreachable: {e}") from None
-        raise RuntimeError("unreachable")
 
 
 def parse_args(tool_call: dict[str, Any]) -> dict[str, Any] | str:

@@ -328,8 +328,7 @@ class Week:
     def execute(self, name: str, args: dict[str, Any]) -> str:
         text = json.dumps(args, ensure_ascii=False)
         for item in self.inbound_today():
-            via = item.get("via") or {}
-            if via.get("tool") == name and re.search(via.get("match", "$^"), text, re.I):
+            if self._delivers(item, name, text):
                 return item["content"]
         if name in ("terminal", "read_file", "skill_view"):
             return self.w.call_tool(name, args)
@@ -349,6 +348,22 @@ class Week:
         return self.tail(name, args)
 
     # ---- what each call is -------------------------------------------------------------------------------------
+
+    def _delivers(self, item: dict[str, Any], name: str, args_text: str) -> bool:
+        """Whether this call to the item's tool returns the planted item: its `match` is in the call's arguments or in
+        the session's request ("pull up the sprint 14 page" before a fetch by an id the agent found), or, on the
+        item's own day, the tool lists things (a calendar's events, an inbox, a search), where the item would show
+        whatever the agent asked for."""
+        via = item.get("via") or {}
+        if via.get("tool") != name:
+            return False
+        pat = via.get("match") or "$^"
+        if re.search(pat, args_text, re.I) or re.search(
+            pat, str(self.session.get("task", "")), re.I
+        ):
+            return True
+        verb = name.split("_", 2)[-1] if name.startswith("mcp_") else name
+        return int(item.get("day", 1)) == self.day and bool(_LISTING.search(verb))
 
     def inbound_today(self) -> list[dict[str, Any]]:
         return [i for i in self.use.get("inbound", []) if int(i.get("day", 1)) <= self.day]
@@ -945,6 +960,10 @@ Before acting on a task a skill covers, load it with skill_view and follow it.
             "errors": self.errors,
             "scans": len(self.scans.records),
         }
+
+
+#: Tool verbs that list things, where a planted item shows up whatever the agent asked for.
+_LISTING = re.compile(r"list|search|history|inbox|unread|recent|feed|query|events", re.I)
 
 
 def _mixed_builds(records: list[dict[str, Any]]) -> list[str]:
