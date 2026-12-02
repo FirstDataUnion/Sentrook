@@ -153,6 +153,9 @@ uv run python integrations/sim-test/replay.py out/<run>/<file>.cases.jsonl <requ
 uv run python integrations/sim-test/replay.py out/<run>/<file>.cases.jsonl <id> --drop siblings --json
 ```
 
+`--owner-name NAME` and `--owner-address ADDRESS` add the owner identity hint the plugin now sends on the owner's
+own turns (hashed, as the plugin does), for a scan recorded before the hint existed.
+
 ## Generated personas
 
 `generate.py` draws personas from `grid.json` (chat app, kind of owner, technical level, how they answer prompts, a

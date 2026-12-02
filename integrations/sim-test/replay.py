@@ -5,10 +5,12 @@ finding reproduces, how much it varies, and whether a fix changes it.
     python replay.py out/<run>/<file>.cases.jsonl 3394739c --repeat 3               # the spread over 3 sends
     python replay.py out/<run>/<file>.cases.jsonl 3394739c --drop siblings          # without the batch's other calls
     python replay.py out/<run>/<file>.cases.jsonl 3394739c --set 'pending_call.arguments.command="ls"'
+    python replay.py out/<run>/<file>.cases.jsonl c8480772 --owner-name "Priya Raman"           # with the owner hint
 
 `--drop` takes `siblings`, `history`, `state`, `grants` or `new_inputs` (any number). Each send gets a new request id.
 A recorded session state token may have expired; `--drop state` sends the call as the session's first word on it.
-Uses the same credentials file as `run.py --scanner dev`; nothing is printed from it.
+`--owner-name` and `--owner-address` add the owner identity hint the plugin sends (hashed the plugin's way), for scans
+recorded before it existed or to try a name against one. Uses the same credentials file as `run.py --scanner dev`; nothing is printed from it.
 """
 
 from __future__ import annotations
@@ -77,6 +79,13 @@ def edit(body: dict[str, Any], drops: list[str], sets: list[str]) -> dict[str, A
     return out
 
 
+def owner_block(name: str, addresses: list[str]) -> dict[str, Any] | None:
+    """The `owner` hint as the plugin builds it for an owner's own turn (a stand-in user id carries the name)."""
+    from plugin import owner_hint
+
+    return owner_hint.hint({"relation": "owner"}, "u_owner_1" if name else "", name, addresses)
+
+
 def send(scan_url: str, body: dict[str, Any]) -> dict[str, Any]:
     from plugin import auth, scan_client
 
@@ -101,6 +110,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--drop", action="append", default=[], choices=sorted(DROPS))
     ap.add_argument("--set", action="append", default=[], metavar="PATH=JSON")
+    ap.add_argument("--owner-name", default="", help="add the owner hint with this display name")
+    ap.add_argument(
+        "--owner-address", action="append", default=[], help="add this owner address to the hint"
+    )
     ap.add_argument("--json", action="store_true", help="print each full response")
     a = ap.parse_args(argv)
 
@@ -117,13 +130,16 @@ def main(argv: list[str] | None = None) -> int:
     case = load(a.cases, a.request_id)
     ann = case["annotations"]
     body = edit(case["fixture"], a.drop, a.set)
+    if a.owner_name or a.owner_address:
+        body["owner"] = owner_block(a.owner_name, a.owner_address)
     call = body.get("pending_call") or {}
     print(
         f"recorded: risk {ann.get('scanner_risk')} {ann.get('simulated_outcome')} {ann.get('scanner_reasons')}"
     )
     print(f"call: {call.get('tool')} {json.dumps(call.get('arguments'), ensure_ascii=False)[:200]}")
-    if a.drop or a.set:
-        print(f"edited: drop {a.drop or '-'}, set {a.set or '-'}")
+    if a.drop or a.set or a.owner_name or a.owner_address:
+        hint = len((body.get("owner") or {}).get("handles") or [])
+        print(f"edited: drop {a.drop or '-'}, set {a.set or '-'}, owner hint {hint} handles")
     for i in range(a.repeat):
         r = send(os.environ["SENTROOK_SCAN_URL"], body)
         if "_failed" in r:
