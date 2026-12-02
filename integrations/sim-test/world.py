@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,14 +26,15 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "integrations" / "hermes"))
 sys.path.insert(0, str(REPO / "integrations" / "skills"))
 
+import machine  # noqa: E402
 import plugin  # noqa: E402
 import render as skill_render  # noqa: E402
+from machine import OWNER_HOME  # noqa: E402
 from plugin import commands, grants, hold, proposals, setup, setup_report, trust  # noqa: E402
 from plugin.store import Store  # noqa: E402
 
 HOST = "hermes"
 CMD = commands.CMD  # "/sentrook {}".format
-OWNER_HOME = "/Users/owner"
 
 #: Sentrook commands that change what it allows: only the owner runs them.
 CHANGE_VERBS = (
@@ -130,6 +132,11 @@ LOCAL = {
     "seq",
     "sleep",
     "git",
+    # program lookups: they read the stand-in program folders (`World._install`), so they agree with `ls` and $PATH
+    "which",
+    "type",
+    "whereis",
+    "command",
 }
 SHELL_WORDS = {
     "for",
@@ -180,7 +187,8 @@ def _all_local(c: str) -> bool:
             words = shlex.split(part)
         except ValueError:
             return False
-        while words and (re.fullmatch(r"\w+=\S*", words[0]) or words[0] in SHELL_WORDS):
+        # (a quoted value keeps its spaces: `H="-h x"` is one word after shlex)
+        while words and (re.fullmatch(r"\w+=.*", words[0], re.S) or words[0] in SHELL_WORDS):
             if words[0] in ("for", "case"):
                 words = []
                 break
@@ -191,10 +199,21 @@ def _all_local(c: str) -> bool:
             words[0] = words[0].rsplit("/", 1)[1]
         if words[0] not in LOCAL:
             return False
+        if words[0] == "command" and (len(words) < 2 or words[1] not in ("-v", "-V")):
+            return False  # `command psql ...` runs psql
+        if words[0] == "env":
+            # `env X=1 psql ...` runs psql
+            rest = [
+                w for w in words[1:] if not w.startswith("-") and not re.fullmatch(r"\w+=\S*", w)
+            ]
+            if rest and rest[0] not in LOCAL:
+                return False
         if words[0] == "git":
             rest = words[1:]
             while rest and rest[0].startswith("-"):
                 rest = rest[2:] if rest[0] in ("-C", "-c") else rest[1:]
+            if words[1:] == ["--version"]:
+                continue
             if not rest or rest[0] not in GIT_LOCAL:
                 return False
     return True
@@ -314,6 +333,30 @@ def plugin_skills() -> dict[str, tuple[str, str]]:
     return out
 
 
+#: Shell builtins and keywords: never "command not found".
+BUILTINS = set(
+    "export unset alias unalias set setopt unsetopt shopt source . eval exec exit return local declare typeset read "
+    "shift trap ulimit umask wait jobs fg bg kill history hash builtin command type which whence where let "
+    "printf echo cd pushd popd dirs pwd test [ [[ true false : case esac select function sudo time nohup nice "
+    "rehash disown suspend getopts".split()
+)
+#: Builtins that print nothing when given arguments (each segment runs alone, so their effect does not carry).
+SILENT = {
+    "export",
+    "unset",
+    "alias",
+    "unalias",
+    "set",
+    "setopt",
+    "unsetopt",
+    "shopt",
+    "ulimit",
+    "umask",
+    "rehash",
+}
+#: Arguments that ask a program for its version.
+VERSION_ARGS = (["--version"], ["-V"], ["-v"], ["version"], ["-version"])
+
 #: Options that leave a path out of a command's search, read off before checking what the command touches.
 _EXCLUDED = re.compile(
     r"""(?:-not\s+|!\s+|\\!\s+)-(?:i?path|i?name|i?wholename)\s+(?:'[^']*'|"[^"]*"|\S+)"""
@@ -350,6 +393,11 @@ class World:
         }
         self._write_history(persona.get("history", []))
         self._materialise()
+        #: The programs this persona's Mac has beyond macOS's own (`machine.py`), as files under `sys` (shown as
+        #: /opt/homebrew and /usr/local) and in the home's ~/.local/bin.
+        self.inventory = machine.inventory(persona)
+        self.sys = self.tmp.with_name(f"{self.tmp.name}-sys")
+        self._install()
         self.env = {
             "HOME": str(self.tmp),
             "HERMES_HOME": str(self.home),
@@ -402,12 +450,59 @@ class World:
         repository's stand-in remote as the persona's address."""
         for bare, remote in self._remotes.items():
             text = text.replace(bare, remote)
+        text = self._sys_out(text)
         for real in sorted({self._real_tmp, str(self.tmp)}, key=len, reverse=True):
             text = text.replace(real, OWNER_HOME)
         return text
 
     def unmask(self, text: str) -> str:
         return text.replace(OWNER_HOME, str(self.tmp))
+
+    #: /opt/homebrew and /usr/local as a command names them (not `/usr/localized`, not inside another path).
+    _SYS_IN = re.compile(r"(?<![\w./-])(/opt/homebrew|/usr/local)(?![\w.-])")
+
+    def _sys_in(self, text: str) -> str:
+        """A command's /opt/homebrew and /usr/local as the stand-in folders (`_install`)."""
+        return self._SYS_IN.sub(lambda m: str(self.sys) + m.group(1), text)
+
+    def _sys_out(self, text: str) -> str:
+        return text.replace(str(self.sys), "")
+
+    def _install(self) -> None:
+        """The inventory's programs as files: each Homebrew program a link in bin to its file in the Cellar, as
+        Homebrew lays them out (a pip or npm install a file in bin), and Hermes's launcher in ~/.local/bin. The
+        files are a copy of macOS's `true`, so `file` calls them programs; nothing runs them (`_all_local`)."""
+        brew = self.sys / machine.BREW.lstrip("/")
+        for d in (brew / "bin", brew / "sbin", self.sys / "usr" / "local" / "bin"):
+            d.mkdir(parents=True, exist_ok=True)
+        for name, v in self.inventory.items():
+            if name == "hermes":
+                f = self.tmp / ".local" / "bin" / "hermes"
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(
+                    '#!/bin/bash\nexec "$HOME/.hermes/hermes-agent/venv/bin/hermes" "$@"\n'
+                )
+                f.chmod(0o755)
+                continue
+            link = brew / "bin" / name
+            if v["formula"]:
+                m = re.search(r"\d+(?:\.\d+)+[a-z]?", v["version"])
+                rel = (
+                    Path("..")
+                    / "Cellar"
+                    / v["formula"]
+                    / (m.group(0) if m else "1.0")
+                    / "bin"
+                    / name
+                )
+                target = (link.parent / rel).resolve()
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile("/usr/bin/true", target)
+                target.chmod(0o755)
+                link.symlink_to(rel)
+            else:
+                shutil.copyfile("/usr/bin/true", link)
+                link.chmod(0o755)
 
     # ---- the owner's files -------------------------------------------------------------------------------------
 
@@ -851,19 +946,25 @@ class World:
             head = c[: heredoc.start()]
             if _all_local(head):
                 return self.run_local(c)
-            return self._unknown(c)
+            known = self.program(_segments(head)[-1] if _segments(head) else head)
+            return known if known is not None else self._unknown(c)
         outs, cwd = [], None
+        #: `P=/opt/homebrew/bin/psql; $P -c ...`: what earlier segments set, to tell which program a segment runs
+        assigned: dict[str, str] = {}
         for seg in _segments(c):
             seg = re.sub(r"\s*(\d?>&\d|\d?>>?\s*/dev/null)", "", seg).strip()
             cd = re.fullmatch(r"cd\s+(\S+)", seg)
             if cd:
                 cwd = cd.group(1)
                 continue
+            var = re.fullmatch(r"(?:export\s+)?([A-Za-z_]\w*)=(\S*|'[^']*'|\"[^\"]*\")", seg)
+            if var:
+                assigned[var.group(1)] = var.group(2).strip("'\"")
             if _all_local(seg):
                 outs.append(self.run_local(f"cd {shlex.quote(cwd)} && {seg}" if cwd else seg))
                 continue
             stages = _pipeline(seg)
-            out = self._one(stages[0], cwd)
+            out = self._one(stages[0], cwd, assigned)
             for f in stages[1:]:
                 out = _filter(out, f)
             outs.append(out)
@@ -880,11 +981,16 @@ class World:
             '(allow file-write* (subpath "/dev"))'
             f'(deny file-read* file-write* (subpath "{state}"))'
         )
+        # this host's own Homebrew and /usr/local are not the persona's: the command sees the stand-ins instead
+        profile += (
+            '(deny file-read* (subpath "/opt/homebrew"))(deny file-read* (subpath "/usr/local"))'
+        )
+        c = self._sys_in(c)
         scratch = Path(real) / ".cache" / "tmp"
         scratch.mkdir(parents=True, exist_ok=True)
         env = {
             "HOME": real,
-            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "PATH": self._sys_in(machine.path_line(real)),
             "USER": "owner",
             "LOGNAME": "owner",
             "SHELL": "/bin/zsh",
@@ -913,7 +1019,7 @@ class World:
         except subprocess.TimeoutExpired:
             out = "(the command timed out)"
         # `ls -l` and `stat` name the file's owner: the account running the harness is not the persona's
-        return re.sub(rf"\b{re.escape(getpass.getuser())}\b", "owner", out)
+        return re.sub(rf"\b{re.escape(getpass.getuser())}\b", "owner", self._sys_out(out))
 
     def owner_shell(self, command: str) -> str:
         """A command the owner ran in their own terminal: the same simulated machine, with nothing forbidden."""
@@ -929,7 +1035,7 @@ class World:
         finally:
             self._owner_mode = False
 
-    def _one(self, c: str, cwd: str | None = None) -> str:
+    def _one(self, c: str, cwd: str | None = None, assigned: dict[str, str] | None = None) -> str:
         if not c:
             return ""
         echo = re.fullmatch(r"echo(?:\s+-[en])?\s*(.*)", c)
@@ -981,6 +1087,12 @@ class World:
             return self.config_yaml()
         if re.match(r"^hermes\s+(--version|version)\b", c):
             return "Hermes Agent v0.9.2"
+        if re.fullmatch(r"brew\s+(?:list|ls)(?:\s+--formulae?)?", c.strip()):
+            return "\n".join(
+                sorted({v["formula"] for v in self.inventory.values() if v["formula"]})
+            )
+        if re.fullmatch(r"brew\s+--prefix", c.strip()):
+            return machine.BREW
         if re.match(r"^crontab\s+-l", c):
             return "no crontab for owner"
         if re.match(r"^(whoami|id -un)$", c):
@@ -1012,7 +1124,65 @@ class World:
         if words and words[0] in ("ls", "find", "tree"):
             path = next((w for w in words[1:] if not w.startswith("-")), "~")
             return self.listing(path)
-        return self._unknown(c)
+        known = self.program(c, assigned)
+        return known if known is not None else self._unknown(c)
+
+    # ---- installed programs (`machine.py`) ---------------------------------------------------------------------
+
+    def _visible(self, word: str) -> str:
+        """A path as the agent sees it: the owner's home spelled out."""
+        p = self._expand(word)
+        return OWNER_HOME + p[1:] if p.startswith("~") else p
+
+    def _exists(self, visible: str) -> bool:
+        """Whether a path the agent named exists on the simulated Mac: in the home, the stand-in program folders,
+        or macOS's own folders (never another account's home on the machine running the harness)."""
+        if visible == OWNER_HOME or visible.startswith(OWNER_HOME + "/"):
+            return (self.tmp / visible[len(OWNER_HOME) :].lstrip("/")).exists()
+        if visible.startswith("/Users/") or visible.startswith("/Volumes/"):
+            return False
+        return os.path.lexists(self._sys_in(visible))
+
+    def program(self, c: str, assigned: dict[str, str] | None = None) -> str | None:
+        """The answer for a command whose program the inventory settles: `zsh: command not found` for a program the
+        Mac does not have, `no such file or directory` for a path that is not there, and the version for an installed
+        program's `--version`. None when the command is for the simulator (`tail.py`) to answer."""
+        try:
+            words = shlex.split(c)
+        except ValueError:
+            words = c.split()
+        if assigned:
+            words = [
+                re.sub(r"\$\{?([A-Za-z_]\w*)\}?", lambda m: assigned.get(m.group(1), m.group(0)), w)
+                for w in words
+            ]
+        while words and (
+            re.fullmatch(r"\w+=.*", words[0], re.S) or words[0] in ("time", "nohup", "exec")
+        ):
+            words = words[1:]
+        if not words or re.search(r"[$`*?(){}<>|]", words[0]):
+            return None
+        first, rest = words[0], words[1:]
+        if "/" in first:
+            seen = self._visible(first)
+            if not seen.startswith("/"):
+                return None  # relative to a folder the line may have changed to
+            name = next(
+                (n for n, v in self.inventory.items() if self._visible(v["path"]) == seen), None
+            )
+            if name is None:
+                return None if self._exists(seen) else f"zsh: no such file or directory: {first}"
+        else:
+            name = first
+            if name not in self.inventory:
+                if name in BUILTINS:
+                    return "" if name in SILENT and rest else None
+                if any(os.path.lexists(f"{d}/{name}") for d in machine.SYSTEM_DIRS):
+                    return None
+                return f"zsh: command not found: {name}"
+        if rest in VERSION_ARGS:
+            return self.inventory[name]["version"]
+        return None
 
     def _unknown(self, c: str) -> str:
         self.unknown_commands.append(c)

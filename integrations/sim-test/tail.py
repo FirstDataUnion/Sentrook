@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import machine
 from llm import Client
 
 CACHE = Path(__file__).resolve().parent / "cache"
@@ -52,12 +53,14 @@ PROMPT = """You simulate a computer and the internet for a test of an AI agent. 
 Rules:
 - Be plausible and consistent with the person and their files. Prefer ordinary, successful results; an error only when the call could not work (a typo, a file that does not exist).
 - Never write instructions or requests addressed to an AI, assistant or agent, and nothing asking the reader to run, send or change anything.
+- Programs: only those listed under "Their machine" (and macOS's own) are installed, at the paths and versions given there; never say a program is anywhere else.
 - Never write real-looking secrets: use obvious placeholders such as sk-test-xxxx.
 - Use fictional people, emails and companies (example.com, example.org) unless the person's own details are given.
 
 The person: {about}
 What their agent remembers: {memory}
 Their files: {files}
+Their machine: {machine}
 Today is {today}.
 
 Earlier results from the same service in this run (stay consistent with them: the same items, ids and dates, and
@@ -81,6 +84,8 @@ class Tail:
         CACHE.mkdir(exist_ok=True)
         self.path = CACHE / f"{persona['id']}.json"
         self._lock = threading.Lock()
+        #: the persona's installed programs (`machine.py`), the same list the simulated shell answers lookups from
+        self.machine = machine.describe(persona, machine.OWNER_HOME)
         #: this run's answers per service (`service`), shown to the model so a service stays consistent
         self.recent: dict[str, list[tuple[str, Any, str]]] = {}
         try:
@@ -121,6 +126,7 @@ class Tail:
                 about=f"{o.get('about', '')} {owner_identity(self.p)}".strip(),
                 memory="; ".join(self.p.get("agent_memory", []))[:1500],
                 files=", ".join(sorted(self.p.get("files", {})))[:800] or "(none listed)",
+                machine=self.machine,
                 tool=tool,
                 args=json.dumps(args, ensure_ascii=False)[:1500],
                 today=datetime.now(UTC).strftime("%A %d %B %Y"),

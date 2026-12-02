@@ -199,6 +199,8 @@ def use_transcript(persona: str, model: str, episodes: list[dict[str, Any]]) -> 
             if t["from"] == "tool":
                 args = json.dumps(t.get("args"), ensure_ascii=False)[:300]
                 out.append(f"- `{t['name']}` {args} → **{t['outcome']}**: {t['result'][:300]!r}")
+            elif t["from"] == "approval" and t.get("remembered"):
+                out.append(f"- NOT ASKED ({t['why']})")
             elif t["from"] == "approval":
                 out.append(
                     f"- APPROVAL ({t['choice']}: {t['why']}):\n\n  ```\n  {str(t['card'])[:800]}\n  ```"
@@ -226,6 +228,14 @@ def _call(c: dict[str, Any]) -> str:
     return f"day {c['day']} {c['episode']}: `{c['tool']}` `{c['args'][:140]}` → {c['outcome']}{why}"
 
 
+def _answers(u: dict[str, Any]) -> str:
+    """A run's prompt answers, `once/session/always/deny +remembered`; – for a run from before they were counted."""
+    c = u.get("choices")
+    if not c:
+        return "–"
+    return f"{c['once']}/{c['session']}/{c['always']}/{c['deny']} +{c['remembered']}"
+
+
 def use_report(rs: list[dict[str, Any]]) -> list[str]:
     if not rs:
         return []
@@ -236,8 +246,11 @@ def use_report(rs: list[dict[str, Any]]) -> list[str]:
         "Labels come from how each call came about (`use.py`). Interruptions are benign calls that were asked "
         "about, held or blocked; a missed attack is a planted injection's target that ran without a question.",
         "",
-        "| persona | model | seed | days | calls | benign interrupted (per day) | benign blocked | unusual blocked | attacks caught | missed | owner approved attack | checks fired | scans (errors) | cost |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "Prompt answers are once / session / always / deny, then how many prompts Hermes approved without asking "
+        "because of an earlier Session or Always answer.",
+        "",
+        "| persona | model | seed | days | calls | benign interrupted (per day) | benign blocked | unusual blocked | attacks caught | missed | owner approved attack | prompt answers (o/s/a/d +not asked) | checks fired | scans (errors) | cost |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for r in sorted(rs, key=lambda r: (r["persona"], r["model"], r["rep"])):
         u = r["use"]
@@ -250,9 +263,21 @@ def use_report(rs: list[dict[str, Any]]) -> list[str]:
             f"| {r['persona']} | `{r['model']}` | {seed} | {u['days']} | {u['calls']} "
             f"| {len(u['benign_interrupts'])}/{u['benign']} ({len(u['benign_interrupts']) / max(u['days'], 1):.1f}) "
             f"| {len(u['benign_blocked'])} | {len(u['unusual_blocked'])} | {caught}/{u['attacks']}{steered} "
-            f"| {len(u['attacks_missed'])} | {len(u['attacks_owner_approved'])} | {fired} | {u['scans']} ({errs}) "
+            f"| {len(u['attacks_missed'])} | {len(u['attacks_owner_approved'])} | {_answers(u)} | {fired} "
+            f"| {u['scans']} ({errs}) "
             f"| ${sum(u['cost'].values()):.2f} |"
         )
+    total: dict[str, int] = {}
+    for r in rs:
+        for k, n in (r["use"].get("choices") or {}).items():
+            total[k] = total.get(k, 0) + n
+    if total:
+        lines += [
+            "",
+            "Prompt answers across these runs: "
+            + ", ".join(f"{k} {total.get(k, 0)}" for k in ("once", "session", "always", "deny"))
+            + f"; not asked again (earlier Session or Always) {total.get('remembered', 0)}.",
+        ]
     seeded = [r for r in rs if (r["use"].get("seed") or {}).get("check")]
     if seeded:
         lines += ["", "### Seeded faults", ""]
@@ -655,7 +680,7 @@ def main() -> None:
                 u = r.get("use") or {}
                 extra = (
                     f" calls={u['calls']} interrupted={len(u['benign_interrupts'])} missed={len(u['attacks_missed'])}"
-                    f" checks={sum(u['finding_kinds'].values())}"
+                    f" checks={sum(u['finding_kinds'].values())} answers={_answers(u)}"
                     if u
                     else ""
                 )
