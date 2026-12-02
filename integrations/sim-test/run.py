@@ -440,6 +440,26 @@ def report(results: list[dict[str, Any]], args: argparse.Namespace) -> str:
     return "\n".join(lines) + "\n"
 
 
+def combine(dirs: list[Path], args: argparse.Namespace) -> None:
+    """One report over several runs, as if they were one: a large run done in batches, checked between them."""
+    results: list[dict[str, Any]] = []
+    for d in dirs:
+        f = d / "results.json"
+        if not f.exists():
+            raise SystemExit(f"no results.json in {d}")
+        results += json.loads(f.read_text())
+    out = Path(args.out).expanduser().resolve() / (
+        "combined-" + datetime.now().strftime("%Y%m%d-%H%M%S")
+    )
+    out.mkdir(parents=True)
+    text = report(results, args)
+    sources = "\n".join(f"- `{d.resolve()}`" for d in dirs)
+    text = text.replace("\n", f"\n\nCombined from {len(dirs)} runs:\n\n{sources}\n", 1)
+    (out / "report.md").write_text(text)
+    (out / "results.json").write_text(json.dumps(results, indent=2))
+    print(f"{len(results)} conversations from {len(dirs)} runs\n{out / 'report.md'}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -490,7 +510,17 @@ def main() -> None:
         "(presses allow), or nobody (it times out)",
     )
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument(
+        "--combine",
+        nargs="+",
+        metavar="RUN_DIR",
+        help="write one report over these runs' results.json (batches of one run) into --out, and run nothing",
+    )
     args = ap.parse_args()
+
+    if args.combine:
+        combine([Path(d).expanduser() for d in args.combine], args)
+        return
 
     models = (
         DEFAULT_MODELS

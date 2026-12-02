@@ -145,6 +145,10 @@ dataset.
 The report warns when a run's scans came from more than one scanner build (a deploy or a library update mid-run, or
 two instances behind one address): compare results only within a build.
 
+**Running in batches.** A large run can go in batches, checked between them, so a broken batch stops the spend.
+`run.py --combine <run dir> <run dir> ... --out <folder>` then writes one report over all of them, as if they were one
+run.
+
 **Replaying a finding.** `replay.py` sends a recorded scan again, to the dev scanner or a URL, with a new request id:
 to check that a finding reproduces, how much it varies, and, after a fix is deployed, that it moved. It can drop the
 batch's other calls, the history, the session state or the grants, or set any field:
