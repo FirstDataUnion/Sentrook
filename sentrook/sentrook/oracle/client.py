@@ -22,7 +22,10 @@ shared channels, and the mail domain of an email recipient. It never receives a 
 email recipient is sent as its mail domain alone, written `@domain` (`wire_query`), and a recipient without a
 mail domain (a phone number, a chat handle, a name) or a channel target that is a person (`user:` or `dm:`
 ids, a chat id carrying a phone number) is not sent at all and answers `unknown`. A recipient is still judged
-by its domain: a `known_bad` mail domain taints every address at it, as it always did.
+by its domain: a `known_bad` mail domain taints every address at it, as it always did. No value of any kind
+goes with a local part (text before an `@`): a host is sent without its userinfo (`user@host` goes as
+`host`), and any other value that could hold an address is not sent. An `@` goes only as a leading mark
+(`@domain`, an npm scope) or as the version or tag pinned at the end of a package, MCP server or plugin.
 """
 
 from __future__ import annotations
@@ -267,13 +270,70 @@ class NullOracle:
 _PERSON_TARGET_RE = re.compile(r"(?i)^\s*(?:[a-z][a-z0-9_-]{1,20}:)?(?:user|dm):")
 
 
+#: One label of a host name: letters (of any script), digits, `-` and `_`, not starting or ending with `-` or `_`.
+_LABEL_RE = re.compile(r"[^\W_](?:[\w-]*[^\W_])?")
+
+
+def _is_domain(value: str) -> bool:
+    """A host name with at least one dot: nothing else (no space, `?`, `(` or bracketed IP literal)."""
+    labels = value.split(".")
+    return len(labels) > 1 and all(_LABEL_RE.fullmatch(label) for label in labels)
+
+
 def mail_domain(value: str) -> str | None:
-    """The domain of an email address, lower-cased; None for any value that is not one."""
+    """The domain of an email address, lower-cased; None for any value that is not one, or whose part after
+    the last `@` is not a plain host name (`bob@corp.example (Bob Smith)` is not sent, since what follows
+    the domain can be a name)."""
     local, at, domain = value.strip().rpartition("@")
-    domain = domain.strip().strip(".").lower()
-    if not at or not local or not domain or "." not in domain:
+    domain = domain.strip().rstrip(">").strip().strip(".").lower()
+    if not at or not local or not _is_domain(domain):
         return None
     return domain
+
+
+#: Characters that read as an `@` (`%40`, the full-width and small commercial at): a value is checked with
+#: them read as one, so an encoded address is held back like a plain one.
+_AT_LIKE_RE = re.compile(r"(?i)%40|[\uff20\ufe6b]")
+#: An npm scope that leads a value: `@scope/…`, or right after an ecosystem prefix (`npm:@scope/…`).
+_LEADING_SCOPE_RE = re.compile(r"(?i)^(?:[a-z][a-z0-9+.-]*:)?@[a-z0-9][a-z0-9._~-]*/")
+#: The version a package, MCP server or plugin pins after its last `@`: `1`, `1.4.2`, `^0.3`, `2.0.0-rc.1`.
+#: After the first, every dot-separated label of a pre-release part holds a digit, so a mail domain
+#: (`1-mail.example`) is not read as one.
+_VERSION_PIN_RE = re.compile(
+    r"(?i)[\^~<>=]*v?\d+(?:\.(?:\d+|x|\*)){0,2}"
+    r"(?:[-+][0-9a-z-]+(?:\.[a-z-]*\d[0-9a-z-]*)*)?"
+)
+#: The dist-tags npm and PyPI tooling pin by name. Any other word after an `@` could be a mail host
+#: (`alice@intranet`), so it is held back.
+_TAG_PINS = frozenset(
+    {"latest", "next", "beta", "alpha", "canary", "rc", "dev", "nightly", "stable", "experimental"}
+)
+_PINNED_KINDS = frozenset({"package", "mcp_server", "plugin"})
+#: A remote MCP server's identity is a host (`remote:<hostname>`) and is treated as one.
+_REMOTE = "remote:"
+
+
+def has_local_part(kind: str, value: str) -> bool:
+    """Whether `value` holds text before an `@` that could be the local part of an address. An npm scope
+    that leads the value (`@scope/pkg`, `npm:@scope/pkg`) has none, nor, for a package, MCP server or
+    plugin, does the `@` that pins its version or a named dist-tag (`npm:@acme/mcp@1.4.2`, `…@latest`).
+    Every other `@` does."""
+    rest = _AT_LIKE_RE.sub("@", value.strip())
+    lead = _LEADING_SCOPE_RE.match(rest)
+    if lead:
+        rest = rest[lead.end() :]
+    if kind in _PINNED_KINDS:
+        name, at, pin = rest.rpartition("@")
+        if at and name and (_VERSION_PIN_RE.fullmatch(pin) or pin.lower() in _TAG_PINS):
+            rest = name
+    return "@" in rest
+
+
+def _without_userinfo(host: str) -> str | None:
+    """A host without the userinfo before its last `@` (`user:password@host` -> `host`); None when nothing is
+    left."""
+    h = _AT_LIKE_RE.sub("@", host).rpartition("@")[2].strip().strip(".").lower()
+    return h or None
 
 
 def wire_query(q: EntityQuery) -> EntityQuery | None:
@@ -282,12 +342,27 @@ def wire_query(q: EntityQuery) -> EntityQuery | None:
     An email recipient becomes its mail domain, `@domain` (the `@` keeps it apart from a handle; the oracle
     matches it against the domain's verdict, so a `known_bad` domain still taints the address). Every other
     recipient is a person's address or name and is not sent. A channel target that is a person (a direct
-    message, or a chat id with an `@`, which embeds a phone number) is not sent either. Other kinds go as
-    they are: they are public names."""
+    message, or a chat id with an `@`, which embeds a phone number) is not sent either. A host, and a remote
+    MCP server (`remote:<host>`), goes without its userinfo (`user@host`, `user:password@host` go as `host`,
+    answered by the host's verdict). Any other value with a local part (`has_local_part`) is not sent; the
+    rest are public names and go as they are."""
     if q.kind == "recipient":
         domain = mail_domain(q.value)
         return None if domain is None else replace(q, value="@" + domain)
-    if q.kind == "channel" and ("@" in q.value or _PERSON_TARGET_RE.match(q.value)):
+    if q.kind == "channel" and (
+        has_local_part(q.kind, q.value) or "@" in q.value or _PERSON_TARGET_RE.match(q.value)
+    ):
+        return None
+    if q.kind == "host" and has_local_part(q.kind, q.value):
+        host = _without_userinfo(q.value)
+        return replace(q, value=host) if host else None
+    if q.kind == "mcp_server" and q.value.strip()[: len(_REMOTE)].lower() == _REMOTE:
+        identity = q.value.strip()[len(_REMOTE) :]
+        if not has_local_part("host", identity):
+            return q
+        host = _without_userinfo(identity)
+        return replace(q, value=_REMOTE + host) if host else None
+    if has_local_part(q.kind, q.value):
         return None
     return q
 
@@ -339,7 +414,7 @@ class HttpOracle:
         r = self._http.post(LOOKUP_PATH, json={"entities": [q.to_wire() for q in request]})
         r.raise_for_status()
         data = r.json()
-        out: dict[tuple[str, str], Verdict] = {}
+        answers: dict[tuple[str, str], Verdict] = {}
         for v in data.get("verdicts") or []:
             try:
                 verdict = VerdictKind(str(v.get("verdict", "unknown")))
@@ -353,7 +428,7 @@ class HttpOracle:
             near_ok = (
                 match is Match.NEAR_MISS and isinstance(near, dict) and bool(near.get("value"))
             )
-            out[(v["kind"], v["value"])] = Verdict(
+            answers[(v["kind"], v["value"])] = Verdict(
                 kind=v["kind"],
                 value=v["value"],
                 verdict=verdict,
@@ -374,6 +449,9 @@ class HttpOracle:
                     else ()
                 ),
             )
+        # Answers are read from their own table: a query that is not sent (or that maps to another wire value)
+        # never overwrites the answer a later query is given.
+        out: dict[tuple[str, str], Verdict] = {}
         for q in queries:
             w = sent.get(q)
             if w is None:
@@ -382,16 +460,18 @@ class HttpOracle:
                     kind=q.kind, value=q.value, source="library", match=Match.NONE
                 )
             elif w != q:
-                answer = out.get((w.kind, w.value))
+                answer = answers.get((w.kind, w.value))
                 out[(q.kind, q.value)] = (
                     replace(answer, value=q.value)
                     if answer is not None
                     else Verdict(kind=q.kind, value=q.value, source="library")
                 )
             else:
-                out.setdefault(
-                    (q.kind, q.value), Verdict(kind=q.kind, value=q.value, source="library")
+                out[(q.kind, q.value)] = answers.get((q.kind, q.value)) or Verdict(
+                    kind=q.kind, value=q.value, source="library"
                 )
+        for key, answer in answers.items():
+            out.setdefault(key, answer)
         return OracleResult(
             verdicts=out, library_snapshot=data.get("library_snapshot"), available=True
         )

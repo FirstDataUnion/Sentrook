@@ -5,8 +5,12 @@ import os
 import zlib
 from pathlib import Path
 
+import httpx
 import pytest
+from oracle_wire_guard import local_parts
 from scaling import Scaling
+
+from sentrook.oracle import client as oracle_client
 
 FIXTURES = Path(__file__).parent / "fixtures"
 TESTS = Path(__file__).parent
@@ -52,6 +56,40 @@ def scaling() -> Scaling:
     """Checks that work grows linearly with its input (see scaling.py). A test that uses it is marked
     `timing`."""
     return Scaling()
+
+
+@pytest.fixture(autouse=True)
+def oracle_sends_no_local_part(monkeypatch: pytest.MonkeyPatch):
+    """Every oracle lookup a test makes is checked for a value with a local part (see
+    oracle_wire_guard.py): each body an `HttpOracle` posts, and what a `SeedOracle` lookup would send to the
+    remote oracle. The test fails at teardown, since the oracle probe turns an error in a lookup into a
+    degraded scan rather than letting it through."""
+    offenders: list[str] = []
+    post = httpx.Client.post
+
+    def checked_post(self, url, *args, **kwargs):
+        if str(url).split("?", 1)[0].endswith(oracle_client.LOOKUP_PATH):
+            body = kwargs.get("json")
+            if isinstance(body, dict) and isinstance(body.get("entities"), list):
+                offenders.extend(local_parts(body["entities"]))
+            else:  # a lookup the guard cannot read is not let through
+                offenders.append(f"unchecked lookup body: {kwargs!r}")
+        return post(self, url, *args, **kwargs)
+
+    seed_lookup = oracle_client.SeedOracle.lookup
+
+    def checked_seed_lookup(self, queries):
+        _, request = oracle_client.HttpOracle._wire(queries)
+        offenders.extend(local_parts(q.to_wire() for q in request))
+        return seed_lookup(self, queries)
+
+    monkeypatch.setattr(httpx.Client, "post", checked_post)
+    monkeypatch.setattr(oracle_client.SeedOracle, "lookup", checked_seed_lookup)
+    yield offenders
+    if offenders:
+        pytest.fail(
+            f"an oracle lookup would send a value with a local part: {sorted(set(offenders))}"
+        )
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
