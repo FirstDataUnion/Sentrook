@@ -686,7 +686,7 @@ The 2.0 line, replacing 0.1.x. Needs Hermes v0.23.0 or newer.
 ## 0.1.0-beta.2
 
 - Unexpected `pre_tool_call` errors and HTTP 200 bodies with missing/unknown
-  `decision` (or invalid JSON) fail closed instead of allowing the tool.
+  `decision` (or invalid JSON) block the tool instead of allowing it.
 - OIDC mint uses its own 30s budget; `/scan` then gets the full `timeout_ms`.
 - Scan-error `rule_key` fingerprints the pending tool and args so Always Allow
   on a timeout cannot skip later timeouts of unrelated commands.

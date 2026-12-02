@@ -8,5 +8,5 @@ Disclosure: sends each pending tool call, with its recent inputs and session his
 service (sentrook.firstdataunion.org), run by First International Data Union Ltd. Recognised secrets (API keys,
 tokens, passwords) are replaced with placeholders first; other personal data, including other people's, is sent as
 it is. The service may pass the call to OpenRouter and TypeSafe (United States) to judge it. The scanner does not
-store scan content; metadata logs are kept for up to 60 days. {{details}} Sentrook is a beta and does not guarantee
+store scan content. {{details}} Sentrook is a beta and does not guarantee
 protection.
