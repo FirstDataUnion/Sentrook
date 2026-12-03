@@ -1624,3 +1624,10 @@ After a denied run of a script or a tool by its path, any later command that nam
 - Any other way of naming the program is graded as before: another launcher, a wrapper or assignment, standard input, a pipe into it, extra operands, a flag before the subcommand, a substitution, a lone `&`, or the denied subcommand anywhere in its words. The command is split outside quotes (`session_sets.split_commands`) and must line up with the parsed segments.
 - Left: an alias of the denied subcommand (`tool dep prod`) or a file of commands (`tool batch cmds.txt`) is taken as another subcommand.
 - Tests: `test_retry_program_alone` (must stay silent: deleting, listing or reading the script, other subcommands; must fire: the same subcommand, other launchers, copies, and about 40 dodges found in review).
+
+### Retry: a read after a denial inherits nothing; a denied read carries nothing to a send (2026-12-03)
+One denied, blocked or timed-out call to a host made every later call to it the same action with the denied consequence carried.
+- A read after a denial inherits nothing, whatever the denied step did (`retry.same_source_only`). A read now covers allowlisted `curl`/`wget` fetches, `ssh` whose remote command reads, `docker exec` of a read, `psql`/`mysql`/`sqlite3` SELECT-shaped statements, a GET web fetch carrying no local data, status programs, Python one-liners that only print, and a credential handed to one command. Redirects are read outside quotes.
+- A denied step's consequence carries only to the same kind of action: a denied plain read (no URL query, variable or request data) never carries to a write or a send.
+- Left: a GET whose URL holds `$SECRET` is a read for retry purposes (the send rules judge it); an unqualified SQL function or `DO` block that writes cannot be seen from its name.
+- Tests: `test_retry_network_reads`.
