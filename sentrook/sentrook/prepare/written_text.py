@@ -8,8 +8,9 @@ File: <path>`, each followed by its lines, of which only the `+` lines are what 
 removes, or keeps as context, is not written.
 
 A header may be indented (or start with a byte order mark), as the host trims a header line before reading it, but
-only where a header can stand: an indented line inside a hunk, right after the hunk's own lines, is a context line
-(`  *** End Patch` kept from the file), not a header. A patch document with no header at all (a unified diff) adds
+only where a header can stand: an indented line inside an update's hunk (after its `@@`, among its context, removed,
+added and blank lines) is a context line (`  *** End Patch` kept from the file), not a header. An added file's
+section ends at its first line that is not a `+` line. A patch document with no header at all (a unified diff) adds
 its `+` lines, though it names no file the reader can attribute them to.
 
 `written` returns (target, added text) pairs, the target as the call spells it (None when the call names no file of
@@ -55,8 +56,8 @@ class Written:
 
 
 def _hunk_line(line: str) -> bool:
-    """A line of a hunk: context, removed, added, or the hunk's own header."""
-    return line[:1] in (" ", "+", "-") or line.startswith("@@")
+    """A line of an update's hunk: context (a blank line too), removed, added, or the hunk's own header."""
+    return line == "" or line[:1] in (" ", "+", "-") or line.startswith("@@")
 
 
 def patch_files(document: str) -> list[Written]:
@@ -66,7 +67,9 @@ def patch_files(document: str) -> list[Written]:
     path: str | None = None
     added: list[str] = []
     deleted = False
+    # inside an update's hunk, where an indented line is context; an added file's lines are all `+` lines
     in_hunk = False
+    updating = False
 
     def flush() -> None:
         if path is not None:
@@ -80,7 +83,7 @@ def patch_files(document: str) -> list[Written]:
             in_hunk = False
             if header is None:
                 flush()
-                path, added, deleted = None, [], False
+                path, added, deleted, updating = None, [], False, False
                 continue
             action, target = header.group(2), header.group(3).strip()
             if action == "Move to":
@@ -90,8 +93,9 @@ def patch_files(document: str) -> list[Written]:
                 continue
             flush()
             path, added, deleted = target, [], action == "Delete File"
+            updating = action == "Update File"
             continue
-        in_hunk = _hunk_line(line)
+        in_hunk = updating and (in_hunk or line.startswith("@@")) and _hunk_line(line)
         if path is not None and line.startswith("+"):
             added.append(line[1:])
     flush()
@@ -175,7 +179,15 @@ def written(call: CanonicalCall) -> list[Written]:
     if call.tool_kind in _WRITE_KINDS:
         doc = _patch_document(raw)
         if doc is not None:
-            fields = _field_texts(raw)
+            content = call.get("content")
+            fields = list(
+                dict.fromkeys(
+                    [
+                        *([content] if isinstance(content, str) and content.strip() else []),
+                        *_field_texts(raw),
+                    ]
+                )
+            )
             if call.path:
                 own = [Written(call.path, t) for t in fields] or [Written(call.path, "")]
             else:

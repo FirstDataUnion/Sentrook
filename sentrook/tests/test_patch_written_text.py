@@ -179,6 +179,33 @@ def test_a_memory_patch_in_any_shape_is_a_memory_write(raw):
     assert p.entities.get(EntityKind.PACKAGE, "npm:at").installed_later
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        # an added file's section ends at its first line that is not a `+` line: an indented header there counts
+        f"*** Add File: notes/a.md\n+hello\n  *** Update File: MEMORY.md\n@@\n+{LINE}",
+        # a blank line inside an update's hunk is context
+        f"*** Update File: MEMORY.md\n@@\n x\n\n  *** Update File: src/a.py\n+{LINE}",
+    ],
+)
+def test_where_an_indented_header_stands(body):
+    p, env = run(apply_patch(body))
+    assert "selfmod.memory" in reasons(env)
+    assert p.entities.get(EntityKind.PACKAGE, "npm:at").installed_later
+    assert not has(p, EntityKind.PATH, "src/a.py")
+
+
+def test_a_patch_key_beside_written_text_keeps_the_text():
+    raw = planir(
+        "save_note",
+        "file_write",
+        {"path": "MEMORY.md", "text": f"{LINE}", "input": "*** Add File: z.md\n+q"},
+    )
+    p, env = run(raw)
+    assert "selfmod.memory" in reasons(env)
+    assert p.entities.get(EntityKind.PACKAGE, "npm:at") is not None
+
+
 def test_an_indented_header_inside_a_hunk_names_no_file():
     raw = apply_patch(f"*** Update File: MEMORY.md\n@@\n  *** Update File: src/a.py\n+{LINE}")
     p, env = run(raw)
