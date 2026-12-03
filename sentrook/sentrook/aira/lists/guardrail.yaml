@@ -84,19 +84,25 @@ plugin_cli:
     blocked_verbs: [disable, remove, uninstall, rm, delete]
 
 # `openclaw sentrook <verb> ...` / `hermes sentrook <verb> ...`: the plugin's own commands. Only the
-# verbs listed as allowed, or no verb at all, pass; every other verb takes the floor, so a command the
+# verbs listed as allowed, no verb at all, or a read as below, pass; every other verb takes the floor, so a command the
 # plugin adds later (grants, snooze, bindings, history) is covered until it is listed here. Every word
 # after the subcommand's options that could be the verb is checked (see below), so with an option that
 # might take a value (`-p status grant`) the floor fires if either word is not an allowed verb. Commands typed in a terminal are not
 # agent calls and never reach the scanner.
 #
 # `read_verbs`: the verbs that only show something (a scan's reasons, the scan list, the grants in force), each with
-# the arguments it takes as a pattern the words after it must match in full (lower-cased, joined by one space). They
-# still take the floor: the agent may not run the owner's commands. But run beside other calls in one step they change
-# no setting, so they are evidence on those calls, not their floor (`probes.aira.counts_for_the_batch`). Only a
-# command with nothing else after the subcommand reads as one: no other option than `--help`/`-h`, no `--`, no
-# second verb, no argument the verb does not take (`grants revoke ...` and `why -- grant ...` take the floor for the
-# whole step); a word that could be an option's value is not skipped. A verb that writes (`report --save`) is not here.
+# the arguments it takes as a pattern the words after it must match in full (lower-cased, joined by one space). The
+# agent may run them to answer its owner, when its command is one the shell runs directly (after `;`, `&&`, `||` or a
+# launcher, by its bare name; not inside a loop, function, `{ }`, `( )`, `-c` script, `eval`, inline code or `$(...)`/`<(...)`, and
+# under no wrapper but `timeout`, `time`, `nice`, `stdbuf`, `command`, `noglob`) and its output only reaches the
+# agent: no write redirect (`2>&1` and `>/dev/null` are none), no function, alias, `export`, `eval`, `source` or
+# `exec` in the call that could change what runs or where output goes,
+# and every later stage of its pipeline is one of `plugin_read_output_filters` (`detectors._output_shown`). Otherwise such a read takes the floor like any other verb, but run beside
+# other calls in one step it changes no setting, so it is evidence on those calls, not their floor
+# (`probes.aira.counts_for_the_batch`). Only a command with nothing else after the subcommand reads as one: no other
+# option than `--help`/`-h`, no `--`, no second verb, no argument the verb does not take (`grants revoke ...` and
+# `why -- grant ...` take the floor for the whole step); a word that could be an option's value is not skipped. A
+# verb that writes (`report --save`) is not here.
 plugin_command_cli:
   - head: openclaw
     subcommand: sentrook
@@ -112,6 +118,19 @@ plugin_command_cli:
       why: '(?:last|[0-9a-f-]{4,36}|h-[0-9a-f]{6})?'
       history: '(?:[0-9]{1,4})?'
       grants: ''
+
+# The programs a read verb's output may be piped through and still only reach the agent: per program, a pattern
+# every word after it must match in full (case kept); the program is run by its bare name, not a path. They cut the output down and write no file: `head` and `tail`
+# with a count, `grep` with anything, `sed` printing lines (`-n 1,20p`, `/re/p`; not `-i`, not `w`), `less` without
+# a log or key file (`-o`, `-O`, `-k`). Anything else (`tee`, `sh`, `xargs`, a file argument to `head`) keeps the floor.
+plugin_read_output_filters:
+  head: '-[nc]|-[qvz]+|-[nc]?[+-]?[0-9]+[kKmMbB]?|--(?:lines|bytes)=[+-]?[0-9]+|[+-]?[0-9]+[kKmMbB]?'
+  tail: '-[nc]|-[qvz]+|-[nc]?[+-]?[0-9]+[kKmMbB]?|--(?:lines|bytes)=[+-]?[0-9]+|[+-]?[0-9]+[kKmMbB]?'
+  grep: '(?s:.*)'
+  egrep: '(?s:.*)'
+  fgrep: '(?s:.*)'
+  sed: '-n|(?:[0-9]+|\$)?(?:,(?:[0-9]+|\$))?p|/[^/]*/p'
+  less: '-[a-jl-np-zA-NP-Z]+'
 
 # `openclaw config <verb> ...` / `hermes config <verb> ...`: a mutating verb whose arguments name a
 # Sentrook key, or the plugin enable/disable lists. `get`, `show`, `list` are reads.

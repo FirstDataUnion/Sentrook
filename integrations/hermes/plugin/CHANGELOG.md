@@ -12,6 +12,44 @@ since the version the catalog pins.
   session and passes for a subagent's runs set before it, and session references copied from `/sentrook history` or from
   a held call's notice, no longer match.
   Set them again where needed. Each open session also starts its scan state afresh once.
+- A part of a call nested more than 32 levels deep was sent as it was, secrets included. It now gets the same secret
+  rules as the rest of the call, and a part nested more than 132 levels deep (or one that refers to itself) is replaced
+  by `[sentrook: nested too deep to send]`.
+- The plugin now deletes its own files about sessions and turns (`sessions/` and `turns/` in `~/.hermes/sentrook/`) 7
+  days after their last change, and each message and tool result in a conversation log 7 days after it was added. It
+  also deletes a grant or an Always answer from disk once it expires. It does this when it starts and at most once an
+  hour while it runs.
+- A credential grant on a cloud's bare shared domain, such as `AWS_ACCESS_KEY_ID@amazonaws.com`, covered nothing:
+  a credential grant covers only the host it names, and no API answers there. `/sentrook grant` and the agent's setup
+  proposals now refuse one on `amazonaws.com`, `amazonaws.com.cn`, `on.aws`, `googleapis.com`, `azure.com`, `azure.net`
+  or `windows.net`, with a hint to name the service's API host (`AWS_ACCESS_KEY_ID@ce.us-east-1.amazonaws.com`) or a
+  wildcard under your own name (`*.mybucket.s3.amazonaws.com`). One already in the config or the grants file is left
+  as it is.
+- After you apply setup, the agent no longer has to guess what was set. The setup report now says what your last
+  `/sentrook setup apply` set, by kind ("set 3 (2 destinations, 1 folder); already set 1; not set 0"), and whether a
+  setup screen is still waiting to be applied, or its code was used. The setup skill has the agent read that report
+  after you apply, tell you only what it shows, never ask you to apply the same screen again, and give each command
+  once, exactly as written, with the code where one is needed.
+- When your agent follows instructions from a file in a folder you write (an `AGENTS.md`, a job note), the setup skill
+  now has it propose a trusted folder for that folder rather than a file read grant on the file, which did not stop
+  reading it counting as outside content. If the agent still proposes a file grant on such a file, the proposal tool
+  adds it and tells the agent a folder item is what it wants; you decide.
+- The approval prompt now says when only a web page or message the agent read asked for the call, not you: "Only a
+  web page or message the agent read asked for this, not you." And a save to the agent's memory, skills or
+  configuration shows what it saves: a "Saves:" line quotes its start, with secrets masked, and names a host it sends
+  to further on.
+- A destination grant written with a port or as a URL, such as `homeassistant.home.arpa:8123` or
+  `http://homeassistant.home.arpa:8123/`, covered nothing: Sentrook reads a call's host without its port. `/sentrook grant` and
+  the agent's setup proposals now store the host alone (`homeassistant.home.arpa`, which covers it on every port) and
+  say so, and refuse a URL with a path (`https://api.example.com/v1`) or another scheme (`s3://my-bucket`) with the
+  host to write instead. A provider written as a server's URL (`https://mcp.example.com`) is stored as
+  `remote:mcp.example.com`. Such a grant already in the config or the grants file is listed and sent as its host.
+- A trusted folder now also covers a `terminal` command that only reads one of its files and succeeds (`cat F`,
+  `head F`, `tail F`, `sed -n '1,60p' F`, optionally after `cd <folder> &&`), when the output is that file's unchanged
+  text. A command that does anything else as well is read as outside content, as before.
+- When a scan finds orders in an instruction file the agent read (`AGENTS.md`, `CLAUDE.md`, `.cursorrules` and the
+  like) and no folder grant covers it, `/sentrook status` names the file's folder and the command to trust it, for two
+  weeks, and `/sentrook why <held call id>` does too for a call held in that chat. It is a suggestion only.
 - A scan that ran without some of its checks (the scanner reports it as degraded: one of its checks failed or timed
   out, a lookup fell back, content was dropped or the session state was lost) now says so. The approval prompt and the
   block message add "Ran without some checks, so protection was weaker for this call.", `/sentrook why` shows the
@@ -60,6 +98,11 @@ since the version the catalog pins.
   scanner's change, the agent running `hermes sentrook why`, `history` or `grants` blocks only that call, not the rest
   of its step. The `sentrook-guide` skill tells the agent to ask you to type `/sentrook why`, `/sentrook history` and
   `/sentrook grants` rather than run them.
+- The agent may run `hermes sentrook why`, `history` and `grants` itself, so when you ask it to show you
+  `/sentrook why` it can run it and paste you the answer, also with the output cut down (`2>&1 | head -60`, `| tail`,
+  `| grep`) or after `hermes sentrook status`. Needs the current scan service. Written to a file, handed to another
+  program or run inside `bash -c`, `eval`, a loop or code, such a read is still blocked, and so is every command that changes a
+  setting. The `sentrook-guide` skill tells the agent which it may run and to ask you to type the rest.
 - Grant and binding replies show patterns as you typed them on platforms that render replies as Markdown, such as
   Telegram: `grant`, `revoke`, `grants`, `bind` and the refusals for a too-broad destination or provider, or a credential
   pattern put each pattern (and the example patterns) in a code span, and `why` on a held call shows its suggested grant and

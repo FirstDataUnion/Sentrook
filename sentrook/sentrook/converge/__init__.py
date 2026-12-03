@@ -137,6 +137,8 @@ def _mint_session_sets(
         call=call_hash(state.salt, prepared.planir.pending_call.call_id),
         flags=set(own_flags),
         jobs=list(prepared.own_job_writes),
+        own_store_write=prepared.own_store_write,
+        store_dirty=list(prepared.store_dirty),
     )
     # What a code-tool call leaves in the conversation's interpreter for later programs.
     effects = kernel_effects_of(state, prepared.pending)
@@ -570,6 +572,7 @@ def converge(
     degraded = (
         any(s in (ProbeStatus.ERROR, ProbeStatus.TIMEOUT) for s in probe_statuses)
         or any(env.evidence.get("fallback") for env in envelopes)
+        or any(env.evidence.get("model_off") for env in envelopes)
         or bool(coverage_codes & _DEGRADING_COVERAGE)
         or prepared.state.fresh
     )

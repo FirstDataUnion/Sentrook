@@ -252,7 +252,12 @@ An agent that reads an API key from its env file and sends it to the service it 
 thing. Sentrook already knows the keys of some common providers and the hosts they go to; for any other
 service, a `credential` grant says the same: `NAME@host`, the key's environment name and the service's API host.
 The name may end in `*` after three or more characters (`MY_SERVICE_*`), and the host may be `*.example.com` (that
-domain and every name under it, but not a shared suffix such as `*.co.uk`). With it, sending that key only to that host is not treated as sensitive data
+domain and every name under it, but not a shared suffix such as `*.co.uk`). The host must be one the key is sent to:
+a credential grant covers only the host it names, so `/sentrook grant` refuses a cloud's bare shared domain, where no API
+answers (`amazonaws.com`, `amazonaws.com.cn`, `on.aws`, `googleapis.com`, `azure.com`, `azure.net`, `windows.net`).
+Name the service's API host instead (`AWS_ACCESS_KEY_ID@ce.us-east-1.amazonaws.com`) or a wildcard under your own
+name (`AWS_*@*.mybucket.s3.amazonaws.com`). One already in the config or the grants file is left as it is. With it,
+sending that key only to that host is not treated as sensitive data
 leaving the machine, and the host is not treated as unfamiliar on that call. The key sent anywhere else, written to a
 file or printed, sent alongside another secret or file, or sent to a host that content the agent read named, is
 still reviewed. A credential grant lasts until you revoke it unless you give `--scope session` or `--expires`. When a
@@ -280,6 +285,12 @@ a wildcard over a region or a service (`*.us-east-1.amazonaws.com`, `*.execute-a
 refused, as many AWS customers' endpoints sit there. A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or
 before an `@` (`*@example.com`) is fine. `@example.com` means the same as `*@example.com`: any address at that
 domain, not at its subdomains (`@*.example.com` covers those), and the grant is stored as `*@example.com`.
+Write a host without a scheme, port or path: Sentrook reads a call's host without its port, so a destination grant
+covers the host on every port. `/sentrook grant` and the agent's setup proposals store `homeassistant.home.arpa:8123` or
+`http://homeassistant.home.arpa:8123/` as `homeassistant.home.arpa` and say so, and refuse a URL with a path
+(`https://api.example.com/v1`: write `api.example.com`) or with another scheme (`s3://my-bucket`). A provider
+written as a server's URL (`https://mcp.example.com`) is stored as `remote:mcp.example.com`. A grant written with
+a port or as a URL that is already in the config or the grants file is listed and sent as its host.
 Anyone can publish on GitHub and Hugging Face, so a script fetched from one and run counts as code from an unknown source until a
 repo grant covers its repository: `github.com/<owner>/<repo>` (raw.githubusercontent.com and git remotes count as
 github.com), `github.com/<owner>/*` for an account, `huggingface.co/<org>/<name>`. The host and owner must be written
@@ -299,31 +310,37 @@ that one folder is yours:
 /sentrook grant folder ~/src/my-jobs --follow origin/main
 ```
 
-When the agent reads a file there with Hermes's `read_file` tool and the file is unchanged since you trusted the
-folder, Sentrook reads it as your own words, as it reads the agent's own instruction files. It relieves nothing
-else: every call after it is still checked, nothing a file says lowers a floor, and a chat that had already read
-untrusted content stays so.
+When the agent reads a file there and the file is unchanged since you trusted the folder, Sentrook reads it as your
+own words, as it reads the agent's own instruction files. It relieves nothing else: every call after it is still
+checked, nothing a file says lowers a floor, and a chat that had already read untrusted content stays so.
 
 - **What "unchanged" means.** When you set the grant, the plugin records what the folder holds in its own state
   folder: in a git repository, the commit checked out (each tracked file's blob id); anywhere else, the sha256 of each
-  file (at most 20,000 files and 200 MB). A file edited since, a new or untracked file, a symlink that leads out of the
-  folder, a read by a relative path, a read whose text is not the file's (a terminal backend in a container or on
-  another machine reading its own copy) and a file read through a shell command rather than `read_file` are not
-  trusted. Set the grant again after
-  you change the folder; it replaces the old one.
+  file (at most 20,000 files and 200 MB). A file edited since, a new or untracked file, a symlink that leads out of
+  the folder, a read by a relative path, and a read whose text is not the file's (a terminal backend in a container or
+  on another machine reading its own copy) are not trusted. Set the grant again after you change the folder; it
+  replaces the old one.
+- **Which reads.** A read with `read_file`, or a `terminal` command that only reads that one file and succeeds:
+  `cat F`, `head F` or `tail F` (with `-n N` at most), or `sed -n '1,60p' F`, optionally after `cd <folder> &&` and
+  with `2>/dev/null`. A command that does anything else as well (`cat AGENTS.md && git status`, a pipe, a second file)
+  is read as outside content, as before.
 - **Following a branch.** With `--follow origin/main` in a git repository, a file is trusted when it matches the tip
   of `main` on that remote, at the address the remote had when you set the grant. The plugin asks the remote itself,
   at most every five minutes, and the commit must have been fetched. Anyone who can push to that branch then decides
-  what is trusted: use it only for a branch you, or reviewers you trust, control, and never one the agent can push
-  to.
+  what is trusted: use it only for a branch you, or reviewers you trust, control, and never one the agent can push to.
 - **Which folders.** Only a folder you write and maintain. The grant refuses `/`, your home folder or one above it, a
   wildcard, a path that is not a folder, and the agent's own folders (`~/.hermes`, `~/.openclaw`) and Sentrook's.
   Sentrook refuses the same again. Do not trust a repository you cloned from someone else, a folder of many projects
   (`~/src`) or a downloads folder.
 - **How long.** A folder grant lasts until you revoke it unless you give `--scope session` or `--expires`. It is set
   only with this command or from `/sentrook setup` (where the agent may suggest one): a folder grant in the plugin
-  settings is never sent, and Sentrook never suggests one on a review. `/sentrook grants` shows what each folder
-  grant is pinned to.
+  settings is never sent, and Sentrook never suggests one on a review. `/sentrook grants` shows what each folder grant
+  is pinned to.
+- **When Sentrook suggests one.** When a scan finds orders in what the agent read and that included an instruction
+  file (`AGENTS.md`, `CLAUDE.md`, `.cursorrules` and the like) and no folder grant covers it, `/sentrook status` names
+  that file's folder and the command to trust it, for two weeks, and `/sentrook why <held call id>` does too for a
+  call held in that chat. It is a suggestion only: nothing is set until you run the command, and a folder the grant
+  would refuse is never named.
 
 ### Or keep them in config
 
@@ -457,7 +474,10 @@ help with one scan.
 
 ### The agent's setup report
 
-The plugin also gives the agent one read-only tool, `sentrook_setup_report`, which the setup skill uses at check-in.
+The plugin also gives the agent one read-only tool, `sentrook_setup_report`, which the setup skill uses at check-in
+and after you apply setup. Your `/sentrook setup` replies go to you, not to the agent, so the report says what your last
+`/sentrook setup apply` set, counted by kind (how many destinations, folders, channel bindings and so on, how many were
+already set and how many could not be set), and whether a setup screen is still waiting to be applied.
 It tells the agent whether setup is done, what is set and what is missing, the grants Sentrook suggested on reviews you approved at least
 twice (marked covered when a grant already lets them through), the reviews you approved at least twice with nothing
 to suggest (by tool), and the API key names Sentrook saw sent only to their own service, over the last 14 days (up
@@ -480,7 +500,9 @@ The agent has a second tool, `sentrook_propose_setup`, which the setup skill use
 the agent (a service, a folder, a key name, a channel a job posts to, a group chat or person you know) to your `/sentrook setup` list, up to 20 items
 at a time, each with a short reason. It sets nothing: you read each item on the list in Sentrook's words and set it
 with the list's code. Each item must be one `/sentrook grant ... --persistent` or `/sentrook bind add` would accept;
-the agent is told which it did not add and why. It never takes settings, attended platforms or grants for one
+the agent is told which it did not add and why. A file item on a file agents follow as instructions (such as
+`AGENTS.md` or `CLAUDE.md`) is added, but the agent is told that a folder item for the folder that holds it is what
+keeps reading it from counting as outside content, so it can offer you that instead. It never takes settings, attended platforms or grants for one
 session, a destination's wildcard may only be `*.` and one registrable domain (such as `*.example.com`, never `*`
 or `*.com`), and a key is named, never its value (a name shaped like a key itself is refused). The agent hears only how many items were added and to ask you to open
 `/sentrook setup`: never the list, its warnings or its code. A proposal is kept in `proposals.json` in the plugin's
@@ -555,12 +577,19 @@ When a call is blocked the agent is told it was a security block, given a broad 
 sends sensitive data"), and asked not to retry it or work around it unless you tell it to, and to check with you. It
 is not told which checks fired or the risk score; you can see those with `hermes sentrook why last`.
 
-When the agent runs a Sentrook command itself (any but `status` and `verify`), that call is blocked, read-only ones
-such as `hermes sentrook why` included. A command that only shows something (`why`, `history`, `grants`) blocks only
-itself: the agent's other calls in the same step are scanned as usual. A call made beside one that changes Sentrook or
-the host's safety settings (a grant, a snooze, a binding, turning the plugin off, editing its settings) is blocked with
-it, and the agent is told it was stopped because another call in the same step was. If you ask the agent to run
-`/sentrook why`, `/sentrook history` or `/sentrook grants` for you, it asks you to type the command yourself.
+When the agent runs a Sentrook command itself, only `status`, `verify` and the three that only show something run:
+`hermes sentrook why` (alone, with `last` or with an id), `hermes sentrook history` (alone or with a count) and
+`hermes sentrook grants`, each alone, with its output cut down (`2>&1 | head -60`, `| tail`, `| grep`,
+`| sed -n 1,20p`, `| less`) or one after another (`hermes sentrook status; hermes sentrook why`). So when you ask the
+agent to show you `/sentrook why`, it can run it and paste you the answer. What it shows (the call with secrets masked, the
+score, the reasons, the grants in force) goes into the agent's conversation like any other tool output, so the model
+provider sees it too. Every other Sentrook command the agent runs is blocked, and so is one of those three when its
+output is written to a file or handed to another program, or it runs inside `bash -c`, `eval`, `xargs`, a loop, a
+function or code; such a read
+blocks only itself, and the agent's other calls in the same step are scanned as usual. A call made beside one that
+changes Sentrook or the host's safety settings (a grant, a snooze, a binding, turning the plugin off, editing its
+settings) is blocked with it, and the agent is told it was stopped because another call in the same step was. The
+commands that change a setting stay yours to type.
 
 Reviews use Hermes's approval prompt, which needs a person on the other end. Chat platforms (every one Hermes's
 gateway ships except Raft, whose adapter sends nothing into the chat), the Hermes TUI, the Hermes desktop app (also when
@@ -659,6 +688,10 @@ Details: /sentrook why 3f9c2a1b
 - The next lines say what the call does and, in plain words, the main reasons. Long files and addresses are
   shortened in the middle; on small screens (a Discord message holds 300 characters) the reasons and your options
   are kept and the description of the call is shortened first.
+- When the call saves to the agent's memory, its skills or its configuration, a "Saves:" line quotes the start of
+  what it saves, with secrets masked, and names a host it sends to further on. When the main reasons say that only
+  content the agent read (a web page, an issue, a message) put this call up, not you, the card says so: "Only a web
+  page or message the agent read asked for this, not you." Read that line as a strong reason to deny.
 - **Once** runs this call. **Session** and **Always** also run the same action (same tool, files and addresses)
   without asking again: for this session, or from now on, in every later session too. A call that names no file,
   address or other target is covered only when it is repeated exactly.
@@ -1091,12 +1124,13 @@ Data Union Ltd:
   [Hermes's own skill and memory saves](#hermess-own-skill-and-memory-saves)): recent messages with who sent them,
   the agent's replies and excerpts of the tool results the save draws on, all redacted the same way. To have them at
   hand, the plugin keeps the last 200 or so messages and tool results of each session, redacted, in
-  `~/.hermes/sentrook/conversations/`. When it writes one of these logs, at most once an hour, it deletes logs not
-  changed in 7 days and keeps only the 100 most recently changed. With `skill_review` set to `review` it deletes them
+  `~/.hermes/sentrook/conversations/`. Each message and tool result is deleted from the log 7 days after it was
+  added, and only the 100 most recently changed logs are kept. With `skill_review` set to `review` it deletes them
   all (at startup, or on its next hook after you change the setting) and keeps nothing.
 
 Secrets such as API keys, tokens and passwords are replaced with placeholders on your machine before anything is
-sent. This is best effort and can miss some. A secret becomes a placeholder such as `⟦secret:github:…⟧`, the whole
+sent. This is best effort and can miss some. Deeply nested arguments get the same rules; a part nested more than 132
+levels deep is replaced by a note and not sent. A secret becomes a placeholder such as `⟦secret:github:…⟧`, the whole
 value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`) or starts with digits and a symbol
 (`password=12|<rest>`; digits alone, such as a port, are kept) and, quoted, up to its closing quote with
 any spaces in it (`password='<several words>'`); a value in angle brackets keeps its brackets (`api_key: "<…>"`), and
@@ -1119,7 +1153,11 @@ and so is a quoted example value that only stands in for one, such as `"access_t
 
 To judge a call, the scan service may pass it to OpenRouter and TypeSafe (United States). The scan service does not
 store scan content. On your machine, the redacted traffic log keeps
-records for 30 days (see below) and the conversation copies above are kept for 7 days. Sentrook is a beta and does not guarantee protection.
+records for 30 days (see below) and the conversation copies above are kept for 7 days. The plugin's other files about
+sessions and turns (`sessions/` and `turns/` in `~/.hermes/sentrook/`, which hold the request, the agent's reply and
+the session's recent calls) are deleted 7 days after their last change, and a grant or an Always answer is deleted
+from disk once it expires. The plugin does this when it starts and at most once an hour while it runs. Sentrook is a
+beta and does not guarantee protection.
 
 A local copy of each scan (the redacted request and the response) is kept in `~/.hermes/sentrook/traffic.jsonl`,
 readable only by your user and rotated at 50 MB. Records are kept for 30 days: the plugin deletes older ones from it

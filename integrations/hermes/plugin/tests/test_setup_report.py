@@ -96,6 +96,17 @@ def test_gaps_in_plain_words():
         assert setup_report.gaps({**STATE, **case["state"]}) == case["gaps"]
 
 
+SETUP_PREFIXES = ("- Setup done:", "- Last apply:", "- Setup screen waiting to apply:")
+
+
+@pytest.mark.parametrize("case", RULES["setup_lines"], ids=lambda c: c["name"])
+def test_the_report_says_what_the_last_apply_set_and_whether_a_screen_waits(case):
+    """After the owner applies, the agent reports only what the report says, so the report says it plainly: what
+    that apply set, by kind, and that its code is used, so the owner is never asked to apply the same screen again."""
+    text = setup_report.render({**STATE, **case["state"]}, force(), setup.Evidence(False), NOW, 14)
+    assert [line for line in text.splitlines() if line.startswith(SETUP_PREFIXES)] == case["lines"]
+
+
 # ---- what the report never says -----------------------------------------------------------------------------------
 
 

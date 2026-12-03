@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -190,6 +190,45 @@ test("a session keeps its refs across a restart of the same install", async () =
   assert.equal(second.session.routing_key, first.session.routing_key);
   assert.equal(second.session.agent_ref, first.session.agent_ref);
   assert.equal(second.run_ref, first.run_ref);
+});
+
+test("startup deletes state files older than 7 days and expired grants; newer ones stay", () => {
+  const first = setup();
+  const state = path.join(first.dir, "sentrook");
+  const plant = (rel: string, ageDays: number, body = "{}") => {
+    const file = path.join(state, rel);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, body);
+    const t = (Date.now() - ageDays * 86_400_000) / 1000;
+    utimesSync(file, t, t);
+  };
+  for (const folder of ["sessions", "runs", "assistant", "selfedit"]) {
+    plant(`${folder}/old.json`, 8);
+    plant(`${folder}/recent.json`, 6);
+  }
+  const grantsFile = {
+    version: 1,
+    grants: [
+      { id: "g-1", kind: "destination", pattern: "a.example.com", scope: "persistent", granted_at: "2026-01-01T00:00:00Z" },
+      { id: "g-2", kind: "destination", pattern: "b.example.com", scope: "persistent", granted_at: "2026-01-01T00:00:00Z", expires_at: "2026-01-02T00:00:00Z" },
+    ],
+    bindings: [],
+  };
+  plant("grants.json", 0, JSON.stringify(grantsFile));
+  // The gateway starts again on the same state directory.
+  plugin.register({
+    pluginConfig: {},
+    config: { tools: { exec: { mode: "full" } } },
+    registrationMode: "full",
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    on: () => {},
+  });
+  for (const folder of ["sessions", "runs", "assistant", "selfedit"]) {
+    assert.equal(existsSync(path.join(state, folder, "old.json")), false, `${folder}/old.json`);
+    assert.equal(existsSync(path.join(state, folder, "recent.json")), true, `${folder}/recent.json`);
+  }
+  const kept = JSON.parse(readFileSync(path.join(state, "grants.json"), "utf8"));
+  assert.deepEqual(kept.grants.map((g: any) => g.id), ["g-1"]);
 });
 
 test("allow, block and review over one episode, with the state token and inputs carried", async () => {

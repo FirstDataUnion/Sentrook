@@ -22,12 +22,13 @@ content. It mints a short-lived token from identity.firstdataunion.org with the 
 ~/.openclaw/.env (SENTROOK_SCAN_CLIENT_ID / SENTROOK_SCAN_CLIENT_SECRET). openclaw sentrook login, run by the user,
 signs in through identity.firstdataunion.org in a browser, writes those two lines there and keeps a random id for the
 machine in ~/.openclaw/sentrook/device-id. With skillReview: allow (default) the redacted conversation goes with
-OpenClaw's own background skill and memory saves and is kept redacted on disk for up to 7 days for that. Apart from
-those two lines, writes only its own folder (~/.openclaw/sentrook). Its other network calls: the scan service's health
-check when the user runs openclaw sentrook verify, and, for a folder grant the owner sets with --follow, git ls-remote
-to that repository's own remote at most every 5 minutes; no telemetry beyond the scans. The programs it runs are git,
-for folder grants the owner sets, and OpenClaw's own openclaw cron run, when the owner allows a held cron call; it runs
-no shell commands and starts no background processes. Sentrook is a beta and does not guarantee protection.
+OpenClaw's own background skill and memory saves and is kept redacted on disk for up to 7 days for that. Its session,
+run and message files are deleted 7 days after their last change, and expired grants as they expire. Apart from those
+two lines, writes only its own folder (~/.openclaw/sentrook). Its other network calls: the scan service's health check
+when the user runs openclaw sentrook verify, and, for a folder grant the owner sets with --follow, git ls-remote to that
+repository's own remote at most every 5 minutes; no telemetry beyond the scans. The programs it runs are git, for folder
+grants the owner sets, and OpenClaw's own openclaw cron run, when the owner allows a held cron call; it runs no shell
+commands and starts no background processes. Sentrook is a beta and does not guarantee protection.
 <!-- disclosure: end -->
 
 In short, for anyone deciding whether to install it:
