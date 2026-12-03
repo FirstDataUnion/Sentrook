@@ -86,6 +86,9 @@ test("every stored item is one the setup screen shows", () => {
 type Handler = (event: any, ctx: any) => any;
 const savedEnv: Record<string, string | undefined> = {};
 const ENV_KEYS = ["OPENCLAW_STATE_DIR", "SENTROOK_DEV_ENDPOINTS", "SENTROOK_SCAN_URL", "SENTROOK_OIDC_ISSUER", "SENTROOK_SCAN_CLIENT_ID", "SENTROOK_SCAN_CLIENT_SECRET"];
+
+/** A session's ref under the salt of the state directory the current test runs on. */
+const refHere = (sid: string) => sessionRef(sid, new Store(path.join(process.env.OPENCLAW_STATE_DIR!, "sentrook")).salt());
 const realFetch = globalThis.fetch;
 beforeEach(() => {
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
@@ -197,12 +200,12 @@ test("the owner's own message in a direct chat proposes three grants and a bindi
   const [p, ...rest] = h.stored();
   assert.equal(rest.length, 0);
   assert.match(p.id, /^p-[0-9a-f]{6}$/);
-  assert.equal(p.session_ref, sessionRef("S1"));
+  assert.equal(p.session_ref, refHere("S1"));
   assert.equal(p.items.length, 4);
   assert.equal(new Date(p.expires_at).getTime() - new Date(p.created_at).getTime(), 24 * 3600_000);
   assert.equal(h.scans.length, 0); // not scanned as a risky call
   const [rec] = h.records();
-  assert.deepEqual([rec.session_ref, rec.outcome, rec.proposal, rec.items, rec.rejected], [sessionRef("S1"), "stored", p.id, 4, 0]);
+  assert.deepEqual([rec.session_ref, rec.outcome, rec.proposal, rec.items, rec.rejected], [refHere("S1"), "stored", p.id, 4, 0]);
   // nothing else is written: no grant, binding or setting
   assert.ok(!existsSync(path.join(h.state, "grants.json")));
   assert.ok(!existsSync(path.join(h.state, "setup.json")));

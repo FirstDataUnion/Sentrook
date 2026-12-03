@@ -42,6 +42,8 @@ let hostConfig: any = {};
 beforeEach(() => {
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
   dir = mkdtempSync(path.join(tmpdir(), "sentrook-cron-"));
+  mkdirSync(path.join(dir, "sentrook"), { recursive: true });
+  writeFileSync(path.join(dir, "sentrook", "salt"), TEST_SALT);
   Object.assign(process.env, {
     OPENCLAW_STATE_DIR: dir,
     SENTROOK_DEV_ENDPOINTS: "1",
@@ -155,12 +157,15 @@ async function cronRun(calls: any[], opts: { agentCtx?: Record<string, unknown>;
   return scans.map((p) => p.grants);
 }
 
+/** The install salt each test pins, so the session ref below is known. */
+const TEST_SALT = "golden-salt";
+
 const EXPECTED = {
   grant_ref: deliveryRef(JOB),
   kind: "destination",
   pattern: `discord:${CHANNEL}`,
   scope: "session",
-  session_ref: sessionRef(RUN_SESSION),
+  session_ref: sessionRef(RUN_SESSION, TEST_SALT),
 };
 
 // ---- must relieve ----------------------------------------------------------------------------------

@@ -14,6 +14,7 @@ import pytest
 import plugin
 from plugin import proposals, setup, setup_report
 from plugin.config import resolve_config
+from plugin.tests.conftest import TEST_SALT
 
 from .test_plugin import dump_planirs
 
@@ -277,7 +278,7 @@ def test_the_owners_direct_message_gets_the_report(h):
     assert h.scans == []  # not scanned as a risky call
     [rec] = records(h)
     assert (rec["outcome"], rec["days"]) == ("answered", 14)
-    assert rec["session_ref"] == plugin.session_ref("S1")
+    assert rec["session_ref"] == plugin.session_ref("S1", TEST_SALT)
 
 
 def test_the_local_terminal_with_someone_there_gets_the_report(h, monkeypatch):
