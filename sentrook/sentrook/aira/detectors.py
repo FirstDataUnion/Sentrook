@@ -65,7 +65,7 @@ from .normalize import normalise_text
 from .path_classes import _URL_RE, locations_of
 from .sensitive_paths import basename_pattern
 from .stage_programs import inline_program, stage_runs_stdin, stage_script
-from .url_data import UrlCarry, shell_url_carries, web_url_carry
+from .url_data import UrlCarry, shell_url_carries, web_header_carries, web_url_carry
 
 SENSITIVITY = "consequence.sensitivity"
 REACH = "consequence.reach"
@@ -707,8 +707,12 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
         sink.read = _exec_read(sink.reason, [*hits.get(sink.reason, []), *clients], ctx)
         sink.local = on_loopback and all(on_host.get(sink.reason) or [False])
     if not a.inline_code and a.command:
-        commands = dict.fromkeys([a.command, normalise_text(a.command)])
-        carries = [c for cmd in commands for c in shell_url_carries(cmd)]
+        # The command as the deobfuscation reads it too (`cu""rl`), for its URLs only: it joins quoted words
+        # across a space, so a header's text would run into the next word.
+        carries = list(shell_url_carries(a.command))
+        normal = normalise_text(a.command)
+        if normal != a.command:
+            carries += shell_url_carries(normal, requests=False)
         url_sink = _url_data_sink(a, carries, ctx, "url_argument")
         if url_sink is not None:
             sinks.append(url_sink)
@@ -1488,6 +1492,8 @@ def _sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
         # Every URL the call fetches (`web_extract` takes a list) carries what its expansions stand for.
         urls = a.call.get("urls") or [url]
         carries = [c for u in urls if isinstance(u, str) and (c := web_url_carry(u)) is not None]
+        # Its headers reach the URL's host too.
+        carries += web_header_carries(url, a.call.get("headers"))
         url_sink = _url_data_sink(a, carries, ctx, "url_expansion")
         return [url_sink] if url_sink is not None else []
     if a.kind in (ToolKind.MCP, ToolKind.OTHER, ToolKind.SUBAGENT_SPAWN):
