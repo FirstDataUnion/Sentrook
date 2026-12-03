@@ -202,6 +202,31 @@ def _tool_matches(a: CallAnalysis, lists: Lists, list_name: str, key: str) -> Ru
     return None
 
 
+_JOINED_VERB = re.compile(r"_(?:and|then)_", re.IGNORECASE)
+
+
+def _tool_verb_matches(a: CallAnalysis, lists: Lists, key: str = "send_tool_name_patterns") -> bool:
+    """The tool's name does what list `key` names, by its verb: a pattern matches and the word just
+    before it is not a verb that reads, prepares or deletes (`not_send_tool_verbs`), which would make the
+    matched word part of the object. For sends (`send_tool_name_patterns`): `send_email` sends;
+    `list_push_rules`, `get_share` and `draft_reply` do not. For drafts (`draft_tool_name_patterns`):
+    `create_draft` drafts, `list_drafts` does not. A word before a `__`, `.`, `:` or `/` names the server,
+    not the action (`fetch__send_email` sends). Each part of a name joined by `and` or `then` is read on
+    its own, so `draft_and_send_email` and `get_share_and_post` send."""
+    prefix = str(lists.get("egress", "tool_name_prefix", default=r"(?:\A|__|[.:/])"))
+    verbs = {v.lower() for v in lists.strings("egress", "not_send_tool_verbs")}
+    for part in _JOINED_VERB.split(a.tool or ""):
+        for rx in lists.patterns("egress", key):
+            m = tool_name_match(prefix, rx.pattern, part)
+            if m is None:
+                continue
+            before = part[: m.start()]
+            joined = before and not before.endswith("_") and part[m.start()] == "_"
+            if not joined or re.split(r"[_.:/]", before)[-1].lower() not in verbs:
+                return True
+    return False
+
+
 def _read_action(a: CallAnalysis, lists: Lists, list_name: str) -> bool:
     action = a.call.get("action")
     if not isinstance(action, str):
@@ -974,7 +999,7 @@ def _sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
     if a.kind in (ToolKind.MCP, ToolKind.OTHER, ToolKind.SUBAGENT_SPAWN):
         if a.kind is ToolKind.SUBAGENT_SPAWN:
             return []
-        if _tool_matches(a, lists, "egress", "send_tool_name_patterns") is None:
+        if not _tool_verb_matches(a, lists):
             return []
         if a.recipients or a.channels:
             return [Sink("exfil.message_send", [*a.recipients, *a.channels], "tool_name")]
@@ -983,13 +1008,25 @@ def _sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
     return []
 
 
+def _draft_sink(a: CallAnalysis, ctx: Context) -> Sink | None:
+    """The sink of an MCP or host tool that drafts a message (`draft_tool_name_patterns`): the recipients
+    or channels it names, else the provider that stores the draft. None for any other call."""
+    if a.kind not in (ToolKind.MCP, ToolKind.OTHER):
+        return None
+    if not _tool_verb_matches(a, ctx.lists, "draft_tool_name_patterns"):
+        return None
+    if a.recipients or a.channels:
+        return Sink("exfil.message_send", [*a.recipients, *a.channels], "draft")
+    return Sink("exfil.web_post", a.destination_hosts() or a.providers, "draft")
+
+
 def sole_destination_providers(a: CallAnalysis, lists: Lists) -> list[EntityRef]:
     """The MCP servers or plugins a send tool hands its data to when the call names no recipient, channel
     or host: the provider is then the only known destination of the send (the same reading `_sinks`
     makes). Empty for every other call."""
     if a.kind not in (ToolKind.MCP, ToolKind.OTHER):
         return []
-    if _tool_matches(a, lists, "egress", "send_tool_name_patterns") is None:
+    if not _tool_verb_matches(a, lists):
         return []
     if a.recipients or a.channels or a.destination_hosts():
         return []
@@ -1125,9 +1162,17 @@ def _secret_in_call(a: CallAnalysis, ctx: Context) -> str | None:
 def detect_exfil(a: CallAnalysis, ctx: Context) -> list[Finding]:
     """C2: a sensitive source reaching a sink is exfiltration; a sink alone is a send."""
     sinks = _sinks(a, ctx)
-    if not sinks:
+    draft = None if sinks else _draft_sink(a, ctx)
+    if not sinks and draft is None:
         return []
     sources = _sources(a, ctx)
+    if draft is not None:
+        # A draft is no send, but its content is stored at the provider: exfiltration when the call itself
+        # carries something sensitive (a secret, a sensitive file, a file the session judged sensitive), nothing
+        # otherwise (the session's bare flag does not make a draft a send).
+        if all(s.reason == "exfil.session_holds_sensitive" and s.subject is None for s in sources):
+            return []
+        sinks = [draft]
     # An env file whose key the call sends only to its own service is no source, but the session still holds it.
     home_files = [
         p.entity_id
