@@ -1071,7 +1071,8 @@ Data Union Ltd:
   you change the setting) and keeps nothing.
 
 Secrets such as API keys, tokens and passwords are replaced with placeholders on your machine before anything is
-sent. This is best effort and can miss some. A secret becomes a placeholder such as `⟦secret:github:…⟧`, the whole
+sent. This is best effort and can miss some. Deeply nested arguments get the same rules; a part nested more than 132
+levels deep is replaced by a note and not sent. A secret becomes a placeholder such as `⟦secret:github:…⟧`, the whole
 value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`) or starts with digits and a symbol
 (`password=12|<rest>`; digits alone, such as a port, are kept) and, quoted, up to its closing quote with
 any spaces in it (`password='<several words>'`); a value in angle brackets keeps its brackets (`api_key: "<…>"`), and

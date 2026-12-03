@@ -6,6 +6,9 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A part of a call nested more than 32 levels deep was sent as it was, secrets included. It now gets the same secret
+  rules as the rest of the call, and a part nested more than 132 levels deep (or one that refers to itself) is replaced
+  by `[sentrook: nested too deep to send]`.
 - A scan that ran without some of its checks (the scanner reports it as degraded: one of its checks failed or timed
   out, a lookup fell back, content was dropped or the session state was lost) now says so. The approval prompt and the
   block message add "Ran without some checks, so protection was weaker for this call.", `/sentrook why` shows the
