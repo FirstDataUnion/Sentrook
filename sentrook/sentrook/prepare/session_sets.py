@@ -43,6 +43,7 @@ from .entities import (
     shell_segment_wrappers,
     shell_segments,
 )
+from .shell_read import shell_read_path
 
 #: Raw argument keys that name a database table.
 TABLE_KEYS = frozenset({"table", "table_name", "target_table", "source_table", "into_table"})
@@ -884,8 +885,8 @@ def trusted_folder_read(
 ) -> str | None:
     """The file (normalised) that `new_input` read when the plugin's attestation holds, else None: the input
     names a sent grant (`trusted_by`) that is a live `folder` grant on a folder Sentrook trusts
-    (`grants.folder_root`), it is the result of a plain file read (`call`) whose path is inside that folder,
-    its content carries no hidden characters (`has_hidden`), and it reached the scanner whole (a read cut to fit
+    (`grants.folder_root`), it is the result of a plain file read (`call`) whose path is inside that folder, or
+    of a shell command that only reads that one file (`shell_read.shell_read_path`), its content carries no hidden characters (`has_hidden`), and it reached the scanner whole (a read cut to fit
     the request may hide anything in the part left out). The caller adds the session guards (not
     written or tainted in this session, no change since)."""
     from .grants import folder_root, lapse
@@ -893,9 +894,16 @@ def trusted_folder_read(
     ref = getattr(new_input, "trusted_by", None)
     if not isinstance(ref, str) or not ref or call is None:
         return None
-    if call.tool_kind is not ToolKind.FILE_READ or not call.path:
+    if call.tool_kind is ToolKind.EXEC:
+        # A shell read of one file and nothing else (`shell_read_path`): its path is resolved here, and
+        # absolute.
+        raw_path = shell_read_path(call.command, home) or ""
+        if not raw_path:
+            return None
+    elif call.tool_kind is ToolKind.FILE_READ and call.path:
+        raw_path = call.path.strip()
+    else:
         return None
-    raw_path = call.path.strip()
     if not (raw_path.startswith("/") or raw_path == "~" or raw_path.startswith(("~/", "$HOME/"))):
         return None  # the host resolves a relative path against a working folder this request does not show
     grant = next((g for g in planir.grants if g.grant_ref == ref), None)
@@ -905,7 +913,7 @@ def trusted_folder_read(
     if root is None:
         return None
     path = _resolved(
-        normalise_path(call.path, home=home, workspace_root=workspace_root),
+        normalise_path(raw_path, home=home, workspace_root=workspace_root),
         call,
         home=home,
         workspace_root=workspace_root,

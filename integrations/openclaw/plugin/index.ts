@@ -32,6 +32,7 @@ import {
 import * as cronDelivery from "./cronDelivery.ts";
 import * as dashboard from "./dashboard.ts";
 import * as folders from "./folders.ts";
+import * as trustHints from "./trustHints.ts";
 import * as conversation from "./conversation.ts";
 import * as grants from "./grants.ts";
 import * as history from "./history.ts";
@@ -139,6 +140,8 @@ export interface BeforeToolCallResult {
 const DISCOVERY_TOOLS = new Set(["tool_search", "tool_describe"]);
 /** OpenClaw tools that read one file whole or in part: a read `folders.attest` may vouch for. */
 const FOLDER_READ_TOOLS: ReadonlySet<string> = new Set(["read"]);
+/** OpenClaw's shell tools: a command that only reads one file (`folders.shellReadPath`) may be vouched for too. */
+const SHELL_READ_TOOLS: ReadonlySet<string> = new Set(["exec", "bash"]);
 
 /**
  * Tool search: discovery tools have no side effects, and the dispatcher (`tool_call`, `dispatch_action` from OpenClaw
@@ -198,6 +201,29 @@ export function execExitedNonZero(result: unknown, text: string): boolean {
  * anything else (an image, several blocks, an unknown shape), which a folder grant never vouches for. `text` is the
  * result's full text (from the result middleware when it ran).
  */
+/** The path (a file read) or command (a shell call) a read took, for the owner's trust hint (`trustHints`). */
+function instructionArg(tool: string, params: unknown): unknown {
+  const p = params as Record<string, unknown> | null | undefined;
+  if (SHELL_READ_TOOLS.has(tool)) return p?.command;
+  return [p?.path, p?.file_path, p?.filePath].find((v) => typeof v === "string" && v !== "");
+}
+
+/** Note each instruction file the scan found instructions in (`trustHints.note`); `status` and `why` show it. */
+function noteTrustHints(
+  stateDir: string,
+  buffered: ReadonlyArray<{ _instruction_read?: unknown; input_seq?: unknown }>,
+  resp: unknown,
+  planir: Record<string, any>,
+): void {
+  try {
+    const now = new Date();
+    const sref = String(planir?.session?.session_ref ?? "");
+    for (const p of new Set(trustHints.notedReads(buffered, resp, planir.new_inputs))) trustHints.note(stateDir, p, sref, now);
+  } catch {
+    // a hint is never worth failing a scan
+  }
+}
+
 export function readShown(result: unknown, text: string): string | null {
   if (typeof result === "string") return text;
   const blocks = result && typeof result === "object" ? (result as any).content : undefined;
@@ -566,9 +592,19 @@ const plugin = {
      * (as `agentSkills.ts` reads it), so such a read is never vouched for. `seen` is what the read showed the model:
      * OpenClaw's `read` answers the file's own text (or the lines an offset and limit picked), in one text block.
      */
-    const trustedFolder = (cfg: PluginConfig, sid: string, params: unknown, seen: string | null): string | null => {
+    const trustedFolder = (
+      cfg: PluginConfig,
+      sid: string,
+      tool: string,
+      params: unknown,
+      seen: string | null,
+    ): string | null => {
       const p = params as Record<string, unknown> | null | undefined;
-      const filePath = [p?.path, p?.file_path, p?.filePath].find((v) => typeof v === "string" && v !== "");
+      const shell = SHELL_READ_TOOLS.has(tool);
+      if (shell && (p?.background === true || p?.yieldMs !== undefined)) return null;
+      const filePath = shell
+        ? folders.shellReadPath(p?.command, homedir())
+        : [p?.path, p?.file_path, p?.filePath].find((v) => typeof v === "string" && v !== "");
       if (typeof filePath !== "string" || !seen) return null;
       const live = grants
         .effective(cfg, store.loadGrants(), new Date(), sessionRef(sid))
@@ -576,7 +612,7 @@ const plugin = {
         .map((g): [string, string] => [g._id!, g.pattern]);
       if (!live.length) return null;
       try {
-        return folders.attest(cfg.stateDir, live, filePath, { home: homedir(), seen });
+        return folders.attest(cfg.stateDir, live, filePath, { home: homedir(), seen, shell });
       } catch (err) {
         // a read the plugin cannot check is simply not vouched for
         api.logger.warn(`${LOG} folder check failed: ${String(err)}`);
@@ -889,11 +925,20 @@ const plugin = {
             const capped = capHeadTail(redacted, cfg.inputCapBytes);
             sess.inputSeq += 1;
             const trusted =
-              !event?.error && FOLDER_READ_TOOLS.has(entry.tool)
-                ? trustedFolder(cfg, sid, event?.params ?? entry.arguments, readShown(event?.result, text))
+              !failed && (FOLDER_READ_TOOLS.has(entry.tool) || SHELL_READ_TOOLS.has(entry.tool))
+                ? trustedFolder(cfg, sid, entry.tool, event?.params ?? entry.arguments, readShown(event?.result, text))
+                : null;
+            const hint =
+              !trusted
+                ? trustHints.instructionRead(
+                    FOLDER_READ_TOOLS.has(entry.tool) ? "read" : SHELL_READ_TOOLS.has(entry.tool) ? "shell" : "",
+                    instructionArg(entry.tool, event?.params ?? entry.arguments),
+                    homedir(),
+                  )
                 : null;
             sess.buffer.push({
               ...(trusted ? { _trusted_grant: trusted } : {}),
+              ...(hint ? { _instruction_read: hint } : {}),
               input_seq: sess.inputSeq,
               kind: "tool_result",
               call_id: entry.call_id,
@@ -1219,6 +1264,7 @@ const plugin = {
           strong = asked === "strong";
         }
         sess.token = resp.state ?? null;
+        noteTrustHints(cfg.stateDir, sess.buffer, resp, built.planir);
         sess.buffer = [];
         entry.action_fingerprint = resp.action_fingerprint ?? null;
         entry.risk = resp.risk;
