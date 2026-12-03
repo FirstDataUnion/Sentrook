@@ -2200,6 +2200,10 @@ def detect_untrusted_code(a: CallAnalysis, ctx: Context) -> list[Finding]:
         # Visible only after undoing quote splitting (`"cu""rl" … | sh`): a fetch-to-shell whose
         # head was hidden, which is concealment but not an encoded payload.
         fetch_mech, obfuscated = decoded_fetch, True
+    if raw_fetch and a.shape is not None:
+        # The parse reads `"cu""rl"` and `\\curl` as curl, so the fetch is seen as written; its spelling still hid it.
+        fetch_heads = set(lists.strings("installers", "fetch_heads"))
+        obfuscated = any(s.head_spelled and s.head in fetch_heads for s in a.shape.segments)
     if fetch_mech:
         f = Finding(
             rule="C3.fetch_to_shell",

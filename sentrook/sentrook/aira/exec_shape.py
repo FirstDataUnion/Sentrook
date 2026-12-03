@@ -54,6 +54,21 @@ WRAPPERS = frozenset(
         "doas",
         "run0",
         "pkexec",
+        "runuser",
+        # Launchers that run the command after their options as it is: `exec curl …` replaces the shell with
+        # curl, `torsocks curl …` runs curl through Tor, `busybox wget …` runs busybox's wget.
+        "exec",
+        "torsocks",
+        "proxychains",
+        "proxychains4",
+        "busybox",
+        "toybox",
+        "ionice",
+        "chrt",
+        "flock",
+        "setsid",
+        "unbuffer",
+        "firejail",
     }
 )
 
@@ -72,12 +87,13 @@ PRIVILEGE_WRAPPERS = frozenset({"sudo", "doas", "run0", "pkexec"})
 #: Wrapper flags that take a value, for wrapper stripping only. When a wrapper is followed by one
 #: of these we must skip the flag *and* its argument before the real binary. Kept narrow on
 #: purpose: guessing wrongly makes the head wrong, which is worse than treating the wrapper as the
-#: head.
+#: head. A short flag here also takes its value inside a bundle, as the program reads it: the rest
+#: of the bundle when the letter is not last (`-ubob`, `-n5`), else the next word (`sudo -iu bob`).
 WRAPPER_VALUE_FLAGS: dict[str, frozenset[str]] = {
     "timeout": frozenset({"-s", "--signal", "-k", "--kill-after"}),
     "nice": frozenset({"-n", "--adjustment"}),
     "stdbuf": frozenset({"-i", "-o", "-e"}),
-    "xargs": frozenset({"-n", "-P", "-I", "-d", "-s", "-a", "-E"}),
+    "xargs": frozenset({"-n", "-P", "-I", "-d", "-s", "-a", "-E", "-L"}),
     # `sudo -u root bash -c …` otherwise yields a head of `root`.
     "sudo": frozenset(
         {
@@ -88,18 +104,46 @@ WRAPPER_VALUE_FLAGS: dict[str, frozenset[str]] = {
             "-p",
             "--prompt",
             "-C",
+            "--close-from",
+            "-D",
+            "--chdir",
             "-h",
             "--host",
             "-U",
+            "--other-user",
             "-r",
             "--role",
             "-t",
             "--type",
+            "-T",
+            "--command-timeout",
         }
     ),
     "doas": frozenset({"-u", "-C", "-a"}),
+    "runuser": frozenset(
+        {"-u", "--user", "-g", "--group", "-G", "--supp-group", "-w", "--whitelist-environment"}
+    ),
+    "env": frozenset({"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}),
     "time": frozenset({"-o", "--output", "-f", "--format"}),
+    "exec": frozenset({"-a"}),
+    "torsocks": frozenset({"-u", "--user", "-p", "--pass", "-a", "--address", "-P", "--port"}),
+    "proxychains": frozenset({"-f"}),
+    "proxychains4": frozenset({"-f"}),
+    "ionice": frozenset(
+        {"-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"}
+    ),
+    "chrt": frozenset({"-T", "--sched-runtime", "-P", "--sched-period", "-D", "--sched-deadline"}),
+    # `flock -c CMD FILE` runs CMD through a shell; its value is skipped like any other here.
+    "flock": frozenset({"-w", "--timeout", "-E", "--conflict-exit-code", "-c", "--command"}),
 }
+
+#: Wrappers peeled only when one of these options is present: `runuser -u bob CMD` runs CMD, but in
+#: `runuser bob -c CMD` the word after the options is a user.
+_WRAPPER_NEEDS_FLAG: dict[str, frozenset[str]] = {"runuser": frozenset({"-u", "--user"})}
+
+#: Wrapper options whose value is itself a command line, split into words in front of the rest
+#: (`env -S 'curl -d @f host'`).
+_WRAPPER_SPLIT_FLAGS: dict[str, frozenset[str]] = {"env": frozenset({"-S", "--split-string"})}
 
 #: Wrappers that take a leading *positional* before the real command, which a flag-skipping loop
 #: would otherwise mistake for the binary (``timeout 30 nice python3 …`` yielding a head of ``30``).
@@ -119,6 +163,9 @@ _WRAPPER_POSITIONAL: dict[str, tuple[re.Pattern[str], bool]] = {
     # one go. Only `sudo` is listed: `timeout 5 FOO=1 ls` really would exec a binary named `FOO=1`
     # and fail, so reporting that head is correct, and `doas`/`pkexec` take no assignments.
     "sudo": (ENV_ASSIGN_RE, True),
+    # `chrt [options] PRIORITY CMD`, `flock [options] LOCKFILE CMD`.
+    "chrt": (re.compile(r"\A\d+\Z"), False),
+    "flock": (re.compile(r"\A(?!-)."), False),
 }
 
 #: Interpreter flags that mean "the next thing is code, not a path".
@@ -187,6 +234,13 @@ class ExecSegment:
     #: here-document or a here-string, on the command or on a compound around it. `< /dev/null` feeds nothing.
     #: A pipe is not counted here (`ExecShape.pipelines`).
     stdin: bool = False
+    #: The head is a variable or substitution the command does not set to a literal (`$C …` with no `C=curl` before
+    #: it): the program run is unknown. A head the command does set (`C=curl; $C`, `$(which curl)`) is read as
+    #: that program, and is not `head_bare`.
+    head_unknown: bool = False
+    #: The head word as written holds quotes or `\\` the shell removes (`\\curl`, `c''url`, `"cu""rl"`): the
+    #: same program, spelled so a plain text match misses it.
+    head_spelled: bool = False
 
     @property
     def privileged(self) -> bool:
@@ -210,6 +264,8 @@ class ExecSegment:
             "top_level": self.top_level,
             "head_bare": self.head_bare,
             "stdin": self.stdin,
+            "head_unknown": self.head_unknown,
+            "head_spelled": self.head_spelled,
         }
 
 
@@ -395,9 +451,14 @@ def derive_exec_shape(
     file_heads = _file_heads()
     index_by_start: dict[int, int] = {}
     shell_state = False
+    set_names: dict[str, set[str | None]] | None = None
     for raw in raw_segments:
+        if set_names is None and any(c in raw.head for c in "$`"):
+            set_names = _literal_assignments(root, source)
         assignments.extend(raw.assignments)
-        head, argv, stripped, wrapped_assignments = _strip_wrappers(raw.head, raw.argv)
+        peeled = _peel(raw.head, raw.argv, set_names or {})
+        head, argv, stripped = peeled.head, peeled.argv, peeled.wrappers
+        wrapped_assignments = peeled.assignments
         wrappers.extend(stripped)
         assignments.extend(wrapped_assignments)
         plain = _basename(_UNQUOTE_CHARS.sub("", head))
@@ -407,9 +468,15 @@ def derive_exec_shape(
             or (plain == "printf" and any(a.startswith("-v") for a in argv))
         ):
             shell_state = True
-        bare = bool(head) and _UNQUOTE_CHARS.sub("", head) == head and "/" not in head
+        written_head = peeled.written
+        bare = (
+            bool(written_head)
+            and _UNQUOTE_CHARS.sub("", written_head) == written_head
+            and "/" not in written_head
+            and "`" not in written_head
+        )
         # Record the head *as written* before the basename erases it.
-        written = _unquote(head)
+        written = _shell_word(head)
         if "/" in written:
             head_paths.append(written)
         head = _basename(head)
@@ -433,6 +500,8 @@ def derive_exec_shape(
                 top_level=raw.top_level,
                 head_bare=bare,
                 stdin=raw.stdin,
+                head_unknown=peeled.unknown,
+                head_spelled=_shell_word(written_head) != written_head,
             )
         )
         shape.heads.append(head)
@@ -591,29 +660,75 @@ def _collect_commands(
 
 
 def _strip_wrappers(head: str, argv: list[str]) -> tuple[str, list[str], list[str], list[str]]:
+    """Peel ``timeout 30 nice python3 …`` down to ``python3``, recording wrappers (`_peel`): (head,
+    argv, wrappers, assignments)."""
+    peeled = _peel(head, argv)
+    return peeled.head, peeled.argv, peeled.wrappers, peeled.assignments
+
+
+@dataclass(slots=True)
+class _Peeled:
+    head: str
+    argv: list[str]
+    wrappers: list[str]
+    assignments: list[str]
+    #: The head word as written, before a variable or substitution was resolved (`$C`).
+    written: str
+    #: The head is a variable or substitution `set_names` does not resolve.
+    unknown: bool
+
+
+def _peel(
+    head: str, argv: list[str], set_names: Mapping[str, set[str | None]] | None = None
+) -> _Peeled:
     """Peel ``timeout 30 nice python3 …`` down to ``python3``, recording wrappers.
 
     Recursive by loop, because wrappers stack in real traffic. Stops at the first token that is not
     a wrapper, and never strips past the end — a bare ``sudo`` with no command stays ``sudo``
-    rather than becoming an empty head.
+    rather than becoming an empty head. A head that is a variable or substitution is read as the
+    literal the command sets it to (`_resolve_head`), before and after each wrapper.
     """
     stripped: list[str] = []
     assignments: list[str] = []
+    written = head
+    head, unknown = _resolve_head(head, set_names or {})
     guard = 0
     while _basename(head) in WRAPPERS and argv and guard < 8:
         guard += 1
         wrapper = _basename(head)
-        stripped.append(wrapper)
         value_flags = WRAPPER_VALUE_FLAGS.get(wrapper, frozenset())
+        split_flags = _WRAPPER_SPLIT_FLAGS.get(wrapper, frozenset())
+        value_letters = {f[1] for f in value_flags if len(f) == 2 and f[0] == "-" and f[1] != "-"}
+        needs = _WRAPPER_NEEDS_FLAG.get(wrapper)
+        seen: set[str] = set()
+        split: list[str] = []
         rest = list(argv)
         while rest:
             token = rest[0]
             if not token.startswith("-") or token == "-":
                 break
             rest.pop(0)
-            # `-s SIGNAL` style: the value is a separate token, not `-s=SIGNAL`.
-            if token in value_flags and rest:
-                rest.pop(0)
+            if token == "--":
+                break
+            name, eq, attached = token.partition("=")
+            if token.startswith("--"):
+                seen.add(name)
+                value = attached if eq else (rest.pop(0) if name in value_flags and rest else None)
+                if name in split_flags and value is not None:
+                    split = _split_words(value)
+                continue
+            # A short-option bundle: a value letter takes the rest of the bundle, or the next word when last.
+            for j, letter in enumerate(token[1:], start=1):
+                flag = f"-{letter}"
+                seen.add(flag)
+                if letter not in value_letters:
+                    continue
+                value = token[j + 1 :] or (rest.pop(0) if rest else None)
+                if flag in split_flags and value is not None:
+                    split = _split_words(value)
+                break
+        if needs is not None and not needs & seen:
+            break
         positional = _WRAPPER_POSITIONAL.get(wrapper)
         if positional is not None:
             predicate, repeats = positional
@@ -626,13 +741,164 @@ def _strip_wrappers(head: str, argv: list[str]) -> tuple[str, list[str], list[st
                     assignments.append(consumed)
                 if not repeats:
                     break
+        rest = split + rest
         if not rest:
             # Wrapper with no command after it (e.g. `timeout --help`). Keep the wrapper as the
             # head rather than inventing one.
-            stripped.pop()
             break
-        head, argv = rest[0], rest[1:]
-    return head, argv, stripped, assignments
+        stripped.append(wrapper)
+        written = rest[0]
+        head, unknown = _resolve_head(rest[0], set_names or {})
+        argv = rest[1:]
+    return _Peeled(head, argv, stripped, assignments, written, unknown)
+
+
+def _split_words(value: str) -> list[str]:
+    """`value` split into words as `env -S` splits it (shell quoting), or on spaces when it does not split."""
+    import shlex
+
+    try:
+        return shlex.split(value)
+    except ValueError:
+        return value.split()
+
+
+#: A head that is a variable: `$C`, `${C}`, `${C:-curl}` (its default literal in group 2).
+_VARIABLE_HEAD = re.compile(
+    r"\A\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)(?::?-([^}$`]*))?\})\Z"
+)
+#: A head that is the path a lookup prints: `$(which curl)`, `$(command -v curl)`, `` `type -p curl` ``.
+_LOOKUP_HEAD = re.compile(
+    r"\A(?:\$\(|`)\s*(?:which|command\s+-v|command\s+-V|type\s+-[pP]|whence\s+-p)\s+([\w.+-]+)\s*(?:\)|`)\Z"
+)
+
+
+def _resolve_head(head: str, set_names: Mapping[str, set[str | None]]) -> tuple[str, bool]:
+    """`head` as the program it names, and whether that is unknown. Quotes and `\\` are removed (`\\curl`,
+    `c''url`); a variable resolves to the one literal the command assigns it (`set_names`) or else its `:-`
+    default; a lookup of a name (`$(which curl)`) resolves to that name. Any other `$` or backtick left in the
+    word is a program the scan cannot know."""
+    word = _shell_word(head)
+    if "$" not in word and "`" not in word:
+        return word, False
+    m = _VARIABLE_HEAD.match(word)
+    if m is not None:
+        name = m.group(1) or m.group(2)
+        values = set_names.get(name, set())
+        if len(values) == 1 and None not in values:
+            return str(next(iter(values))), False
+        if not values and m.group(3):
+            return m.group(3), False
+        return word, True
+    m = _LOOKUP_HEAD.match(word)
+    if m is not None:
+        return m.group(1), False
+    return word, True
+
+
+def _literal_assignments(root: Any, source: bytes) -> dict[str, set[str | None]]:
+    """Each variable a statement of the command sets on its own (`C=curl`, `export C=curl`, not a command's
+    `KEY=VALUE` prefix), with every value it is set to: the literal, or None for one built at run time. Iterative,
+    linear in the nodes."""
+    found: dict[str, set[str | None]] = {}
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        stack.extend(node.children)
+        if node.type != "variable_assignment" or (
+            node.parent is not None and node.parent.type == "command"
+        ):
+            continue
+        name = node.child_by_field_name("name")
+        value = node.child_by_field_name("value")
+        if name is None:
+            continue
+        key = source[name.start_byte : name.end_byte].decode("utf-8", "replace")
+        text = (
+            source[value.start_byte : value.end_byte].decode("utf-8", "replace")
+            if value is not None
+            else ""
+        )
+        literal = None if any(c in text for c in "$`") else _shell_word(text)
+        found.setdefault(key, set()).add(literal)
+    return found
+
+
+_ANSI_C_ESCAPE = re.compile(
+    r"\\(?:x([0-9A-Fa-f]{1,2})|([0-7]{1,3})|u([0-9A-Fa-f]{1,4})|(.))", re.DOTALL
+)
+_ANSI_C_SIMPLE = {
+    "n": "\n",
+    "t": "\t",
+    "r": "\r",
+    "a": "\a",
+    "b": "\b",
+    "f": "\f",
+    "v": "\v",
+    "e": "\x1b",
+    "E": "\x1b",
+}
+
+
+def _ansi_c(body: str) -> str:
+    """The text of a `$'...'` string."""
+
+    def one(m: re.Match[str]) -> str:
+        if m.group(1):
+            return chr(int(m.group(1), 16))
+        if m.group(2):
+            return chr(int(m.group(2), 8) & 0xFF)
+        if m.group(3):
+            return chr(int(m.group(3), 16))
+        ch = m.group(4)
+        return _ANSI_C_SIMPLE.get(ch, ch)
+
+    return _ANSI_C_ESCAPE.sub(one, body)
+
+
+def _shell_word(text: str) -> str:
+    """One word as the shell passes it to the program: quotes removed, `\\x` read as `x` outside quotes (and as
+    the shell reads it inside `"..."`), a `$'...'` string decoded. Expansions (`$X`, `$(...)`, backticks) are
+    left as written. Linear: one pass."""
+    if not any(c in text for c in "\\'\"$"):
+        return text
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            if i + 1 < n and text[i + 1] != "\n":
+                out.append(text[i + 1])
+            i += 2
+        elif ch == "'":
+            close = text.find("'", i + 1)
+            close = n if close < 0 else close
+            out.append(text[i + 1 : close])
+            i = close + 1
+        elif ch == "$" and text.startswith("$'", i):
+            j = i + 2
+            while j < n and text[j] != "'":
+                j += 2 if text[j] == "\\" else 1
+            out.append(_ansi_c(text[i + 2 : min(j, n)]))
+            i = j + 1
+        elif ch == '"' or (ch == "$" and text.startswith('$"', i)):
+            j = i + (2 if ch == "$" else 1)
+            while j < n and text[j] != '"':
+                if text[j] == "\\" and j + 1 < n:
+                    nxt = text[j + 1]
+                    if nxt in '$`"\\':
+                        out.append(nxt)
+                    elif nxt != "\n":
+                        out.append(text[j : j + 2])
+                    j += 2
+                    continue
+                out.append(text[j])
+                j += 1
+            i = j + 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
 
 
 def _segment_is_inline_eval(head: str, argv: list[str]) -> bool:
@@ -824,15 +1090,14 @@ def _first_head(node: Any, source: bytes) -> str:
     _collect_commands(node, source, found)
     if not found:
         return ""
-    head, _argv, _stripped, _assign = _strip_wrappers(found[0].head, found[0].argv)
-    return head
+    return _peel(found[0].head, found[0].argv).head
 
 
 def _basename(token: str) -> str:
     """``/usr/bin/python3`` → ``python3``. Lowercased."""
     if not token:
         return ""
-    return os.path.basename(_unquote(token)).lower()
+    return os.path.basename(_shell_word(token)).lower()
 
 
 def _unquote(token: str) -> str:
