@@ -72,6 +72,7 @@ TEXT_CACHES = (
     "sentrook.prepare.credential_home._string_values",
     "sentrook.prepare.entities._segments_of",
     "sentrook.prepare.entities._parsed_segments",
+    "sentrook.prepare.entities._shell_marks",
     "sentrook.prepare.views._protected_spans",
     "sentrook.prepare.views._secret_spans",
     "sentrook.aira.detectors._short_program_name",
