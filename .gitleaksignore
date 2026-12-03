@@ -11,3 +11,6 @@ e1538d9bc4fe5fe5ccd507a5252bb0b21da79c89:sentrook/tests/test_grant_hints.py:gith
 e1538d9bc4fe5fe5ccd507a5252bb0b21da79c89:sentrook/tests/test_grant_hints.py:github-pat:327
 # A made-up random value after the word "key" in an output-only comment test, now worded without it.
 9aea73e7df7202e01de9c92fb846fee86d2d3bf7:sentrook/tests/test_output_only_read.py:generic-api-key:532
+# Made-up token-helper commands (`gh auth token`, `aws ecr get-login-password`) in the request-header tests,
+# now built in source.
+58f881c093497ad94775f046d4be180be594d205:sentrook/tests/test_request_header_data.py:curl-auth-user:142
