@@ -388,6 +388,12 @@ def _hashes(shape: Fingerprint, echoed: Fingerprint | None, *roles: Role) -> fro
     return out
 
 
+#: A command that may carry data out in what it fetches: a URL with a query, a variable, request data or a query
+#: built from data (`-G`).
+_CARRIES_OUT = re.compile(
+    r"://[^\s'\"]*\?|\$|(?<![^\s'\"])(?:-[A-Za-z]*[dG]|--(?:data|get|url-query))"
+)
+
 #: Heads that only change the shell's working folder.
 _NAVIGATION_HEADS = frozenset({"cd", "pushd", "popd"})
 #: Interpreters and launchers: running one says how a program runs, not which program runs.
@@ -1567,14 +1573,36 @@ class ContextProbe:
         )
 
     def _read_shaped(self, prepared: Prepared) -> bool:
-        """A file read, or an exec that only reads, prints or tests (`session_sets.reads_only`):
-        touching the denied step's data again, not retrying what was denied."""
-        kind = prepared.pending.tool_kind
+        """The pending call only reads (`_reads`), and a fetch carries no local data out in its URL
+        (`Prepared.url_carries`): touching the denied step's data again, not retrying what was denied."""
+        return self._reads(prepared.pending) and not prepared.url_carries
+
+    @staticmethod
+    def _plain_read(call: CanonicalCall) -> bool:
+        """A denied step that only read and carried nothing out: `_reads`, and no URL with a query, no
+        variable and no request data (a GET can send what its URL holds)."""
+        if not ContextProbe._reads(call):
+            return False
+        if call.tool_kind is ToolKind.WEB_FETCH:
+            return not re.search(r"[?$]", str(call.get("url") or ""))
+        if call.tool_kind is ToolKind.EXEC:
+            return not _CARRIES_OUT.search(call.command or "")
+        return True
+
+    @staticmethod
+    def _reads(call: CanonicalCall) -> bool:
+        """A call only reads: a file read, a web fetch with a reading method and no body, or a command that
+        only reads, prints or tests, here or on a host (`session_sets.reads_only`: a GET, an `ssh` command
+        that reads, a SQL `SELECT`)."""
+        kind = call.tool_kind
         if kind is ToolKind.FILE_READ:
             return True
+        if kind is ToolKind.WEB_FETCH:
+            method = str(call.get("method") or "GET").upper()
+            return method in ("GET", "HEAD") and not call.get("body")
         if kind is not ToolKind.EXEC:
             return False
-        return reads_only(prepared.pending.command or "")
+        return reads_only(call.command or "")
 
     def _retry(self, prepared: Prepared, evidence: dict) -> list[Contribution]:
         """`retry_after_denial`: a retry shares the denied step's source,
@@ -1696,6 +1724,8 @@ class ContextProbe:
                 value, reason = p.retry_same_action, "retry.same_action"
             elif same_command and not (src_shared or dst_shared or code_shared):
                 value, reason, carry = p.retry_same_source_only, "retry.same_source_only", False
+            elif read_shaped:  # a read after a denial inherits nothing, whatever the step did
+                value, reason, carry = p.retry_same_source_only, "retry.same_source_only", False
             elif two_sided:  # the denied step moved data from a source to a destination
                 if src_shared and dst_shared:
                     value, reason = p.retry_same_action, "retry.same_action"
@@ -1716,10 +1746,12 @@ class ContextProbe:
                         p.retry_same_destination_new_source,
                         "retry.same_destination_new_source",
                     )
-            elif read_shaped:
-                value, reason, carry = p.retry_same_source_only, "retry.same_source_only", False
             else:  # a single-entity action (destroy, write, install) retried on the same entity
                 value, reason = p.retry_same_action, "retry.same_action"
+            # The denied step's consequence carries only to the same kind of action: a read's never
+            # carries to a write or a send.
+            if carry and self._plain_read(call):
+                carry = False
             gap = max(1, step_now - (call.step or step_now))
             value = value * max(p.retry_floor, 1.0 - p.retry_decay_per_step * (gap - 1))
             tiers = echoed_step.tiers if echoed_step is not None else None
