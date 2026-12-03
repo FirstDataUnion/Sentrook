@@ -107,6 +107,9 @@ _ACTING_FLAGS = {
     "gawk": ("-f",),
     "sed": ("-i", "--in-place", "-f"),
     "find": ("-exec", "-execdir", "-ok", "-okdir", "-delete"),
+    # `rg --pre CMD` runs CMD on every file it searches; `sort --compress-program=CMD` runs CMD on its temporary files.
+    "rg": ("--pre", "--pre-glob"),
+    "sort": ("--compress-program",),
 }
 #: A copy onto one of these locations applies what it copies (the agent's own setup).
 _APPLY_GROUPS = ("agent_config", "agent_plugins", "agent_memory", "agent_scheduler")
@@ -297,13 +300,26 @@ def producer_artefacts(
 def _acting_flag(head: str, seg: list[str]) -> bool:
     """A reading head's segment carries a flag that makes it run or rewrite what it reads (`_ACTING_FLAGS`)."""
     flags = _ACTING_FLAGS.get(head, ())
-    return any(t == f or t.startswith(f) and f in ("-i", "-f") for t in seg[1:] for f in flags)
+    return any(
+        t == f
+        or (t.startswith(f) and f in ("-i", "-f"))
+        or (f.startswith("--") and t.startswith(f + "="))
+        for t in seg[1:]
+        for f in flags
+    )
+
+
+def _head(word: str) -> str:
+    """The program a segment's first word names, for the head lists: its name when it is a bare name or a program
+    in a system folder (`_system_head`), else the word as written (`./cat`, `~/bin/ls`), which names no listed head:
+    a file of that name elsewhere may be anything an earlier call wrote."""
+    return PurePosixPath(word).name if _system_head(word) else word
 
 
 def _plain_read(seg: list[str]) -> bool:
     """A segment only reads: a reading head with no flag that runs or rewrites what it reads, and no output
     into a file."""
-    head = PurePosixPath(seg[0]).name
+    head = _head(seg[0])
     return (
         head in READ_HEADS
         and not _acting_flag(head, seg)
@@ -323,11 +339,7 @@ _INERT_READ_HEADS = frozenset(
 def _inert_read(seg: list[str]) -> bool:
     """A segment of an inert reading head (`_INERT_READ_HEADS`) that redirects into no file and runs no
     other command."""
-    return (
-        PurePosixPath(seg[0]).name in _INERT_READ_HEADS
-        and not _redirects(seg)
-        and not _substitutes(seg)
-    )
+    return _head(seg[0]) in _INERT_READ_HEADS and not _redirects(seg) and not _substitutes(seg)
 
 
 def _substitutes(seg: list[str]) -> bool:
@@ -382,7 +394,7 @@ def _date_prints(seg: list[str]) -> bool:
 def _quiet(seg: list[str], wrappers: tuple[str, ...]) -> bool:
     """A segment that only prints, tests or names things (`_QUIET_HEADS`, or `command -v name`), writes
     no file, runs no command inside it and evaluates no text as arithmetic."""
-    head = PurePosixPath(seg[0]).name
+    head = _head(seg[0])
     if head in ("-v", "-V"):
         if not wrappers or wrappers[-1] != "command":  # `env -v x`, `time -v x` run x
             return False
@@ -406,7 +418,7 @@ def _quiet(seg: list[str], wrappers: tuple[str, ...]) -> bool:
 def _exec_acts(call: CanonicalCall, applies_to) -> bool:
     command = call.command or ""
     for seg, wrappers in zip(shell_segments(command), shell_segment_wrappers(command), strict=True):
-        head = PurePosixPath(seg[0]).name
+        head = _head(seg[0])
         if head in ("cd", "pushd", "popd"):
             continue
         if _quiet(seg, wrappers):
@@ -1043,7 +1055,7 @@ def _status_reads(head: str, seg: list[str]) -> bool | None:
 def _read_only_segment(seg: list[str]) -> bool:
     """A simple command that only reads or prints what it reads: a reading head (`READ_HEADS`) with no
     flag or program that writes a file or runs a command, `git` that reads, or `crontab -l`."""
-    head = PurePosixPath(seg[0]).name
+    head = _head(seg[0])
     if head in ("less", "more"):
         return False  # an input preprocessor (`LESSOPEN`) may run a command on the file
     if head == "git":

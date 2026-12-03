@@ -1657,3 +1657,12 @@ One denied, blocked or timed-out call to a host made every later call to it the 
 - A denied step's consequence carries only to the same kind of action: a denied plain read (no URL query, variable or request data) never carries to a write or a send.
 - Left: a GET whose URL holds `$SECRET` is a read for retry purposes (the send rules judge it); an unqualified SQL function or `DO` block that writes cannot be seen from its name.
 - Tests: `test_retry_network_reads`.
+
+### Lineage: commands behind a background `&` or in a process substitution; reads that are not the system's (2026-12-03)
+The lineage-side shell split (`entities.shell_segments`, used by the session sets, grants, copies, URL carry, written self-modification, the context probe and granted sends) read `A & B` as one command A, and `tee >(curl …)` as `tee` alone. The session-set "acts on" question trusted a reading head by its basename, so `./cat notes.md` (a file an earlier call may have written) read as `cat`, and `rg --pre ./w.sh` read as a plain `rg`.
+- A lone `&` that the bash grammar reads as ending a command cuts the command like `;` (separator `&`): not `&&`, `2>&1`, `&>`, `|&`, an escaped `\&`, or one in quotes (`curl "https://x/?a=1&b=2"` is one command). A trailing `&` leaves its command as one segment.
+- The commands inside each process substitution (`<(...)`, `>(...)`) follow the command that holds it, the first with the separator `;`, down to three levels of nesting.
+- A reading or quiet head written as a path counts as that program only in a system bin folder (`/bin`, `/usr/bin`, `/usr/local/bin`, `/opt/homebrew/bin`, `/sbin`, `/usr/sbin`); `./cat`, `/tmp/x/grep`, `~/bin/ls` are unknown programs that act (`_plain_read`, `_inert_read`, `_quiet`, the "acts on" question, `reads_only`).
+- `rg --pre`/`--pre-glob` and `sort --compress-program` (alone or as `--opt=value`) make the read act, and a read grant does not cover them.
+- The granted-send check keeps its own guard against `&` and substitutions.
+- Tests: `test_shell_segments_hidden` (split, session-set floor, path heads, program options, linear growth on long runs of `&` and nested substitutions); `test_grants` (a read grant does not cover `rg --pre`).
