@@ -315,7 +315,10 @@ class _Assignments:
             stack.extend(children)
         # The targets read one name standing for the whole expression, so a long list of them stays linear.
         whole = f"(({root.start_byte}"
-        self._add(whole, not commands, set() if commands else names, root)
+        reads = names - {
+            name for name, _ in targets
+        }  # a target set here reads the rest, not itself
+        self._add(whole, not commands, set() if commands else reads, root)
         for name, n in targets:
             if _IDENT.match(name):
                 self._add(name, not commands, set() if commands else {whole}, n)
@@ -465,14 +468,20 @@ def _parts(node: Any, source: bytes) -> list[tuple[str, Any]]:
 
 
 def _host_and_carried(
-    parts: list[tuple[str, Any]], source: bytes, assigned: _Assignments
+    parts: list[tuple[str, Any]], source: bytes, assigned: _Assignments, *, attached: bool = False
 ) -> tuple[str, list[Any]]:
     """The URL's host (empty when computed) and the expansions it carries: all but a variable that makes up
-    the whole host or the port, when the command did not set it from data (`_names_a_place`)."""
+    the whole host or the port, when the command did not set it from data (`_names_a_place`). `attached`: the
+    word starts with the option's letters (`-x"$PROXY"`)."""
     if parts and parts[0][0] == "lit":
-        # `--url=…`, `--proxy=…`, `-xhttp://…`: the value only
-        lead = _OPTION_PREFIX.sub("", parts[0][1], count=1)
-        parts = [("lit", lead), *parts[1:]]
+        # `--url=…`, `--proxy=…`, `-xhttp://…`, `-x"$P"`: the value only
+        lead = parts[0][1]
+        lead = (
+            re.sub(r"\A-[A-Za-z]+", "", lead, count=1)
+            if attached
+            else _OPTION_PREFIX.sub("", lead, count=1)
+        )
+        parts = [("lit", lead), *parts[1:]] if lead else parts[1:]
     flat = "".join(text if kind == "lit" else _MARK for kind, text in parts)
     exps = [n for kind, n in parts if kind != "lit"]
     quoted = [kind == "qexp" for kind, _ in parts if kind != "lit"]
@@ -536,24 +545,39 @@ def _carry(host: str, exps: list[Any], source: bytes, assigned: _Assignments) ->
     return UrlCarry(host=host, commands=commands, variables=rest, credentials=creds)
 
 
+@dataclass
+class _Operands:
+    urls: list[Any]
+    #: Where the values of options that take one start.
+    values: set[int]
+    #: Values of header options (a referer).
+    headers: list[Any]
+    #: Values of proxy options: URLs of their own host.
+    proxies: list[Any]
+    #: Where an option's letters come before its value in one word (`-x"$PROXY"`).
+    attached: set[int]
+
+
 def _url_operands(
     args: list[Any],
     source: bytes,
     short: frozenset[str],
     value_long: frozenset[str],
     url_values: dict[str, str],
-) -> tuple[list[Any], set[int], set[int]]:
-    """The arguments of a curl or wget command that are URLs (its operands, `--url`, and the values of the
-    options in `url_values`: a proxy, a referer), where the values of its other options start, and which URLs
-    are a header's (the data reaches the request's own host)."""
+) -> _Operands:
+    """The arguments of a curl or wget command that are URLs (its operands, `--url`, a proxy option's value),
+    where the values of its other options start, and the values of the header options in `url_values` (a
+    referer: its text reaches the request's own host)."""
     out: list[Any] = []
     values: set[int] = set()
-    headers: set[int] = set()
+    headers: list[Any] = []
+    attached: set[int] = set()
+
+    proxies: list[Any] = []
 
     def take(node: Any, opt: str) -> None:
-        out.append(node)
-        if url_values.get(opt) == "header":
-            headers.add(node.start_byte)
+        kind = url_values.get(opt)
+        (headers if kind == "header" else proxies if kind == "proxy" else out).append(node)
 
     i = 0
     while i < len(args):
@@ -568,7 +592,9 @@ def _url_operands(
                     take(args[i], opt)
                 elif i + 1 < len(args):
                     take(args[i + 1], opt)
-            elif not eq and opt in value_long and i + 1 < len(args):
+                i += 1 if eq else 2
+                continue
+            if not eq and opt in value_long and i + 1 < len(args):
                 values.add(args[i + 1].start_byte)
             i += 1 if eq or opt not in value_long else 2
             continue
@@ -579,6 +605,8 @@ def _url_operands(
                     step, letter = (1 if text[j + 2 :] else 2), ch
                     break
             if letter and f"-{letter}" in url_values:
+                if step == 1:
+                    attached.add(args[i].start_byte)  # `-x"$PROXY"`: the value follows the letters
                 take(args[i] if step == 1 else args[min(i + 1, len(args) - 1)], f"-{letter}")
             elif step == 2 and i + 1 < len(args):
                 values.add(args[i + 1].start_byte)
@@ -586,7 +614,7 @@ def _url_operands(
             continue
         out.append(args[i])
         i += 1
-    return out, values, headers
+    return _Operands(out, values, headers, proxies, attached)
 
 
 def _httpie_parts(
@@ -656,16 +684,20 @@ def shell_url_carries(command: str) -> tuple[UrlCarry, ...]:
         args = args[len(args) - len(rest) :]
         if head in opts.httpie:
             url, items, values = _httpie_parts(args, source, opts.httpie_values)
-            headers = set()
             urls = [url] if url is not None else []
+            headers: list[Any] = []
+            proxies: list[Any] = []
+            attached: set[int] = set()
         else:
-            urls, values, headers = _url_operands(
+            ops = _url_operands(
                 args, source, opts.short[head], opts.long, opts.url_values.get(head, {})
             )
+            urls, values, headers, attached = ops.urls, ops.values, ops.headers, ops.attached
+            proxies = ops.proxies
             items = []
         # A word written as a URL is one (`http --unknown v https://…` reads `v` as the URL), unless it is the
         # value of an option known to take one (`-e`, `-x`).
-        seen = {u.start_byte for u in urls} | values
+        seen = {u.start_byte for u in [*urls, *headers, *proxies]} | values
         urls += [
             a
             for a in args
@@ -674,15 +706,19 @@ def shell_url_carries(command: str) -> tuple[UrlCarry, ...]:
         ]
         if assigned is None:
             assigned = _Assignments(root, source, opts.fill, opts.opaque)
-        host = ""
-        for u in urls:
-            host, exps = _host_and_carried(_parts(u, source), source, assigned)
-            if u.start_byte in headers:
-                host = ""  # a referer's data goes to the request's own host
-            carry = _carry(host, exps, source, assigned)
+        host = None  # the request's host, for its query items and headers
+        for k, u in enumerate([*urls, *proxies]):
+            u_host, exps = _host_and_carried(
+                _parts(u, source), source, assigned, attached=u.start_byte in attached
+            )
+            if host is None and k < len(urls):
+                host = u_host
+            carry = _carry(u_host, exps, source, assigned)
             if carry is not None:
                 out.append(carry)
-        for item in items:
+        host = host or ""
+        # A header's whole text, and a query item's, reaches the request's host.
+        for item in [*items, *headers]:
             exps = [n for kind, n in _parts(item, source) if kind != "lit"]
             carry = _carry(host, exps, source, assigned)
             if carry is not None:
