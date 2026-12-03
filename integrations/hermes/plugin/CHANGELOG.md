@@ -6,6 +6,11 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- After you apply setup, the agent no longer has to guess what was set. The setup report now says what your last
+  `/sentrook setup apply` set, by kind ("set 3 (2 destinations, 1 folder); already set 1; not set 0"), and whether a
+  setup screen is still waiting to be applied, or its code was used. The setup skill has the agent read that report
+  after you apply, tell you only what it shows, never ask you to apply the same screen again, and give each command
+  once, exactly as written, with the code where one is needed.
 - A destination grant written with a port or as a URL, such as `homeassistant.home.arpa:8123` or
   `http://homeassistant.home.arpa:8123/`, covered nothing: Sentrook reads a call's host without its port. `/sentrook grant` and
   the agent's setup proposals now store the host alone (`homeassistant.home.arpa`, which covers it on every port) and

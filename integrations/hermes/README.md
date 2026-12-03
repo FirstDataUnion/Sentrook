@@ -463,7 +463,10 @@ help with one scan.
 
 ### The agent's setup report
 
-The plugin also gives the agent one read-only tool, `sentrook_setup_report`, which the setup skill uses at check-in.
+The plugin also gives the agent one read-only tool, `sentrook_setup_report`, which the setup skill uses at check-in
+and after you apply setup. Your `/sentrook setup` replies go to you, not to the agent, so the report says what your last
+`/sentrook setup apply` set, counted by kind (how many destinations, folders, channel bindings and so on, how many were
+already set and how many could not be set), and whether a setup screen is still waiting to be applied.
 It tells the agent whether setup is done, what is set and what is missing, the grants Sentrook suggested on reviews you approved at least
 twice (marked covered when a grant already lets them through), the reviews you approved at least twice with nothing
 to suggest (by tool), and the API key names Sentrook saw sent only to their own service, over the last 14 days (up

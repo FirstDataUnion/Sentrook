@@ -239,6 +239,55 @@ def test_apply_and_discard(scene, case):
     assert {p["id"]: len(p["items"]) for p in live} == case["proposals_left"]
 
 
+def _item_lines(reply):
+    return [line for line in reply.splitlines() if re.match(r"\d+\. ", line)]
+
+
+@pytest.mark.parametrize(
+    "case", json.loads((SCENARIO / "apply.json").read_text())["cases"], ids=lambda c: c["name"]
+)
+def test_after_an_apply_the_report_counts_what_the_apply_reply_lists(scene, case):
+    """The owner's apply reply goes to the owner, not the agent. The agent learns what was set from the setup report,
+    which counts the same items the reply listed, so it never says an item is set that the apply did not set."""
+    applied = None
+    scene["run"]("")
+    for step in case["steps"]:
+        reply = scene["run"](step["args"], minutes=step.get("minutes_later", 0))
+        if reply.startswith("Set from the setup screen:"):
+            applied = reply
+    last = setup.last_apply(scene["state"])
+    assert last == (
+        None
+        if case.get("last_apply") is None
+        else {"at": last and last["at"], **case["last_apply"]}
+    )
+    if applied is None:
+        return
+    lines = _item_lines(applied)
+    already = [line for line in lines if re.match(r"\d+\. Already set:", line)]
+    not_set = [line for line in lines if re.match(r"\d+\. Not set:", line)]
+    assert last["already"] == len(already)
+    assert last["not_set"] == len(not_set)
+    assert sum(last["set"].values()) == len(lines) - len(already) - len(not_set)
+
+
+def test_after_an_apply_no_screen_waits_so_the_agent_never_asks_to_apply_again(scene):
+    state = scene["state"]
+    assert setup.screen_waiting(state, NOW) == {"items": 0, "open_until": None}
+    scene["run"]("")
+    waiting = setup.screen_waiting(state, NOW)
+    assert waiting["items"] > 0 and read_time(waiting["open_until"]) == NOW + setup.CODE_TTL
+    scene["run"]("apply 4821 1,2,3")
+    assert setup.screen_waiting(state, NOW) == {"items": 0, "open_until": None}
+    # A screen shown again keeps what the last apply set, and its code expires unused.
+    scene["run"]("", minutes=5)
+    assert setup.last_apply(state)["set"] == {"destination": 1, "provider": 1, "channel binding": 1}
+    assert setup.screen_waiting(state, NOW + timedelta(minutes=40)) == {
+        "items": 0,
+        "open_until": None,
+    }
+
+
 def test_applied_grants_are_persistent_and_listed_by_grants(scene):
     scene["run"]("")
     scene["run"]("apply 4821 3,4")

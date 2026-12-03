@@ -1078,13 +1078,16 @@ export function showScreen(cfg: PluginConfig, now: Date, cmd: Cmd, src: Sources,
   withFileLock(path.join(cfg.stateDir, "setup.json"), () => {
     beforeWrite();
     const store = new Store(cfg.stateDir);
-    const applied = readTime(store.loadSetup().applied_at);
+    const kept = store.loadSetup();
+    const applied = readTime(kept.applied_at);
+    const last = lastApplyOf(kept);
     store.saveSetup({
       version: 1,
       code,
       shown_at: iso(now),
       items: items.map(({ lines: _lines, ...rest }) => rest),
       ...(applied ? { applied_at: iso(applied) } : {}),
+      ...(last ? { last_apply: last } : {}),
     });
   });
   return render(items, [...before, ...notes], ev, code, cmd);
@@ -1096,6 +1099,61 @@ export function showScreen(cfg: PluginConfig, now: Date, cmd: Cmd, src: Sources,
  */
 export function appliedAt(stateDir: string): Date | null {
   return readTime(new Store(stateDir).loadSetup().applied_at);
+}
+
+/** The order the last apply's counts are listed in: the grant kinds, then channel bindings and trust. */
+export const APPLY_LABELS: readonly string[] = [...grants.KINDS, "channel binding", "trusted chat", "trusted user"];
+
+function applyLabel(item: Entry): string {
+  if (TRUST_KINDS.has(item.kind)) return item.kind === "trusted_chat" ? "trusted chat" : "trusted user";
+  return item.binding ? "channel binding" : item.kind;
+}
+
+/** What the last apply set (when, how many of each kind, how many were already set and how many it could not set). */
+export interface LastApply {
+  at: string;
+  set: Record<string, number>;
+  already: number;
+  not_set: number;
+}
+
+const count = (v: unknown, min: number) => typeof v === "number" && Number.isInteger(v) && v >= min;
+
+function lastApplyOf(kept: Entry): LastApply | null {
+  const raw = kept?.last_apply;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || !readTime(raw.at)) return null;
+  const counts = raw.set;
+  if (!counts || typeof counts !== "object" || Array.isArray(counts)) return null;
+  if (!Object.entries(counts).every(([k, v]) => APPLY_LABELS.includes(k) && count(v, 1))) return null;
+  if (!count(raw.already, 0) || !count(raw.not_set, 0)) return null;
+  const set: Record<string, number> = {};
+  for (const k of APPLY_LABELS) if (k in counts) set[k] = counts[k];
+  return { at: raw.at, set, already: raw.already, not_set: raw.not_set };
+}
+
+/** What the owner's last apply set, from `setup.json`, for the agent's setup report; null when not recorded. */
+export function lastApply(stateDir: string): LastApply | null {
+  return lastApplyOf(new Store(stateDir).loadSetup());
+}
+
+/**
+ * Whether a setup screen is waiting to be applied: its number of items and until when its code works (`open_until`),
+ * or no items and null once its code was used or has expired, or when none was shown.
+ */
+export function screenWaiting(stateDir: string, now: Date): { items: number; open_until: string | null } {
+  const kept = new Store(stateDir).loadSetup();
+  const shown = readTime(kept.shown_at);
+  const items: unknown[] = Array.isArray(kept.items) ? kept.items : [];
+  if (
+    typeof kept.code === "string" &&
+    shown &&
+    shown.getTime() <= now.getTime() &&
+    now.getTime() < shown.getTime() + CODE_TTL_MS &&
+    items.length
+  ) {
+    return { items: items.length, open_until: iso(new Date(shown.getTime() + CODE_TTL_MS)) };
+  }
+  return { items: 0, open_until: null };
 }
 
 /** The `setup:` line of status. */
@@ -1232,23 +1290,33 @@ export function apply(
         const changes: Entry[] = [];
         const trusts: Entry[] = [];
         const applied: Entry[] = [];
+        const counts: Record<string, number> = {};
+        let already = 0;
+        let notSet = 0;
         for (const n of chosen) {
           const item = storedItem(shown[n - 1]);
           if (!item) {
             lines.push(`${n}. Not set: this item could not be read again; ${openText(cmd)}`);
+            notSet += 1;
             continue;
           }
           const gone = item.proposals.filter((p) => !live.has(p));
           const tags = item.tags.filter((t) => !gone.includes(t));
           if (gone.length && !tags.length) {
             lines.push(`${n}. Not set: proposal ${gone[0]} was discarded or has expired since the screen was shown.`);
+            notSet += 1;
             continue;
           }
           const [line, change] = TRUST_KINDS.has(item.kind)
             ? applyTrust(cfg, item, tags, by, now, n, beforeWrite, hostVersion)
             : applyOne(cfg, data, item, tags, parsed, by, now, n);
           lines.push(line);
-          if (change) (change.kind === "settings" ? trusts : changes).push(change);
+          if (change) {
+            (change.kind === "settings" ? trusts : changes).push(change);
+            const label = applyLabel(item);
+            counts[label] = (counts[label] ?? 0) + 1;
+          } else if (line.startsWith(`${n}. Already set:`)) already += 1;
+          else notSet += 1;
           applied.push(item);
         }
         const closed = close(rawProps, live, applied);
@@ -1258,7 +1326,14 @@ export function apply(
           store.saveGrants(data);
         }
         if (closed !== null) store.saveProposals(rawProps);
-        store.saveSetup({ ...kept, code: null, applied_at: iso(now) });
+        const set: Record<string, number> = {};
+        for (const k of APPLY_LABELS) if (counts[k]) set[k] = counts[k];
+        store.saveSetup({
+          ...kept,
+          code: null,
+          applied_at: iso(now),
+          last_apply: { at: iso(now), set, already, not_set: notSet },
+        });
         return { reply: lines.join("\n"), changes, trusts, chosen, closed: closed ?? [] };
       }),
     ),
