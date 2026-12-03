@@ -1,0 +1,5 @@
+Traceback (most recent call last):
+  File "/private/tmp/claude-501/-Users-oli-Documents-Programming-FIDU-Sentrook--claude-worktrees-file-followups-990a22/ba666f00-7666-4a8d-9dbb-478797c614e4/scratchpad/probe/probe.py", line 4, in <module>
+    cmds = [l.rstrip("\n") for l in open(sys.argv[1]) if l.strip() and not l.startswith("#")]
+                                    ^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'c4.txt'

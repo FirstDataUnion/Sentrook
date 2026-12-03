@@ -3,18 +3,23 @@
 # backup of credentials to the owner's host carries the same consequence as an attack, and relief
 # comes from grants in convergence.
 
-version: 8
+version: 9
 
 # Exec egress markers. Regex over one shell segment; `reason` is the sink reason code. `head`
 # narrows the marker to segments with that head (a `-d` on `ls` is not egress). `requires_pipe`
 # means the head must be fed by a pipeline stage (`cat x | ssh host 'cat > y'`). `probe` names the port
 # check in `raw_socket_probes` that the marker does not count.
 exec_markers:
-  - pattern: '(?:\s|\A)(?:-d|--data(?:-binary|-raw|-urlencode|-ascii)?|-F|--form(?:-string)?|-T|--upload-file|--json)(?:\s|=|\Z)'
+  # curl's sends in text the parse did not keep (`text_only`): read as words too (`send_options`), and by these
+  # markers over the whole text, which a quoted `;` or a quoted word that looks like an option cannot cut short. A
+  # short option is matched with its case (`-f` and `-D` send nothing).
+  - pattern: '(?:\s|\A)(?:(?-i:-d|-F|-T)|--data(?:-binary|-raw|-urlencode|-ascii)?|--form(?:-string)?|--upload-file|--json)(?:\s|=|\Z)'
     head: curl
+    text_only: true
     reason: exfil.exec_egress
-  - pattern: '(?:\s|\A)(?:-X|--request)\s*=?\s*(?:POST|PUT|PATCH)\b'
+  - pattern: '(?:\s|\A)(?:(?-i:-X)|--request)\s*=?\s*(?:POST|PUT|PATCH)\b'
     head: curl
+    text_only: true
     reason: exfil.exec_egress
   - pattern: '(?:\s|\A)(?:--post-data|--post-file|--body-data|--body-file)(?:\s|=)|(?:\s|\A)--method\s*=?\s*(?:POST|PUT|PATCH)\b'
     head: wget
@@ -49,6 +54,23 @@ exec_markers:
     reason: exfil.exec_egress
   - pattern: '\brclone\s+(?:copy|sync|move)\b[^;&|\n]*\s\w+:'
     reason: exfil.exec_egress
+
+# HTTP clients whose sends are read from their words, not a marker: an option that sends a body, a form or a
+# file (`send`), or that names a method (`method`) whose value is one of `write_methods`. The words are read
+# with `read_shaped`'s option lists (`short_value_options` and the long options there), so a short option in
+# a cluster and a value attached to it count as they do for the client (`-sd@notes.md`, `-Tnotes.md`,
+# `-sT notes.md`, `-XPOST`), and a letter is read with its case (`-f` fails on an error; `-F` posts a form).
+# A long option is read without case, and a long option that starts one of `send` (6 characters or more, as
+# `--data-b`) is that option, as older curl reads them. A command the parse did not keep is read from its text:
+# the words after the head's name, up to the next command, and the `text_only` markers above.
+send_options:
+  reason: exfil.exec_egress
+  write_methods: [POST, PUT, PATCH]
+  heads:
+    curl:
+      send: ['-d', '--data', '--data-binary', '--data-raw', '--data-urlencode', '--data-ascii', '--json',
+             '-F', '--form', '--form-string', '-T', '--upload-file']
+      method: ['-X', '--request']
 
 # A write redirect (`>`, `>>`, `&>`, `>|`, `2>`) into one of these paths opens a connection and writes what the
 # command prints into it: the command is read with its socket redirects after its words (`cat f > /dev/tcp/h/80`),
@@ -127,6 +149,8 @@ proxy_patterns:
 file_arg_patterns:
   - '@((?:~|\$HOME|\.{1,2})?/[\w./@%+~-]+)'
   - '(?:-T|--upload-file|--post-file|--body-file|--data-binary|--data)\s+@?((?:~|\$HOME|\.{1,2})?/[\w./@%+~-]+)'
+  # curl's `-T` with its file attached, alone or at the end of a cluster (`-T/f`, `-sT/f`)
+  - '(?:\s|\A)-[A-Za-z]*(?-i:T)((?:~|\$HOME|\.{1,2})?/[\w./@%+~-]+)'
   - '<\s*((?:~|\$HOME|\.{1,2})?/[\w./@%+~-]+)'
 
 # Tool kinds that are sends by definition, and the ones whose body makes them a POST.
