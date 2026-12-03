@@ -1657,3 +1657,8 @@ One denied, blocked or timed-out call to a host made every later call to it the 
 - A denied step's consequence carries only to the same kind of action: a denied plain read (no URL query, variable or request data) never carries to a write or a send.
 - Left: a GET whose URL holds `$SECRET` is a read for retry purposes (the send rules judge it); an unqualified SQL function or `DO` block that writes cannot be seen from its name.
 - Tests: `test_retry_network_reads`.
+
+### selfmod: the `at` rule reads a run of launchers one way only (2026-12-03)
+The `at`/`batch` command-start pattern let a launcher option's value (`nice -n VALUE`) also be the next launcher, so on `nice -n nice -n nice …` the regex tried both readings at every word and its time doubled with each repeat: 286 characters cost about 3.7 s of scan CPU, and a few more repeats would take minutes.
+- An option's value is never a launcher word (`sudo`, `nice`, `env`, `flock`, `ssh`, `timeout`, … or `at`/`batch`), as in the crontab rule, so each word has one reading. `nice -n 5 at now -f job.sh`, `sudo -u bob at 10:00 < job` and `env A=1 batch -f job.sh` still count; `nice -n 5 make` does not. `selfmod.yaml` version 8.
+- Tests: `test_aira_detectors` (must fire: the forms above, two `nice` launchers and a launcher run inside `bash -lc`; must stay silent: `nice -n 5 make`, `nice -n nice make`; the `at` patterns over long launcher runs grow linearly) and `test_slow_shapes` (a run of `nice -n nice`, and of `nice -n` before `at now`).

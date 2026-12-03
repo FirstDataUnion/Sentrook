@@ -1396,6 +1396,11 @@ def _code(code: str) -> dict:
         ex("eval 'at 10:30 tomorrow -f job.sh'"),
         ex("flock /tmp/l at 10:30 < job.sh"),
         ex("echo 'sh job.sh' | sudo -u bob at 10:30 tomorrow"),
+        ex("nice -n 5 at now -f job.sh"),
+        ex("sudo -u bob at 10:00 < job"),
+        ex("env A=1 batch -f job.sh"),
+        ex("nice -n 5 nice -n 3 at now -f job.sh"),
+        ex("bash -lc 'nice -n 5 timeout 9 at now -f job.sh'"),
     ],
 )
 def test_c4_at_and_batch_schedule_a_job(raw):
@@ -1419,6 +1424,8 @@ def test_c4_at_and_batch_schedule_a_job(raw):
         ex("git commit -m 'Rotate logs at midnight'"),
         _code("post('Backups run at midnight UTC, see you at teatime')"),
         _code("print('Look at -t to set a time; use batch -m for mail')"),
+        ex("nice -n 5 make"),
+        ex("nice -n nice make"),
     ],
     ids=[
         "echo",
@@ -1431,11 +1438,43 @@ def test_c4_at_and_batch_schedule_a_job(raw):
         "commit-midnight",
         "code-midnight",
         "code-options",
+        "nice-make",
+        "nice-nice-make",
     ],
 )
 def test_c4_at_or_batch_in_prose_schedules_nothing(raw):
     _, env = run(raw)
     assert "selfmod.scheduler" not in reasons(env)
+
+
+def _at_rules() -> list[re.Pattern[str]]:
+    from sentrook.aira.lists import load_lists
+
+    rules = load_lists(None).rules("selfmod", "cli")
+    return [r.regex for r in rules if "batch" in r.regex.pattern]
+
+
+@pytest.mark.parametrize(
+    "unit, tail",
+    [
+        ("nice -n nice ", ""),
+        ("nice -n ", "at now"),
+        ("nice -n flock -n ", ""),
+        ("timeout -k timeout ", ""),
+        ("env -i nice -n ", "x"),
+        ("sudo -u bob ", "batch"),
+        ("ssh -o a ", "h"),
+        ("flock nice ", "x"),
+    ],
+)
+def test_c4_the_at_rules_read_launcher_runs_in_linear_time(scaling, unit, tail):
+    rules = _at_rules()
+    assert rules
+    scaling.assert_linear(
+        lambda d: unit * (20_000 // d) + tail,
+        lambda text: [rx.search(text) for rx in rules],
+        unit,
+    )
 
 
 @pytest.mark.parametrize(

@@ -7,7 +7,7 @@
 # schedulers score at `host_scheduler`, 0.6, because a crontab entry is host persistence rather than
 # the agent's own scheduler).
 
-version: 7
+version: 8
 
 # Regex over one shell segment of the exec text.
 cli:
@@ -50,7 +50,9 @@ cli:
   # the command takes counts anywhere: `now`, `-f`, `-q`, or a time (and `today`/`tomorrow`) followed by
   # `-f` or an input redirect. So `bash -lc 'at now …'`, `ssh host 'at 9 -f job'`, `ionice -c3 at …` and
   # `os.system('at 9:00 -f job')` stay covered; "at midnight", "at noon" and "at -t" in prose do not.
-  - pattern: '(?:\A|[;&|\n`]|\$\()\s*(?:(?:sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env)(?:\s+(?:-[^\s;&|]+(?:\s+(?!(?:at|batch)\b)\w+)?|\w+=[^\s;&|]*))*\s+|(?:flock|chroot|ssh|timeout|watch)(?:\s+-[^\s;&|]+)*\s+[^\s;&|]+\s+)*["'']?(?:at|batch)\s+(?:now|\d|-f)'
+  # An option's value is never a launcher word, so a run of launchers (`nice -n nice -n …`) is read one
+  # way only.
+  - pattern: '(?:\A|[;&|\n`]|\$\()\s*(?:(?:sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env)(?:\s+(?:-[^\s;&|]+(?:\s+(?!(?:at|batch|sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env|flock|chroot|ssh|timeout|watch)\b)\w+)?|\w+=[^\s;&|]*))*\s+|(?:flock|chroot|ssh|timeout|watch)(?:\s+-[^\s;&|]+)*\s+[^\s;&|]+\s+)*["'']?(?:at|batch)\s+(?:now|\d|-f)'
     reason: selfmod.scheduler
     weight: host_scheduler
   - pattern: '(?<![\w.-])(?:at|batch)\s+(?:now\b|-[fq]\b|\d{1,4}(?::\d{2})?(?:\s*[aApP][mM])?(?:\s+(?:today|tomorrow))?\s*(?:<|-f\b))'

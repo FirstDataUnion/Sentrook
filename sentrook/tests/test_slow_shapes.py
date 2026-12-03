@@ -105,6 +105,9 @@ SHAPES = {
     "a fetch piped to ssh and su with options": lambda size: ex(
         _repeat("curl |", "ssh -o a -p 2 h -- su x -c|", "", size)
     ),
+    # a run of launchers whose option value is itself a launcher, before no scheduler command
+    "a run of nice launchers": lambda size: ex(_repeat("", "nice -n nice ", "true", size)),
+    "a run of nice launchers before at": lambda size: ex(_repeat("", "nice -n ", "at now", size)),
     # quoted strings that start like a cron schedule but never finish one
     "many quoted numbers": lambda size: ex(_repeat("echo ", "'1 2 3 4 ", "", size)),
     "a quoted long number": lambda size: ex(_repeat("echo '", "1", "", size)),
