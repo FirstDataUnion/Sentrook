@@ -79,6 +79,29 @@ raw_socket_probes:
       - '>&\s*(?:[03-9]|[12]\d|\$|\{)'
       - '/dev/fd/|/proc/(?:self|\$\$|\d+)/fd/'
 
+# Commands whose destinations can be read from their own words, to tell a send that stays on this machine
+# (every destination on loopback: `localhost`, `127.0.0.0/8`, `::1`) from one that leaves it. A command is
+# read only when every option it carries is one of these; any other (`--proxy`, `--resolve`, `--connect-to`,
+# `--interface`, a config file) may send it elsewhere. Every other word, and the value of each
+# `target_options` option, must then be a URL on loopback. Options and values as in `raw_socket_probes`.
+# netcat and `/dev/tcp` are read with `raw_socket_probes`: one host and its ports, or the path's host.
+url_targets:
+  - heads: [curl]
+    letters: [s, S, f, L, i, I, k, v, G, N, g, '4', '6']
+    value_letters: [X, H, d, F, u, A, e, m, w, b, o, T]
+    long: [--silent, --show-error, --fail, --fail-with-body, --location, --include, --head, --insecure,
+           --verbose, --get, --compressed, --no-buffer, --http1.1, --http2, --globoff]
+    value_long: [--request, --header, --data, --data-raw, --data-binary, --data-urlencode, --data-ascii,
+                 --json, --form, --form-string, --user, --user-agent, --referer, --max-time,
+                 --connect-timeout, --retry, --write-out, --cookie, --output, --upload-file, --url]
+    target_options: [--url]
+  - heads: [wget]
+    letters: [q, S, v, n]
+    value_letters: [O, o, U, T]
+    long: [--quiet, --server-response, --verbose, --no-verbose, --no-check-certificate]
+    value_long: [--post-data, --post-file, --body-data, --body-file, --method, --header,
+                 --output-document, --output-file, --timeout, --user-agent]
+
 # Where an egress head reads the file it sends. Group 1 is the path.
 file_arg_patterns:
   - '@((?:~|\$HOME|\.{1,2})?/[\w./@%+~-]+)'

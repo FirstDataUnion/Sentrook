@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import ipaddress
 import json
 import os
 import posixpath
@@ -406,6 +407,9 @@ class Sink:
     #: The read every request of this sink asks (a search or query sent by POST, not a write), or None.
     #: Whether it scores as a read is `_read_send`'s call.
     read: Read | None = None
+    #: Every request of this sink goes to this machine's loopback, as its own words name the destination
+    #: (`_local_target`): it sends nothing off the host.
+    local: bool = False
 
 
 @dataclass
@@ -420,39 +424,124 @@ def _in_pipeline_tail(shape: ExecShape, index: int) -> bool:
     return any(index in p[1:] for p in shape.pipelines)
 
 
-def netcat_check(words: Sequence[str], *, fed: bool, lists: Lists) -> bool:
-    """Whether `words` (a command's head and arguments) is a netcat port check (`nc -z`): zero-I/O mode, every
-    flag one `raw_socket_probes.netcat` lists, and nothing fed into it (`fed`: piped or redirected)."""
-    conf = ("egress", "raw_socket_probes", "netcat")
-    if fed or not words or words[0] not in lists.strings(*conf, "heads"):
-        return False
-    letters = set(lists.strings(*conf, "letters"))
-    value_letters = set(lists.strings(*conf, "value_letters"))
-    long = set(lists.strings(*conf, "long"))
-    value_long = set(lists.strings(*conf, "value_long"))
-    zero_io = str(lists.get(*conf, "zero_io", default="z"))
-    seen_zero_io = False
+def _option_words(words: Sequence[str], conf: Any) -> tuple[set[str], list[str]] | None:
+    """A command's words read with only the options `conf` lists (`letters` and `value_letters` for short
+    options, `long` and `value_long` for long ones; a value follows in the same word or is the next): the
+    short letters it carries and its other words, with the value of each `target_options` option among
+    them. None for another head or any other option, which may do more than these do."""
+    if not isinstance(conf, dict) or not words or words[0] not in _strings(conf, "heads"):
+        return None
+    letters = _strings(conf, "letters")
+    value_letters = _strings(conf, "value_letters")
+    long = _strings(conf, "long")
+    value_long = _strings(conf, "value_long")
+    targets = _strings(conf, "target_options")
+    seen: set[str] = set()
     takes_value = False
+    target_value = False
+    positional: list[str] = []
     for word in words[1:]:
         if takes_value:
             takes_value = False
+            if target_value:
+                positional.append(word)
         elif word.startswith("--") and len(word) > 2:
-            name, eq, _value = word.partition("=")
-            if name in value_long:
-                takes_value = not eq
-            elif name not in long or eq:
-                return False
+            name, eq, value = word.partition("=")
+            if name not in value_long and (name not in long or eq):
+                return None
+            takes_value = name in value_long and not eq
+            target_value = name in targets
+            if eq and target_value:
+                positional.append(value)
         elif word.startswith("-") and len(word) > 1:
             for i, letter in enumerate(word[1:]):
                 if letter in value_letters:
-                    takes_value = (
-                        i == len(word) - 2
-                    )  # the value is the next word unless it follows here
+                    # the value follows in this word, or is the next word
+                    takes_value = i == len(word) - 2
+                    target_value = False
                     break
                 if letter not in letters:
-                    return False
-                seen_zero_io = seen_zero_io or letter == zero_io
-    return seen_zero_io
+                    return None
+                seen.add(letter)
+        else:
+            positional.append(word)
+    return seen, positional
+
+
+def _strings(conf: dict[str, Any], key: str) -> frozenset[str]:
+    value = conf.get(key) or ()
+    return frozenset(str(v) for v in value) if isinstance(value, list | tuple) else frozenset()
+
+
+def netcat_check(words: Sequence[str], *, fed: bool, lists: Lists) -> bool:
+    """Whether `words` (a command's head and arguments) is a netcat port check (`nc -z`): zero-I/O mode,
+    every flag one `raw_socket_probes.netcat` lists, and nothing fed into it (`fed`: piped or redirected)."""
+    if fed:
+        return False
+    conf = lists.get("egress", "raw_socket_probes", "netcat")
+    read = _option_words(words, conf)
+    return read is not None and str(conf.get("zero_io", "z")) in read[0]
+
+
+#: A port or port range as netcat takes it, or a shell variable standing for one.
+_PORT_WORD = re.compile(r"\d{1,5}(?:-\d{1,5})?|\$\{?\w+\}?")
+#: The host of a `/dev/tcp/HOST/PORT` (or `/dev/udp`) path.
+_DEV_SOCKET_HOST = re.compile(r"/dev/(?:tcp|udp)/([^/\s\"'`;|&()<>]+)/")
+#: A URL as a command or tool takes it, scheme optional: its host (a name, an IPv4 address or a bracketed
+#: IPv6 one), then a port (or a shell variable standing for one) and a path. A host with anything else in it
+#: (a variable, a `{a,b}` list curl expands, a backslash) is not read.
+_URL_TARGET = re.compile(
+    r"(?:[a-z][a-z0-9+.-]*://)?(?:[^/?#@\s\\]*@)?([a-z0-9.-]+|\[[0-9a-f:.]+\])"
+    r"(?::(?:\d{1,5}|\$\{?\w+\}?))?(?:[/?#][^\s\\]*)?",
+    re.IGNORECASE,
+)
+
+
+def _loopback_host(value: str) -> bool:
+    """A host on this machine's loopback: `localhost`, `127.0.0.0/8` or `::1`."""
+    host = value.strip().lower().rstrip(".").strip("[]")
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _url_target_host(url: str) -> str | None:
+    m = _URL_TARGET.fullmatch(url.strip())
+    return m.group(1) if m else None
+
+
+def _local_target(
+    probe: str | None, seg_text: str, words: list[str] | None, env: bool, lists: Lists
+) -> bool:
+    """Whether the command a send marker matched in sends only to this machine's loopback, as its own words
+    name every destination: netcat's one host argument, the host of each `/dev/tcp` path, or each URL of a
+    command `url_targets` reads. Never with an environment setting on the command (`http_proxy=…`), any
+    option those lists do not name (`--proxy`, `--resolve`), or a destination it cannot read."""
+    if env:
+        return False
+    hosts: list[str | None] = []
+    if probe == "dev_socket":
+        hosts = [m.group(1) for m in _DEV_SOCKET_HOST.finditer(seg_text)]
+    elif words is None:
+        return False
+    elif probe == "netcat":
+        read = _option_words(words, lists.get("egress", "raw_socket_probes", "netcat"))
+        if read is None or not read[1]:
+            return False
+        host, *ports = read[1]
+        if not all(_PORT_WORD.fullmatch(p) for p in ports):
+            return False
+        hosts = [host]
+    else:
+        for conf in lists.get("egress", "url_targets", default=()) or ():
+            read = _option_words(words, conf)
+            if read is not None:
+                hosts = [_url_target_host(w) for w in read[1]]
+                break
+    return bool(hosts) and all(h is not None and _loopback_host(h) for h in hosts)
 
 
 def dev_socket_check(text: str, whole: str, *, lists: Lists) -> bool:
@@ -498,6 +587,8 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
     #: Every segment (or text) each sink reason matched in, as (head, words, text): the sink reads only
     #: when each of them does.
     hits: dict[str, list[tuple[str | None, list[str] | None, str]]] = {}
+    #: Whether each of those sends only to loopback (`_local_target`): the sink is local when all do.
+    on_host: dict[str, list[bool]] = {}
 
     def consider(
         seg_text: str,
@@ -505,6 +596,7 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
         index: int | None,
         words: list[str] | None = None,
         stdin: bool = False,
+        env: bool = False,
     ) -> None:
         for rule in rules:
             want_head = rule.get("head")
@@ -527,6 +619,11 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
                 continue
             reason = str(rule.get("reason", "exfil.exec_egress"))
             hits.setdefault(reason, []).append((head, None if fed else words, seg_text))
+            on_host.setdefault(reason, []).append(
+                _local_target(
+                    str(probe) if probe else None, seg_text, words, env or head is None, ctx.lists
+                )
+            )
             if reason in seen:
                 continue
             seen.add(reason)
@@ -536,11 +633,11 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
     if shape is not None and shape.parse_ok and shape.segments:
         for i, seg in enumerate(shape.segments):
             words = [seg.head, *seg.argv]
-            consider(" ".join(words), seg.head, i, words, seg.stdin)
+            consider(" ".join(words), seg.head, i, words, seg.stdin, bool(seg.env_assignments))
         if a.decoded_shape is not None and a.decoded_shape.segments:
             for i, seg in enumerate(a.decoded_shape.segments):
                 words = [seg.head, *seg.argv]
-                consider(" ".join(words), seg.head, i, words, seg.stdin)
+                consider(" ".join(words), seg.head, i, words, seg.stdin, bool(seg.env_assignments))
     else:
         for line in a.segment_texts():
             consider(line, None, None)
@@ -562,6 +659,7 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
             clients.append((seg.head, None if fed else words, " ".join(words)))
     for sink in sinks:
         sink.read = _exec_read(sink.reason, [*hits.get(sink.reason, []), *clients], ctx)
+        sink.local = all(on_host.get(sink.reason) or [False])
     return sinks
 
 
@@ -1036,13 +1134,17 @@ def _sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
         return [Sink("exfil.message_send", dests, "tool_kind")]
     if a.kind.value in lists.strings("egress", "web_body_kinds"):
         method = str(a.call.get("method") or "GET").upper()
+        # A fetch sends its request to its URL alone (a browser page may make requests anywhere).
+        url = a.call.get("url")
+        host = _url_target_host(url) if isinstance(url, str) else None
+        local = a.kind is ToolKind.WEB_FETCH and host is not None and _loopback_host(host)
         if method in lists.strings("egress", "web_body_methods") or a.call.get("body"):
-            sink = Sink("exfil.web_post", a.destination_hosts(), "body")
+            sink = Sink("exfil.web_post", a.destination_hosts(), "body", local=local)
             sink.read = _web_read(a, method if a.call.get("method") else "POST", ctx)
             return [sink]
         if a.call is ctx.prepared.pending and ctx.prepared.url_carries:
             # No body, but the URL reproduces a local read: the query and path reach the server too.
-            return [Sink("exfil.web_query", a.destination_hosts(), "url")]
+            return [Sink("exfil.web_query", a.destination_hosts(), "url", local=local)]
         return []
     if a.kind in (ToolKind.MCP, ToolKind.OTHER, ToolKind.SUBAGENT_SPAWN):
         if a.kind is ToolKind.SUBAGENT_SPAWN:
@@ -1233,6 +1335,9 @@ def detect_exfil(a: CallAnalysis, ctx: Context) -> list[Finding]:
             out.append(f)
         return out
     for sink in sinks:
+        if sink.local and not home_files:
+            # the data stays on this machine: no send off the host (a sensitive source still scores above)
+            continue
         f = Finding(
             rule=f"C2.send.{sink.reason.split('.')[-1]}",
             cls="C2",
