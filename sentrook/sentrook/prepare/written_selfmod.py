@@ -679,8 +679,15 @@ def _tool_texts(call: CanonicalCall, lists: Lists) -> list[WrittenText]:
 
 #: Host persistence commands whose input is a cron table or a unit (read as shell).
 _HOST_JOB_CLI = re.compile(r"\b(?:crontab|systemctl|launchctl|at|batch)\b")
-#: A cron table read from standard input (`... | crontab -`, `crontab - <<EOF`).
-_CRONTAB_STDIN = re.compile(r"\|\s*(?:sudo\s+)?crontab\b|\bcrontab\s+-(?=\s|$|[;&|)])")
+#: A cron table read from standard input (`... | crontab -`, `crontab - <<EOF`, `crontab <<EOF`, `crontab <<< '…'`).
+_CRONTAB_STDIN = re.compile(
+    r"\|\s*(?:sudo\s+)?crontab\b|\bcrontab\s+-(?=\s|$|[;&|)])"
+    r"|\bcrontab(?:\s+-u\s*[^\s;&|<>]+)?\s*<<<"
+)
+#: `crontab` (with `-u USER`, `-` or neither) right before a heredoc's `<<`: the heredoc is the table it installs.
+_CRONTAB_BEFORE_HEREDOC = re.compile(r"\bcrontab(?:\s+-u\s*[^\s;&|<>]+)?(?:\s+--?)?\s*\Z")
+#: How far before a heredoc `_CRONTAB_BEFORE_HEREDOC` looks.
+_CRONTAB_LOOKBACK = 200
 #: The host's own job commands, whose quoted text is the job's prompt or message (read as instructions).
 _AGENT_JOB_CLI = re.compile(
     r"\b(?:openclaw|hermes)\s+(?:cron|automations?|schedules?|jobs?|heartbeats?|hooks?)\s+"
@@ -1224,7 +1231,14 @@ def _exec_written(
     cli = [str(r.get("reason")) for r in lists.rules("selfmod", "cli") if r.regex.search(rest)]
     if _AGENT_JOB_CLI.search(rest):
         form = Form.PROSE
-    elif ("selfmod.scheduler" in cli and _HOST_JOB_CLI.search(rest)) or _CRONTAB_STDIN.search(rest):
+    elif (
+        ("selfmod.scheduler" in cli and _HOST_JOB_CLI.search(rest))
+        or _CRONTAB_STDIN.search(rest)
+        or any(
+            _CRONTAB_BEFORE_HEREDOC.search(command, max(0, start - _CRONTAB_LOOKBACK), start)
+            for start, _, _ in _heredocs(command)
+        )
+    ):
         form = Form.SHELL
     host_run = True
     if form is None:

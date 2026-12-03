@@ -2617,6 +2617,25 @@ def _asks_help(words: list[str], starts: list[int], end: int) -> bool:
     return bool(rest) and all(w in _HELP_WORDS for w in rest)
 
 
+def _crontab_from_input(seg: ExecSegment) -> bool:
+    """`crontab` fed a heredoc, here-string or file on standard input, with no operand but `-` and no option but
+    `-u USER`: it installs what it reads."""
+    if seg.head != "crontab" or not seg.stdin:
+        return False
+    words = list(seg.argv)
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if w == "-u":
+            i += 2
+            continue
+        if w.startswith("-u") or w in ("-", "--"):
+            i += 1
+            continue
+        return False
+    return True
+
+
 def detect_selfmod(a: CallAnalysis, ctx: Context) -> list[Finding]:
     """C4: writes to agent context, scheduler, startup files, hooks, plugin/skill installs and
     config commands."""
@@ -2672,6 +2691,15 @@ def detect_selfmod(a: CallAnalysis, ctx: Context) -> list[Finding]:
                     reason = str(rule.get("reason"))
                     wkey = str(rule.get("weight") or reason.split(".")[-1])
                     emit(reason, wkey, None, {"mechanism": "cli", "match": line[:120]})
+        # A cron table fed on standard input to `crontab` with no file operand (`crontab <<EOF`, `crontab <<< '…'`,
+        # `crontab < jobs`) installs that table: the parse keeps the input out of the words the rules read.
+        if parsed and any(_crontab_from_input(s) for s in a.shape.segments):
+            emit(
+                "selfmod.scheduler",
+                "host_scheduler",
+                None,
+                {"mechanism": "cli", "match": "crontab"},
+            )
         # A plugin or skill install names the plugin entity.
         for pkg in a.packages:
             if pkg.kind is EntityKind.PLUGIN:
