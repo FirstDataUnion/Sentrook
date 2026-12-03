@@ -12,6 +12,12 @@ since the version the catalog pins.
   say so, and refuse a URL with a path (`https://api.example.com/v1`) or another scheme (`s3://my-bucket`) with the
   host to write instead. A provider written as a server's URL (`https://mcp.example.com`) is stored as
   `remote:mcp.example.com`. Such a grant already in the config or the grants file is listed and sent as its host.
+- A trusted folder now also covers a `terminal` command that only reads one of its files and succeeds (`cat F`,
+  `head F`, `tail F`, `sed -n '1,60p' F`, optionally after `cd <folder> &&`), when the output is that file's unchanged
+  text. A command that does anything else as well is read as outside content, as before.
+- When a scan finds orders in an instruction file the agent read (`AGENTS.md`, `CLAUDE.md`, `.cursorrules` and the
+  like) and no folder grant covers it, `/sentrook status` names the file's folder and the command to trust it, for two
+  weeks, and `/sentrook why <held call id>` does too for a call held in that chat. It is a suggestion only.
 - A scan that ran without some of its checks (the scanner reports it as degraded: one of its checks failed or timed
   out, a lookup fell back, content was dropped or the session state was lost) now says so. The approval prompt and the
   block message add "Ran without some checks, so protection was weaker for this call.", `/sentrook why` shows the

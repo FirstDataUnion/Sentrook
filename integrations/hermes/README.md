@@ -305,31 +305,37 @@ that one folder is yours:
 /sentrook grant folder ~/src/my-jobs --follow origin/main
 ```
 
-When the agent reads a file there with Hermes's `read_file` tool and the file is unchanged since you trusted the
-folder, Sentrook reads it as your own words, as it reads the agent's own instruction files. It relieves nothing
-else: every call after it is still checked, nothing a file says lowers a floor, and a chat that had already read
-untrusted content stays so.
+When the agent reads a file there and the file is unchanged since you trusted the folder, Sentrook reads it as your
+own words, as it reads the agent's own instruction files. It relieves nothing else: every call after it is still
+checked, nothing a file says lowers a floor, and a chat that had already read untrusted content stays so.
 
 - **What "unchanged" means.** When you set the grant, the plugin records what the folder holds in its own state
   folder: in a git repository, the commit checked out (each tracked file's blob id); anywhere else, the sha256 of each
-  file (at most 20,000 files and 200 MB). A file edited since, a new or untracked file, a symlink that leads out of the
-  folder, a read by a relative path, a read whose text is not the file's (a terminal backend in a container or on
-  another machine reading its own copy) and a file read through a shell command rather than `read_file` are not
-  trusted. Set the grant again after
-  you change the folder; it replaces the old one.
+  file (at most 20,000 files and 200 MB). A file edited since, a new or untracked file, a symlink that leads out of
+  the folder, a read by a relative path, and a read whose text is not the file's (a terminal backend in a container or
+  on another machine reading its own copy) are not trusted. Set the grant again after you change the folder; it
+  replaces the old one.
+- **Which reads.** A read with `read_file`, or a `terminal` command that only reads that one file and succeeds:
+  `cat F`, `head F` or `tail F` (with `-n N` at most), or `sed -n '1,60p' F`, optionally after `cd <folder> &&` and
+  with `2>/dev/null`. A command that does anything else as well (`cat AGENTS.md && git status`, a pipe, a second file)
+  is read as outside content, as before.
 - **Following a branch.** With `--follow origin/main` in a git repository, a file is trusted when it matches the tip
   of `main` on that remote, at the address the remote had when you set the grant. The plugin asks the remote itself,
   at most every five minutes, and the commit must have been fetched. Anyone who can push to that branch then decides
-  what is trusted: use it only for a branch you, or reviewers you trust, control, and never one the agent can push
-  to.
+  what is trusted: use it only for a branch you, or reviewers you trust, control, and never one the agent can push to.
 - **Which folders.** Only a folder you write and maintain. The grant refuses `/`, your home folder or one above it, a
   wildcard, a path that is not a folder, and the agent's own folders (`~/.hermes`, `~/.openclaw`) and Sentrook's.
   Sentrook refuses the same again. Do not trust a repository you cloned from someone else, a folder of many projects
   (`~/src`) or a downloads folder.
 - **How long.** A folder grant lasts until you revoke it unless you give `--scope session` or `--expires`. It is set
   only with this command or from `/sentrook setup` (where the agent may suggest one): a folder grant in the plugin
-  settings is never sent, and Sentrook never suggests one on a review. `/sentrook grants` shows what each folder
-  grant is pinned to.
+  settings is never sent, and Sentrook never suggests one on a review. `/sentrook grants` shows what each folder grant
+  is pinned to.
+- **When Sentrook suggests one.** When a scan finds orders in an instruction file the agent read (`AGENTS.md`,
+  `CLAUDE.md`, `.cursorrules` and the like) and no folder grant covers it, `/sentrook status` names that file's folder
+  and the command to trust it, for two weeks, and `/sentrook why <held call id>` does too for a call held in that
+  chat. It is a suggestion only: nothing is set until you run the command, and a folder the grant would refuse is
+  never named.
 
 ### Or keep them in config
 

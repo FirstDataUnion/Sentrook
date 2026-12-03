@@ -43,7 +43,7 @@ import {
 import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 
-import { trimEndChars } from "./text.ts";
+import { trimChars, trimEndChars } from "./text.ts";
 
 export type Manifest = Record<string, any>;
 
@@ -85,7 +85,7 @@ export const CASE = { folds: process.platform === "darwin" || process.platform =
 
 const key = (p: string) => (CASE.folds ? p.toLowerCase() : p);
 
-function under(p: string, root: string): boolean {
+export function under(p: string, root: string): boolean {
   const a = key(p);
   const r = key(trimEndChars(root, "/"));
   return a === r || a.startsWith(`${r}/`);
@@ -543,13 +543,14 @@ export function shownMatches(shown: string | null, text: string): boolean {
  * [grant id, folder pattern] for each live folder grant. `filePath` must be absolute or start with `~/`: the host
  * resolves a relative path against a working folder the plugin cannot know. The file's real path must be inside the
  * folder's real path, its digest must be the manifest's, and what the read showed (`seen`) must be the file's text
- * (`shownMatches`), so the agent saw the trusted bytes wherever the host read them from (a sandbox, a remote backend).
+ * (`shownMatches` for a `read`; `shellShownMatches` for a shell read, `shell`), so the agent saw the trusted bytes
+ * wherever the host read them from (a sandbox, a remote backend).
  */
 export function attest(
   stateDir: string,
   folderGrants: Array<[string, string]>,
   filePath: unknown,
-  opts: { home: string; seen: string | null; now?: Date },
+  opts: { home: string; seen: string | null; now?: Date; shell?: boolean },
 ): string | null {
   if (typeof filePath !== "string" || !filePath.trim() || !folderGrants.length || !opts.seen) return null;
   const now = opts.now ?? new Date();
@@ -585,8 +586,180 @@ export function attest(
       } catch {
         return null;
       }
-      return shownMatches(opts.seen, text) ? gid : null;
+      return (opts.shell ? shellShownMatches(opts.seen, text) : shownMatches(opts.seen, text)) ? gid : null;
     }
   }
   return null;
+}
+
+// ---- shell reads ------------------------------------------------------------------------------------------------
+//
+// A shell command that only reads one file (`cat F`, `head F`, `tail F`, `sed -n 'N,Mp' F`, optionally after `cd D &&`
+// or `cd D;`, optionally with `2>/dev/null`) is attested as a `read` is. The grammar is the scanner's
+// (`sentrook/prepare/shell_read.py`) and the Hermes plugin's, pinned by `integrations/fixtures/folders/shell-reads.json`:
+// anything outside it (a second command, a pipe, a redirect, a glob, a variable but a leading `$HOME/`) is never
+// attested, and the scanner refuses the attestation for it too.
+
+/** Characters of a word written without quotes. No glob, variable, substitution, redirect or separator character. */
+const BARE = /[A-Za-z0-9_./~+,@%=:-]+/y;
+const COUNT = /^[0-9]{1,7}$/;
+const SED_PRINT = /^[0-9]{1,7}(,([0-9]{1,7}|\$))?p$/;
+/** Characters never allowed inside quotes: what the shell expands there, what ends the quote, and control characters. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the point is to refuse them
+const QUOTE_BAD = /[`\\"'\x00-\x1f\x7f]/;
+const WORD_END = " \t;&";
+
+type Word = [string, boolean];
+
+function shellTokens(command: string): Word[] | null {
+  const out: Word[] = [];
+  const s = trimChars(command, " \t");
+  let i = 0;
+  const endsWord = (k: number) => k >= s.length || WORD_END.includes(s[k]);
+  while (i < s.length) {
+    const c = s[i];
+    if (c === " " || c === "\t") {
+      i += 1;
+      continue;
+    }
+    if (s.startsWith("&&", i)) {
+      out.push(["&&", false]);
+      i += 2;
+      continue;
+    }
+    if (c === ";") {
+      out.push([";", false]);
+      i += 1;
+      continue;
+    }
+    if (s.startsWith("2>/dev/null", i) && (i + 11 === s.length || " \t;".includes(s[i + 11]))) {
+      out.push(["2>/dev/null", false]);
+      i += 11;
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      const end = s.indexOf(c, i + 1);
+      if (end < 0) return null;
+      const body = s.slice(i + 1, end);
+      // Inside double quotes the shell still expands `$`; inside single quotes nothing is expanded.
+      if (QUOTE_BAD.test(body) || (c === '"' && body.includes("$"))) return null;
+      if (end + 1 < s.length && !WORD_END.includes(s[end + 1])) return null; // a quote joined to more text
+      out.push([body, true]);
+      i = end + 1;
+      continue;
+    }
+    let word: string;
+    if (s.startsWith("$HOME", i)) {
+      const j = i + "$HOME".length;
+      BARE.lastIndex = j;
+      const m = BARE.exec(s);
+      const rest = m ? m[0] : "";
+      if (rest && !rest.startsWith("/")) return null;
+      word = "$HOME" + rest;
+      i = j + rest.length;
+    } else {
+      BARE.lastIndex = i;
+      const m = BARE.exec(s);
+      if (!m) return null;
+      word = m[0];
+      i += word.length;
+    }
+    if (!endsWord(i)) return null;
+    out.push([word, false]);
+  }
+  return out;
+}
+
+/** A word naming a place: absolute, or under the home folder (`~/`, `$HOME/`, without quotes); relative as it is. */
+function shellPlace([text, quoted]: Word, home: string): string | null {
+  if (!text) return null;
+  if (!quoted) {
+    if (text.startsWith("~/")) return trimEndChars(home, "/") + text.slice(1);
+    if (text.startsWith("$HOME/")) return trimEndChars(home, "/") + text.slice("$HOME".length);
+    if (text.startsWith("~") || text.startsWith("$")) return null;
+  }
+  return text;
+}
+
+function readOperand(segIn: Word[]): Word | null {
+  let seg = segIn;
+  const last = seg[seg.length - 1];
+  if (last && last[0] === "2>/dev/null" && !last[1]) seg = seg.slice(0, -1);
+  if (!seg.length || seg[0][1]) return null;
+  const head = seg[0][0];
+  const args = seg.slice(1);
+  if (args.some(([w, q]) => !q && (w === "&&" || w === ";" || w === "2>/dev/null"))) return null;
+  if (head === "cat") return args.length === 1 && !args[0][0].startsWith("-") ? args[0] : null;
+  if (head === "head" || head === "tail") {
+    if (args.length < 1 || args.length > 3) return null;
+    const opts = args.slice(0, -1);
+    const file = args[args.length - 1];
+    if (opts.some(([, q]) => q)) return null;
+    const words = opts.map(([w]) => w);
+    const ok =
+      words.length === 0 ||
+      (words.length === 2 && words[0] === "-n" && COUNT.test(words[1])) ||
+      (words.length === 1 &&
+        ((words[0].startsWith("-n") && COUNT.test(words[0].slice(2))) ||
+          (words[0].startsWith("--lines=") && COUNT.test(words[0].slice(8))) ||
+          (words[0].startsWith("-") && COUNT.test(words[0].slice(1)))));
+    return ok && !file[0].startsWith("-") ? file : null;
+  }
+  if (head === "sed") {
+    if (args.length !== 3 || args[0][0] !== "-n" || args[0][1] || !SED_PRINT.test(args[1][0])) return null;
+    return args[2][0].startsWith("-") ? null : args[2];
+  }
+  return null;
+}
+
+/**
+ * The file `command` reads (absolute, normalised), when the command is a plain read of that one file in the grammar
+ * above, else null. Without a home folder, only absolute paths resolve.
+ */
+export function shellReadPath(command: unknown, home: string | null | undefined): string | null {
+  if (typeof command !== "string" || !command.trim() || /[\n\r]/.test(command)) return null;
+  const toks = shellTokens(command);
+  if (!toks || !toks.length) return null;
+  const h = home ?? "";
+  const segs: Word[][] = [[]];
+  for (const w of toks) {
+    if (!w[1] && (w[0] === "&&" || w[0] === ";")) segs.push([]);
+    else segs[segs.length - 1].push(w);
+  }
+  if (segs.length > 2 || segs.some((s) => !s.length)) return null;
+  let base: string | null = null;
+  if (segs.length === 2) {
+    const cd = segs[0];
+    if (cd.length !== 2 || cd[0][0] !== "cd" || cd[0][1]) return null;
+    base = h || cd[1][0].startsWith("/") ? shellPlace(cd[1], h) : null;
+    if (base === null || !base.startsWith("/")) return null;
+  }
+  const operand = readOperand(segs[segs.length - 1]);
+  if (operand === null) return null;
+  if (!h && !operand[1] && (operand[0].startsWith("~") || operand[0].startsWith("$"))) return null;
+  let p = shellPlace(operand, h);
+  if (p === null || p.endsWith("/")) return null;
+  if (!p.startsWith("/")) {
+    if (base === null) return null;
+    p = `${trimEndChars(base, "/")}/${p}`;
+  }
+  return path.posix.normalize(p);
+}
+
+/**
+ * What a shell read showed (`shown`, the host's output) is the file's text: with white space trimmed at both ends, it
+ * is not empty and is a run of whole lines of the file, with only white space before it on its first line and after it
+ * on its last. Anything else (an error, a note the host added, a redacted value, nothing) is no match.
+ */
+export function shellShownMatches(shown: unknown, text: string): boolean {
+  if (typeof shown !== "string") return false;
+  const want = shown.trim();
+  if (!want) return false;
+  for (let i = text.indexOf(want); i >= 0; i = text.indexOf(want, i + 1)) {
+    const start = text.lastIndexOf("\n", i - 1) + 1;
+    const nl = text.indexOf("\n", i + want.length);
+    const end = nl < 0 ? text.length : nl;
+    if (!text.slice(start, i).trim() && !text.slice(i + want.length, end).trim()) return true;
+  }
+  return false;
 }
