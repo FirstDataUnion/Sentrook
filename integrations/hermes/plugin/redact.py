@@ -1251,6 +1251,32 @@ def _spans(text: str) -> list[tuple[int, int, str]]:
 _KEY_LINE_BREAKS = re.compile(r"(?<!\\)\\+[rnt]|\s+")
 
 
+#: How deep `Redactor.value` reads objects and lists before it checks the rest (`_too_deep`). A rest that passes is
+#: walked on with the same rules; one that fails is replaced by `TOO_DEEP`. Nothing is ever sent as it is. The
+#: OpenClaw plugin keeps the same limits (shared fixture `redact-deep`).
+MAX_WALK_DEPTH = 32
+#: How many further levels a rest past `MAX_WALK_DEPTH` may nest and still be walked.
+EXTRA_DEPTH = 100
+#: What stands in for a rest nested deeper than that, or one that holds the same object twice.
+TOO_DEEP = "[sentrook: nested too deep to send]"
+
+
+def _too_deep(value: Any) -> bool:
+    """Whether `value` nests more than `EXTRA_DEPTH` levels or holds the same object twice (or itself). Checked
+    without recursion, so a value of any depth is turned away in time linear in its size."""
+    seen: set[int] = set()
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        v, d = stack.pop()
+        if not isinstance(v, dict | list):
+            continue
+        if d > EXTRA_DEPTH or id(v) in seen:
+            return True
+        seen.add(id(v))
+        stack.extend((c, d + 1) for c in (v.values() if isinstance(v, dict) else v))
+    return False
+
+
 class Redactor:
     def __init__(self, level: str, salt: str) -> None:
         self.level = level
@@ -1281,8 +1307,11 @@ class Redactor:
     def value(self, value: Any, depth: int = 0) -> Any:
         if isinstance(value, str):
             return self.string(value)
-        if depth > 32:
+        if depth > MAX_WALK_DEPTH and self.level == "off":
             return value
+        if depth == MAX_WALK_DEPTH + 1 and isinstance(value, dict | list) and _too_deep(value):
+            # A rest too deep to walk (or one that refers to itself) is replaced, never sent as it is.
+            return TOO_DEEP
         if isinstance(value, list):
             return [self.value(v, depth + 1) for v in value]
         if isinstance(value, dict):
