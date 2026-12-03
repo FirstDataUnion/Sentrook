@@ -911,7 +911,7 @@ _EGRESS_MARKERS = re.compile(
     re.IGNORECASE,
 )
 _PIPE_TO_INTERPRETER = re.compile(
-    r"\|\s*(?:sudo\s+)?(?:ba|z|k|c|da|fi)?sh\b|\|\s*(?:python[23]?|node|perl|ruby|deno|bun)\b|source\s+<\(|\beval\s+",
+    r"\|\s*(?:sudo\s+)?(?:ba|z|k|c|da|fi)?sh\b|\|\s*(?:(?:python|pypy)(?:\d(?:\.\d+)*)?|node(?:js)?|(?:perl|ruby)(?:\d+(?:\.\d+)*)?|deno|bun)\b|source\s+<\(|\beval\s+",
     re.IGNORECASE,
 )
 _PIPE_STAGE_HEAD = re.compile(r"(?:ba|z|k|c|da|fi)?sh|python[23]?|node|perl|ruby|deno|bun")
@@ -920,7 +920,7 @@ _READING_HEADS = re.compile(
     re.IGNORECASE,
 )
 _EXECUTABLE_HEADS = re.compile(
-    r"(?:^|[\s;&|(])(?:bash|sh|zsh|source|\.|python[23]?|node|deno|bun|perl|ruby|exec)\s+((?:~|\$HOME|\.{1,2})?/[\w./@%+~-]+)",
+    r"(?:^|[\s;&|(])(?:bash|sh|zsh|source|\.|(?:python|pypy)(?:\d(?:\.\d+)*)?|node(?:js)?|deno|bun|(?:perl|ruby)(?:\d+(?:\.\d+)*)?|exec)\s+((?:~|\$HOME|\.{1,2})?/[\w./@%+~-]+)",
     re.IGNORECASE,
 )
 _DIRECT_EXEC_RE = re.compile(r"(?:^|[\s;&|(])((?:~|\$HOME|\.{1,2})?/[\w./@%+~-]+)(?=\s|$|[;&|)])")
@@ -2262,26 +2262,79 @@ _SHADOWING_NODES = frozenset({"function_definition", "variable_assignment", "dec
 _SEPARATOR_CHARS = frozenset(";|&\n")
 
 
-def _split_at_separators(command: str) -> list[str]:
+def _split_at_separators(command: str, amps: list[tuple[int, int]] | None = None) -> list[str]:
     """`command` cut at its command separators (`_SEGMENT_SPLIT_RE`), as `re.split` with the separator captured gives
     it (segment, separator, segment, ...), except inside a literal string argument of a command that runs nothing a
-    string names (`_literal_arg_spans`): the `|` in `grep -n "a\\|b" f` is part of the pattern, not a pipe. Everything
-    else is cut as before, quotes or not."""
+    string names (`_literal_arg_spans`): the `|` in `grep -n "a\\|b" f` is part of the pattern, not a pipe. A lone `&`
+    that the bash grammar reads as ending a command (`amps`, from `_shell_marks`) cuts too: `sleep 1 & curl …` runs
+    curl. Everything else is cut as before, quotes or not."""
     keep = _literal_arg_spans(command)
-    if not keep:
+    if amps is None:
+        amps = _shell_marks(command)[0]
+    if not keep and not amps:
         return re.split("(" + _SEGMENT_SPLIT_RE.pattern + ")", command)
-    parts: list[str] = []
-    at = 0
+    cuts: list[tuple[int, int]] = []
     k = 0
     for m in _SEGMENT_SPLIT_RE.finditer(command):
         while k < len(keep) and keep[k][1] <= m.start():
             k += 1
         if k < len(keep) and keep[k][0] < m.start():
             continue  # inside a kept span
-        parts += [command[at : m.start()], m.group()]
-        at = m.end()
+        cuts.append((m.start(), m.end()))
+    cuts = sorted([*cuts, *amps])
+    parts: list[str] = []
+    at = 0
+    for start, end in cuts:
+        if start < at:
+            continue
+        parts += [command[at:start], command[start:end]]
+        at = end
     parts.append(command[at:])
     return parts
+
+
+#: What makes `_shell_marks` parse a command: a `&`, or a process substitution.
+_MARKS_HINT = re.compile(r"&|[<>]\(")
+#: Process substitutions nested deeper than this are read as text of the one around them, so a long run of them
+#: costs at most this many readings of the command.
+_MAX_SUBSTITUTION_DEPTH = 3
+
+
+@lru_cache(maxsize=64)
+def _shell_marks(command: str) -> tuple[tuple[tuple[int, int], ...], tuple[tuple[int, int], ...]]:
+    """From one bash parse of `command`: the character spans of each `&` that ends a command (a background job;
+    not `&&`, `2>&1`, `&>`, `|&`, nor one in quotes), and of the body of each process substitution (`<(...)`,
+    `>(...)`), down to `_MAX_SUBSTITUTION_DEPTH`. Nothing for a command over the parse bound. Iterative, linear in
+    the nodes."""
+    from ..aira.exec_shape import MAX_PARSE_CHARS, ParserUnavailableError, _parser
+
+    if len(command) > MAX_PARSE_CHARS or not _MARKS_HINT.search(command):
+        return (), ()
+    src = command.encode("utf-8", "surrogatepass")
+    try:
+        root = _parser().parse(src).root_node
+    except (ParserUnavailableError, ValueError):
+        return (), ()
+    char_at = _byte_to_char(command, src)
+    amps: list[tuple[int, int]] = []
+    bodies: list[tuple[int, int]] = []
+    stack: list[tuple[Any, int]] = [(root, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if node.type == "&" and not node.is_named:
+            # Not the bitwise `&` of arithmetic (`$((i & 1))`, `((a & b))`).
+            if node.parent is None or node.parent.type != "binary_expression":
+                amps.append((char_at(node.start_byte), char_at(node.end_byte)))
+            continue
+        if node.type == "process_substitution" and len(node.children) >= 2:
+            depth += 1
+            if depth <= _MAX_SUBSTITUTION_DEPTH:
+                start, end = node.children[0].end_byte, node.children[-1].start_byte
+                if node.children[-1].type != ")":
+                    end = node.end_byte
+                bodies.append((char_at(start), char_at(end)))
+        stack.extend((c, depth) for c in node.children)
+    return tuple(sorted(amps)), tuple(sorted(bodies))
 
 
 def _literal_arg_spans(command: str) -> list[tuple[int, int]]:
@@ -2477,27 +2530,86 @@ def _parsed_segments(
     command: str,
 ) -> tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...]:
     """Each simple command of `command` as (separator before it, its words, its words with the leading
-    wrappers and assignments dropped)."""
+    wrappers and assignments dropped). The commands inside each process substitution (`tee >(curl …)`) are read
+    apart, after all the others (the first of each body with the separator `;`), and their text is left out of the
+    command that holds them (`tee >( ) < f`): a separator inside a body does not cut the command around it, and a
+    `|` after it still reads from the command before it."""
+    amps, bodies = _shell_marks(command or "")
+    if not bodies:
+        return tuple(_text_segments(command or "", list(amps)))
+    out = _text_segments(*_region(command, 0, len(command), amps, bodies))
+    for a, b in bodies:
+        out += _text_segments(*_region(command, a, b, amps, bodies), inner=True)
+    return tuple(out)
+
+
+def _region(
+    command: str,
+    a: int,
+    b: int,
+    amps: tuple[tuple[int, int], ...],
+    bodies: tuple[tuple[int, int], ...],
+) -> tuple[str, list[tuple[int, int]]]:
+    """`command[a:b]` with each process substitution body inside it blanked out, and the background `&`s left
+    outside those bodies, as spans of the region. Linear in the region, with a bisection per body and per `&`."""
+    outer: list[
+        tuple[int, int]
+    ] = []  # the bodies directly inside the region (a body holds the ones inside it)
+    for s, e in bodies[bisect.bisect_left(bodies, (a, a)) :]:
+        if s >= b:
+            break
+        if (s, e) == (a, b) or e > b or (outer and s < outer[-1][1]):
+            continue
+        outer.append((s, e))
+    text = command[a:b]
+    if outer:
+        pieces: list[str] = []
+        at = a
+        for s, e in outer:
+            pieces += [command[at:s], " " * (e - s)]
+            at = e
+        pieces.append(command[at:b])
+        text = "".join(pieces)
+    starts = [s for s, _ in outer]
+    kept: list[tuple[int, int]] = []
+    for s, e in amps[bisect.bisect_left(amps, (a, a)) :]:
+        if s >= b:
+            break
+        k = bisect.bisect_right(starts, s) - 1
+        if k >= 0 and s < outer[k][1]:
+            continue  # inside a body: that body's own `&`
+        kept.append((s - a, e - a))
+    return text, kept
+
+
+def _text_segments(
+    command: str, amps: list[tuple[int, int]], inner: bool = False
+) -> list[tuple[str, tuple[str, ...], tuple[str, ...]]]:
+    """The simple commands of `command`, cut at its separators and at `amps`. `inner`: the text is a process
+    substitution's body, whose first command has the separator `;`."""
+    out: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = []
+    parts = _split_at_separators(command, amps)
+    for i in range(0, len(parts), 2):
+        sep = parts[i - 1] if i else (";" if inner else "")
+        out.extend(_text_segments_of_part(parts[i], sep))
+    return out
+
+
+def _text_segments_of_part(
+    seg: str, sep: str
+) -> list[tuple[str, tuple[str, ...], tuple[str, ...]]]:
+    """The one simple command of a part between separators, or none for an empty part or a comment."""
     import shlex
 
-    out: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = []
-    parts = _split_at_separators(command or "")
-    sep = ""
-    for i, seg in enumerate(parts):
-        if i % 2:
-            sep = seg
-            continue
-        seg = seg.strip().lstrip("(").rstrip(")").strip()
-        if not seg or seg.startswith("#"):
-            continue
-        try:
-            tokens = shlex.split(seg, comments=True)
-        except ValueError:
-            tokens = seg.split()
-        kept = _drop_wrappers(tokens)
-        if kept:
-            out.append((sep, tuple(tokens), tuple(kept)))
-    return tuple(out)
+    seg = seg.strip().lstrip("(").rstrip(")").strip()
+    if not seg or seg.startswith("#"):
+        return []
+    try:
+        tokens = shlex.split(seg, comments=True)
+    except ValueError:
+        tokens = seg.split()
+    kept = _drop_wrappers(tokens)
+    return [(sep, tuple(tokens), tuple(kept))] if kept else []
 
 
 def resolve_token(
@@ -3112,6 +3224,160 @@ def _program_paths(command: str) -> tuple[set[str], set[str]]:
     return programs, path_dirs
 
 
+#: Database clients: the server one connects to runs the statements, and reads the files, the client sends it.
+_DATABASE_CLIENTS = frozenset(
+    {
+        "psql",
+        "mysql",
+        "mariadb",
+        "redis-cli",
+        "mongosh",
+        "mongo",
+        "sqlcmd",
+        "clickhouse-client",
+        "cqlsh",
+    }
+)
+#: `NAME=value` that sets a variable to a database client's program (`P=/usr/local/bin/psql`).
+_CLIENT_VAR_RE = re.compile(
+    r"(?<![\w$])([A-Za-z_]\w*)=[\"']?(?:[^\s;&|\"'=]*/)?("
+    + "|".join(re.escape(h) for h in sorted(_DATABASE_CLIENTS))
+    + r")(?![\w./-])"
+)
+
+
+def _database_servers(command: str) -> tuple[set[str], set[str]]:
+    """Hosts database clients in the command connect to: (those a client sends something to, those clients only
+    read and no other command names). A client sends a statement that does not only read, or a file it feeds the
+    server; one that only reads (`psql -c 'select 1'`, `redis-cli GET k`) asks its server a question. The client is
+    found run by name, by path, past a wrapper, or through a variable set to it (`P=/usr/local/bin/psql; $P …`)."""
+    if not any(h in command for h in _DATABASE_CLIENTS):
+        return set(), set()
+    variables = {m.group(1): m.group(2) for m in _CLIENT_VAR_RE.finditer(command)}
+    sends: set[str] = set()
+    reads: set[str] = set()
+    others: list[str] = []
+    for tokens in shell_segments(command):
+        i, head = _client_at(tokens, variables)
+        if head is None:
+            others.append(" ".join(tokens))
+            continue
+        hosts = {h for h in _hosts_in(" ".join(tokens[i:]), shell=True) if not _loopback(h)}
+        (sends if _client_sends(head, tokens[i + 1 :]) else reads).update(hosts)
+    if reads and others:
+        reads -= set(_hosts_in("\n".join(others)))
+    return sends, reads - sends
+
+
+def _client_at(tokens: list[str], variables: dict[str, str]) -> tuple[int, str | None]:
+    """Where a database client starts in a simple command, and which: the first word, or the first past what
+    the segment split keeps of a runner (`sudo -H -u postgres`, `timeout 30`, `nice -n 5`): its options, an
+    option's value, a duration and the runner's own name. (-1, None) when no client runs."""
+    for i, tok in enumerate(tokens):
+        head = tok.rsplit("/", 1)[-1]
+        var = _VAR_HEAD_RE.fullmatch(tok)
+        if var and (var.group(1) or var.group(2)) in variables:
+            head = variables[var.group(1) or var.group(2)]
+        if head in _DATABASE_CLIENTS:
+            return i, head
+        prev = tokens[i - 1] if i else ""
+        if not (
+            tok.startswith("-")
+            or tok in _RUNNER_HEADS
+            or _DURATION_RE.fullmatch(tok)
+            or prev in _RUNNER_VALUED
+        ):
+            return -1, None
+    return -1, None
+
+
+#: An output redirect, whose target is a local file the client writes, not something it sends.
+_OUTPUT_REDIRECT_RE = re.compile(r"\d*(?:>>?|&>>?)")
+#: `redis-cli` commands that only read.
+_REDIS_READS = frozenset(
+    "get mget strlen getrange exists type ttl pttl keys scan dbsize info ping hget hmget hgetall hkeys hvals hlen "
+    "hexists hscan lrange llen lindex smembers scard sismember smismember sscan srandmember zrange zrangebyscore "
+    "zrevrange zcard zscore zrank zrevrank zcount zscan xrange xrevrange xlen xinfo pfcount bitcount getbit "
+    "object memory time echo".split()
+)
+#: `redis-cli` modes that only read (`--scan` lists keys).
+_REDIS_READ_MODES = frozenset(
+    "--scan --bigkeys --memkeys --hotkeys --stat --latency --latency-history".split()
+)
+#: `redis-cli` options that take a value.
+_REDIS_VALUED = frozenset(
+    "-h -p -s -a -u -n -r -i -d -D --user --pass --sni --cacert --cert --key".split()
+)
+#: Options that carry the statement for clients `reads_only` does not read: `sqlcmd -Q`, `clickhouse-client
+#: --query`, `cqlsh -e`.
+_STATEMENT_OPTIONS = {
+    "sqlcmd": ("-Q", "-q"),
+    "clickhouse-client": ("--query", "-q"),
+    "cqlsh": ("-e", "--execute"),
+}
+
+
+def _client_sends(head: str, args: list[str]) -> bool:
+    """A database client run with `args` sends its server more than a read: a statement that writes, a file
+    (`< f`, `-f f`, `source f`), a here-document, or a session the scan cannot see (no statement). Reads are what
+    `session_sets.reads_only` calls a read (`psql`, `mysql`, `mariadb`), the read commands of `redis-cli`, and a
+    `SELECT`-shaped statement (`session_sets.sql_reads`) of `sqlcmd`, `clickhouse-client` and `cqlsh`."""
+    import shlex
+
+    from .session_sets import reads_only, sql_reads
+
+    kept: list[str] = []
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+        elif _OUTPUT_REDIRECT_RE.fullmatch(a):
+            skip = True  # `> out.txt`: the operator alone, its target next
+        elif not _OUTPUT_REDIRECT_RE.match(a):
+            kept.append(a)  # `>out.txt` and `2>&1` are dropped whole
+    fed = [
+        a.lstrip("<") or (kept[j + 1] if j + 1 < len(kept) else "")
+        for j, a in enumerate(kept)
+        if a.startswith("<")
+    ]
+    if any(f != "/dev/null" for f in fed):
+        return True  # a file or here-document fed on standard input; `< /dev/null` feeds nothing
+    kept = [
+        a for j, a in enumerate(kept) if not a.startswith("<") and not (j and kept[j - 1] == "<")
+    ]
+    if head in ("psql", "mysql", "mariadb"):
+        return not reads_only(shlex.join([head, *kept]))
+    if head == "redis-cli":
+        if any(a in _REDIS_READ_MODES for a in kept):
+            return False
+        i = 0
+        while i < len(kept) and kept[i].startswith("-"):
+            i += 2 if kept[i] in _REDIS_VALUED else 1
+        return i >= len(kept) or kept[i].lower() not in _REDIS_READS
+    options = _STATEMENT_OPTIONS.get(head)
+    if options is None:
+        return True  # `mongosh`, `mongo`: a script the scan does not read
+    statements = [kept[j + 1] for j, a in enumerate(kept[:-1]) if a in options]
+    statements += [a.split("=", 1)[1] for a in kept if a.split("=", 1)[0] in options and "=" in a]
+    if any(
+        a in ("-i", "-f") or a.startswith("-i") or (a.startswith("--") and "file" in a)
+        for a in kept
+    ):
+        return True  # a file of statements (`-i`, `-f`, `--file`, `--queries-file`)
+    return not statements or not all(sql_reads(st) for st in statements)
+
+
+def _loopback(host: str) -> bool:
+    """A host on this machine's loopback: `localhost`, `127.0.0.0/8` or `::1`."""
+    host = host.strip().lower().rstrip(".").strip("[]")
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 #: Shell builtins that change the directory later commands run in.
 _CHANGE_DIR_HEADS = frozenset({"cd", "pushd"})
 
@@ -3190,6 +3456,8 @@ def extract_exec(
     hostless = any(not c.host for c in carries)
 
     named = _hosts_in(command, inline_program=inline_program, shell=True)
+    # A database client sends its server statements and files: the server is where data goes too.
+    servers, read_servers = (set(), set()) if inline_program else _database_servers(command)
     if targets:
         targets = frozenset(normalise_host(t) for t in targets)
         if not targets <= set(named):
@@ -3204,6 +3472,10 @@ def extract_exec(
             role = Role.DATA_SOURCE
         elif h in code_hosts:
             role = Role.CODE_SOURCE
+        elif h in read_servers:
+            role = (
+                Role.DATA_SOURCE
+            )  # a database client asks it a question; the send markers are other programs'
         elif egress:
             role = Role.DATA_DESTINATION
         elif to_interpreter:
@@ -3216,6 +3488,10 @@ def extract_exec(
                 role = Role.DATA_DESTINATION
             elif role is not Role.DATA_DESTINATION:
                 found.append(Found(EntityKind.HOST, h, h, Role.DATA_DESTINATION))
+        if h in servers and role in (Role.DATA_SOURCE, Role.DATA_DESTINATION):
+            # the client reads results from its server and sends it statements and files: both roles
+            other = Role.DATA_DESTINATION if role is Role.DATA_SOURCE else Role.DATA_SOURCE
+            found.append(Found(EntityKind.HOST, h, h, other))
         if h in published and h != "localhost" and role is not Role.DATA_DESTINATION:
             # a publish target is a destination whatever else the command does with the host
             if role is not Role.CODE_SOURCE:

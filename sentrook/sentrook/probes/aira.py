@@ -37,6 +37,7 @@ from typing import Any
 from ..aira import AIRA_VERSION
 from ..aira.analysis import analyse
 from ..aira.detectors import PACK_TIER1, Context, Finding, call_label, run_detectors
+from ..aira.exec_shape import interpreter_family
 from ..aira.lists import Lists, load_lists
 from ..aira.output_only import only_shows
 from ..enums import ProbeStatus, ProbeStep, SessionFlag
@@ -392,7 +393,9 @@ def written_file_call(prepared: Any) -> CanonicalCall | None:
         step=written.step,
     )
     head = (pending.command or "").strip().split(maxsplit=1)
-    interpreter = _INTERPRETERS.get(head[0].rsplit("/", 1)[-1]) if head else None
+    interpreter = (
+        _INTERPRETERS.get(interpreter_family(head[0].rsplit("/", 1)[-1])) if head else None
+    )
     if interpreter is None and written.path.endswith((".py", ".js", ".mjs", ".cjs")):
         interpreter = "python" if written.path.endswith(".py") else "node"
     if interpreter is not None:

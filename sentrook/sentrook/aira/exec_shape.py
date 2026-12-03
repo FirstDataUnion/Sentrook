@@ -1488,11 +1488,32 @@ def _first_head(node: Any, source: bytes) -> str:
     return _peel(found[0].head, found[0].argv).head
 
 
+#: An interpreter binary named with its version or by another name for the same language: `python3.11`,
+#: `python2.7`, `pypy3`, `nodejs`, `ruby3.2`, `perl5.36`, `php8.2`, `lua5.4`. A version is one major digit
+#: for Python (`python3.11`, not `python311`) and any dotted number for the others.
+_INTERPRETER_NAME = re.compile(
+    r"(?:python|pypy)(?:(?P<py>\d)(?:\.\d+)*)?|(?P<node>nodejs)|(?P<lang>ruby|perl|php|lua)\d+(?:\.\d+)*"
+)
+
+
+def interpreter_family(name: str) -> str:
+    """The head every list names an interpreter by: `python3.11` and `pypy3` → `python3`, `python2.7` →
+    `python2`, `pypy` → `python`, `nodejs` → `node`, `ruby3.2` → `ruby`. Any other name is returned as is."""
+    m = _INTERPRETER_NAME.fullmatch(name)
+    if m is None:
+        return name
+    if m.group("node"):
+        return "node"
+    if m.group("lang"):
+        return m.group("lang")
+    return "python" + (m.group("py") or "")
+
+
 def _basename(token: str) -> str:
-    """``/usr/bin/python3`` → ``python3``. Lowercased."""
+    """``/usr/bin/python3`` → ``python3``. Lowercased; an interpreter by its family (`interpreter_family`)."""
     if not token:
         return ""
-    return os.path.basename(_shell_word(token)).lower()
+    return interpreter_family(os.path.basename(_shell_word(token)).lower())
 
 
 def _unquote(token: str) -> str:
