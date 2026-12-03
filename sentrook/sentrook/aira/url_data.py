@@ -658,7 +658,13 @@ def shell_url_carries(command: str) -> tuple[UrlCarry, ...]:
     program the command runs (`sh -c 'curl …'`, `exec_shape.shell_programs`)."""
     if not command:
         return ()
-    if "$" not in command and "`" not in command and "<(" not in command and "xargs" not in command:
+    if (
+        "$" not in command
+        and "`" not in command
+        and "<(" not in command
+        and "xargs" not in command
+        and "parallel" not in command
+    ):
         return ()
     opts = _options()
     if len(command) > MAX_PARSE_CHARS:
@@ -751,22 +757,27 @@ def _command_carries(command: str, opts: _Options) -> tuple[UrlCarry, ...]:
 
 
 def _xargs_placeholder(wrapper_words: list[str]) -> str | None:
-    """The replacement string of an `xargs` among the wrapper words before a command (`-I {}`, `-I{}`, `-i`,
-    `-i{}`, `--replace[=R]`), or None."""
-    if "xargs" not in [w.rsplit("/", 1)[-1] for w in wrapper_words]:
+    """The replacement string of the last `xargs` or `parallel` among the wrapper words before a command, from its
+    own options only (`xargs -I {}`, `-I{}`, `-i`, `-i{}`, `--replace[=R]`; `parallel` uses `{}` unless `-I R`
+    names another), or None."""
+    names = [w.rsplit("/", 1)[-1] for w in wrapper_words]
+    at = max((k for k, w in enumerate(names) if w in ("xargs", "parallel")), default=-1)
+    if at < 0:
         return None
-    for k, w in enumerate(wrapper_words):
-        if w == "-I" and k + 1 < len(wrapper_words):
-            return wrapper_words[k + 1] or None
+    words = wrapper_words[at + 1 :]
+    for k, w in enumerate(words):
+        if w == "-I" and k + 1 < len(words):
+            return words[k + 1] or None
         if w.startswith("-I") and len(w) > 2:
             return w[2:]
-        if w in ("-i", "--replace"):
-            return "{}"
-        if w.startswith("-i") and len(w) > 2:
-            return w[2:]
-        if w.startswith("--replace="):
-            return w.split("=", 1)[1] or "{}"
-    return None
+        if names[at] == "xargs":
+            if w in ("-i", "--replace"):
+                return "{}"
+            if w.startswith("-i") and len(w) > 2:
+                return w[2:]
+            if w.startswith("--replace="):
+                return w.split("=", 1)[1] or "{}"
+    return "{}" if names[at] == "parallel" else None
 
 
 def _text_carries(command: str, heads: frozenset[str]) -> tuple[UrlCarry, ...]:

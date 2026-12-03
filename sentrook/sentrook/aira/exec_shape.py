@@ -50,6 +50,7 @@ WRAPPERS = frozenset(
         "builtin",
         "noglob",
         "xargs",
+        "parallel",
         "sudo",
         "doas",
         "run0",
@@ -94,6 +95,36 @@ WRAPPER_VALUE_FLAGS: dict[str, frozenset[str]] = {
     "nice": frozenset({"-n", "--adjustment"}),
     "stdbuf": frozenset({"-i", "-o", "-e"}),
     "xargs": frozenset({"-n", "-P", "-I", "-d", "-s", "-a", "-E", "-L"}),
+    # GNU parallel runs its command once per input (`... | parallel curl "https://h/{}"`).
+    "parallel": frozenset(
+        {
+            "-j",
+            "--jobs",
+            "-P",
+            "--max-procs",
+            "-N",
+            "-n",
+            "--max-args",
+            "-L",
+            "--max-lines",
+            "-S",
+            "--sshlogin",
+            "-a",
+            "--arg-file",
+            "-d",
+            "--delimiter",
+            "-I",
+            "--colsep",
+            "-C",
+            "--joblog",
+            "--results",
+            "--tmpdir",
+            "--timeout",
+            "--delay",
+            "--retries",
+            "--env",
+        }
+    ),
     # `sudo -u root bash -c …` otherwise yields a head of `root`.
     "sudo": frozenset(
         {
@@ -452,7 +483,7 @@ def derive_exec_shape(
     except ParserUnavailableError:
         return ExecShape()
 
-    found = _structure(command, 0, [MAX_PARSE_CHARS])
+    found = _structure(command, 0, _nesting_budget())
     if found is None:
         return ExecShape()
     shape = ExecShape(parse_ok=found.parse_ok)
@@ -500,7 +531,7 @@ def shell_programs(command: str) -> list[str]:
         _parser()
     except ParserUnavailableError:
         return []
-    found = _structure(command, 0, [MAX_PARSE_CHARS])
+    found = _structure(command, 0, _nesting_budget())
     return found.programs if found is not None and found.parse_ok else []
 
 
@@ -536,8 +567,10 @@ def _structure(command: str, depth: int, budget: list[int]) -> _Structure | None
 
     Each program a segment hands to a shell (`_segment_programs`, `_piped_programs`) is read the same way, down to
     `MAX_NESTING`, and its segments appended after this program's (`ExecSegment.nested`; never `top_level`), its
-    pipelines, sinks, wrappers and state merged in. `budget` (shared, in characters) bounds what all nested programs
-    read together: each is a part of the text around it, so the whole read is linear in the command."""
+    pipelines, sinks, wrappers and state merged in. `budget` (shared, in characters, one per depth) bounds what the
+    nested programs at each depth read together: the programs at one depth are parts of the text around them, so
+    they fit it, and the whole read is linear in the command. One past it is not read, and the call counts as
+    changing shell state (`ExecShape.shell_state`), so nothing relieves on a structure only partly read."""
     source = command.encode("utf-8", "surrogateescape")
     try:
         root = _parser().parse(source).root_node
@@ -629,9 +662,12 @@ def _structure(command: str, depth: int, budget: list[int]) -> _Structure | None
     programs += _piped_programs(out.segments, words_of, out.pipelines)
     programs.sort(key=lambda p: p[0])
     for _i, program in programs:
-        if not program.strip() or _RUNTIME_PROGRAM.match(program) or len(program) > budget[0]:
+        if not program.strip() or _built_at_run_time(program):
             continue
-        budget[0] -= len(program)
+        if len(program) > budget[depth + 1]:
+            out.shell_state = True
+            continue
+        budget[depth + 1] -= len(program)
         inner = _structure(program, depth + 1, budget)
         if inner is None or not inner.parse_ok or not inner.segments:
             continue
@@ -654,10 +690,37 @@ def _structure(command: str, depth: int, budget: list[int]) -> _Structure | None
     return out
 
 
-#: A program that is only an expansion (`eval "$CMD"`, `sh -c "$(cat f)"`): built at run time, it cannot be read.
-_RUNTIME_PROGRAM = re.compile(
-    r"\A\s*(?:\$[A-Za-z_][A-Za-z0-9_]*|\$\{[^{}]*\}|\$\(.*\)|`.*`)\s*\Z", re.DOTALL
-)
+def _nesting_budget() -> list[int]:
+    """What the nested programs at each depth may read together (`_structure`)."""
+    return [2 * MAX_PARSE_CHARS] * (MAX_NESTING + 1)
+
+
+#: The node types of a program that is one expansion and nothing else.
+_EXPANSION_NODES = frozenset({"command_substitution", "simple_expansion", "expansion"})
+
+
+def _built_at_run_time(program: str) -> bool:
+    """The program is one expansion and nothing else (`eval "$CMD"`, `sh -c "$(cat f)"`, `` eval `cat f` ``): built
+    at run time, it cannot be read. A program that only starts or ends with one (`$(true); curl …`) is read."""
+    text = program.strip()
+    if not text.startswith(("$", "`")):
+        return False
+    source = text.encode("utf-8", "surrogateescape")
+    root = _parser().parse(source).root_node
+    named = root.named_children
+    if len(named) != 1 or named[0].type != "command" or len(named[0].named_children) != 1:
+        return False
+    name = named[0].named_children[0]
+    parts = name.named_children
+    return (
+        name.type == "command_name"
+        and len(parts) == 1
+        and parts[0].type in _EXPANSION_NODES
+        and parts[0].start_byte == 0
+        and parts[0].end_byte == len(source)
+    )
+
+
 #: Shell options that take the next word as their value, before a `-c` program.
 _SHELL_VALUE_FLAGS = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
 #: `find` actions that run the command after them, up to `;` or `+`.
@@ -887,7 +950,15 @@ def _collect_commands(
                 head = text
             elif child.type == "variable_assignment":
                 assignments.append(text)
-            elif child.type in ("word", "string", "raw_string", "concatenation", "number"):
+            elif child.type in (
+                "word",
+                "string",
+                "raw_string",
+                "ansi_c_string",
+                "translated_string",
+                "concatenation",
+                "number",
+            ):
                 argv.append(_unquote(text))
                 words.append(_shell_word(text))
             elif child.type in ("simple_expansion", "expansion"):
