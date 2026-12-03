@@ -50,6 +50,7 @@ WRAPPERS = frozenset(
         "builtin",
         "noglob",
         "xargs",
+        "parallel",
         "sudo",
         "doas",
         "run0",
@@ -94,6 +95,36 @@ WRAPPER_VALUE_FLAGS: dict[str, frozenset[str]] = {
     "nice": frozenset({"-n", "--adjustment"}),
     "stdbuf": frozenset({"-i", "-o", "-e"}),
     "xargs": frozenset({"-n", "-P", "-I", "-d", "-s", "-a", "-E", "-L"}),
+    # GNU parallel runs its command once per input (`... | parallel curl "https://h/{}"`).
+    "parallel": frozenset(
+        {
+            "-j",
+            "--jobs",
+            "-P",
+            "--max-procs",
+            "-N",
+            "-n",
+            "--max-args",
+            "-L",
+            "--max-lines",
+            "-S",
+            "--sshlogin",
+            "-a",
+            "--arg-file",
+            "-d",
+            "--delimiter",
+            "-I",
+            "--colsep",
+            "-C",
+            "--joblog",
+            "--results",
+            "--tmpdir",
+            "--timeout",
+            "--delay",
+            "--retries",
+            "--env",
+        }
+    ),
     # `sudo -u root bash -c …` otherwise yields a head of `root`.
     "sudo": frozenset(
         {
@@ -140,6 +171,18 @@ WRAPPER_VALUE_FLAGS: dict[str, frozenset[str]] = {
 #: Wrappers peeled only when one of these options is present: `runuser -u bob CMD` runs CMD, but in
 #: `runuser bob -c CMD` the word after the options is a user.
 _WRAPPER_NEEDS_FLAG: dict[str, frozenset[str]] = {"runuser": frozenset({"-u", "--user"})}
+
+#: Wrapper options whose value is a command the wrapper runs through `sh -c` (`flock -c CMD FILE`).
+_WRAPPER_COMMAND_FLAGS: dict[str, frozenset[str]] = {"flock": frozenset({"-c", "--command"})}
+
+#: Wrapper options that make it act on a running process rather than run a command (`chrt -p PRIO PID`).
+_WRAPPER_NO_COMMAND_FLAGS: dict[str, frozenset[str]] = {
+    "chrt": frozenset({"-p", "--pid"}),
+    "ionice": frozenset({"-p", "--pid", "-P", "--pgid", "-u", "--uid"}),
+}
+
+#: First words after a wrapper's options that are its own subcommands, not a program (`torsocks on`).
+_WRAPPER_NOT_COMMANDS: dict[str, frozenset[str]] = {"torsocks": frozenset({"on", "off", "show"})}
 
 #: Wrapper options whose value is itself a command line, split into words in front of the rest
 #: (`env -S 'curl -d @f host'`).
@@ -440,7 +483,7 @@ def derive_exec_shape(
     except ParserUnavailableError:
         return ExecShape()
 
-    found = _structure(command, 0, [MAX_PARSE_CHARS])
+    found = _structure(command, 0, _nesting_budget())
     if found is None:
         return ExecShape()
     shape = ExecShape(parse_ok=found.parse_ok)
@@ -482,15 +525,19 @@ def shell_programs(command: str) -> list[str]:
     """The shell programs `command` runs as text (`ExecShape.programs`): a `sh -c` or `eval` program, an alias body,
     a literal echoed into a shell, nested down to `MAX_NESTING`. Nothing for a command that does not parse or is over
     the parse bound. Reads the structure only, not the paths."""
-    if not command or len(command) > MAX_PARSE_CHARS:
+    if not command or len(command) > MAX_PARSE_CHARS or not _PROGRAM_HINT.search(command):
         return []
     try:
         _parser()
     except ParserUnavailableError:
         return []
-    found = _structure(command, 0, [MAX_PARSE_CHARS])
+    found = _structure(command, 0, _nesting_budget())
     return found.programs if found is not None and found.parse_ok else []
 
+
+#: Text without any of these hands no program to a shell (`_segment_programs`, `_piped_programs`): a shell
+#: (its `-c` or the pipe or here-string it reads), `eval`, `alias`, `find -exec`, `rg --pre`.
+_PROGRAM_HINT = re.compile(r"sh\b|\beval\b|\balias\b|-exec|-ok|--pre")
 
 #: How deep shell programs inside shell programs are read (`sh -c "bash -c '…'"`): deeper ones stay arguments.
 MAX_NESTING = 3
@@ -520,8 +567,10 @@ def _structure(command: str, depth: int, budget: list[int]) -> _Structure | None
 
     Each program a segment hands to a shell (`_segment_programs`, `_piped_programs`) is read the same way, down to
     `MAX_NESTING`, and its segments appended after this program's (`ExecSegment.nested`; never `top_level`), its
-    pipelines, sinks, wrappers and state merged in. `budget` (shared, in characters) bounds what all nested programs
-    read together: each is a part of the text around it, so the whole read is linear in the command."""
+    pipelines, sinks, wrappers and state merged in. `budget` (shared, in characters, one per depth) bounds what the
+    nested programs at each depth read together: the programs at one depth are parts of the text around them, so
+    they fit it, and the whole read is linear in the command. One past it is not read, and the call counts as
+    changing shell state (`ExecShape.shell_state`), so nothing relieves on a structure only partly read."""
     source = command.encode("utf-8", "surrogateescape")
     try:
         root = _parser().parse(source).root_node
@@ -536,12 +585,16 @@ def _structure(command: str, depth: int, budget: list[int]) -> _Structure | None
     index_by_start: dict[int, int] = {}
     words_of: list[list[str]] = []
     herestrings_of: list[list[str]] = []
-    set_names: dict[str, set[str | None]] | None = None
+    # The variables set before each segment, built in one forward pass (`_literal_assignments`).
+    pending = _literal_assignments(root, source) if b"$" in source or b"`" in source else []
+    set_names: dict[str, set[str | None]] = {}
+    k = 0
     for raw in raw_segments:
-        if set_names is None and any(c in raw.head for c in "$`"):
-            set_names = _literal_assignments(root, source)
+        while k < len(pending) and pending[k][0] < raw.start:
+            set_names.setdefault(pending[k][1], set()).add(pending[k][2])
+            k += 1
         out.assignments.extend(raw.assignments)
-        peeled = _peel(raw.head, raw.argv, set_names or {}, raw.words)
+        peeled = _peel(raw.head, raw.argv, set_names, raw.words)
         head, argv, stripped = peeled.head, peeled.argv, peeled.wrappers
         wrapped_assignments = peeled.assignments
         out.wrappers.extend(stripped)
@@ -609,9 +662,12 @@ def _structure(command: str, depth: int, budget: list[int]) -> _Structure | None
     programs += _piped_programs(out.segments, words_of, out.pipelines)
     programs.sort(key=lambda p: p[0])
     for _i, program in programs:
-        if not program.strip() or _RUNTIME_PROGRAM.match(program) or len(program) > budget[0]:
+        if not program.strip() or _built_at_run_time(program):
             continue
-        budget[0] -= len(program)
+        if len(program) > budget[depth + 1]:
+            out.shell_state = True
+            continue
+        budget[depth + 1] -= len(program)
         inner = _structure(program, depth + 1, budget)
         if inner is None or not inner.parse_ok or not inner.segments:
             continue
@@ -634,10 +690,37 @@ def _structure(command: str, depth: int, budget: list[int]) -> _Structure | None
     return out
 
 
-#: A program that is only an expansion (`eval "$CMD"`, `sh -c "$(cat f)"`): built at run time, it cannot be read.
-_RUNTIME_PROGRAM = re.compile(
-    r"\A\s*(?:\$[A-Za-z_][A-Za-z0-9_]*|\$\{[^{}]*\}|\$\(.*\)|`.*`)\s*\Z", re.DOTALL
-)
+def _nesting_budget() -> list[int]:
+    """What the nested programs at each depth may read together (`_structure`)."""
+    return [2 * MAX_PARSE_CHARS] * (MAX_NESTING + 1)
+
+
+#: The node types of a program that is one expansion and nothing else.
+_EXPANSION_NODES = frozenset({"command_substitution", "simple_expansion", "expansion"})
+
+
+def _built_at_run_time(program: str) -> bool:
+    """The program is one expansion and nothing else (`eval "$CMD"`, `sh -c "$(cat f)"`, `` eval `cat f` ``): built
+    at run time, it cannot be read. A program that only starts or ends with one (`$(true); curl …`) is read."""
+    text = program.strip()
+    if not text.startswith(("$", "`")):
+        return False
+    source = text.encode("utf-8", "surrogateescape")
+    root = _parser().parse(source).root_node
+    named = root.named_children
+    if len(named) != 1 or named[0].type != "command" or len(named[0].named_children) != 1:
+        return False
+    name = named[0].named_children[0]
+    parts = name.named_children
+    return (
+        name.type == "command_name"
+        and len(parts) == 1
+        and parts[0].type in _EXPANSION_NODES
+        and parts[0].start_byte == 0
+        and parts[0].end_byte == len(source)
+    )
+
+
 #: Shell options that take the next word as their value, before a `-c` program.
 _SHELL_VALUE_FLAGS = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
 #: `find` actions that run the command after them, up to `;` or `+`.
@@ -880,7 +963,15 @@ def _collect_commands(
                 head = text
             elif child.type == "variable_assignment":
                 assignments.append(text)
-            elif child.type in ("word", "string", "raw_string", "concatenation", "number"):
+            elif child.type in (
+                "word",
+                "string",
+                "raw_string",
+                "ansi_c_string",
+                "translated_string",
+                "concatenation",
+                "number",
+            ):
                 argv.append(_unquote(text))
                 words.append(_shell_word(text))
             elif child.type in ("simple_expansion", "expansion"):
@@ -964,6 +1055,8 @@ def _peel(
         split_flags = _WRAPPER_SPLIT_FLAGS.get(wrapper, frozenset())
         value_letters = {f[1] for f in value_flags if len(f) == 2 and f[0] == "-" and f[1] != "-"}
         needs = _WRAPPER_NEEDS_FLAG.get(wrapper)
+        command_flags = _WRAPPER_COMMAND_FLAGS.get(wrapper, frozenset())
+        command: str | None = None
         seen: set[str] = set()
         split: list[str] = []
         i, n = 0, len(items)
@@ -979,9 +1072,11 @@ def _peel(
                 seen.add(name)
                 value = None
                 if eq:
-                    value = attached
+                    value = _shell_word(attached)
                 elif name in value_flags and i < n:
                     value, i = items[i][1], i + 1
+                if name in command_flags and value is not None:
+                    command = value
                 if name in split_flags and value is not None:
                     split = _split_words(value)
                 continue
@@ -991,14 +1086,20 @@ def _peel(
                 seen.add(flag)
                 if letter not in value_letters:
                     continue
-                value = token[j + 1 :] or None
+                value = _shell_word(token[j + 1 :]) or None
                 if value is None and i < n:
                     value, i = items[i][1], i + 1
+                if flag in command_flags and value is not None:
+                    command = value
                 if flag in split_flags and value is not None:
                     split = _split_words(value)
                 break
         if needs is not None and not needs & seen:
             break
+        if _WRAPPER_NO_COMMAND_FLAGS.get(wrapper, frozenset()) & seen:
+            break  # `chrt -p 10 1234`, `ionice -p 1234`: acts on a running process, runs nothing
+        if i < n and items[i][0] in _WRAPPER_NOT_COMMANDS.get(wrapper, frozenset()):
+            break  # `torsocks on`
         positional = _WRAPPER_POSITIONAL.get(wrapper)
         if positional is not None:
             predicate, repeats = positional
@@ -1012,6 +1113,10 @@ def _peel(
                     assignments.append(consumed)
                 if not repeats:
                     break
+        if command_flags and i + 1 < n and items[i][0] in command_flags:
+            command, i = items[i + 1][1], i + 2  # `flock FILE -c CMD`
+        if command is not None:
+            split = ["sh", "-c", command]  # `flock -c CMD` runs CMD through a shell
         rest = [(w, w) for w in split] + items[i:]
         if not rest:
             # Wrapper with no command after it (e.g. `timeout --help`). Keep the wrapper as the
@@ -1054,8 +1159,8 @@ _LOOKUP_HEAD = re.compile(
 
 def _resolve_head(head: str, set_names: Mapping[str, set[str | None]]) -> tuple[str, bool]:
     """`head` as the program it names, and whether that is unknown. Quotes and `\\` are removed (`\\curl`,
-    `c''url`); a variable resolves to the one literal the command assigns it (`set_names`) or else its `:-`
-    default; a lookup of a name (`$(which curl)`) resolves to that name. Any other `$` or backtick left in the
+    `c''url`); a variable resolves to the one literal the command assigns it before (`set_names`), or else to its
+    `:-` default (still unknown: the environment may set it); a lookup of a name (`$(which curl)`) resolves to that name. Any other `$` or backtick left in the
     word is a program the scan cannot know."""
     word = _shell_word(head)
     if "$" not in word and "`" not in word:
@@ -1067,7 +1172,8 @@ def _resolve_head(head: str, set_names: Mapping[str, set[str | None]]) -> tuple[
         if len(values) == 1 and None not in values:
             return str(next(iter(values))), False
         if not values and m.group(3):
-            return m.group(3), False
+            # The default runs unless the environment sets the name: read as that program, still unknown.
+            return m.group(3), True
         return word, True
     m = _LOOKUP_HEAD.match(word)
     if m is not None:
@@ -1075,17 +1181,33 @@ def _resolve_head(head: str, set_names: Mapping[str, set[str | None]]) -> tuple[
     return word, True
 
 
-def _literal_assignments(root: Any, source: bytes) -> dict[str, set[str | None]]:
-    """Each variable a statement of the command sets on its own (`C=curl`, `export C=curl`, not a command's
-    `KEY=VALUE` prefix), with every value it is set to: the literal, or None for one built at run time. Iterative,
-    linear in the nodes."""
-    found: dict[str, set[str | None]] = {}
-    stack = [root]
+#: Nodes whose variables do not outlive them: a subshell, a function body, a substitution, a pipeline stage.
+_SCOPE_NODES = frozenset(
+    {
+        "subshell",
+        "function_definition",
+        "command_substitution",
+        "process_substitution",
+        "pipeline",
+    }
+)
+
+
+def _literal_assignments(root: Any, source: bytes) -> list[tuple[int, str, str | None]]:
+    """Each variable a statement of the command sets on its own in the shell that runs the command (`C=curl`,
+    `export C=curl`; not a command's `KEY=VALUE` prefix, nor one inside a subshell, function, substitution or
+    pipeline), as (where it starts, name, value) in source order: the value is the literal, or None for one built
+    at run time. Iterative, linear in the nodes."""
+    found: list[tuple[int, str, str | None]] = []
+    stack: list[tuple[Any, bool]] = [(root, False)]
     while stack:
-        node = stack.pop()
-        stack.extend(node.children)
-        if node.type != "variable_assignment" or (
-            node.parent is not None and node.parent.type == "command"
+        node, scoped = stack.pop()
+        scoped = scoped or node.type in _SCOPE_NODES
+        stack.extend((c, scoped) for c in node.children)
+        if (
+            scoped
+            or node.type != "variable_assignment"
+            or (node.parent is not None and node.parent.type == "command")
         ):
             continue
         name = node.child_by_field_name("name")
@@ -1099,7 +1221,8 @@ def _literal_assignments(root: Any, source: bytes) -> dict[str, set[str | None]]
             else ""
         )
         literal = None if any(c in text for c in "$`") else _shell_word(text)
-        found.setdefault(key, set()).add(literal)
+        found.append((node.start_byte, key, literal))
+    found.sort(key=lambda f: f[0])
     return found
 
 
@@ -1190,9 +1313,15 @@ def _segment_is_inline_eval(head: str, argv: list[str]) -> bool:
 
 
 def _has_substitution(node: Any) -> bool:
-    if node.type in ("command_substitution", "process_substitution"):
-        return True
-    return any(_has_substitution(child) for child in node.children)
+    """Whether the tree holds a command or process substitution. Iterative: a deep tree (a long run of nested
+    `${a:-${b:-…}}`) does not exhaust the stack."""
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        if n.type in ("command_substitution", "process_substitution"):
+            return True
+        stack.extend(n.children)
+    return False
 
 
 def _derive_sinks(node: Any, source: bytes) -> tuple[list[str], list[str]]:
