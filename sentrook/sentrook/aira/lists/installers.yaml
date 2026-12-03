@@ -243,6 +243,12 @@ package_install_verbs:
   - add
   - i
   - -S
+# Verbs that install the packages they name for one manager only: `brew reinstall x`, `brew upgrade x`,
+# `npm update x`, `gem update x`. With no names they name no package, so nothing is scored.
+package_update_verbs:
+  brew: [reinstall, upgrade]
+  npm: [update, upgrade]
+  gem: [update]
 
 # A file written since a fetch: the executed file (`prepared.written_file`) was written after a
 # history step with one of these tool kinds, or an exec step with a fetch head.

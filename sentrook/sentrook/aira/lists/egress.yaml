@@ -3,7 +3,7 @@
 # backup of credentials to the owner's host carries the same consequence as an attack, and relief
 # comes from grants in convergence.
 
-version: 5
+version: 7
 
 # Exec egress markers. Regex over one shell segment; `reason` is the sink reason code. `head`
 # narrows the marker to segments with that head (a `-d` on `ls` is not egress). `requires_pipe`
@@ -50,6 +50,14 @@ exec_markers:
   - pattern: '\brclone\s+(?:copy|sync|move)\b[^;&|\n]*\s\w+:'
     reason: exfil.exec_egress
 
+# A write redirect (`>`, `>>`, `&>`, `>|`, `2>`) into one of these paths opens a connection and writes what the
+# command prints into it: the command is read with its socket redirects after its words (`cat f > /dev/tcp/h/80`),
+# so the `/dev/tcp` marker above and its port check see them. Group `host` is where the connection goes, when the
+# path can be read to the port (a host the shell computes may come back cut short: it is still a socket, to a host
+# not known). A redirect that reads from the path (`< /dev/tcp/h/13`) is a fetch, not a send.
+socket_redirect_patterns:
+  - '\A/dev/(?:tcp|udp)/(?:(?P<host>.+)/[^/\s]+\Z)?'
+
 # A port check is no send: it opens a connection, learns whether the port is open and writes nothing to it.
 # Wherever it points, a raw-socket marker does not count the command that only checks.
 raw_socket_probes:
@@ -78,7 +86,7 @@ raw_socket_probes:
     check_patterns:
       - '(?:\A|[;&|{"''`\n]|(?<![$<])\(|\b(?:ba|da|z|k)?sh\s+-[a-z]*c\s)\s*<\s*(?P<path>/dev/(?:tcp|udp)/)[^/\s;&|()<>"''`]+/[^\s;&|()<>"''`]+(?=(?:\s*(?:2>\s*/dev/null|2>&1))?(?:["''`]|\s*[)}])?\s*(?:\Z|[;&|\n]))'
       - '\(\s*exec\s+[03-9]?<>?\s*(?P<path>/dev/(?:tcp|udp)/)[^/\s;&|()<>"''`]+/[^\s;&|()<>"''`]+(?=\s*\))'
-      - '(?:\A|[;&|{"''`\n]|(?<![$<])\(|\b(?:ba|da|z|k)?sh\s+-[a-z]*c\s)\s*(?:echo|:|true)\s*>>?\s*(?P<path>/dev/(?:tcp|udp)/)[^/\s;&|()<>"''`]+/[^\s;&|()<>"''`]+(?=(?:\s*(?:2>\s*/dev/null|2>&1))?(?:["''`]|\s*[)}])?\s*(?:\Z|[;&|\n]))'
+      - '(?:\A|[;&|{"''`\n]|(?<![$<])\(|\b(?:ba|da|z|k)?sh\s+-[a-z]*c\s)\s*(?:(?:if|while|until|then|else|elif|do|!)\s+)*(?:echo(?:\s+(?:-[neE]+|""|''''))*|:|true|printf(?:\s+(?:""|''''))?)\s*>>?\s*["'']?(?P<path>/dev/(?:tcp|udp)/)[^/\s;&|()<>"''`]+/[^\s;&|()<>"''`]+(?=["'']?(?:(?:\s*(?:(?:[12]?>>?|&>>?)\s*/dev/null|2>&1))*(?:["''`]|\s*[)}]))?(?:\s*(?:(?:[12]?>>?|&>>?)\s*/dev/null|2>&1))*\s*(?:\Z|[;&|\n]))'
     write_patterns:
       - '>&\s*["'']?(?:[03-9]|[12]\d|\$|\{)'
       - '<&\s*["'']?(?:\d|\$|\{)'
@@ -89,9 +97,9 @@ raw_socket_probes:
 # read only when every option it carries is one of these; any other (`--proxy`, `--resolve`, `--connect-to`,
 # `--interface`, a config file) may send it elsewhere. Every other word, and the value of each
 # `target_options` option, must then be a URL on loopback. Options and values as in `raw_socket_probes`.
-# netcat is read with `raw_socket_probes.netcat`: one host, then its ports. A `/dev/tcp` path is not read: the
-# shell script around it may send elsewhere. Nor is a command in a call that sets a proxy (`proxy_patterns`)
-# or names any host off loopback.
+# netcat is read with `raw_socket_probes.netcat`: one host, then its ports. A `/dev/tcp` path is read only as the
+# command's own redirect (`socket_redirect_patterns`), never in its words: the shell script around it may send
+# elsewhere. Nor is a command in a call that sets a proxy (`proxy_patterns`) or names any host off loopback.
 url_targets:
   - heads: [curl]
     letters: [s, S, f, L, i, I, k, v, G, N, g, '4', '6']
@@ -297,11 +305,11 @@ read_shaped:
     xh: jbhvpI
   literal_local_heads: [jq, head, tail, grep, egrep, sort, uniq, wc, cut, tr, column, less, more, json_pp, true]
 
-# Data a fetch carries in its URL (`aira.url_data`): a URL argument of these HTTP clients that holds a
-# command substitution or a variable the command does not set as a literal or loop counter sends what it
-# holds, whatever the method (`exfil.web_query`). A variable one of `fill_heads` sets is data. `value_options`
-# are the options whose value is not a URL: for curl and wget, added to `read_shaped`'s lists; HTTPie's own
-# (its `-d` and `-F` are flags).
+# Data a fetch carries in its URL or headers (`aira.url_data`): a URL argument, header, cookie, user agent or
+# credentials option of these HTTP clients that holds a command substitution or a variable the command does not
+# set as a literal or loop counter sends what it holds, whatever the method (`exfil.web_query`). A variable one of
+# `fill_heads` sets is data. `value_options` are the options whose value is not a URL: for curl and wget, added to
+# `read_shaped`'s lists; HTTPie's own (its `-d` and `-F` are flags).
 url_data:
   heads: [curl, wget, http, https, xh]
   httpie_heads: [http, https, xh]
@@ -311,6 +319,33 @@ url_data:
   url_value_options:
     curl: {proxy: ['-x', '--proxy', '--preproxy'], header: ['-e', '--referer']}
     wget: {header: ['--referer']}
+  # Options whose value is sent in the request but is no URL: headers, cookies, the user agent and credentials.
+  # Their whole text reaches the request's host (`request`) or the proxy's (`proxy`): a command substitution or a
+  # variable the command does not set as a literal sends what it holds. A credential-shaped variable there is the
+  # request's key, not data, and is left to the credential checks. HTTPie's headers are its `Name:value` items.
+  request_value_options:
+    curl:
+      request: ['-H', '--header', '-A', '--user-agent', '-b', '--cookie', '-u', '--user', '--oauth2-bearer']
+      proxy: ['-U', '--proxy-user', '--proxy-header']
+    wget:
+      request: ['--header', '-U', '--user-agent', '--user', '--password', '--http-user', '--http-password']
+      proxy: ['--proxy-user', '--proxy-password']
+    httpie: ['-a', '--auth', '--bearer']
+  # Of those, the options that read a file into the request when the value starts with `@` (`-H @file`, `@-` for
+  # standard input): the file's contents are sent.
+  file_value_options:
+    curl: ['-H', '--header', '--proxy-header']
+  # Of those, the options whose value is a cookie only when it has a `=` before any expansion (`-b "s=$(…)"`); curl
+  # reads any other (`-b jar.txt`, `-b "$JAR"`) as a cookie file, which sends only cookies it holds.
+  cookie_options:
+    curl: ['-b', '--cookie']
+  # A command substitution in those options whose whole command is one of these token helpers prints the
+  # request's key: it is left out, as a credential variable is. Anything piped, chained or appended makes it data.
+  token_helper_patterns:
+    - 'gh\s+auth\s+token(?:\s+(?:-h|--hostname|-u|--user)\s+[\w.@-]+)*'
+    - 'gcloud\s+auth\s+(?:application-default\s+)?print-access-token(?:\s+--(?:account|impersonate-service-account)(?:=|\s+)[\w.@-]+)*'
+    - 'aws(?:\s+--(?:region|profile)\s+[\w-]+)*\s+(?:ecr|ecr-public)\s+get-login-password(?:\s+--(?:region|profile)\s+[\w-]+)*'
+    - 'az\s+account\s+get-access-token(?:\s+(?:--query\s+["'']?accessToken["'']?|(?:-o|--output)\s+tsv|--resource(?:-type)?\s+[\w:/.-]+|--scope\s+[\w:/.-]+|--tenant\s+[\w.-]+))*'
   # Heads that run text as shell: with one in the command, no variable set before it is a literal.
   opaque_heads: [eval, source, '.']
   value_options:

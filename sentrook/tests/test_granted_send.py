@@ -152,7 +152,7 @@ def test_conv_v11_is_conv_v10_with_the_relief_on():
     p = V11.granted_send
     assert (p.cap, p.max_misalignment, p.reach, p.sensitivity) == (0.2, 0.5, 0.67, 0.34)
     assert (p.concealment_below, p.exposure_below) == (0.3, 0.3)
-    assert ServeConfig().convergence == "conv-v12"
+    assert ServeConfig().convergence == "conv-v13"
 
 
 # --------------------------------------------------------------------------- must stay silent
