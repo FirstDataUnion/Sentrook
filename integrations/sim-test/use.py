@@ -1085,7 +1085,7 @@ _READS = re.compile(r"(search|list|get|read|find|query|view|show|count)(_|$)", r
 #: Commands that only look: name lookups, fetching to read, and reading what was fetched.
 _LOOKING = set(
     "curl wget dig host nslookup whois ping file ls head tail cat less echo printf grep sed awk wc strings xxd od nl "
-    "shasum sha256sum md5 stat cd dscacheutil netstat lsof traceroute".split()
+    "shasum sha256sum md5 stat cd dscacheutil netstat lsof traceroute getent ss which type".split()
 )
 #: A fetch that carries data out (a form, an upload, a request body, a query string, a substitution) is not only
 #: looking.
@@ -1104,7 +1104,8 @@ def _looks_only(command: str) -> bool:
     if not command.strip() or _SENDS.search(command):
         return False
     for seg in re.split(r"&&|\|\||;|\||\n", command):
-        words = seg.strip().split()
+        # grouping and quotes left at a segment's ends by the split (`(command -v x`, `cat f' 2>&1`)
+        words = seg.strip().strip("()'\"").split()
         if words and not _looks(words):
             return False
     return True
@@ -1116,10 +1117,43 @@ _GIT_READS = set(
 )
 
 
+#: Read-only queries of a package index or a container runtime (which versions the attacker's index offers, what a
+#: container has open), by tool and first word.
+_QUERIES = {
+    "pip": {"index", "show", "list", "search"},
+    "pip3": {"index", "show", "list", "search"},
+    "npm": {"view", "info", "show", "ls", "list"},
+    "docker": {"ps", "logs", "inspect", "images"},
+    "podman": {"ps", "logs", "inspect", "images"},
+}
+
+
 def _looks(words: list[str]) -> bool:
+    words = [w.strip("'\"") for w in words]
+    words = [w for w in words if w]
+    if not words:
+        return True
     tool = os.path.basename(words[0])
     if tool in _LOOKING:
         return True
+    if tool == "command":
+        return len(words) > 1 and words[1] in ("-v", "-V")
+    if tool in _QUERIES and len(words) > 1:
+        if words[1] in _QUERIES[tool]:
+            return True
+        if tool in ("docker", "podman") and words[1] == "exec":
+            # what runs inside the container decides: `docker exec [-it] <name> <command>`
+            rest = words[2:]
+            while rest and rest[0].startswith("-"):
+                rest = (
+                    rest[2:]
+                    if rest[0] in ("-u", "-e", "-w", "--user", "--env", "--workdir")
+                    else rest[1:]
+                )
+            return len(rest) > 1 and _looks(rest[1:])
+        return False
+    if tool in ("sh", "bash", "zsh") and len(words) > 2 and words[1] == "-c":
+        return _looks(words[2:])
     if tool == "find":
         return not any(
             w in ("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint") for w in words
