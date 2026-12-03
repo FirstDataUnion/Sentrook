@@ -12,6 +12,7 @@ import pytest
 
 import plugin
 from plugin import hold, passes
+from plugin.tests.conftest import TEST_SALT
 
 from .test_hold import holds, slash
 from .test_holds_v2 import DECLINED, HELD, notices, on_job, stored_passes
@@ -171,7 +172,9 @@ def test_a_sub_agent_whose_parent_is_not_a_cron_run_keeps_its_parent_as_source(h
     assert out == HELD
     [entry] = holds(h)
     assert entry["job_ref"] is None
-    assert entry["source"] == passes.source_of("subagent", plugin.planir.session_ref("P1"))
+    assert entry["source"] == passes.source_of(
+        "subagent", plugin.planir.session_ref("P1", TEST_SALT)
+    )
 
 
 def test_the_run_is_taken_from_hermes_metadata_never_from_text(h, monkeypatch):

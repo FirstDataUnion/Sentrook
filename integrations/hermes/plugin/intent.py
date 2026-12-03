@@ -103,7 +103,7 @@ TRIGGER_BY_PLATFORM = {
     "webhook": "hook",
     "api_server": "hook",
 }
-CHANNELS = frozenset({"discord", "telegram", "slack", "email", "webhook"})
+CHANNELS = frozenset({"discord", "telegram", "slack", "email", "sms", "irc", "ntfy", "webhook"})
 
 
 def session_facts() -> dict[str, str]:

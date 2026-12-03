@@ -337,7 +337,11 @@ ignores such a grant wherever it comes from. It knows the common shared suffixes
 shared host's own name (`*.myname.github.io`). On AWS (`amazonaws.com`, `amazonaws.com.cn`, `on.aws`) a wildcard must start with your
 own bucket, API or load balancer name (`*.mybucket.s3.amazonaws.com`, `*.myapi.execute-api.us-east-1.amazonaws.com`):
 a wildcard over a region or a service (`*.us-east-1.amazonaws.com`, `*.execute-api.us-east-1.amazonaws.com`) is
-refused, as many AWS customers' endpoints sit there. A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or
+refused, as many AWS customers' endpoints sit there. The same goes for Google Cloud and Azure: a wildcard directly on
+`googleapis.com`, `azure.com`, `azure.net` or `windows.net`, or on a domain where each name is a different customer's
+app, function or storage (`*.run.app`, `*.cloudfunctions.net`, `*.appspot.com`, `*.azurewebsites.net`,
+`*.cloudapp.azure.com`), is refused; one under your own name is fine (`*.myproject.appspot.com`,
+`*.myaccount.blob.core.windows.net`). A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or
 before an `@` (`*@example.com`) is fine. `@example.com` means the same as `*@example.com`: any address at that
 domain, not at its subdomains (`@*.example.com` covers those), and the grant is stored as `*@example.com`.
 Write a host without a scheme, port or path: Sentrook reads a call's host without its port, so a destination grant
@@ -545,7 +549,8 @@ asks you instead of stopping. This is beta behaviour, and there are two kinds of
 and both offering **Allow once** and **Deny** only:
 
 - A block the scanner marks as having no clear attack signal (you asked in the chat, nothing came from content the
-  agent read, no known-bad or look-alike entity, no retry of a call you denied, no credential leaving for a
+  agent read, no known-bad or look-alike entity, no retry of a call you denied (unless you asked for it again in a
+  later message), no credential leaving for a
   destination you have not named or granted, no floor, and the scan was complete) says "Would be blocked, but a
   snooze is on."
 - Any other block, one with a floor or a strong signal included, carries a stronger warning: it names why it would
@@ -729,6 +734,14 @@ instead of blocking it, and a snooze never skips that review.
 
 A snooze can turn a block on your own setup work into a question; see the snooze paragraph under
 [Commands](#commands).
+
+If you say no to a call, or Sentrook blocks it, and then in a later message of your own in a chat you attend you ask
+for it again (for example "that was a mis-tap, set it up again"), Sentrook asks you about the retry instead of
+blocking it, so you can approve it. This needs the scanner to read the call as following from what you asked, and
+nothing else about the call to be a strong warning sign (content the agent read, a known-bad or look-alike address,
+sensitive data leaving, a floor); a call that would be blocked anyway stays blocked. A retry in the same turn as the
+refusal, one the agent or content it read asks for, or one asked for on email, SMS, IRC or ntfy (where anyone can send
+as you) is still blocked.
 
 When a call is blocked the agent is told it was a security block, given a broad category (for example "it reads or
 sends sensitive data"), and asked not to retry it or work around it unless you tell it to, and to check with you. It
@@ -1094,8 +1107,9 @@ Data Union Ltd:
 - **Hashed session IDs, and any grants you have set that could apply**: the grants and channel bindings whose
   pattern fits the call's arguments or the MCP server it calls (a `#name` also fits `channel:name`, and a
   `<platform>:` prefix fits a send that names that platform), and on a cron run its job's own delivery target, as a
-  grant for that run only (named by a hash of the job id). References to the session and agent go too; session ids
-  are sent as hashes, not as the ids themselves.
+  grant for that run only (named by a hash of the job id). References to the session, its run and chat, and the agent go too,
+  never as the ids themselves: each is a hash keyed with a random value kept only on your machine
+  (`sentrook/salt`), so it cannot be traced back to a chat or user id by trying candidates.
 - **When your agent saves skills or memory in the background** (see
   [Skills and memory the agent saves on its own](#skills-and-memory-the-agent-saves-on-its-own)): the conversation
   that run read, as its messages, the agent's replies and excerpts of the tool results (each cut short, the results
