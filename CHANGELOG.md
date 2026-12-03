@@ -1590,3 +1590,11 @@ The usual way to add a cron job from a script, `(crontab -l; echo "<schedule> <c
 - A saved skill's steps are read the same way: a step that opens with a subshell or a group (`(crontab -l; echo …) | crontab -`, `{ …; } | crontab -`) is now read as a command, so it gives `selfmod.scheduler` like `crontab FILE` does.
 - Left: `crontab - <<EOF` with a heredoc body, where the command parse drops the `-`; `crontab -s -`, `crontab -i -` and `crontab -u root -- -`.
 - Tests: `test_aira_detectors` (must fire: the forms above; must stay silent: `crontab -l`, a backup of the listing, `crontab -u bob -l`, prose and a heading naming `crontab -`, `command -v crontab`, `crontab --help`) `test_self_edit` (must fire: a skill step with a subshell, `printf`, a group or a here-string into `crontab -`; must stay silent: a skill listing the crontab, a JSON or Python tuple block, prose) and `test_self_edit_save` (a saved skill step with `printf` or a here-string into `crontab -` is not lenient); the crontab patterns over long launcher runs grow linearly.
+
+### Entities: an XML or HTML closing tag is markup, not a root path (2026-12-03)
+A pattern or inline program that mentions `</entry>` or `</title>` gave the paths `/entry` and `/title`, so two programs parsing the same kind of feed shared a phantom file and the second counted as a retry of the first.
+- In a shell command, a closing tag that bash reads as literal text (inside quotes or a here-document body) is skipped. An unquoted `</name>` is an input redirect and keeps its path, whatever came before it. A quote inside a comment opens nothing, and a `<<` inside arithmetic or a here-string (`<<<`) starts no here-document.
+- In other text (a message, a file's content), a closing tag is skipped only after its opening tag.
+- Input redirects of home, relative and multi-segment paths are unchanged (`<~/.netrc>/dev/null`, `</etc/passwd`, `< /tmp/in`).
+- Left: a here-document misread inside unusual arithmetic or substitution text can still hide a single-segment file at the root that is written as a closing tag (`</flag>`).
+- Tests: `test_markup_tags_not_paths` (must stay silent: quoted tags in `python3 -c`, `grep`, `sed`, a here-document; must fire: redirects, decoy opening tags, comments, here-strings, arithmetic shifts; the scan grows linearly).
