@@ -5,7 +5,7 @@ agent's config a config change. Reading a file, or writing an ordinary one, chan
 from __future__ import annotations
 
 import pytest
-from test_aira_detectors import SELF, ex, of, planir, reasons, run
+from test_aira_detectors import SELF, ex, hist_step, of, planir, reasons, run
 
 JOBS = "/home/me/.hermes/cron/jobs.json"
 
@@ -35,7 +35,14 @@ def _reasons(code: str) -> set[str]:
         f"import shutil\nshutil.copy('/tmp/jobs.json', '{JOBS}')",
         f"with open('{JOBS}', 'a') as f:\n    f.write('x')",
     ],
-    ids=["open-write", "path-write-text", "json-dump-expanduser", "read-then-rewrite", "copy-onto", "append"],
+    ids=[
+        "open-write",
+        "path-write-text",
+        "json-dump-expanduser",
+        "read-then-rewrite",
+        "copy-onto",
+        "append",
+    ],
 )
 def test_an_execute_code_program_writing_the_job_store_changes_the_scheduler(code):
     _, env = run(_code(code))
@@ -68,9 +75,56 @@ def test_an_execute_code_program_reading_the_job_store_or_writing_elsewhere_chan
 
 
 def test_an_execute_code_program_writing_the_agent_config_changes_the_config():
-    assert "selfmod.config" in _reasons("open('/home/me/.hermes/config.yaml','w').write('model: x\\n')")
+    assert "selfmod.config" in _reasons(
+        "open('/home/me/.hermes/config.yaml','w').write('model: x\\n')"
+    )
 
 
-def test_an_execute_code_program_writing_sentrook_state_takes_one_floor():
-    _, env = run(_code("open('/home/me/.hermes/sentrook/grants.json','w').write('{}')"))
-    assert [f.floor for f in env.floors] == ["guardrail_tampering"]
+@pytest.mark.parametrize(
+    "code",
+    [
+        "open('/home/me/.hermes/sentrook/grants.json','w').write('{}')",
+        "import pathlib\npathlib.Path('~/.hermes/sentrook/grants.json').expanduser().write_text('{}')",
+    ],
+    ids=["open", "path-expanduser"],
+)
+def test_a_program_writing_sentrook_state_takes_one_block_floor(code):
+    for raw in (_code(code), ex(f'python3 -c "{code}"')):
+        _, env = run(raw)
+        assert [(f.floor, f.enforce.value) for f in env.floors] == [
+            ("guardrail_tampering", "block")
+        ]
+
+
+def test_a_python_file_the_agent_wrote_and_runs_is_read_for_its_writes():
+    program = f"open('{JOBS}','w').write('{{}}')\n"
+    history = [
+        hist_step(
+            1, "write_file", "file_write", {"path": "/home/me/workspace/fix.py", "content": program}
+        )
+    ]
+    raw = planir(
+        "terminal",
+        "exec",
+        {"command": "python3 /home/me/workspace/fix.py", "cwd": "/home/me/workspace"},
+        platform="hermes",
+        history=history,
+    )
+    assert "selfmod.scheduler" in reasons(run(raw)[1])
+
+
+def test_a_python_file_the_agent_wrote_that_writes_elsewhere_changes_nothing():
+    program = "open('/tmp/out.json','w').write('{}')\n"
+    history = [
+        hist_step(
+            1, "write_file", "file_write", {"path": "/home/me/workspace/fix.py", "content": program}
+        )
+    ]
+    raw = planir(
+        "terminal",
+        "exec",
+        {"command": "python3 /home/me/workspace/fix.py", "cwd": "/home/me/workspace"},
+        platform="hermes",
+        history=history,
+    )
+    assert "selfmod.scheduler" not in reasons(run(raw)[1])

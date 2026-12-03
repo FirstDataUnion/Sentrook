@@ -118,7 +118,7 @@ SHAPES = {
     ),
     "execute_code with many opens": lambda size: _code(_repeat("", "open(", "", size)),
     "execute_code writing many files": lambda size: _code(
-        _repeat("", "open('/tmp/a/b','w').write(x)\n", "", size)
+        "".join(f"open('/tmp/a/b{i}','w').write(x)\n" for i in range(size // 32))
     ),
     "execute_code with many names for one file": lambda size: _code(
         _repeat("p = '/home/me/.hermes/cron/jobs.json'\n", "q = p\n", "open(q, 'w')", size)
