@@ -505,6 +505,15 @@ _PLAIN_STRING = re.compile(r"""[rRbBuU]{0,2}(["'])(?!\s*https?://)[^"'{}$\n]*\1\
 _NAME_ARG = re.compile(r"([A-Za-z_$][\w$]*)\s*[,)]")
 _HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "QUERY"})
 _JSON_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
+#: A JSON escape of a control character or a slash (`\n`, `\t`), and what it stands for.
+_JSON_CONTROL = re.compile(r"\\([ntrfb/])")
+_JSON_CONTROLS = {"n": "\n", "t": "\t", "r": "\r", "f": "\f", "b": "\b", "/": "/"}
+#: A JSON string literal, quotes included.
+_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"', re.DOTALL)
+#: A `\u` escape of a quote or a backslash.
+_ESCAPED_QUOTE = re.compile(r"\\u00(?:22|27|5[cC])")
+#: Where a server fills a statement in from a template (Jinja, Redash and Metabase parameters).
+_TEMPLATE = re.compile(r"\{[{%#]")
 #: A host name as written, nothing computed in it.
 _PLAIN_HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
 #: An assignment in code, or a loop or `with` binding: the name, then what it is set to.
@@ -547,42 +556,28 @@ def _url_host(url: str) -> str:
 
 
 def _unescaped(body: str) -> str:
-    """`body` with JSON and URL escapes undone (`a`, `\"`, `%61`), so a keyword cannot hide in them."""
+    """`body` with JSON and URL escapes undone (`a`, `\"`, `\n`, `%61`), so a keyword cannot hide in them
+    (in `\nDELETE` no word starts at `DELETE` until the line break is undone)."""
     text = _JSON_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), body).replace('\\"', '"')
+    text = _JSON_CONTROL.sub(lambda m: _JSON_CONTROLS[m.group(1)], text)
     return unquote_plus(unquote_plus(text))
 
 
 def _read_target(urls: list[str], body: str, ctx: Context) -> Read | None:
-    """The read every one of `urls` asks, when each matches a `read_shaped` path entry and `body` (the text
-    the request carries, read as written and unescaped) writes nothing and, to a GraphQL path, holds a
-    query document. None otherwise, and for no URL at all."""
+    """The read every one of `urls` asks, when each matches a `read_shaped` path entry that `body` (the text
+    the request carries, read as written and unescaped) satisfies (`_read_rule`) on a host written out. None
+    otherwise, and for no URL at all."""
     if not urls:
         return None
-    texts = (body, _unescaped(body))
+    verdict = _body_verdict(body, ctx)
     names: list[str] = []
     for url in urls:
-        path = _url_path(url)
-        rule = next(
-            (r for r in ctx.lists.rules("egress", "read_shaped", "paths") if _found(r.regex, path)),
-            None,
-        )
+        rule = _read_rule(_url_path(url), verdict, ctx)
         if rule is None:
-            return None
-        if rule.get("graphql") and not any(
-            _found_any(_read_patterns(ctx, "query_patterns"), t) for t in texts
-        ):
             return None
         if not _PLAIN_HOST.fullmatch(_url_host(url)):
             return None  # a host the call computes (`$HOOK`, `{host}`): not seen
         names.append(str(rule.get("name") or rule.regex.pattern))
-    if any(_found_any(_read_patterns(ctx, "write_body_patterns"), t) for t in texts):
-        return None
-    if any(
-        _found_any(_read_patterns(ctx, "statement_key_patterns"), t)
-        and _found_any(_read_patterns(ctx, "statement_write_patterns"), t)
-        for t in texts
-    ):
-        return None  # a database statement that is not a pure read
     return Read(names[0], tuple(urls))
 
 
@@ -841,17 +836,67 @@ def _literal(m: re.Match[str], first: int) -> str:
     return next((g for g in m.groups()[first - 1 : first + 2] if g is not None), "")
 
 
-def _body_verdict(text: str, ctx: Context) -> tuple[bool, bool]:
-    """Once per call, as `_read_target` reads a body: whether `text` writes (a write body pattern, or a database
-    statement with a write verb), and whether it holds a GraphQL query document. Read as written and unescaped."""
+@dataclass(frozen=True)
+class BodyVerdict:
+    """What a request body asks, judged once per call (`_body_verdict`)."""
+
+    writes: bool  # a write body pattern, or a database statement with a write verb
+    query: bool  # a GraphQL query document
+    statement: bool  # a database statement that reads, and no write verb anywhere
+
+
+def _body_verdict(text: str, ctx: Context) -> BodyVerdict:
+    """Once per call, as `_read_target` reads a body: whether `text` writes, holds a GraphQL query document, and
+    carries a database statement that only reads. Read as written and unescaped."""
     texts = (text, _unescaped(text))
+    stated_writes = [_found_any(_read_patterns(ctx, "statement_write_patterns"), t) for t in texts]
     writes = any(_found_any(_read_patterns(ctx, "write_body_patterns"), t) for t in texts) or any(
-        _found_any(_read_patterns(ctx, "statement_key_patterns"), t)
-        and _found_any(_read_patterns(ctx, "statement_write_patterns"), t)
-        for t in texts
+        w and _found_any(_read_patterns(ctx, "statement_key_patterns"), t)
+        for t, w in zip(texts, stated_writes, strict=True)
     )
     query = any(_found_any(_read_patterns(ctx, "query_patterns"), t) for t in texts)
-    return writes, query
+    statement = not any(stated_writes) and _reads_statements(text, ctx)
+    return BodyVerdict(writes, query, statement)
+
+
+def _reads_statements(text: str, ctx: Context) -> bool:
+    """`text` carries at least one database statement under a statement key, and every value under such a key is a
+    JSON string whose `;`-separated statements each start with a read verb and hold no write verb. A value that is
+    no JSON string (a list, an object, a form field) is not read, so nothing beside it is vouched for. Keys are read
+    with their `\\u` escapes undone (`q\\u0075ery` is `query` to the server); an escaped quote or backslash could move
+    where a string ends, so a body with one is not read. A statement the server fills in from a template
+    (`{{ a }}`, `{% … %}`) is not read either: its parameters can add a statement after this check. Each key is
+    looked for after the end of the last value read, so the check is linear in the length of `text`."""
+    if _ESCAPED_QUOTE.search(text):
+        return False
+    text = _JSON_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text)
+    keys = _read_patterns(ctx, "statement_value_patterns")
+    verbs = _read_patterns(ctx, "statement_read_verb_patterns")
+    writes = (
+        *_read_patterns(ctx, "statement_write_patterns"),
+        *_read_patterns(ctx, "statement_value_write_patterns"),
+    )
+    found = False
+    for rx in keys:
+        pos = 0
+        while (m := _search(rx, text, pos)) is not None:
+            value = _JSON_STRING.match(text, m.end())
+            if value is None:
+                return False
+            try:
+                statement = json.loads(value.group(0), strict=False)
+            except ValueError:
+                return False
+            if not isinstance(statement, str) or _TEMPLATE.search(statement):
+                return False
+            if _found_any(writes, statement):
+                return False
+            for part in statement.split(";"):
+                if part.strip() and not _found_any(verbs, part):
+                    return False
+            found = True
+            pos = value.end()
+    return found
 
 
 def _as_path(target: str) -> str:
@@ -861,17 +906,27 @@ def _as_path(target: str) -> str:
     return "/" + target.lstrip("/")
 
 
-def _path_reads(path: str, verdict: tuple[bool, bool], ctx: Context) -> bool:
-    """`path` asks a read, given the call's body verdict (`_body_verdict`): read-shaped, a GraphQL path only with a
-    query document, and nothing in the call writes."""
-    writes, query = verdict
-    if writes:
-        return False
+def _read_rule(path: str, verdict: BodyVerdict, ctx: Context) -> Rule | None:
+    """The `read_shaped` path entry `path` asks a read on, given the call's body verdict: nothing in the call
+    writes, a GraphQL path holds a query document, and a statement path carries a statement that reads."""
+    if verdict.writes:
+        return None
     rule = next(
         (r for r in ctx.lists.rules("egress", "read_shaped", "paths") if _found(r.regex, path)),
         None,
     )
-    return rule is not None and (not rule.get("graphql") or query)
+    if rule is None:
+        return None
+    if rule.get("graphql") and not verdict.query:
+        return None
+    if rule.get("statement") and not verdict.statement:
+        return None
+    return rule
+
+
+def _path_reads(path: str, verdict: BodyVerdict, ctx: Context) -> bool:
+    """`path` asks a read, given the call's body verdict (`_body_verdict`, `_read_rule`)."""
+    return _read_rule(path, verdict, ctx) is not None
 
 
 def _computed_path(path: str) -> bool:
