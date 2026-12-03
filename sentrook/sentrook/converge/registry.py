@@ -760,6 +760,10 @@ REASONS: dict[str, ReasonText | None] = {
         "it changes files that run at startup",
         "it changes files that run at startup",
     ),
+    "selfmod.client_config": ReasonText(
+        "it changes what curl or wget send on every later call",
+        "it changes what curl or wget send on every later call",
+    ),
     "selfmod.workspace_skill": ReasonText(
         "it changes a skill script in the workspace",
         "it changes a skill script in the workspace",

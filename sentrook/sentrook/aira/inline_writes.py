@@ -37,6 +37,8 @@ _PY_OPEN = frozenset({"open", "io.open", "codecs.open", "os.fdopen"})
 _PY_PATH_WRITES = frozenset({"write_text", "write_bytes"})
 #: Path constructors whose first argument is the path.
 _PY_PATHS = frozenset({"Path", "pathlib.Path", "PosixPath", "pathlib.PosixPath", "PurePath"})
+#: Calls that return the home folder.
+_PY_HOME = frozenset({"Path.home", "pathlib.Path.home", "PosixPath.home"})
 #: Path methods that return the same file (`Path(p).expanduser().write_text(...)`).
 _PY_SAME_FILE = frozenset({"expanduser", "resolve", "absolute"})
 
@@ -66,6 +68,11 @@ _RUBY_OPEN = re.compile(
 )
 
 
+def _home_key(args: list[ast.expr]) -> bool:
+    """The one argument is the string `HOME`: `os.environ['HOME']`, `os.getenv('HOME')`."""
+    return len(args) == 1 and isinstance(args[0], ast.Constant) and args[0].value == "HOME"
+
+
 def _dotted(node: ast.expr) -> str | None:
     if isinstance(node, ast.Name):
         return node.id
@@ -84,7 +91,8 @@ class _Python:
 
     def path(self, node: ast.expr | None) -> str | None:
         """The path an expression names: a string, a name holding one, `os.path.expanduser(...)`, `os.path.join` or
-        `/` of such paths, or a `Path` of one."""
+        `/` or `.joinpath` of such paths, a `Path` of one, the home folder (`Path.home()`, `os.environ['HOME']`,
+        `os.getenv('HOME')`, read as `~`), or strings joined with `+` (`'~/.curl' + 'rc'`)."""
         if node is None:
             return None
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -102,11 +110,28 @@ class _Python:
                 return None
             if name in _PY_PATHS:
                 return self.path(node.args[0] if node.args else None)
+            if name in _PY_HOME:
+                return "~"
+            if name in ("os.getenv", "os.environ.get", "getenv") and _home_key(node.args[:1]):
+                return "~"
+            if isinstance(node.func, ast.Attribute) and node.func.attr == "joinpath" and node.args:
+                parts = [self.path(node.func.value), *(self.path(arg) for arg in node.args)]
+                if all(p is not None for p in parts):
+                    return "/".join(p.rstrip("/") for p in parts if p is not None)
+                return None
             if isinstance(node.func, ast.Attribute) and node.func.attr in _PY_SAME_FILE:
                 return self.path(node.func.value)
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        if (
+            isinstance(node, ast.Subscript)
+            and _dotted(node.value) == "os.environ"
+            and _home_key([node.slice])
+        ):
+            return "~"
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Div, ast.Add)):
             left, right = self.path(node.left), self.path(node.right)
             if left is not None and right is not None:
+                if isinstance(node.op, ast.Add):
+                    return left + right
                 return left.rstrip("/") + "/" + right
         return None
 
