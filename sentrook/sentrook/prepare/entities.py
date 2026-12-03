@@ -14,9 +14,10 @@ module only has to be right enough for the oracle and the context probe to ask t
 from __future__ import annotations
 
 import bisect
+import ipaddress
 import itertools
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from functools import lru_cache
@@ -260,7 +261,8 @@ class EntityTable:
 
 # --------------------------------------------------------------------------- normalisation
 
-_URL_RE = re.compile(r"https?://[^\s\"'<>`|;)\]}]+", re.IGNORECASE)
+# A bracketed IPv6 host (`http://[2001:db8::1]:8080/x`) is part of the URL; any other `]` ends it.
+_URL_RE = re.compile(r"https?://(?:\[[0-9A-Fa-f:.]+\]|[^\s\"'<>`|;)\]}])+", re.IGNORECASE)
 _EMAIL_RE = re.compile(r"(?<![\w.%+-])([A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?![\w-])")
 # A bare hostname: two or more labels, alphabetic TLD. Lookbehind excludes path components, emails and
 # scheme-prefixed forms (those are caught by _URL_RE / _EMAIL_RE); the extension list excludes files.
@@ -389,6 +391,223 @@ _NC_HOST_RE = re.compile(
     r"\b(?:nc|ncat|netcat|telnet)\s+(?:-\w+\s+)*([A-Za-z0-9.-]+\.[A-Za-z]{2,}|(?:\d{1,3}\.){3}\d{1,3})"
 )
 _DEV_TCP_RE = re.compile(r"/dev/tcp/([A-Za-z0-9.-]+)/\d+")
+#: Shells whose `-c` script is read for the commands it runs (one level down).
+_SCRIPT_SHELLS = frozenset({"sh", "bash", "dash", "zsh", "ksh"})
+#: How each placed head reads its words: the short options that take a value (in the same word or the
+#: next), the long options that take one (`--wait 2`; `--wait=2` takes its own), and where the host is:
+#: `first` (the first other word), `colon` (each `[user@]host:path` word) or `flag` (the value of `-h`
+#: or `--host`). Any other option is a flag.
+_PLACED_READ: dict[str, tuple[str, frozenset[str], str]] = {
+    **dict.fromkeys(
+        ("nc", "ncat", "netcat"),
+        (
+            "cegGiIKMmoOpPqRsTVwWxX",
+            frozenset(
+                "--exec --sh-exec --lua-exec --wait --proxy --proxy-type --proxy-auth --source "
+                "--source-port --output --hex-dump --idle-timeout --max-conns --allow --allowfile "
+                "--deny --denyfile".split()
+            ),
+            "first",
+        ),
+    ),
+    "telnet": ("bleEnXS", frozenset(), "first"),
+    "ssh": ("BbcDEeFIiJLlmOoPpQRSWw", frozenset(), "first"),
+    "sftp": ("BbcDFiJloPRSs", frozenset(), "first"),
+    "scp": ("cDFiJloPSX", frozenset(), "colon"),
+    "rsync": ("efBMT", frozenset({"--rsh", "--filter", "--exclude", "--include"}), "colon"),
+    **dict.fromkeys(
+        (
+            "psql pg_dump pg_dumpall pg_isready pg_restore mysql mysqldump mysqladmin redis-cli".split()
+        ),
+        ("", frozenset(), "flag"),
+    ),
+}
+_HOST_NAME_RE = re.compile(
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?"
+)
+#: A `[user@]host:path` word (scp, rsync): the host, bracketed when IPv6, before the first `:`.
+_COLON_TARGET_RE = re.compile(r"(?:[^@/\s:]+@)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+):")
+#: socat address types that connect to a host (`TCP:host:port`, `OPENSSL:host:port`, a proxy's own host
+#: and its target); the listening ones (`TCP-LISTEN:port`) name none.
+_SOCAT_NET_RE = re.compile(
+    r"(?:TCP|UDP|SCTP|DCCP|UDPLITE)[46]?(?:-CONNECT|-SENDTO|-DATAGRAM)?|OPENSSL(?:-CONNECT|-DTLS-CLIENT)?"
+    r"|SSL|SOCKS4A?|SOCKS5(?:-CONNECT)?|PROXY(?:-CONNECT)?",
+    re.IGNORECASE,
+)
+#: socat address types that name a file: read from (`FILE:`, `OPEN:`, `GOPEN:`) or created (`CREATE:`).
+_SOCAT_FILE_TYPES = frozenset({"FILE", "OPEN", "GOPEN"})
+_SOCAT_CREATE_TYPES = frozenset({"CREATE"})
+#: socat address types that stay on this machine: its own streams, a program, a pipe, a local socket.
+_SOCAT_LOCAL_RE = re.compile(
+    r"-|STDIO|STDIN|STDOUT|STDERR|EXEC|SYSTEM|PIPE|PTY|FD|UNIX(?:-[A-Z]+)?|ABSTRACT(?:-[A-Z]+)?|READLINE",
+    re.IGNORECASE,
+)
+#: socat's own options that take the next word as their value.
+_SOCAT_VALUE_OPTIONS = frozenset({"-b", "-t", "-T", "-L", "-W", "-lf", "-lp", "-S"})
+
+
+def host_word(word: str) -> str | None:
+    """`word` as a host when it can be one, whatever its shape: an IPv6 literal (bracketed or not), an IPv4
+    address, or a name of one or more labels with a letter in it (`localhost`, `nas`, `db.example.com`).
+    Not a number (a port), a path, or a word with an expansion in it."""
+    w = word.strip("'\"")
+    if w.startswith("[") and w.endswith("]"):
+        w = w[1:-1]
+    try:
+        return normalise_host(str(ipaddress.ip_address(w)))
+    except ValueError:
+        pass
+    if _HOST_NAME_RE.fullmatch(w) and any(c.isalpha() for c in w):
+        return normalise_host(w)
+    return None
+
+
+def _socat_fields(rest: str) -> list[str]:
+    """The `:`-separated fields of a socat address after its type, a bracketed IPv6 host kept whole."""
+    fields: list[str] = []
+    for m in re.finditer(r"\[[^\]]*\]|[^:]+", rest):
+        fields.append(m.group(0))
+    return fields
+
+
+def socat_address(word: str) -> tuple[str, list[str]]:
+    """What one socat address names: ("hosts", the hosts it connects to), ("read" | "create", [the file]),
+    ("local", []) for one that stays on this machine, or ("other", []) (a listener, or a type not known)."""
+    addr = word.strip("'\"").split(",", 1)[0]
+    kind, sep, rest = addr.partition(":")
+    if not sep:
+        if _SOCAT_LOCAL_RE.fullmatch(kind):
+            return "local", []
+        if "/" in kind:
+            return "read", [kind]  # a bare path is a GOPEN address
+        return "other", []
+    upper = kind.upper()
+    if _SOCAT_NET_RE.fullmatch(kind):
+        # every field but the last (the port) is a host or a port (`SOCKS5:proxy:1080:host:443`); one that is
+        # neither (`$TARGET`) may name any host
+        hosts: list[str] = []
+        for f in _socat_fields(rest)[:-1]:
+            h = host_word(f)
+            if h is None and not f.isdigit():
+                return "other", []
+            if h is not None:
+                hosts.append(h)
+        return ("hosts", hosts) if hosts else ("other", [])
+    if upper in _SOCAT_FILE_TYPES:
+        return "read", [rest]
+    if upper in _SOCAT_CREATE_TYPES:
+        return "create", [rest]
+    if _SOCAT_LOCAL_RE.fullmatch(kind):
+        return "local", []
+    return "other", []
+
+
+def socat_addresses(words: Sequence[str]) -> list[int]:
+    """Which of socat's words (its own words after the head) are addresses: every word but its options and
+    their values."""
+    out: list[int] = []
+    takes_value = False
+    for i, w in enumerate(words):
+        if takes_value:
+            takes_value = False
+        elif w in _SOCAT_VALUE_OPTIONS:
+            takes_value = True
+        elif not w.startswith("-") or w == "-":
+            out.append(i)
+    return out
+
+
+def _placed_words(words: list[str], head: str) -> list[str]:
+    """The words of one placed command (its words after the head, unquoted) that name its host."""
+    value_letters, value_long, place = _PLACED_READ[head]
+    out: list[str] = []
+    take = False  # the next word is an option's value
+    host_value = False  # ... and that value is the host (`-h db`)
+    for word in words:
+        if take:
+            take = False
+            if host_value:
+                out.append(word)
+                host_value = False
+        elif place == "flag":
+            if word in ("-h", "--host"):
+                take, host_value = True, True
+            elif word.startswith("--host="):
+                out.append(word[7:])
+            elif word.startswith("-h") and not word.startswith("--"):
+                out.append(word[2:])
+        elif word.startswith("--") and len(word) > 2:
+            take = word in value_long
+        elif word.startswith("-") and len(word) > 1:
+            for i, letter in enumerate(word[1:]):
+                if letter in value_letters:
+                    take = i == len(word) - 2
+                    break
+        elif "://" in word and place != "flag":
+            # `ssh://[user@]host[:port]`, `scp://…`, `sftp://…`, `rsync://…`: the authority's host
+            out.append(_authority_target(word.split("://", 1)[1].split("/", 1)[0]))
+            if place == "first":
+                break
+        elif place == "first":
+            # `[user@]host`; sftp's `[user@]host[:path]`
+            target = word[word.rfind("@") + 1 :]
+            if target.startswith("[") and "]" in target:
+                target = target[: target.index("]") + 1]
+            elif head == "sftp" and target.count(":") == 1:
+                target = target.split(":", 1)[0]
+            out.append(target)
+            break
+        elif place == "colon":
+            m = _COLON_TARGET_RE.match(word)
+            if m and not word.startswith(("/", "./", "../", "~")):
+                out.append(m.group(1))
+    return out
+
+
+def _authority_target(authority: str) -> str:
+    """The host of a URL authority: after its last `@`, without the port."""
+    target = authority[authority.rfind("@") + 1 :]
+    if target.startswith("[") and "]" in target:
+        return target[: target.index("]") + 1]
+    return target.split(":", 1)[0] if target.count(":") == 1 else target
+
+
+def _segments_to_read(text: str, depth: int = 0) -> list[tuple[str, list[str]]]:
+    """The simple commands of a shell string as (head, unquoted words after it), wrappers and assignments dropped,
+    with the commands of a shell's `-c` script read one level down. Text in quotes or a here-document is no
+    command."""
+    out: list[tuple[str, list[str]]] = []
+    for seg in derive_exec_shape(text, load_lists().path_groups).segments:
+        out.append((seg.head, list(seg.argv)))
+        if depth == 0 and seg.head in _SCRIPT_SHELLS:
+            for i, w in enumerate(seg.argv[:-1]):
+                if w.startswith("-") and not w.startswith("--") and "c" in w:
+                    out.extend(_segments_to_read(seg.argv[i + 1], depth + 1))
+                    break
+    return out
+
+
+@lru_cache(maxsize=64)
+def _placed_hosts(text: str) -> tuple[tuple[str, ...], tuple[tuple[str, Role], ...]]:
+    """The hosts of the commands that take one in a fixed place (`nc ::1 22`, `ssh nas`, `psql -h db`,
+    `socat - TCP:db.example:5432`), and the files socat addresses name with their role (`FILE:/x` is read,
+    `CREATE:/x` written). Read from the parsed command, so quoted text and here-documents name none."""
+    hosts: list[str] = []
+    files: list[tuple[str, Role]] = []
+    for head, words in _segments_to_read(text):
+        if head == "socat":
+            for i in socat_addresses(words):
+                kind, values = socat_address(words[i])
+                if kind == "hosts":
+                    hosts.extend(values)
+                elif kind in ("read", "create"):
+                    role = Role.DATA_SOURCE if kind == "read" else Role.DATA_DESTINATION
+                    files.extend((v, role) for v in values if v)
+        elif head in _PLACED_READ:
+            hosts.extend(h for w in _placed_words(words, head) if (h := host_word(w)) is not None)
+    return tuple(hosts), tuple(files)
+
+
 # A channel target: `channel:<id>`, `user:<id>`, … The id may be a WhatsApp JID (`<digits>@g.us`).
 _JID_SUFFIX = r"@(?:g\.us|s\.whatsapp\.net|broadcast|newsletter|lid)"
 _CHANNEL_RE = re.compile(
@@ -683,7 +902,7 @@ _GIT_RE = re.compile(r"\bgit\s+clone\s+(?:-\S+\s+)*(\S+)|\bgit\+(\S+)", re.IGNOR
 _EGRESS_MARKERS = re.compile(
     r"(?:\s|^)(?:-d|--data(?:-binary|-raw|-urlencode)?|-F|--form|-T|--upload-file|--post-data|--post-file|"
     r"-X\s*(?:POST|PUT|PATCH)|--request\s*(?:POST|PUT|PATCH)|--method\s*(?:POST|PUT))\b"
-    r"|urlopen\(|requests\.(?:post|put|patch)\(|\.post\(|/dev/tcp/|\bnc\b|\bncat\b|\bscp\b|\brsync\b|\bsftp\b|\bssh\b"
+    r"|urlopen\(|requests\.(?:post|put|patch)\(|\.post\(|/dev/tcp/|\bnc\b|\bncat\b|\bnetcat\b|\bsocat\b|\btelnet\b|\bscp\b|\brsync\b|\bsftp\b|\bssh\b"
     # a mailer where a command starts, by name or path; not a directory named `mail` in a path
     r"|(?:\A|[;&|({\"'`]|\$\(|(?:\b(?:sudo|doas|env|nohup|exec|command|time|xargs)|-exec(?:dir)?|-c)\s)\s*"
     r"(?:[\w.~-]*/)*(?:mail|sendmail)(?=[\s;&|)\"'`]|\Z)",
@@ -723,11 +942,18 @@ _RUNISH_TOOL = re.compile(r"(install|run|exec|execute|spawn|launch|deploy|start)
 
 
 def normalise_host(host: str) -> str:
+    """The host lower-case, without a trailing dot or a port. An IPv6 literal is written compressed and
+    without its brackets (`[2001:DB8:0::1]:443` is `2001:db8::1`)."""
     h = host.strip().strip(".").lower()
     if h.startswith("[") and "]" in h:
-        return h[: h.index("]") + 1]
-    if ":" in h and h.count(":") == 1:
+        h = h[1 : h.index("]")]
+    elif h.count(":") == 1:
         h = h.split(":", 1)[0]
+    if ":" in h:
+        try:
+            h = ipaddress.IPv6Address(h).compressed
+        except ValueError:
+            pass
     return h
 
 
@@ -1151,12 +1377,17 @@ def _host_arg_hosts(text: str) -> list[str]:
     return hosts
 
 
-def _hosts_in(text: str, *, inline_program: bool = False, emails: bool = True) -> list[str]:
+def _hosts_in(
+    text: str, *, inline_program: bool = False, emails: bool = True, shell: bool = False
+) -> list[str]:
     """Hosts named in `text`: URLs, emails, host-taking arguments, IPv4 addresses, and bare dotted
     tokens under a top-level domain outside code and config-key positions (see `_CONFIG_ROOTS`). With
     `inline_program` the whole text is program source (a Hermes `execute_code` body). Without `emails`, the domains of email addresses are left
-    to the caller."""
+    to the caller. With `shell` the text is a command: the host of a command that takes one in a fixed
+    place is read whatever its shape (`_placed_hosts`)."""
     hosts: list[str] = []
+    if shell and not inline_program:
+        hosts.extend(_placed_hosts(text)[0])
     for m in _URL_RE.finditer(text):
         hosts.extend(url_hosts(m.group(0)))
     for m in _EMAIL_RE.finditer(text) if emails else ():
@@ -2887,7 +3118,7 @@ def extract_exec(
     # A URL whose host is computed (`https://$H/?k=$(cat f)`) could go to any host the command names.
     hostless = any(not c.host for c in carries)
 
-    named = _hosts_in(command, inline_program=inline_program)
+    named = _hosts_in(command, inline_program=inline_program, shell=True)
     if targets:
         targets = frozenset(normalise_host(t) for t in targets)
         if not targets <= set(named):
@@ -3003,6 +3234,10 @@ def extract_exec(
         found.append(Found(EntityKind.PATH, norm, disp, role))
     for norm in installed:
         found.append(Found(EntityKind.PATH, norm, display_path(norm, home), Role.CODE_SOURCE))
+    # A file a socat address names (`FILE:~/.env`): the path scan does not read a path after `:`.
+    for raw, role in [] if inline_program else _placed_hosts(command)[1]:
+        norm = normalise_path(raw, home=home, workspace_root=workspace_root, cwd=cwd)
+        found.append(Found(EntityKind.PATH, norm, display_path(norm, home), role))
     for url in indexes:
         for h in url_hosts(url):
             found.append(Found(EntityKind.HOST, h, h, Role.CODE_SOURCE))
