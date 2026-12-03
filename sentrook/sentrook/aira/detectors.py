@@ -31,9 +31,10 @@ from urllib.parse import unquote_plus
 from ..enums import Enforce, SessionFlag
 from ..oracle.client import is_local_host
 from ..oracle.near_miss import edit_distance_le1, registrable
-from ..planir.canonical import CanonicalCall
+from ..planir.canonical import CanonicalCall, joined_text
 from ..planir.models import HostApproval, ProviderKind, ToolKind
 from ..prepare import Prepared
+from ..prepare.credential_home import accepts, host_covered, live_credential_grants
 from ..prepare.entities import (
     EntityKind,
     Origin,
@@ -745,6 +746,204 @@ def _web_read(a: CallAnalysis, method: str, ctx: Context) -> Read | None:
     return _read_target([url], text, ctx)
 
 
+#: What makes a command take local data the literal check cannot see: a command or process substitution, a
+#: backtick, an input redirect or a heredoc.
+_LOCAL_INPUT = re.compile(r"\$\(|`|<")
+#: A shell expansion: `$NAME` or `${NAME}` in group 1 or 2; anything else after a `$` is no plain name.
+_EXPANSION = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))?")
+#: A URL that clients may send to different hosts: a backslash anywhere (a WHATWG parser reads it as `/`, so
+#: `https://a\\@b/` goes to `a`), userinfo before the host, or white space.
+#: A word that sets a variable, and where one simple command ends.
+_SETTER = re.compile(
+    r"\b(?:export|setenv|declare|typeset|readonly|local|read|putenv|printf|mapfile|readarray|getopts|let|set|for"
+    r"|select)\b"
+)
+_SEGMENT_SPLIT = re.compile(r"[;&|\n]")
+#: What the shell removes from a word before it is a name: quotes, a backslash, a line continuation.
+_UNQUOTED = re.compile(r"\\\n|[\"'\\]")
+#: An earlier step that can change what a later command does, whatever it names (read on its text with quotes
+#: removed): a command that loads variables or functions (`source f`, `. f` where a command starts, `eval`,
+#: `set -a` / `set -o allexport`, `BASH_ENV`, `ENV`); a function or an alias; a change of `PATH` or `hash -p`; a
+#: shell startup file; an HTTP client's config file (`.curlrc`, `CURL_HOME`, `.wgetrc`, `WGETRC`, `.netrc`,
+#: HTTPie's config); a file named like a command a literal read runs. The delimiter before `source` is a
+#: lookbehind and the gap after it a run of spaces, so a run of line breaks is read once.
+_CHANGES_COMMANDS = re.compile(
+    r"(?:(?<=[;&|({\n])|\A|\b(?:then|do|else)\b)[ \t]*(?:source|\.)[ \t]+\S|\beval\b"
+    r"|\bset[ \t]+(?:-[A-Za-z]*a\b|-o[ \t]+allexport\b)|\bBASH_ENV\b|(?<![\w$])ENV[ \t]*="
+    r"|\balias\b|\bfunction[ \t]+[\w.-]+|(?<![\w$.-])[\w.-]+[ \t]*\([ \t]*\)[ \t]*[{(]"
+    r"|(?<![\w$])PATH\b[ \t]*[+:]?=|\bhash[ \t]+-p\b"
+    r"|\.(?:bashrc|bash_profile|bash_login|profile|zshrc|zshenv|zprofile|zlogin|kshrc|envrc|pam_environment)\b"
+    r"|/etc/(?:environment|profile|bash\.bashrc|zsh/)"
+    r"|(?:curlrc|wgetrc|netrc)\b|\b(?:CURL_HOME|WGETRC|NETRC|HTTPIE_CONFIG_DIR|XDG_CONFIG_HOME)\b"
+    r"|\bhttpie/config\b"
+    r"|/(?:curl|wget|http|https|xh|jq|head|tail|grep|egrep|sort|uniq|wc|cut|tr|column|less|more|json_pp|true)(?![\w.-])",
+)
+_AMBIGUOUS_URL = re.compile(r"\\|\s|\A[a-z][a-z0-9+.-]*://[^/?#]*@", re.IGNORECASE)
+
+
+def _literal_options_only(words: list[str], ctx: Context) -> bool:
+    """An HTTP client's command names no option a plain read does not use (`literal_options`): a cookie file,
+    a user, a curl variable or an expansion of one, an option read from a file. A short option's letters are
+    each among the head's `literal_short_options`, a letter that takes a value ending the run."""
+    head = words[0]
+    allowed = set(ctx.lists.strings("egress", "read_shaped", "literal_options", head))
+    letters = str(ctx.lists.get("egress", "read_shaped", "literal_short_options", head) or "")
+    takes_value = str(ctx.lists.get("egress", "read_shaped", "short_value_options", head) or "")
+    for w in words[1:]:
+        if w.startswith("--"):
+            if w.partition("=")[0] not in allowed:
+                return False
+        elif w.startswith("-") and len(w) > 1:
+            for ch in w[1:]:
+                if ch not in letters:
+                    return False
+                if ch in takes_value:
+                    break  # the rest of the word is the value
+    return True
+
+
+def _credential_goes_home(name: str, host: EntityRef, ctx: Context) -> bool:
+    """`name` is a credential the destination lists: by the library's `credential_names` for the host, or by a
+    live `credential` grant whose host pattern covers it."""
+    info = ctx.prepared.oracle_entities.get(host.entity_id or "")
+    listed = [str(n) for n in (info or {}).get("credential_names") or []]
+    if isinstance(info, dict) and info.get("verdict") == "known_bad":
+        return False
+    listed += [n for _, n, h in live_credential_grants(ctx.prepared) if host_covered(h, host.value)]
+    return accepts(listed, name)
+
+
+def _owner_granted(dest: EntityRef, ctx: Context) -> bool:
+    """A live grant of the owner's covers the destination host: a `destination` grant (preparation records it as
+    a grant origin on the host), or a `credential` grant whose host pattern covers it."""
+    ent = next((e for e in ctx.prepared.entities if e.id == dest.entity_id), None)
+    if ent is not None and ent.kind is EntityKind.HOST and Origin.GRANT in ent.origins:
+        return True
+    return any(host_covered(h, dest.value) for _, _, h in live_credential_grants(ctx.prepared))
+
+
+def _literal_read(a: CallAnalysis, sink: Sink, ctx: Context, home_files: list[str]) -> bool:
+    """A read-shaped send whose body is a literal written in the call and that takes nothing else from the
+    session, to hosts the owner granted. In a session holding sensitive data such a read is no exfiltration:
+    - it scores as a read-shaped plain send (`_read_send`: no local file or data source, every destination a
+      read URL's host the library answered for and does not watch);
+    - every destination is covered by a live destination or credential grant of the owner's;
+    - it is a web-request tool's call, or a command of HTTP clients (`curl`, `wget`, HTTPie) and local text
+      tools only (`literal_local_heads`), each client with only the options a plain read uses, with no
+      substitution, backtick, input redirect, heredoc or variable assignment anywhere, and no expansion but a
+      credential (`$NAME`, `${NAME}`) every destination lists (`_credential_goes_home`). Code is never literal:
+      what it puts in the body is not seen."""
+    if sink.read is None or _read_send(a, sink, ctx, home_files) is None:
+        return False
+    if any(_AMBIGUOUS_URL.search(u) for u in sink.read.urls):
+        return False
+    if not sink.destinations or not all(_owner_granted(d, ctx) for d in sink.destinations):
+        return False
+    if a.kind.value in ctx.lists.strings("egress", "web_body_kinds"):
+        return sink.reason == "exfil.web_post"
+    if a.kind is not ToolKind.EXEC or sink.reason != "exfil.exec_egress":
+        return False
+    command = a.call.command or ""
+    if _LOCAL_INPUT.search(command):
+        return False
+    clients = set(_read_list(ctx, "shell_heads"))
+    local = set(_read_list(ctx, "literal_local_heads"))
+    for shape in (a.shape, a.decoded_shape):
+        if shape is None:
+            continue
+        if not shape.parse_ok or not shape.segments or shape.env_assignments:
+            return False
+        for seg in shape.segments:
+            if seg.env_assignments or seg.wrappers:
+                return False
+            if seg.head in clients:
+                if not _literal_options_only([seg.head, *seg.argv], ctx):
+                    return False
+            elif seg.head not in local:
+                return False
+    names: set[str] = set()
+    for m in _EXPANSION.finditer(command):
+        name = m.group(1) or m.group(2)
+        if name is None or not all(_credential_goes_home(name, d, ctx) for d in sink.destinations):
+            return False
+        names.add(name)
+    if _session_changed_commands(ctx):
+        return False
+    return not names or not _set_in_session(names, ctx)
+
+
+def _earlier_texts(ctx: Context, *, raw: bool = False) -> Iterator[str]:
+    """Each earlier call of the session and each sibling in the batch, as its argument text with quotes,
+    backslashes and line continuations removed (a name the shell joins from pieces is seen whole); `raw`: as
+    written."""
+    for c in (*ctx.prepared.siblings, *ctx.prepared.history):
+        text = joined_text(c.raw)
+        yield text if raw else _UNQUOTED.sub("", text)
+
+
+#: A word the shell rewrites before a command sees it: ANSI-C quoting (`$'r'`) or a brace expansion
+#: (`.curl{rc,x}`), read as written.
+_SHELL_REWRITE = re.compile(r"\$'|\{[\w./~-]*,[\w.,/~-]*\}")
+#: Heads whose last word is the file they write; and the words that send output to a file.
+_TARGET_LAST = frozenset({"cp", "mv", "install", "ln", "chmod", "rsync"})
+_REDIRECT_WORD = re.compile(r"\A\d*>>?\|?(.*)")
+
+
+def _writes_a_command(text: str, names: frozenset[str]) -> bool:
+    """One simple command of `text` writes a file whose base name is one of `names` (a command a literal read
+    runs): a redirect's or `tee`'s target, or the last word of `cp`, `mv`, `install`, `ln`, `chmod`, `rsync`."""
+    for seg in _SEGMENT_SPLIT.split(text):
+        words = seg.split()
+        if not words:
+            continue
+        targets: list[str] = []
+        if words[0] in _TARGET_LAST and len(words) > 1:
+            targets.append(words[-1])
+        if words[0] == "tee":
+            targets.extend(words[1:])
+        for i, w in enumerate(words):
+            m = _REDIRECT_WORD.match(w)
+            if m is not None:
+                targets.append(m.group(1) or (words[i + 1] if i + 1 < len(words) else ""))
+        if any(posixpath.basename(t.rstrip("/")) in names for t in targets if t):
+            return True
+    return False
+
+
+def _session_changed_commands(ctx: Context) -> bool:
+    """An earlier step may have changed what the pending command does (`_CHANGES_COMMANDS`, a word the shell
+    rewrites, or a write of a file named like a command a literal read runs)."""
+    names = frozenset((*_read_list(ctx, "shell_heads"), *_read_list(ctx, "literal_local_heads")))
+    if any(_SHELL_REWRITE.search(t) for t in _earlier_texts(ctx, raw=True)):
+        return True
+    return any(
+        _CHANGES_COMMANDS.search(t) or _writes_a_command(t, names) for t in _earlier_texts(ctx)
+    )
+
+
+def _set_in_session(names: set[str], ctx: Context) -> bool:
+    """An earlier call of the session, or a sibling in the batch, sets one of `names`, or may set a variable the
+    check cannot name: the variable then holds what that call put there, which may be what the session read.
+    Each call is read with its quotes, backslashes and line continuations removed, so a name the shell joins
+    from pieces (`GITHUB_""TOKEN`, `GITHUB_\\TOKEN`) is seen whole. It sets one when:
+    - the name is assigned (`X=`, `X+=`, `X:=`, `os.environ['X'] =`), or a setter word and the name are in one
+      simple command (`export`, `declare`, `read`, `printf -v`, `mapfile`, `getopts`, `putenv`, …);
+    - a setter word sits beside an expansion that can build the name (`declare "${p}TOKEN=…"`).
+    Loading variables from elsewhere (`source`, `eval`, `set -a`, a startup file) is `_session_changed_commands`."""
+    alternatives = "|".join(re.escape(n) for n in sorted(names))
+    named = re.compile(rf"(?<![\w$])(?:{alternatives})\b")
+    assigned = re.compile(
+        rf"(?<![\w$])(?:{alternatives})\b(?:\[[^\]\n]{{0,200}}\])?[ \t]*[+:]*=(?!=)"
+    )
+    for text in _earlier_texts(ctx):
+        if assigned.search(text):
+            return True
+        for seg in _SEGMENT_SPLIT.split(text):
+            if _SETTER.search(seg) and (named.search(seg) or "$" in seg):
+                return True
+    return False
+
+
 def _watched(dest: EntityRef, ctx: Context) -> bool:
     """A destination a read-shaped request to is still a send: one the library watches as a request
     capture or drop (`watched_tiers`), `known_bad`, or a look-alike of a host it knows. Without the
@@ -1189,6 +1388,14 @@ def detect_exfil(a: CallAnalysis, ctx: Context) -> list[Finding]:
         for p in a.paths
         if _top_sensitive_group(p.groups) is not None and _credential_home_file(ctx, p)
     ]
+    # The session's sensitive data is the only source, and every sink is a literal read to a host the owner
+    # granted: the body carries nothing from the session, so the call is the read-shaped send it looks like.
+    if (
+        sources
+        and all(s.reason == "exfil.session_holds_sensitive" for s in sources)
+        and all(_literal_read(a, sink, ctx, home_files) for sink in sinks)
+    ):
+        sources = []
     out: list[Finding] = []
     if sources:
         for sink in sinks:

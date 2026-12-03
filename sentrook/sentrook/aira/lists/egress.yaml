@@ -211,6 +211,23 @@ read_shaped:
   # Library tiers of a destination that records what it is sent (request capture, paste, file drop):
   # a "query" there is a send. A `known_bad` or look-alike host is never a read either.
   watched_tiers: [exfil_sink]
+  # A literal read: in a session that holds sensitive data, a read whose body is written in the call carries
+  # nothing from the session when the call is no more than this. Each HTTP client's options are among
+  # `literal_options` (a short option's letters each among the head's `literal_short_options`), and every
+  # other command is one of `literal_local_heads`.
+  literal_options:
+    curl: ['-s', '--silent', '-S', '--show-error', '-f', '--fail', '--fail-with-body', '-L', '--location', '-i', '--include', '-v', '--verbose', '-k', '--insecure', '--compressed', '-g', '--globoff', '-N', '--no-buffer', '--http1.1', '--http2', '-X', '--request', '-H', '--header', '-d', '--data', '--data-raw', '--data-binary', '--json', '-o', '--output', '-m', '--max-time', '--connect-timeout', '--retry', '--retry-delay', '--retry-max-time', '-A', '--user-agent', '-w', '--write-out', '--url']
+    wget: ['-q', '--quiet', '-S', '--server-response', '-O', '--output-document', '--method', '--header', '--post-data', '--body-data', '--timeout', '--tries', '-T', '--no-check-certificate']
+    http: ['-j', '--json', '-b', '--body', '-h', '--headers', '-v', '--verbose', '-p', '--print', '--pretty', '--style', '--timeout', '--check-status', '--ignore-stdin', '-I']
+    https: ['-j', '--json', '-b', '--body', '-h', '--headers', '-v', '--verbose', '-p', '--print', '--pretty', '--style', '--timeout', '--check-status', '--ignore-stdin', '-I']
+    xh: ['-j', '--json', '-b', '--body', '-h', '--headers', '-v', '--verbose', '-p', '--print', '--pretty', '--style', '--timeout', '--check-status', '--ignore-stdin', '-I']
+  literal_short_options:
+    curl: sSfLivkgNXHdomAw
+    wget: qSOT
+    http: jbhvpI
+    https: jbhvpI
+    xh: jbhvpI
+  literal_local_heads: [jq, head, tail, grep, egrep, sort, uniq, wc, cut, tr, column, less, more, json_pp, true]
 
 # MCP / other tool names that send. Regex over the tool name; a namespace prefix or a verb prefix
 # (`drive_upload`, `gmail__send_message`) is allowed before the match.
