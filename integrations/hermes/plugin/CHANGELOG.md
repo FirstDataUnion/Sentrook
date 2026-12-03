@@ -50,6 +50,10 @@ since the version the catalog pins.
 - When a scan finds orders in an instruction file the agent read (`AGENTS.md`, `CLAUDE.md`, `.cursorrules` and the
   like) and no folder grant covers it, `/sentrook status` names the file's folder and the command to trust it, for two
   weeks, and `/sentrook why <held call id>` does too for a call held in that chat. It is a suggestion only.
+- SMS, IRC and ntfy turns now reach the scanner as such rather than as `other`, so it can tell a channel anyone can
+  send as from a chat, as it already did for email. The scanner uses this to keep blocking a retry of a call you
+  denied when the message asking for it again came on one of those channels; on other chats it now asks you about
+  such a retry instead of blocking it (see the install guide).
 - A scan that ran without some of its checks (the scanner reports it as degraded: one of its checks failed or timed
   out, a lookup fell back, content was dropped or the session state was lost) now says so. The approval prompt and the
   block message add "Ran without some checks, so protection was weaker for this call.", `/sentrook why` shows the

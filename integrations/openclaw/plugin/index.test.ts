@@ -265,6 +265,18 @@ test("allow, block and review over one episode, with the state token and inputs 
   assert.ok(!readFileSync(path.join(h.dir, "sentrook", "traffic.jsonl"), "utf8").includes(secret));
 });
 
+test("a run keeps its turn when another run starts in the session meanwhile", async () => {
+  const h = setup();
+  await h.fire("before_tool_call", call("a1", "ls"));
+  await h.fire("before_tool_call", { toolName: "exec", toolCallId: "b1", runId: "r2", params: { command: "date" } });
+  await h.fire("before_tool_call", call("a2", "pwd"));
+  await h.fire("before_tool_call", { toolName: "exec", toolCallId: "b2", runId: "r2", params: { command: "uptime" } });
+  assert.deepEqual(
+    h.scans.map((s: any) => s.session.turn),
+    [1, 2, 1, 2],
+  );
+});
+
 test("a reused host call id is re-minted", async () => {
   const h = setup();
   await h.fire("before_tool_call", call("call_0", "ls"));

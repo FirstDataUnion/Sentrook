@@ -347,7 +347,7 @@ export function triggerKind(run: RunContext, sessionKey?: unknown): string {
 /** Runs the host starts itself from a task the owner set up: nobody is writing to the agent in them. */
 export const HOST_TASK_KINDS = new Set(["scheduled", "heartbeat"]);
 
-const CHANNELS = new Set(["discord", "telegram", "slack", "email", "webhook"]);
+const CHANNELS = new Set(["discord", "telegram", "slack", "email", "sms", "irc", "ntfy", "webhook"]);
 /** OpenClaw's own chat surfaces: the Control UI, webchat and the terminal, which only the operator reaches. */
 const CHAT_SURFACES = new Set(["webchat", "chat", "cli", "control-ui"]);
 /** A turn's channel as the chat-kind check reads it: a known chat channel, `chat` for OpenClaw's own surfaces, else `other`. */
@@ -931,7 +931,10 @@ export function buildPlanir(b: BuildInput): Built {
   if (hostCallId && sess.seenCallIds.includes(hostCallId)) callId = `${runId ?? "run"}:${hostCallId}`;
   if (hostCallId) sess.seenCallIds.push(hostCallId);
   if (runId && !sess.runs.includes(runId)) sess.runs.push(runId);
-  const turn = Math.max(1, sess.runs.length);
+  // The run's own place in the session, not the count so far: another run starting meanwhile (a heartbeat, a cron
+  // job, a subagent's announce) must not move a run's later calls to a later turn.
+  const at = runId ? sess.runs.indexOf(runId) : -1;
+  const turn = Math.max(1, at >= 0 ? at + 1 : sess.runs.length);
   const step = sess.nextStep;
   sess.nextStep += 1;
 
