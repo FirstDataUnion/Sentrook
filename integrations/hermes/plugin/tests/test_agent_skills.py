@@ -397,3 +397,21 @@ def test_the_openclaw_guide_explains_approval_cards_in_chat_apps():
 
 def test_the_hermes_guide_suggests_the_first_setup_off_a_chat_app():
     assert "best in the\n  terminal (`hermes chat`), the TUI or the desktop app" in _guide("hermes")
+
+
+@pytest.mark.parametrize("host", list(render.HOSTS))
+def test_setup_proposes_the_folder_of_an_instruction_file_not_a_file_grant(host):
+    """Agents set up an analyst's workspace with a file read grant on the `AGENTS.md` they follow. A file grant does
+    not keep the read from counting as outside content, so the session was still treated as exposed; a folder grant
+    on the folder that holds it does."""
+    text = " ".join(_setup(host).split())
+    trusted = text[text.index("## Trusted folders") : text.index("## Group chats")]
+    assert "**Instructions you follow: the folder, never a file grant.**" in trusted
+    assert (
+        "propose a `folder` item for the folder that holds it, not a `file` item for the file"
+        in trusted
+    )
+    assert "so reading your instructions doesn't count as outside content" in trusted
+    assert "If `sentrook_propose_setup` answers with a hint about an instruction file" in trusted
+    steps = text[text.index("## Just installed") : text.index("## Hand over")]
+    assert "an `AGENTS.md` you follow" in steps
