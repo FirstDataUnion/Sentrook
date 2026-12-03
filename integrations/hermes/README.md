@@ -252,7 +252,12 @@ An agent that reads an API key from its env file and sends it to the service it 
 thing. Sentrook already knows the keys of some common providers and the hosts they go to; for any other
 service, a `credential` grant says the same: `NAME@host`, the key's environment name and the service's API host.
 The name may end in `*` after three or more characters (`MY_SERVICE_*`), and the host may be `*.example.com` (that
-domain and every name under it, but not a shared suffix such as `*.co.uk`). With it, sending that key only to that host is not treated as sensitive data
+domain and every name under it, but not a shared suffix such as `*.co.uk`). The host must be one the key is sent to:
+a credential grant covers only the host it names, so `/sentrook grant` refuses a cloud's bare shared domain, where no API
+answers (`amazonaws.com`, `amazonaws.com.cn`, `on.aws`, `googleapis.com`, `azure.com`, `azure.net`, `windows.net`).
+Name the service's API host instead (`AWS_ACCESS_KEY_ID@ce.us-east-1.amazonaws.com`) or a wildcard under your own
+name (`AWS_*@*.mybucket.s3.amazonaws.com`). One already in the config or the grants file is left as it is. With it,
+sending that key only to that host is not treated as sensitive data
 leaving the machine, and the host is not treated as unfamiliar on that call. The key sent anywhere else, written to a
 file or printed, sent alongside another secret or file, or sent to a host that content the agent read named, is
 still reviewed. A credential grant lasts until you revoke it unless you give `--scope session` or `--expires`. When a
@@ -469,7 +474,10 @@ help with one scan.
 
 ### The agent's setup report
 
-The plugin also gives the agent one read-only tool, `sentrook_setup_report`, which the setup skill uses at check-in.
+The plugin also gives the agent one read-only tool, `sentrook_setup_report`, which the setup skill uses at check-in
+and after you apply setup. Your `/sentrook setup` replies go to you, not to the agent, so the report says what your last
+`/sentrook setup apply` set, counted by kind (how many destinations, folders, channel bindings and so on, how many were
+already set and how many could not be set), and whether a setup screen is still waiting to be applied.
 It tells the agent whether setup is done, what is set and what is missing, the grants Sentrook suggested on reviews you approved at least
 twice (marked covered when a grant already lets them through), the reviews you approved at least twice with nothing
 to suggest (by tool), and the API key names Sentrook saw sent only to their own service, over the last 14 days (up
@@ -492,7 +500,9 @@ The agent has a second tool, `sentrook_propose_setup`, which the setup skill use
 the agent (a service, a folder, a key name, a channel a job posts to, a group chat or person you know) to your `/sentrook setup` list, up to 20 items
 at a time, each with a short reason. It sets nothing: you read each item on the list in Sentrook's words and set it
 with the list's code. Each item must be one `/sentrook grant ... --persistent` or `/sentrook bind add` would accept;
-the agent is told which it did not add and why. It never takes settings, attended platforms or grants for one
+the agent is told which it did not add and why. A file item on a file agents follow as instructions (such as
+`AGENTS.md` or `CLAUDE.md`) is added, but the agent is told that a folder item for the folder that holds it is what
+keeps reading it from counting as outside content, so it can offer you that instead. It never takes settings, attended platforms or grants for one
 session, a destination's wildcard may only be `*.` and one registrable domain (such as `*.example.com`, never `*`
 or `*.com`), and a key is named, never its value (a name shaped like a key itself is refused). The agent hears only how many items were added and to ask you to open
 `/sentrook setup`: never the list, its warnings or its code. A proposal is kept in `proposals.json` in the plugin's

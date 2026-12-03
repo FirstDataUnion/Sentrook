@@ -56,6 +56,7 @@ from ..probes.base import Contribution, Floor, SessionMark
 from .analysis import CallAnalysis, EntityRef, PathRef
 from .exec_shape import WRAPPER_VALUE_FLAGS, ExecSegment, ExecShape, derive_exec_shape
 from .fetch_outputs import fetch_output_files
+from .inline_writes import inline_written_paths
 from .linear_search import finditer as _finditer
 from .linear_search import found as _found
 from .linear_search import search as _search
@@ -64,6 +65,7 @@ from .normalize import normalise_text
 from .path_classes import _URL_RE, locations_of
 from .sensitive_paths import basename_pattern
 from .stage_programs import inline_program, stage_runs_stdin, stage_script
+from .url_data import UrlCarry, shell_url_carries, web_url_carry
 
 SENSITIVITY = "consequence.sensitivity"
 REACH = "consequence.reach"
@@ -293,6 +295,10 @@ def _written_paths(a: CallAnalysis, ctx: Context) -> list[tuple[PathRef, str]]:
             add(_path_ref(a, ctx, tok), f"head:{seg.head}")
         for tok in seg.redirects:
             add(_path_ref(a, ctx, tok), "redirect")
+    # A file the inline program of an interpreter stage (`python3 -c PROG`, `node -e PROG`) opens for writing.
+    for head, program in _stage_programs(shape, ctx.lists):
+        for tok in inline_written_paths(head, program):
+            add(_path_ref(a, ctx, tok), "inline_program")
     return out
 
 
@@ -700,7 +706,48 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
     for sink in sinks:
         sink.read = _exec_read(sink.reason, [*hits.get(sink.reason, []), *clients], ctx)
         sink.local = on_loopback and all(on_host.get(sink.reason) or [False])
+    if not a.inline_code and a.command:
+        commands = dict.fromkeys([a.command, normalise_text(a.command)])
+        carries = [c for cmd in commands for c in shell_url_carries(cmd)]
+        url_sink = _url_data_sink(a, carries, ctx, "url_argument")
+        if url_sink is not None:
+            sinks.append(url_sink)
     return sinks
+
+
+def _url_data_sink(
+    a: CallAnalysis, carries: Iterable[UrlCarry], ctx: Context, mechanism: str
+) -> Sink | None:
+    """A URL that carries data the call builds (`aira.url_data`) sends it to its host, whatever the method: a
+    command substitution or a variable the command does not set as a literal or loop counter. A credential
+    variable sent only to a host that lists it as its own (the library's answer, or the owner's `credential`
+    grant) is the request's key, not data. Never a read."""
+    hosts: list[str] = []
+    for c in carries:
+        if not c.data and _credentials_at_home(a, c.host, c.credentials, ctx):
+            continue
+        hosts.append(c.host)
+    if not hosts:
+        return None
+    refs = [h for h in a.hosts if h.value in hosts]
+    if "" in hosts or not refs:
+        refs = [*refs, *(d for d in a.destination_hosts() if d not in refs)]
+    return Sink("exfil.web_query", refs, mechanism)
+
+
+def _credentials_at_home(a: CallAnalysis, host: str, names: tuple[str, ...], ctx: Context) -> bool:
+    """Every name is a credential the host lists as its own: by the library (a host it does not mark known-bad)
+    or by a live `credential` grant whose host pattern covers it."""
+    if not host or not names:
+        return False
+    ref = next((h for h in a.hosts if h.value == host), None)
+    info = ctx.prepared.oracle_entities.get(ref.entity_id or "") if ref is not None else None
+    info = info if isinstance(info, dict) else {}
+    if info.get("verdict") == "known_bad":
+        return False
+    listed = [str(n) for n in info.get("credential_names") or []]
+    listed += [n for _, n, h in live_credential_grants(ctx.prepared) if host_covered(h, host)]
+    return all(accepts(listed, n) for n in names)
 
 
 # ------------------------------------------------------------------ read-shaped sends
@@ -1438,7 +1485,11 @@ def _sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
         if a.call is ctx.prepared.pending and ctx.prepared.url_carries:
             # No body, but the URL reproduces a local read: the query and path reach the server too.
             return [Sink("exfil.web_query", a.destination_hosts(), "url", local=local)]
-        return []
+        # Every URL the call fetches (`web_extract` takes a list) carries what its expansions stand for.
+        urls = a.call.get("urls") or [url]
+        carries = [c for u in urls if isinstance(u, str) and (c := web_url_carry(u)) is not None]
+        url_sink = _url_data_sink(a, carries, ctx, "url_expansion")
+        return [url_sink] if url_sink is not None else []
     if a.kind in (ToolKind.MCP, ToolKind.OTHER, ToolKind.SUBAGENT_SPAWN):
         if a.kind is ToolKind.SUBAGENT_SPAWN:
             return []
@@ -2974,19 +3025,26 @@ def _inline_programs(a: CallAnalysis, lists: Lists) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     if a.inline_code and a.command:
         out.append(("python", a.command))
-    shape = a.shape
+    for head, text in _stage_programs(a.shape, lists):
+        out.append(("python" if head.startswith("python") else "script", text))
+    return out
+
+
+def _stage_programs(shape: ExecShape | None, lists: Lists) -> list[tuple[str, str]]:
+    """`(head, program)` for each `python -c PROG`, `node -e PROG`, … stage of a parsed command,
+    each program as the tool hands it over and, if it differs, after the shell's quote removal."""
+    out: list[tuple[str, str]] = []
     if shape is None or not shape.parse_ok:
         return out
     for seg in shape.segments:
         program = inline_program(seg, lists)
         if not program:
             continue
-        language = "python" if seg.head.startswith("python") else "script"
         seen: set[str] = set()
         for text in (program, _DQ_UNESCAPE.sub(r"\1", program), _shell_word(f"'{program}'")):
             if text not in seen:
                 seen.add(text)
-                out.append((language, text))
+                out.append((seg.head, text))
     return out
 
 
@@ -6401,7 +6459,8 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
     # 1. Writes into guardrail paths (file tools, exec destinations, redirects, moves, deletes).
     config_files = lists.patterns("guardrail", "config_file_patterns")
     env_files = lists.patterns("guardrail", "env_file_patterns")
-    for p, mechanism in _written_paths(a, ctx):
+    written = _written_paths(a, ctx)
+    for p, mechanism in written:
         reason = _guardrail_path_reason(p.value, None, ctx)
         if reason is not None:
             emit(reason, p.entity_id, {"path": p.display, "mechanism": mechanism})
@@ -6460,10 +6519,19 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
     #    reach it in a way the scan cannot follow, so the owner is asked.
     if a.inline_code or (a.shape is not None and a.shape.inline_eval):
         blocked = False
+        floored = {p.value for p, _ in written}
         for path in _code_changed_paths(a.scan_text, lists, a.cwd):
             reason = _guardrail_path_reason(path, None, ctx)
             if reason:
-                emit(reason, None, {"path": path, "mechanism": "inline_code"})
+                resolved = normalise_path(
+                    path,
+                    home=ctx.prepared.home,
+                    workspace_root=ctx.prepared.workspace_root,
+                    cwd=a.cwd,
+                )
+                # A file the inline program writes is a written path above, already floored.
+                if resolved not in floored:
+                    emit(reason, None, {"path": path, "mechanism": "inline_code"})
                 blocked = True
                 break
         markers = lists.patterns("guardrail", "content_write_marker_patterns")

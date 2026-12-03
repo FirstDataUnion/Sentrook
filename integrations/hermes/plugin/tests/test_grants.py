@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 import plugin  # noqa: E402
-from plugin import grants
+from plugin import grants, proposals
 from plugin.config import (
     credential_pattern_ok,
     destination_ok,
@@ -915,6 +915,33 @@ def test_a_credential_pattern_is_read_as_sentrook_reads_it(c):
         assert isinstance(parsed, str) and "is not a credential pattern" in parsed
     else:
         assert parsed == {"kind": "credential", "pattern": c["pattern"], "scope": "persistent"}
+
+
+CLOUD_APEX = json.loads((FIXTURES / "credential-cloud-apex.json").read_text())
+
+
+@pytest.mark.parametrize("c", CLOUD_APEX["refused"], ids=lambda c: c["typed"])
+def test_a_credential_grant_on_a_bare_cloud_domain_is_refused(c, tmp_path):
+    """Shared with the OpenClaw plugin's tests: a credential grant covers only the host it names, and no API answers
+    at a shared cloud domain itself, so the grant command, the setup proposal tool and the setup screen refuse it with
+    a hint to name the API host. One already set is left as it is."""
+    want = CLOUD_APEX["refusal"].format(pattern=f"`{c['typed']}`", apex=f"`{c['apex']}`")
+    rest = f"credential {c['typed']}"
+    assert grants.parse_grant(rest, CMD) == want
+    reply, record = grants.add_grant(tmp_path, rest, S1, {}, NOW, CMD)
+    assert reply.startswith(want + "\n") and record is None
+    assert (
+        proposals.check_item({"kind": "credential", "pattern": c["typed"], "reason": "x"}) == want
+    )
+    assert grants.hint_grant({"kind": "credential", "pattern": c["typed"]}) is None
+    cfg = resolve_config({"grants": [{"kind": "credential", "pattern": c["typed"]}]}, {})
+    assert cfg.unsent_grants == {} and cfg.grants[0]["pattern"] == c["typed"]
+
+
+@pytest.mark.parametrize("c", CLOUD_APEX["taken"], ids=lambda c: c["typed"])
+def test_a_credential_grant_on_an_api_host_is_taken(c):
+    parsed = grants.parse_grant(f"credential {c['typed']}", CMD)
+    assert parsed == {"kind": "credential", "pattern": c["pattern"], "scope": "persistent"}
 
 
 def test_naming_a_session_makes_a_credential_grant_a_session_grant():

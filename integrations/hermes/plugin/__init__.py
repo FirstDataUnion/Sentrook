@@ -1434,6 +1434,8 @@ def _report_text(cfg: PluginConfig, env: dict[str, str], days: int, now: datetim
         "setup_applied_at": applied.isoformat()
         if (applied := setup.applied_at(cfg.state_dir))
         else None,
+        "setup_last_apply": setup.last_apply(cfg.state_dir),
+        "setup_screen": setup.screen_waiting(cfg.state_dir, now),
         "approval_routes": _approval_routes(cfg),
     }
     data = grants.load(cfg.state_dir)

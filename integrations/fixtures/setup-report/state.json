@@ -11,6 +11,8 @@
   "shadowed_skills": ["sentrook-setup"],
   "traffic_log": true,
   "setup_applied_at": "2026-11-20T08:30:00Z",
+  "setup_last_apply": {"at": "2026-11-20T08:30:00Z", "set": {"destination": 1, "provider": 1, "channel binding": 1}, "already": 1, "not_set": 0},
+  "setup_screen": {"items": 0, "open_until": null},
   "trusted": {"chats": {"discord:111": false, "telegram:-100333": true}, "users": 2},
   "approval_routes": [
     {"app": "discord", "ok": true, "text": "cards reach the owner (approval cards on, approver set)."},
