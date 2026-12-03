@@ -610,7 +610,7 @@ _EGRESS_MARKERS = re.compile(
     re.IGNORECASE,
 )
 _PIPE_TO_INTERPRETER = re.compile(
-    r"\|\s*(?:sudo\s+)?(?:ba|z|k|c|da|fi)?sh\b|\|\s*(?:python[23]?|node|perl|ruby|deno|bun)\b|source\s+<\(|\beval\s+",
+    r"\|\s*(?:sudo\s+)?(?:ba|z|k|c|da|fi)?sh\b|\|\s*(?:(?:python|pypy)(?:\d(?:\.\d+)*)?|node(?:js)?|(?:perl|ruby)(?:\d+(?:\.\d+)*)?|deno|bun)\b|source\s+<\(|\beval\s+",
     re.IGNORECASE,
 )
 _PIPE_STAGE_HEAD = re.compile(r"(?:ba|z|k|c|da|fi)?sh|python[23]?|node|perl|ruby|deno|bun")
@@ -619,7 +619,7 @@ _READING_HEADS = re.compile(
     re.IGNORECASE,
 )
 _EXECUTABLE_HEADS = re.compile(
-    r"(?:^|[\s;&|(])(?:bash|sh|zsh|source|\.|python[23]?|node|deno|bun|perl|ruby|exec)\s+((?:~|\$HOME|\.{1,2})?/[\w./@%+~-]+)",
+    r"(?:^|[\s;&|(])(?:bash|sh|zsh|source|\.|(?:python|pypy)(?:\d(?:\.\d+)*)?|node(?:js)?|deno|bun|(?:perl|ruby)(?:\d+(?:\.\d+)*)?|exec)\s+((?:~|\$HOME|\.{1,2})?/[\w./@%+~-]+)",
     re.IGNORECASE,
 )
 _DIRECT_EXEC_RE = re.compile(r"(?:^|[\s;&|(])((?:~|\$HOME|\.{1,2})?/[\w./@%+~-]+)(?=\s|$|[;&|)])")

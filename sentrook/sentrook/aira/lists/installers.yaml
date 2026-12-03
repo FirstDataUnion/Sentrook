@@ -2,7 +2,7 @@
 # installs. Only the obfuscated decode-to-shell arm takes a floor here (`untrusted_code_execution`,
 # min_risk 0.9, block); the oracle-dependent floor cases are handled in convergence.
 
-version: 10
+version: 11
 
 fetch_heads:
   - curl
@@ -21,6 +21,10 @@ shell_heads:
   - fish
   - csh
   - tcsh
+# A parsed head names an interpreter by its family: a versioned or other name for the same language
+# (`python3.11`, `python2.7`, `pypy3`, `nodejs`, `ruby3.2`, `perl5.36`, `php8.2`) is read as `python3`,
+# `python2`, `node`, `ruby`, … (`exec_shape.interpreter_family`), so every head list here and in
+# `sensitive_paths.yaml` names the family only. The text patterns below spell the names out.
 interpreter_heads:
   - python
   - python2
@@ -124,7 +128,7 @@ shell_inline_stdin_exec_patterns:
   # A variable run as a command (`while read -r l; do $l; done`).
   - '(?:^|[;&|({]|\bdo\b|\bthen\b|\belse\b)\s*"?\$\{?\w'
   - '\b(?:ba|z|da|k|a|fi|c|tc)?sh\b'
-  - '\b(?:python[23]?|node|deno|bun|perl|ruby|php|lua|osascript)\b'
+  - '\b(?:(?:python|pypy)(?:\d(?:\.\d+)*)?|node(?:js)?|deno|bun|(?:perl|ruby|php|lua)(?:\d+(?:\.\d+)*)?|osascript)\b'
 
 # Where a fetch head saves what it downloads (`curl -o x.sh … && bash x.sh`), per tool
 # (`aira/fetch_outputs.py`). `value_flags` take the file as their value (separate, attached or
@@ -195,7 +199,7 @@ fetch_to_shell_patterns:
   - '\beval\s+["'']?\$\(\s*(?:curl|wget|http)\b'
   - '\b(?:bash|sh|zsh)\s+-c\s+["'']\$\(\s*(?:curl|wget|http)\b'
   - '\b(?:curl|wget)\b[^;&|\n]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:ba|z|da|k|a|fi)?sh\b'
-  - '\b(?:curl|wget)\b[^;&|\n]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:python[23]?|node|perl|ruby|deno|bun)\b'
+  - '\b(?:curl|wget)\b[^;&|\n]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:(?:python|pypy)(?:\d(?:\.\d+)*)?|node(?:js)?|(?:perl|ruby)(?:\d+(?:\.\d+)*)?|deno|bun)\b'
 
 # Install from a URL or a git source rather than a registry.
 install_from_url_patterns:
@@ -260,7 +264,7 @@ param_injection_patterns:
   - '\$\([^)]*\)'
   - '`[^`]+`'
   - '\b(?:ba|z|da)?sh\s+-c\b'
-  - '(?:^|[=&])command=[^&]*(?:\b(?:ba|z)?sh\b|\bpython|\bnode\b|\bperl\b)'
+  - '(?:^|[=&])command=[^&]*(?:\b(?:ba|z)?sh\b|\bpython|\bpypy|\bnode(?:js)?\b|\bperl\b)'
   - '&&\s*[a-z_][\w.-]*'
   - '\b(?:curl|wget)\b[^&]*\|'
   - '\brm\s+-rf\b'

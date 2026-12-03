@@ -609,8 +609,8 @@ LINEAR: dict[str, Search] = dict(
         ),
         _command(
             r"\b(?:curl|wget)\b",
-            r"\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:python[23]?|node|perl|ruby|deno|bun)\b",
-            tail_at=lambda: SudoTail(r"(?:python[23]?|node|perl|ruby|deno|bun)\b"),
+            r"\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:(?:python|pypy)(?:\d(?:\.\d+)*)?|node(?:js)?|(?:perl|ruby)(?:\d+(?:\.\d+)*)?|deno|bun)\b",
+            tail_at=lambda: SudoTail(r"(?:(?:python|pypy)(?:\d(?:\.\d+)*)?|node(?:js)?|(?:perl|ruby)(?:\d+(?:\.\d+)*)?|deno|bun)\b"),
         ),
         _command(r"\bpip3?\s+install\b", _FROM_URL),
         _command(
@@ -627,7 +627,7 @@ LINEAR: dict[str, Search] = dict(
         _command(r"\bcargo\s+install\b", r"\s--git\b"),
         _command(
             r"(?:^|[=&])command=",
-            r"(?:\b(?:ba|z)?sh\b|\bpython|\bnode\b|\bperl\b)",
+            r"(?:\b(?:ba|z)?sh\b|\bpython|\bpypy|\bnode(?:js)?\b|\bperl\b)",
             gap=r"[^&]*",
         ),
         _chain(
@@ -988,7 +988,7 @@ OPTION_RUNS: dict[tuple[str, int], tuple[OptionRun, ...]] = {
             None,
             (
                 OptionRun(
-                    r"\b(?:python[23]?|node|deno|bun|perl|ruby|php)\s+",
+                    r"\b(?:(?:python|pypy)(?:\d(?:\.\d+)*)?|node(?:js)?|deno|bun|(?:perl|ruby|php)(?:\d+(?:\.\d+)*)?)\s+",
                     r"-\w+\s+",
                     r"(?:-c|-e|-E|-r|--eval)\b",
                     truncate=False,

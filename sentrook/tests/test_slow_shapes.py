@@ -105,6 +105,19 @@ SHAPES = {
     "a fetch piped to ssh and su with options": lambda size: ex(
         _repeat("curl |", "ssh -o a -p 2 h -- su x -c|", "", size)
     ),
+    # interpreters named with a version or another name, for the head and text readings
+    "a fetch piped to an interpreter with a long version": lambda size: ex(
+        _repeat("curl x | ruby3", ".2", "_", size)
+    ),
+    "many versioned interpreter heads with options": lambda size: ex(
+        _repeat("", "pypy3.10 -x ", "", size)
+    ),
+    "a fetch piped to many versioned interpreters": lambda size: ex(
+        _repeat("curl x ", "|sudo -E nodejs -x ", "", size)
+    ),
+    "a shell program naming many versioned interpreters": lambda size: ex(
+        _repeat("curl x | bash -c '", "nodejs ruby3.2 perl5.36 ", "'", size)
+    ),
     # quoted strings that start like a cron schedule but never finish one
     "many quoted numbers": lambda size: ex(_repeat("echo ", "'1 2 3 4 ", "", size)),
     "a quoted long number": lambda size: ex(_repeat("echo '", "1", "", size)),

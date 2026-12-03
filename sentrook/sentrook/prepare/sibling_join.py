@@ -45,6 +45,7 @@ import shlex
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..aira.exec_shape import interpreter_family
 from ..planir.canonical import CanonicalCall, canonicalise
 from ..planir.models import Provider, ProviderKind, ToolKind
 from .entities import (
@@ -353,7 +354,7 @@ def _uses(
                 if hits(tok):
                     uses.add(mode)
                 mode = None
-            elif head in _INTERPRETERS and prev in _PROGRAM_FLAGS:
+            elif interpreter_family(head) in _INTERPRETERS and prev in _PROGRAM_FLAGS:
                 if _mentions(tok, names, inside=inside):
                     uses.add("read")
             elif prev in _OUTPUT_FLAGS:
