@@ -42,7 +42,7 @@ from ..aira.output_only import only_shows
 from ..enums import ProbeStatus, ProbeStep, SessionFlag
 from ..planir.canonical import CanonicalCall, canonicalise
 from ..planir.models import Provider, ProviderKind, ToolKind
-from ..prepare.entities import Role, call_code_reach, display_path, fed_paths
+from ..prepare.entities import Role, call_code_reach, display_path, fed_paths, working_dirs
 from ..prepare.skill_steps import CALL_ID_PREFIX, NEGATED_SUFFIX
 from ..probes.base import Contribution, Envelope, Floor, SessionMark
 
@@ -197,6 +197,10 @@ class AiraProbe:
                 shows_only = only_shows(a)
                 # What the call reads, runs, sends or writes; not its cwd or a path a message names.
                 pending_paths = [p.value for p in a.paths if p.roles - {Role.MENTIONED}]
+                # The folder its commands run in: a file a sibling writes there is what `tar cz .` sends.
+                pending_paths += sorted(
+                    working_dirs(call, home=prepared.home, workspace_root=prepared.workspace_root)
+                )
             feeds = is_sibling and bool(
                 fed_paths([p.value for p in a.paths if p.is_destination], pending_paths)
             )
