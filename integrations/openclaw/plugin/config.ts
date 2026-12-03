@@ -420,6 +420,59 @@ export function mailDomainPattern(pattern: string): string {
   return pattern;
 }
 
+/** Schemes whose URL names a host as a call's does: a grant written as such a URL is stored as its host. */
+export const WEB_SCHEMES = new Set(["http", "https", "ws", "wss"]);
+const URL_FORM = /^([a-z][a-z0-9+.-]*):\/\/([^]*)$/i;
+/** A host written out (no wildcard) and an optional port. */
+const HOST_PORT = /^([a-z0-9_-]+(?:\.[a-z0-9_-]+)*)(?::([0-9]{1,5}))?$/i;
+
+/** A destination or provider pattern as Sentrook can match it (`hostForm`). */
+export interface HostForm {
+  /** The pattern to store and send: the one written, or its host without the scheme or port. */
+  pattern: string;
+  /** Why the grant command refuses it, "" when it takes it: `destination_path`, `destination_scheme`, `provider_path` or `provider_url`. */
+  refusal: string;
+  /** For a path refused, the pattern to write instead. */
+  write: string;
+}
+
+/**
+ * A destination or provider pattern written as a URL or a host and port, as Sentrook can match it. Sentrook reads a
+ * call's host without its scheme or port and matches a destination pattern as written, so
+ * `homeassistant.home.arpa:8123` would cover nothing: it is stored as `homeassistant.home.arpa`, and
+ * `https://mcp.example.com` as a provider as `remote:mcp.example.com`. A scheme is dropped only for `WEB_SCHEMES`. A
+ * path or query after the host is refused, since the host alone covers more than was written; so is a destination URL
+ * with another scheme (`s3://bucket`), and a URL whose host is not written out (a user name, a wildcard, an IPv6
+ * address). A wildcard host, and without a scheme a name with no dot other
+ * than `localhost` (`telegram:-100123`, a chat platform and an id), are kept as written, as is any other pattern.
+ */
+export function hostForm(kind: string, pattern: string): HostForm {
+  const kept = (refusal = "", write = ""): HostForm => ({ pattern, refusal, write });
+  const pat = pattern.trim();
+  let url: RegExpExecArray | null;
+  if (kind === "provider") {
+    const body = pat.slice(0, 7).toLowerCase() === "remote:" ? pat.slice(7) : pat;
+    url = URL_FORM.exec(body);
+    if (!url || !WEB_SCHEMES.has(url[1]!.toLowerCase())) return kept();
+  } else if (kind === "destination") {
+    url = URL_FORM.exec(pat);
+    if (url && !WEB_SCHEMES.has(url[1]!.toLowerCase())) return kept("destination_scheme");
+  } else {
+    return kept();
+  }
+  const rest = url ? url[2]! : pat;
+  const cut = rest.search(/[/?#]/);
+  const authority = cut < 0 ? rest : rest.slice(0, cut);
+  const tail = cut < 0 ? "" : rest.slice(cut);
+  const hp = HOST_PORT.exec(authority);
+  if (!hp) return url ? kept(kind === "destination" ? "destination_scheme" : "provider_url") : kept();
+  const [, host, port] = hp;
+  if (!url && (port === undefined || (!host!.includes(".") && host!.toLowerCase() !== "localhost"))) return kept();
+  const stored = kind === "provider" ? `remote:${host}` : host!;
+  if (tail !== "" && tail !== "/") return kept(`${kind}_path`, stored);
+  return { pattern: stored, refusal: "", write: "" };
+}
+
 /**
  * A destination pattern Sentrook takes: something literal, and a wildcard that can reach a host or a mail domain only
  * as `*.` and one registrable domain (`wildcardDomainOk`), never over a suffix many owners share (`*.com`,
@@ -500,9 +553,11 @@ export function parseGrants(raw: unknown): GrantConfig[] {
     const kind = str(rec.kind);
     const pattern = str(rec.pattern);
     if (!kind || !pattern) continue;
+    const form = hostForm(kind, pattern);
     out.push({
       kind,
-      pattern,
+      // as the grant command would store it: the host alone (one it refuses is sent as written)
+      pattern: form.refusal ? pattern : form.pattern,
       ...(Array.isArray(rec.allows) ? { allows: list(rec.allows) } : {}),
       scope: grantScope(rec.scope),
       ...(str(rec.granted_at) ? { granted_at: str(rec.granted_at) } : {}),
