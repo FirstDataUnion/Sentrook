@@ -6,6 +6,12 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A destination grant written with a port or as a URL, such as `homeassistant.home.arpa:8123` or
+  `http://homeassistant.home.arpa:8123/`, covered nothing: Sentrook reads a call's host without its port. `/sentrook grant` and
+  the agent's setup proposals now store the host alone (`homeassistant.home.arpa`, which covers it on every port) and
+  say so, and refuse a URL with a path (`https://api.example.com/v1`) or another scheme (`s3://my-bucket`) with the
+  host to write instead. A provider written as a server's URL (`https://mcp.example.com`) is stored as
+  `remote:mcp.example.com`. Such a grant already in the config or the grants file is listed and sent as its host.
 - A scan that ran without some of its checks (the scanner reports it as degraded: one of its checks failed or timed
   out, a lookup fell back, content was dropped or the session state was lost) now says so. The approval prompt and the
   block message add "Ran without some checks, so protection was weaker for this call.", `/sentrook why` shows the
@@ -54,6 +60,11 @@ since the version the catalog pins.
   scanner's change, the agent running `hermes sentrook why`, `history` or `grants` blocks only that call, not the rest
   of its step. The `sentrook-guide` skill tells the agent to ask you to type `/sentrook why`, `/sentrook history` and
   `/sentrook grants` rather than run them.
+- The agent may run `hermes sentrook why`, `history` and `grants` itself, so when you ask it to show you
+  `/sentrook why` it can run it and paste you the answer, also with the output cut down (`2>&1 | head -60`, `| tail`,
+  `| grep`) or after `hermes sentrook status`. Needs the current scan service. Written to a file, handed to another
+  program or run inside `bash -c`, `eval`, a loop or code, such a read is still blocked, and so is every command that changes a
+  setting. The `sentrook-guide` skill tells the agent which it may run and to ask you to type the rest.
 - Grant and binding replies show patterns as you typed them on platforms that render replies as Markdown, such as
   Telegram: `grant`, `revoke`, `grants`, `bind` and the refusals for a too-broad destination or provider, or a credential
   pattern put each pattern (and the example patterns) in a code span, and `why` on a held call shows its suggested grant and

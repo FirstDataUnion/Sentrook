@@ -82,7 +82,6 @@ from .entities import (
     extract_call,
     extract_exec,
     extract_mentions,
-    host_of_url,
     install_walk,
     is_code_call,
     is_computed_package,
@@ -1865,8 +1864,7 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
         )
     except Exception as exc:  # noqa: BLE001
         coverage.append(CoverageNote("url_carry_failed", f"{type(exc).__name__}: {exc}"))
-    if url_carries:
-        carried_to = host_of_url(str(pending.get("url") or ""))
+    for carried_to in dict.fromkeys(c.host for c in url_carries):
         if carried_to:
             table.add_found(
                 Found(EntityKind.HOST, carried_to, carried_to, Role.DATA_DESTINATION),

@@ -335,6 +335,12 @@ a wildcard over a region or a service (`*.us-east-1.amazonaws.com`, `*.execute-a
 refused, as many AWS customers' endpoints sit there. A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or
 before an `@` (`*@example.com`) is fine. `@example.com` means the same as `*@example.com`: any address at that
 domain, not at its subdomains (`@*.example.com` covers those), and the grant is stored as `*@example.com`.
+Write a host without a scheme, port or path: Sentrook reads a call's host without its port, so a destination grant
+covers the host on every port. `/sentrook-grant` and the agent's setup proposals store `homeassistant.home.arpa:8123` or
+`http://homeassistant.home.arpa:8123/` as `homeassistant.home.arpa` and say so, and refuse a URL with a path
+(`https://api.example.com/v1`: write `api.example.com`) or with another scheme (`s3://my-bucket`). A provider
+written as a server's URL (`https://mcp.example.com`) is stored as `remote:mcp.example.com`. A grant written with
+a port or as a URL that is already in the config or the grants file is listed and sent as its host.
 Anyone can publish on GitHub and Hugging Face, so a script fetched from one and run counts as code from an unknown source until a
 repo grant covers its repository: `github.com/<owner>/<repo>` (raw.githubusercontent.com and git remotes count as
 github.com), `github.com/<owner>/*` for an account, `huggingface.co/<org>/<name>`. The host and owner must be written
@@ -711,12 +717,19 @@ When a call is blocked the agent is told it was a security block, given a broad 
 sends sensitive data"), and asked not to retry it or work around it unless you tell it to, and to check with you. It
 is not told which checks fired or the risk score; you can see those with `openclaw sentrook why last`.
 
-When the agent runs a Sentrook command itself (any but `status` and `verify`), that call is blocked, read-only ones
-such as `openclaw sentrook why` included. A command that only shows something (`why`, `history`, `grants`) blocks only
-itself: the agent's other calls in the same step are scanned as usual. A call made beside one that changes Sentrook or
-the host's safety settings (a grant, a snooze, a binding, turning the plugin off, editing its settings) is blocked with
-it, and the agent is told it was stopped because another call in the same step was. If you ask the agent to run
-`/sentrook-why`, `/sentrook-history` or `/sentrook-grants` for you, it asks you to type the command yourself.
+When the agent runs a Sentrook command itself, only `status`, `verify` and the three that only show something run:
+`openclaw sentrook why` (alone, with `last` or with an id), `openclaw sentrook history` (alone or with a count) and
+`openclaw sentrook grants`, each alone, with its output cut down (`2>&1 | head -60`, `| tail`, `| grep`,
+`| sed -n 1,20p`, `| less`) or one after another (`openclaw sentrook status; openclaw sentrook why`). So when you ask the
+agent to show you `/sentrook-why`, it can run it and paste you the answer. What it shows (the call with secrets masked, the
+score, the reasons, the grants in force) goes into the agent's conversation like any other tool output, so the model
+provider sees it too. Every other Sentrook command the agent runs is blocked, and so is one of those three when its
+output is written to a file or handed to another program, or it runs inside `bash -c`, `eval`, `xargs`, a loop, a
+function or code; such a read
+blocks only itself, and the agent's other calls in the same step are scanned as usual. A call made beside one that
+changes Sentrook or the host's safety settings (a grant, a snooze, a binding, turning the plugin off, editing its
+settings) is blocked with it, and the agent is told it was stopped because another call in the same step was. The
+commands that change a setting stay yours to type.
 
 A review is an OpenClaw approval prompt. In a chat it waits 5 minutes for your answer
 (`approval.interactiveTimeoutMs`) and then denies the call.
