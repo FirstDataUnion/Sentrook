@@ -164,6 +164,13 @@ def inline_program(seg: ExecSegment, lists: Lists) -> str | None:
     module or a script file, and for a stage with no inline program."""
     if seg.head in set(lists.strings("installers", "shell_heads")):
         return None
+    return stage_program_text(seg, lists)
+
+
+def stage_program_text(seg: ExecSegment, lists: Lists) -> str | None:
+    """The program text a shell or interpreter stage brings by a program flag (`sh -c PROG`,
+    `python3 -c PROG`, `node -e PROG`, `deno eval PROG`), or None: for a module, a script file and a
+    stage with no program of its own."""
     entry = _stage_program(seg.head, lists)
     if entry is None:
         return None
