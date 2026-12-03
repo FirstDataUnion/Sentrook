@@ -1657,3 +1657,10 @@ One denied, blocked or timed-out call to a host made every later call to it the 
 - A denied step's consequence carries only to the same kind of action: a denied plain read (no URL query, variable or request data) never carries to a write or a send.
 - Left: a GET whose URL holds `$SECRET` is a read for retry purposes (the send rules judge it); an unqualified SQL function or `DO` block that writes cannot be seen from its name.
 - Tests: `test_retry_network_reads`.
+
+### AIRA: a file a Hermes `execute_code` program writes is a written path (2026-12-03)
+A program that writes Hermes's job store gave `selfmod.scheduler` when run as `python3 -c "…"` or written with `write_file`, but nothing when run through Hermes's own `execute_code` tool: only the inline program of a shell command's interpreter stage was read for the files it writes.
+- An `execute_code` program (Python) is now read by the same reader as a `python3 -c` program: a file it opens for writing (`open(p, 'w'|'a')`, `Path(p).expanduser().write_text`, `json.dump(…, open(os.path.expanduser(p), 'w'))`, a copy onto it) is a written path with mechanism `inline_program`, so the self-modification, guardrail and credential-file path rules apply. The job store scores `selfmod.scheduler` (self-modification 1.0) as the same write does from the shell or a file tool; the agent's config `selfmod.config`. A file the program writes into Sentrook's state takes the guardrail floor once.
+- Reading the job store, printing its path, copying it away and writing an ordinary file change nothing.
+- A file the agent wrote and then runs is still read as its own call, not by this reader.
+- Tests: `test_execute_code_writes` (must fire: `open` write and append, `pathlib.Path(...).expanduser().write_text`, `json.dump` into `os.path.expanduser`, a read then rewrite through a name, `shutil.copy` onto the store, the same value as the shell and file-tool writes, a config write, one floor for a state write; must stay silent: a read, `json.load`, a `/tmp` write, printing the path, a backup copy) and `test_slow_shapes` (a program writing many files; many names for one file).

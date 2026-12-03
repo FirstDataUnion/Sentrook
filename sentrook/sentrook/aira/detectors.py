@@ -271,6 +271,11 @@ def _written_paths(a: CallAnalysis, ctx: Context) -> list[tuple[PathRef, str]]:
     for p in a.paths:
         if p.is_destination:
             add(p, "exec_destination")
+    # A file the call's own Python program (Hermes `execute_code`) opens for writing, read as a `python3 -c`
+    # program is below. A file the agent wrote and runs is its own call (`written_file`), not read here.
+    if a.inline_code and a.command and a.call.get("interpreter") == "python" and a.call.source != "written_file":
+        for tok in inline_written_paths("python", a.command):
+            add(_path_ref(a, ctx, tok), "inline_program")
     shape = a.shape
     if shape is None or a.call.code_cell:
         # A Code Mode cell is JavaScript: read as shell, an arrow function or a comparison (`f => f.name`,
