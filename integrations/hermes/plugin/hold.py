@@ -1336,8 +1336,10 @@ def why_text(
     now: datetime,
     cmd: Cmd = "/sentrook {}".format,
     show_call: bool = True,
+    trust_hint: Callable[[str], str | None] | None = None,
 ) -> str:
-    """`why <hold id>`: the held call's scan as `why` shows any scan, then the hold itself."""
+    """`why <hold id>`: the held call's scan as `why` shows any scan, then the hold itself, then the trust hint for
+    the hold's session (`trust_hint`, given the session ref) when there is one."""
     from .history import format_why, recent_scans, records_backward
 
     rid = next(
@@ -1390,6 +1392,11 @@ def why_text(
             )
     else:
         lines.append("hold: answered or expired")
+    sref = ((found[0][0].get("planir") or {}).get("session") or {}).get("session_ref")
+    if trust_hint is not None and isinstance(sref, str) and sref:
+        hint = trust_hint(sref)
+        if hint:
+            lines.append(hint)
     return "\n".join(lines)
 
 

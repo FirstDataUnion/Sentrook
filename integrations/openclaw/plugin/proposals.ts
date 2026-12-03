@@ -183,8 +183,11 @@ const hasSpace = (s: string) => /\s/u.test(s);
 const word = (s: unknown): s is string => typeof s === "string" && s.length > 0 && !hasSpace(s) && !s.includes("`");
 const has = (o: Entry, k: string) => Object.hasOwn(o, k);
 
-/** One item as it is stored, or why it is refused. */
-export function checkItem(raw: unknown): Entry | string {
+/**
+ * One item as it is stored, or why it is refused. When it is stored as other than it was sent (a host without its
+ * port, `grants.HOST_FORM_NOTES`), says so in `notes`.
+ */
+export function checkItem(raw: unknown, notes?: string[]): Entry | string {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return NOT_AN_ITEM;
   const r = raw as Entry;
   if (has(r, "setting")) return typeof r.setting === "string" && r.setting.toLowerCase().includes("attended") ? ATTENDED : SETTING;
@@ -203,11 +206,13 @@ export function checkItem(raw: unknown): Entry | string {
   const reason = r.reason;
   if (typeof reason !== "string" || !reason.trim()) return NO_REASON;
   if ([...reason].length > MAX_REASON) return LONG_REASON;
-  const stored = binding ? bindingItem(r.binding) : grantItem(r);
+  const said: string[] = [];
+  const stored = binding ? bindingItem(r.binding) : grantItem(r, said);
   if (typeof stored === "string") return stored;
   stored.reason = reason;
   const shown = setup.proposalItem(stored);
   if (!shown || !setup.validItem(shown)) return NOT_SHOWN;
+  notes?.push(...said);
   return stored;
 }
 
@@ -251,7 +256,7 @@ function bindingItem(channel: unknown): Entry | string {
 }
 
 /** A grant as `grant <kind> <pattern> --persistent [--allows ...] [--expires ...]` takes it. */
-function grantItem(r: Entry): Entry | string {
+function grantItem(r: Entry, notes: string[]): Entry | string {
   const { kind, pattern, allows, expires, follow } = r;
   if (typeof kind !== "string" || !kind || hasSpace(kind)) return NO_KIND;
   if (typeof pattern !== "string" || !pattern) return NO_PATTERN;
@@ -271,7 +276,7 @@ function grantItem(r: Entry): Entry | string {
   }
   // The agent's own, stricter rule first: the grant command's refusal would offer it forms it may not propose.
   if (kind.toLowerCase() === "destination" && tooBroad(pattern)) return BROAD;
-  const parsed = grants.parseGrant(words.join(" "), (sub) => sub);
+  const parsed = grants.parseGrant(words.join(" "), (sub) => sub, notes);
   if (typeof parsed === "string") return parsed || NOT_A_GRANT;
   if (parsed.kind === "credential" && valueShaped(parsed.pattern.slice(0, parsed.pattern.indexOf("@")))) return VALUE_NAME;
   const out: Entry = { kind: parsed.kind, pattern: parsed.pattern };
@@ -309,11 +314,11 @@ function valueShaped(name: string): boolean {
   return createRedactor("standard", "").string(name) !== name;
 }
 
-export type Checked = { ok: Entry[]; refused: Array<[number, string]> } | string;
+export type Checked = { ok: Entry[]; refused: Array<[number, string]>; notes: Array<[number, string]> } | string;
 
 /**
- * The stored items and, for those refused, their numbers and why; or why the whole call is refused. Items sent as
- * JSON text read as the list it holds.
+ * The stored items and, for those refused, their numbers and why, and for those stored as other than they were sent,
+ * their numbers and a note; or why the whole call is refused. Items sent as JSON text read as the list it holds.
  */
 export function check(args: unknown): Checked {
   let items = args && typeof args === "object" && !Array.isArray(args) ? (args as Entry).items : undefined;
@@ -328,22 +333,31 @@ export function check(args: unknown): Checked {
   if (items.length > MAX_ITEMS) return TOO_MANY;
   const ok: Entry[] = [];
   const refused: Array<[number, string]> = [];
+  const notes: Array<[number, string]> = [];
   items.forEach((raw, i) => {
-    const got = checkItem(raw);
+    const said: string[] = [];
+    const got = checkItem(raw, said);
     if (typeof got === "string") refused.push([i + 1, got]);
-    else ok.push(got);
+    else {
+      ok.push(got);
+      for (const note of said) notes.push([i + 1, note]);
+    }
   });
-  return { ok, refused };
+  return { ok, refused, notes };
 }
 
-/** What the agent hears: how many were added and where the owner reviews them, and the items not added. */
-export function reply(added: number, refused: Array<[number, string]>, cmd: Cmd): string {
+/**
+ * What the agent hears: how many were added and where the owner reviews them, what was stored as other than it was
+ * sent, and the items not added.
+ */
+export function reply(added: number, refused: Array<[number, string]>, cmd: Cmd, notes: Array<[number, string]> = []): string {
   const lines = added
     ? [
         `Added ${added} item${added === 1 ? "" : "s"} to Sentrook's setup list. Ask the owner to send ` +
           `${cmd("setup")} to review ${added === 1 ? "it" : "them"}.`,
       ]
     : ["Nothing was added to Sentrook's setup list."];
+  for (const [i, note] of notes) lines.push(`- Item ${i}: ${note}`);
   if (refused.length) {
     const n = refused.length;
     lines.push(`${n} item${n === 1 ? "" : "s"} not added:`);
@@ -411,13 +425,13 @@ export function propose(
   unchecked = false,
 ): { text: string; logged: Entry } {
   if (typeof checked === "string") return { text: checked, logged: { outcome: "refused", reason: "invalid", items: 0 } };
-  const { ok, refused } = checked;
+  const { ok, refused, notes } = checked;
   const log = { items: ok.length, rejected: refused.length };
   if (!ok.length) return { text: reply(0, refused, cmd), logged: { outcome: "none", ...log } };
   const saved = save(stateDir, ok, ref, now, makeId, unchecked);
   if (saved === null) return { text: NOT_SAVED, logged: { outcome: "error", reason: "proposals file unreadable", ...log } };
   return {
-    text: reply(ok.length, refused, cmd),
+    text: reply(ok.length, refused, cmd, notes),
     logged: {
       outcome: "stored",
       proposal: saved.id,

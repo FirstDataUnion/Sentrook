@@ -4,7 +4,11 @@
  * The title names Sentrook, the kind of question and the risk (`🪶 Sentrook security check · risk 62/100`). The
  * description has one fact per line, in this order:
  * - what the call does, from the scan's tool description (`Sends ~/notes/q3-plan.md to paste.example.net.`);
+ * - for a write to the agent's memory, skills or configuration, what it saves: the start of it, redacted, and a host
+ *   it names past that start (`SAVES_*`);
  * - why, in plain words: the first two reasons whose `text` the scanner filled, or the block category when none has;
+ * - that only content the agent read asked for the call, not the owner (`ORIGIN_LINE`), when the scanner's leading
+ *   reasons say so;
  * - what an answer does, only where the buttons would not say it: a suggested grant, a block a snooze turned into
  *   a question (one with a strong signal says why with "Would be blocked because", and warns to allow it only for
  *   exactly the call the owner asked for), a call that would run without a scan;
@@ -18,8 +22,9 @@
  * control and other invisible characters with visible codes, and a refused approval blocks the call. The card
  * takes those characters out first and is fitted to a description budget of 500. When it does not fit, what the
  * call does gives way first (long files and addresses are shortened in the middle, then the line is cut or
- * dropped), then the second reason, then a suggested grant's command (pointing to `why`, which lists it). The
- * title, what an answer does and the degraded-scan line are kept.
+ * dropped), then the second reason, then a suggested grant's command (pointing to `why`, which lists it); what a
+ * write saves is quoted shorter as files and addresses are. The title, what an answer does, the line saying only
+ * content the agent read asked for the call and the degraded-scan line are kept.
  *
  * Values the agent can influence (entity displays, the tool name, scanner reason text) lose those characters, any
  * line break, and chat markup that would make a link or a mention.
@@ -29,6 +34,7 @@
 
 import { BLOCK_CATEGORIES, DEGRADED_LINE, blockCategory, degraded } from "./decision.ts";
 import { grantCommand, type Entry } from "./grants.ts";
+import { createRedactor } from "./redact.ts";
 import type { ScanResponse } from "./scanClient.ts";
 
 export const MARK = "🪶 Sentrook";
@@ -39,6 +45,22 @@ const CMD = (sub: string) => `/sentrook-${sub}`;
 const ALWAYS = '"Always allow"';
 /** What "Always allow" also covers on a review of an MCP tool call when it sets no grant (alwaysAllow.ts). */
 export const ALWAYS_LINE = `${ALWAYS} also covers this tool on this server at a similar risk for ${GRANT_DAYS} days.`;
+
+/** Shown when the scanner's leading reasons say that only content the agent read asked for the call. */
+export const ORIGIN_LINE = "Only a web page or message the agent read asked for this, not you.";
+/** The reasons that say so, among the first `ORIGIN_TOP` reasons that are not reliefs. */
+const ORIGIN_CODES = new Set(["origin.only_in_untrusted", "exposure.instructions"]);
+const ORIGIN_TOP = 3;
+/** The reason `ORIGIN_LINE` says in plain words: its own text is left out of the reasons when the line is shown. */
+const ORIGIN_SAID = "origin.only_in_untrusted";
+/** The tool description category of a write to the agent's memory, skills or configuration. */
+const SAVES_CATEGORY = "modifies_agent_or_host_config";
+/** The call arguments that hold what such a write saves, in the order looked at. */
+const SAVES_ARGS = ["content", "file_content", "new_string", "newText", "new_text", "text"];
+/** How much of what it saves is quoted, by the entity length the card is fitted with. */
+const SAVES_CAPS: Record<number, number> = { 60: 100, 40: 80, 24: 60, 12: 40 };
+/** The entity kinds a write's text can send to, named when the quote leaves them out. */
+const SAVES_PLACES = new Set(["host", "channel", "recipient"]);
 
 /** Entity displays are shortened to these lengths in turn before the line about what the call does gives way. */
 const ENTITY_CAPS = [60, 40, 24, 12];
@@ -116,10 +138,63 @@ function what(resp: ScanResponse, tool: string, ents: Record<string, string>, ca
   return sentence(fill(inert(template), ents, cap));
 }
 
-function reasonTexts(resp: ScanResponse): string[] {
+/**
+ * Whether one of the scanner's first `ORIGIN_TOP` reasons, reliefs aside, says only content the agent read asked for
+ * the call (`ORIGIN_CODES`).
+ */
+export function originFlagged(resp: ScanResponse): boolean {
+  const reasons: unknown = resp.reasons;
+  const codes = (Array.isArray(reasons) ? reasons : [])
+    .map((r) => (r && typeof r === "object" ? (r as { code?: unknown }).code : undefined))
+    .filter((c): c is string => typeof c === "string" && !c.startsWith("relief."));
+  return codes.slice(0, ORIGIN_TOP).some((c) => ORIGIN_CODES.has(c));
+}
+
+/**
+ * What a write to the agent's memory, skills or configuration saves (the first of `SAVES_ARGS` with text), with
+ * secrets masked and on one line; empty for any other call.
+ */
+export function savedText(resp: ScanResponse, args: unknown): string {
+  if (resp.tool_description?.category !== SAVES_CATEGORY || !args || typeof args !== "object" || Array.isArray(args)) return "";
+  for (const key of SAVES_ARGS) {
+    const value = (args as Record<string, unknown>)[key];
+    if (typeof value === "string" && inert(value)) return inert(createRedactor("standard", "").string(value));
+  }
+  return "";
+}
+
+function placesOf(resp: ScanResponse): string[] {
+  const raw: unknown = resp.entities;
+  if (!raw || typeof raw !== "object") return [];
+  const out: string[] = [];
+  for (const v of Object.values(raw as Record<string, unknown>)) {
+    const e = v && typeof v === "object" ? (v as { kind?: unknown; display?: unknown }) : null;
+    if (e && typeof e.kind === "string" && SAVES_PLACES.has(e.kind) && typeof e.display === "string") out.push(inert(e.display));
+  }
+  return out;
+}
+
+/**
+ * The line quoting what a write saves, at most `SAVES_CAPS[cap]` characters of it, and the first host, channel or
+ * recipient it names that the quote leaves out.
+ */
+export function savesLine(text: string, places: string[], cap: number): string {
+  if (!text) return "";
+  let quote = clip(text, SAVES_CAPS[cap]);
+  const cut = quote.lastIndexOf("⟦");
+  if (quote !== text && cut > quote.lastIndexOf("⟧") && text.startsWith("⟦secret:", cut)) {
+    quote = `${quote.slice(0, cut).trimEnd()}…`; // never half a masked secret
+  }
+  const named = places.find((p) => p && !quote.includes(p));
+  // Curly quotes, as on Hermes, where a host that escapes HTML counts a straight one as six characters.
+  return `Saves: “${quote}”` + (named ? ` It names ${mid(named, Math.max(cap, 24))}.` : "");
+}
+
+function reasonTexts(resp: ScanResponse, skip: string | null = null): string[] {
   const seen: string[] = [];
   const reasons: unknown = resp.reasons;
   for (const r of Array.isArray(reasons) ? reasons : []) {
+    if (skip !== null && r && typeof r === "object" && (r as { code?: unknown }).code === skip) continue;
     const text = r && typeof r === "object" ? (r as { text?: unknown }).text : undefined;
     if (typeof text === "string") {
       const t = clip(inert(text), REASON_MAX);
@@ -209,6 +284,8 @@ export interface CardOptions {
   always?: boolean;
   /** The scan's request id, when `why` can find it (the traffic log is on). */
   whyId?: string | null;
+  /** The call's arguments as sent to the scanner, for what a write to the agent's memory, skills or configuration saves. */
+  args?: unknown;
 }
 
 /** The description's lines, fitted to the budget. */
@@ -219,12 +296,15 @@ export function reviewLines(resp: ScanResponse, tool: string, opts: CardOptions 
   const hint = strong ? null : (opts.hint ?? null);
   const sid = opts.whyId ? opts.whyId.slice(0, 8) : null;
   const ents = entitiesOf(resp);
-  const found = reasonTexts(resp);
+  const origin = originFlagged(resp) ? [ORIGIN_LINE] : [];
+  const found = reasonTexts(resp, origin.length ? ORIGIN_SAID : null);
   const texts = found.length ? found : [BLOCK_CATEGORIES[blockCategory(resp)]];
   const details = sid ? [`Details: ${CMD("why")} ${sid}`] : [];
   const weaker = degraded(resp) ? [DEGRADED_LINE] : [];
+  const saved = savedText(resp, opts.args);
+  const places = placesOf(resp);
 
-  const build = (cap: number, whatRoom: number | null, n: number, short: boolean, whyRoom: number | null) => {
+  const build = (cap: number, whatRoom: number | null, n: number, short: boolean, whyRoom: number | null, saves = true) => {
     let w = what(resp, tool, ents, cap);
     if (whatRoom !== null) w = whatRoom >= WHAT_MIN ? clip(w, whatRoom) : "";
     let b = because(
@@ -232,7 +312,15 @@ export function reviewLines(resp: ScanResponse, tool: string, opts: CardOptions 
       strong,
     );
     if (whyRoom !== null) b = clip(b, whyRoom);
-    return [w, b, ...answer(relaxed, hint, remember, sid, short, Math.max(cap, 24), strong, always), ...weaker, ...details].filter(Boolean);
+    return [
+      w,
+      saves ? savesLine(saved, places, cap) : "",
+      b,
+      ...origin,
+      ...answer(relaxed, hint, remember, sid, short, Math.max(cap, 24), strong, always),
+      ...weaker,
+      ...details,
+    ].filter(Boolean);
   };
   const size = (lines: string[]) => measure(lines.join("\n"));
   const roomFor = (lines: string[], index: number) => {
@@ -253,14 +341,18 @@ export function reviewLines(resp: ScanResponse, tool: string, opts: CardOptions 
     if (size(lines) <= DESCRIPTION_BUDGET) return lines;
   }
   let lines = build(cap, 0, 1, true, null);
-  const i = lines.findIndex((l) => l.startsWith("Because ") || l.startsWith(STRONG_BECAUSE));
-  lines = build(cap, 0, 1, true, roomFor(lines, i));
   if (size(lines) <= DESCRIPTION_BUDGET) return lines;
-  // Only an answer line too long to fit is left: cut the text as a whole. On a degraded scan the degraded-scan line
-  // and the details line it sits on are kept, and the text before them is cut.
-  const tail = weaker.length ? [...weaker, ...details] : [];
+  // What a write saves gives way before the reason and the answer.
+  lines = build(cap, 0, 1, true, null, false);
+  const i = lines.findIndex((l) => l.startsWith("Because ") || l.startsWith(STRONG_BECAUSE));
+  lines = build(cap, 0, 1, true, roomFor(lines, i), false);
+  if (size(lines) <= DESCRIPTION_BUDGET) return lines;
+  // Only an answer line too long to fit is left: cut the text as a whole. The line saying only content the agent read
+  // asked for the call and, on a degraded scan, the degraded-scan line are kept with the details line after them, and
+  // the text before them is cut.
+  const tail = origin.length || weaker.length ? [...origin, ...weaker, ...details] : [];
   const room = DESCRIPTION_BUDGET - tail.reduce((n, l) => n + chars(l).length + 1, 0);
-  const text = chars(lines.slice(0, lines.length - tail.length).join("\n")).slice(0, Math.max(room, 0)).join("");
+  const text = chars(lines.filter((l) => !tail.includes(l)).join("\n")).slice(0, Math.max(room, 0)).join("");
   return text ? [text, ...tail] : tail;
 }
 
