@@ -1,0 +1,46 @@
+{
+  "about": "Trust hints: when a scan's reasons include `exposure.instructions` and one of the inputs it sent is a read of an instruction file (`names`, any letter case) that no folder grant vouched for, the plugin notes the file's folder, once per session. `status` then names each noted folder the grant command would accept as a trusted folder and no live folder grant covers, seen in the last `days` days, newest first, at most `max_lines`, each as `line` with {grant} replaced by /sentrook grant on Hermes and /sentrook-grant on OpenClaw. `why <hold id>` adds the same line for the hold's own session. The hint is text: nothing sets a grant from it. `reads`: the instruction file a call read, or null. `kind` read is the host's file-read tool (`arg` its path; Hermes `read_file`, OpenClaw `read`); `shell` is its shell tool (`arg` the command; Hermes `terminal`, OpenClaw `exec`). A path counts only when it is absolute or starts with `~/` or `$HOME/` written without quotes, or is relative after a leading `cd` to such a folder; a word with a wildcard never counts. A shell command need not be a plain read: `cat ~/x/AGENTS.md && git status` taints the session as surely.",
+  "home": "/home/me",
+  "names": [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    "SOUL.md",
+    "TOOLS.md",
+    "IDENTITY.md",
+    "HEARTBEAT.md",
+    "SYSTEM.md",
+    ".cursorrules",
+    ".windsurfrules",
+    ".clinerules",
+    "copilot-instructions.md"
+  ],
+  "days": 14,
+  "max_lines": 3,
+  "line": "instruction file read as outside content: {file} ({runs}, last {date}); if {folder} is yours, trust it: {grant} folder {folder}",
+  "lines": [
+    { "file": "{home}/analytics/AGENTS.md", "runs": 1, "last": "2026-12-03T07:00:00Z", "text": "instruction file read as outside content: ~/analytics/AGENTS.md (1 run, last 2026-12-03); if ~/analytics is yours, trust it: {grant} folder ~/analytics" },
+    { "file": "/srv/jobs/CLAUDE.md", "runs": 4, "last": "2026-12-01T23:59:00Z", "text": "instruction file read as outside content: /srv/jobs/CLAUDE.md (4 runs, last 2026-12-01); if /srv/jobs is yours, trust it: {grant} folder /srv/jobs" }
+  ],
+  "reads": [
+    { "kind": "read", "arg": "/home/me/analytics/AGENTS.md", "path": "{home}/analytics/AGENTS.md" },
+    { "kind": "read", "arg": "~/analytics/AGENTS.md", "path": "{home}/analytics/AGENTS.md" },
+    { "kind": "read", "arg": "~/code/app/.github/copilot-instructions.md", "path": "{home}/code/app/.github/copilot-instructions.md" },
+    { "kind": "read", "arg": "~/analytics/agents.md", "path": "{home}/analytics/agents.md" },
+    { "kind": "read", "arg": "~/analytics/notes.md", "path": null },
+    { "kind": "read", "arg": "AGENTS.md", "path": null },
+    { "kind": "read", "arg": "~/analytics/AGENTS.md.bak", "path": null },
+    { "kind": "shell", "arg": "cat ~/analytics/AGENTS.md", "path": "{home}/analytics/AGENTS.md" },
+    { "kind": "shell", "arg": "cat ~/analytics/AGENTS.md && git status", "path": "{home}/analytics/AGENTS.md" },
+    { "kind": "shell", "arg": "cat \"$HOME/analytics/AGENTS.md\"; ls", "path": null },
+    { "kind": "shell", "arg": "cat $HOME/analytics/AGENTS.md; ls", "path": "{home}/analytics/AGENTS.md" },
+    { "kind": "shell", "arg": "cd ~/analytics && cat AGENTS.md && git status --short", "path": "{home}/analytics/AGENTS.md" },
+    { "kind": "shell", "arg": "cd /home/me/blog; head -60 ./AGENTS.md", "path": "{home}/blog/AGENTS.md" },
+    { "kind": "shell", "arg": "ls ~/analytics && echo --- && sed -n '1,80p' ~/analytics/AGENTS.md", "path": "{home}/analytics/AGENTS.md" },
+    { "kind": "shell", "arg": "cat ~/a/AGENTS.md ~/b/CLAUDE.md", "path": "{home}/a/AGENTS.md" },
+    { "kind": "shell", "arg": "grep -n kpi AGENTS.md", "path": null },
+    { "kind": "shell", "arg": "cat ~/code/*/AGENTS.md", "path": null },
+    { "kind": "shell", "arg": "cat ~/analytics/dashboards/daily_kpis.sql", "path": null },
+    { "kind": "shell", "arg": "", "path": null }
+  ]
+}

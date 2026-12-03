@@ -1,0 +1,57 @@
+{
+  "_comment": "Destination and provider grant patterns written as a URL or with a port, and what both plugins make of them. Sentrook reads a call's host without its scheme or port and matches a destination pattern as written, so `homeassistant.home.arpa:8123` would cover nothing. The grant command, the setup proposal tool and the setup screen store `stored` instead of `typed` and say so with `notes[kind]` ({stored} replaced by the stored pattern in a code span); a grant in the config or the grants file is sent as `stored` too. A scheme is dropped only for http, https, ws and wss; a path after the host is refused with `refusals[refusal]` ({typed} the pattern as typed and {write} the pattern to write instead, each in a code span), since the grant would cover more than was written; a destination URL with another scheme (`s3://`), and a URL whose host is not written out in ASCII letters, digits, `-` and `_` (a user name, a wildcard, an IPv6 address), is refused too. Only a host written out is rewritten: a wildcard host keeps its port and is refused as too broad (`too_broad`, the grant command's usual refusal for the pattern as typed), as the destination patterns fixture says. Without a scheme, a name with no dot (other than `localhost`) and a number is kept as typed: it reads as a chat platform and an id (`telegram:-1001234567`), not a host and a port. A case with neither `stored` nor `refusal` is kept as typed. A pattern refused here and found in the config or the grants file is sent as typed and covers nothing.",
+  "notes": {
+    "destination": "Stored as {stored}, the host without its scheme or port: a destination grant covers a host on every port.",
+    "provider": "Stored as {stored}, the server's host without its scheme or port: a provider grant names a remote MCP server as `remote:` and its host."
+  },
+  "refusals": {
+    "destination_path": "{typed} names more than a host: a destination grant covers every path on a host, so write the host alone, {write}.",
+    "destination_scheme": "{typed} is not a destination Sentrook can match: a destination grant names a host such as `api.example.com`, a mail address or a chat channel.",
+    "provider_path": "{typed} names more than a host: a provider grant names a remote MCP server by its host alone and covers every server on it, so write {write}.",
+    "provider_url": "{typed} is not a remote MCP server Sentrook can match: write `remote:` and the server's host, such as `remote:mcp.example.com`."
+  },
+  "cases": [
+    { "kind": "destination", "typed": "homeassistant.home.arpa:8123", "stored": "homeassistant.home.arpa" },
+    { "kind": "destination", "typed": "http://homeassistant.home.arpa:8123", "stored": "homeassistant.home.arpa" },
+    { "kind": "destination", "typed": "http://homeassistant.home.arpa:8123/", "stored": "homeassistant.home.arpa" },
+    { "kind": "destination", "typed": "https://api.example.com", "stored": "api.example.com" },
+    { "kind": "destination", "typed": "HTTPS://api.example.com/", "stored": "api.example.com" },
+    { "kind": "destination", "typed": "192.168.1.20:5000", "stored": "192.168.1.20" },
+    { "kind": "destination", "typed": "gitea.lab.internal:3000", "stored": "gitea.lab.internal" },
+    { "kind": "destination", "typed": "localhost:3000", "stored": "localhost" },
+    { "kind": "destination", "typed": "http://homeassistant:8123", "stored": "homeassistant" },
+    { "kind": "destination", "typed": "homeassistant:8123" },
+    { "kind": "destination", "typed": "*.home.arpa:8123", "refusal": "too_broad" },
+    { "kind": "destination", "typed": "wss://hub.example.com:8443", "stored": "hub.example.com" },
+    {
+      "kind": "destination",
+      "typed": "http://homeassistant.home.arpa:8123/api/states",
+      "refusal": "destination_path",
+      "write": "homeassistant.home.arpa"
+    },
+    { "kind": "destination", "typed": "nas.lan:5000/share", "refusal": "destination_path", "write": "nas.lan" },
+    { "kind": "destination", "typed": "https://api.example.com/v1", "refusal": "destination_path", "write": "api.example.com" },
+    { "kind": "destination", "typed": "https://bob@api.example.com", "refusal": "destination_scheme" },
+    { "kind": "destination", "typed": "s3://larkspur-analytics-exports", "refusal": "destination_scheme" },
+    { "kind": "destination", "typed": "https://*.com", "refusal": "too_broad" },
+    { "kind": "destination", "typed": "*.com:443", "refusal": "too_broad" },
+    { "kind": "destination", "typed": "api.example.com" },
+    { "kind": "destination", "typed": "telegram:-1001234567" },
+    { "kind": "destination", "typed": "discord:123456789012" },
+    { "kind": "destination", "typed": "*@example.com" },
+    { "kind": "destination", "typed": "@alice:matrix.org" },
+    { "kind": "provider", "typed": "https://mcp.stripe.com", "stored": "remote:mcp.stripe.com" },
+    { "kind": "provider", "typed": "https://mcp.stripe.com/", "stored": "remote:mcp.stripe.com" },
+    { "kind": "provider", "typed": "http://mcp.example.lan:8200", "stored": "remote:mcp.example.lan" },
+    { "kind": "provider", "typed": "remote:https://mcp.stripe.com", "stored": "remote:mcp.stripe.com" },
+    { "kind": "provider", "typed": "https://mcp.notion.com/mcp", "refusal": "provider_path", "write": "remote:mcp.notion.com" },
+    { "kind": "provider", "typed": "https://*.example.com", "refusal": "provider_url" },
+    { "kind": "provider", "typed": "https://u@mcp.example.com", "refusal": "provider_url" },
+    { "kind": "provider", "typed": "https://[::1]:8200", "refusal": "provider_url" },
+    { "kind": "destination", "typed": "\u017ftripe.example:8123" },
+    { "kind": "destination", "typed": "http://\u017f.example", "refusal": "destination_scheme" },
+    { "kind": "provider", "typed": "remote:mcp.example.com" },
+    { "kind": "provider", "typed": "remote:mcp.example.com:8200" },
+    { "kind": "provider", "typed": "npm:@yourteam/" }
+  ]
+}

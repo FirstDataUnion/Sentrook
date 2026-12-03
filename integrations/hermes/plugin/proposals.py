@@ -213,8 +213,9 @@ def _word(s: Any) -> bool:
     return isinstance(s, str) and bool(s) and not any(c.isspace() for c in s) and "`" not in s
 
 
-def check_item(raw: Any) -> dict[str, Any] | str:
-    """One item as it is stored, or why it is refused."""
+def check_item(raw: Any, notes: list[str] | None = None) -> dict[str, Any] | str:
+    """One item as it is stored, or why it is refused. When it is stored as other than it was sent (a host without
+    its port, `grants.HOST_FORM_NOTES`), says so in `notes`."""
     if not isinstance(raw, dict):
         return NOT_AN_ITEM
     if "setting" in raw:
@@ -246,13 +247,16 @@ def check_item(raw: Any) -> dict[str, Any] | str:
         return NO_REASON
     if len(reason) > MAX_REASON:
         return LONG_REASON
-    stored = _binding(raw["binding"]) if binding else _grant(raw)
+    said: list[str] = []
+    stored = _binding(raw["binding"]) if binding else _grant(raw, said)
     if isinstance(stored, str):
         return stored
     stored["reason"] = reason
     shown = setup.proposal_item(stored)
     if shown is None or setup.valid_item(shown) is None:
         return NOT_SHOWN
+    if notes is not None:
+        notes += said
     return stored
 
 
@@ -302,7 +306,7 @@ def _binding(channel: Any) -> dict[str, Any] | str:
     return {"binding": True, "pattern": channel}
 
 
-def _grant(raw: dict[str, Any]) -> dict[str, Any] | str:
+def _grant(raw: dict[str, Any], notes: list[str]) -> dict[str, Any] | str:
     """A grant as `grant <kind> <pattern> --persistent [--allows ...] [--expires ...]` takes it."""
     kind, pattern, allows, expires, follow = (
         raw.get("kind"),
@@ -335,7 +339,7 @@ def _grant(raw: dict[str, Any]) -> dict[str, Any] | str:
     # The agent's own, stricter rule first: the grant command's refusal would offer it forms it may not propose.
     if kind.lower() == "destination" and _too_broad(pattern):
         return BROAD
-    parsed = grants.parse_grant(" ".join(words), lambda sub: sub)
+    parsed = grants.parse_grant(" ".join(words), lambda sub: sub, notes)
     if isinstance(parsed, str):
         return parsed or NOT_A_GRANT
     if parsed["kind"] == "credential" and _value_shaped(parsed["pattern"].partition("@")[0]):
@@ -379,9 +383,13 @@ def _value_shaped(name: str) -> bool:
     return Redactor("standard", "").string(name) != name
 
 
-def check(args: Any) -> tuple[list[dict[str, Any]], list[tuple[int, str]]] | str:
-    """(stored items, [(item number, why)] for those refused), or why the whole call is refused. Items sent as JSON
-    text read as the list it holds, as Hermes's own coercion to the schema's types would read them."""
+Checked = tuple[list[dict[str, Any]], list[tuple[int, str]], list[tuple[int, str]]]
+
+
+def check(args: Any) -> Checked | str:
+    """(stored items, [(item number, why)] for those refused, [(item number, note)] for those stored as other than
+    they were sent), or why the whole call is refused. Items sent as JSON text read as the list it holds, as Hermes's
+    own coercion to the schema's types would read them."""
     items = args.get("items") if isinstance(args, dict) else None
     if isinstance(items, str):
         try:
@@ -394,17 +402,26 @@ def check(args: Any) -> tuple[list[dict[str, Any]], list[tuple[int, str]]] | str
         return TOO_MANY
     ok: list[dict[str, Any]] = []
     refused: list[tuple[int, str]] = []
+    notes: list[tuple[int, str]] = []
     for i, raw in enumerate(items, 1):
-        got = check_item(raw)
+        said: list[str] = []
+        got = check_item(raw, said)
         if isinstance(got, str):
             refused.append((i, got))
         else:
             ok.append(got)
-    return ok, refused
+            notes += [(i, note) for note in said]
+    return ok, refused, notes
 
 
-def reply(added: int, refused: list[tuple[int, str]], cmd: Cmd) -> str:
-    """What the agent hears: how many were added and where the owner reviews them, and the items not added."""
+def reply(
+    added: int,
+    refused: list[tuple[int, str]],
+    cmd: Cmd,
+    notes: list[tuple[int, str]] | None = None,
+) -> str:
+    """What the agent hears: how many were added and where the owner reviews them, what was stored as other than it
+    was sent, and the items not added."""
     if added:
         lines = [
             f"Added {added} item{'' if added == 1 else 's'} to Sentrook's setup list. Ask the owner to send "
@@ -412,6 +429,7 @@ def reply(added: int, refused: list[tuple[int, str]], cmd: Cmd) -> str:
         ]
     else:
         lines = ["Nothing was added to Sentrook's setup list."]
+    lines += [f"- Item {i}: {note}" for i, note in notes or []]
     if refused:
         n = len(refused)
         lines.append(f"{n} item{'' if n == 1 else 's'} not added:")
@@ -486,7 +504,7 @@ def _save_locked(
 
 def propose(
     state_dir: Path,
-    checked: tuple[list[dict[str, Any]], list[tuple[int, str]]] | str,
+    checked: Checked | str,
     ref: str,
     now: datetime,
     cmd: Cmd,
@@ -497,7 +515,7 @@ def propose(
     traffic log records of it."""
     if isinstance(checked, str):
         return checked, {"outcome": "refused", "reason": "invalid", "items": 0}
-    ok, refused = checked
+    ok, refused, notes = checked
     log: dict[str, Any] = {"items": len(ok), "rejected": len(refused)}
     if not ok:
         return reply(0, refused, cmd), {"outcome": "none", **log}
@@ -505,7 +523,7 @@ def propose(
     if saved is None:
         return NOT_SAVED, {"outcome": "error", "reason": "proposals file unreadable", **log}
     pid, replaced = saved
-    return reply(len(ok), refused, cmd), {
+    return reply(len(ok), refused, cmd, notes), {
         "outcome": "stored",
         "proposal": pid,
         **({"unchecked": True} if unchecked else {}),
