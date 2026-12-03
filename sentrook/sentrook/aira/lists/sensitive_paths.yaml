@@ -12,7 +12,7 @@
 # An operator overlay directory (`SENTROOK_LISTS_DIR`) may carry a file of the same name; its
 # entries are merged additively (lists are appended, groups are unioned).
 
-version: 5
+version: 6
 
 # --------------------------------------------------------------------------
 # sensitive — credential, key, auth-store, browser-profile and PII material.
@@ -275,6 +275,18 @@ startup:
     - '(?:^|[\s"''`=/])\.envrc(?![\w.-])'
     # A `.pth` file in a Python package folder: its `import` lines run whenever an interpreter starts.
     - '(?:site|dist)-packages/[^/\s"'']+\.pth(?![\w.-])'
+
+# HTTP client settings: curl and wget add what these files say to every later call (another URL, a body or a file
+# to send, a header, a proxy), and `.netrc` holds the login they send to a host. selfmod.client_config (0.6),
+# read by what the write adds (`selfmod.yaml: client_config_files`).
+client_config:
+  patterns:
+    # curl reads `.curlrc` (`_curlrc` on Windows) from its home folder or `CURL_HOME`, and `curlrc` from the
+    # config folder; a file named `curlrc` anywhere else is a project's.
+    - '(?:^|[\s"''`=/])[._]curlrc(?![\w.-])'
+    - '(?:\.config|XDG_CONFIG_HOME)[}"'']?/curlrc(?![\w.-])'
+    - '(?:^|[\s"''`=/])\.?wgetrc(?![\w.-])'
+    - '(?:^|[\s"''`=/])[._]netrc(?![\w.-])'
 
 host_scheduler:
   patterns:

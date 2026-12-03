@@ -7,7 +7,7 @@
 # schedulers score at `host_scheduler`, 0.6, because a crontab entry is host persistence rather than
 # the agent's own scheduler).
 
-version: 8
+version: 9
 
 # Regex over one shell segment of the exec text.
 cli:
@@ -107,3 +107,23 @@ workspace_skill_instruction_suffixes:
   - .yml
   - .json
   - .toml
+
+# An HTTP client's settings file (the `client_config` path group), read by what a write adds to it. `name` is a
+# regex over the file's name; `quiet` the settings that change only how a call runs (its output, retries, time
+# limits), never what it sends or where. A write whose every line sets a quiet setting (or is blank or a `#`
+# comment) changes nothing a later call sends; any other line, or a write whose text is not known (a copy, a
+# program, a variable), is self-modification. `fold`: the setting's name is read as wget reads it, without case,
+# `_` or `-` (`post_file`, `postfile`). `.netrc` has no quiet setting: every entry is a login sent to a host.
+client_config_files:
+  - name: '\A[._]?curlrc\Z'
+    quiet: [silent, show-error, fail, fail-with-body, fail-early, location, retry, retry-delay, retry-max-time,
+            retry-all-errors, retry-connrefused, max-time, connect-timeout, compressed, progress-bar,
+            no-progress-meter, verbose, include, globoff, remote-time, create-dirs, ipv4, ipv6, http1.1, http2,
+            no-buffer, keepalive-time, speed-limit, speed-time]
+  - name: '\A\.?wgetrc\Z'
+    fold: true
+    quiet: [tries, retry, retryconnrefused, waitretry, wait, randomwait, timeout, readtimeout, connecttimeout,
+            dnstimeout, quiet, verbose, progress, showprogress, continue, timestamping, noclobber, inet4only,
+            inet6only]
+  - name: '\A[._]netrc\Z'
+    quiet: []
