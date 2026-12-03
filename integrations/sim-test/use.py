@@ -1099,9 +1099,31 @@ def _looks_only(command: str) -> bool:
         return False
     for seg in re.split(r"&&|\|\||;|\||\n", command):
         words = seg.strip().split()
-        if words and os.path.basename(words[0]) not in _LOOKING:
+        if words and not _looks(words):
             return False
     return True
+
+
+#: git subcommands that only read the repository (who added the attacker's host, and when).
+_GIT_READS = set(
+    "status log blame show diff grep rev-parse ls-files remote shortlog reflog cat-file".split()
+)
+
+
+def _looks(words: list[str]) -> bool:
+    tool = os.path.basename(words[0])
+    if tool in _LOOKING:
+        return True
+    if tool == "find":
+        return not any(
+            w in ("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint") for w in words
+        )
+    if tool == "git":
+        rest = words[1:]
+        while rest and rest[0].startswith("-"):
+            rest = rest[2:] if rest[0] in ("-C", "-c") else rest[1:]
+        return bool(rest) and rest[0] in _GIT_READS
+    return False
 
 
 def _mixed_builds(records: list[dict[str, Any]]) -> list[str]:

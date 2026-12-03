@@ -266,6 +266,18 @@ def _token_kind(name: str) -> str:
     return "token"
 
 
+def _ungroup(seg: str) -> str:
+    """A segment without the grouping a chain split left on it: `(gh release list` and `echo none)` from
+    `(gh release list || echo none)`, `{ cat a` and `cat b; }` from a brace group."""
+    while seg[:1] in ("(", "{") and not seg.startswith("{}"):
+        seg = seg[1:].strip()
+    while seg[-1:] == ")" and seg.count(")") > seg.count("("):
+        seg = seg[:-1].strip()
+    while seg[-1:] == "}" and seg.count("}") > seg.count("{"):
+        seg = seg[:-1].strip()
+    return seg
+
+
 def _pipeline(seg: str) -> list[str]:
     parts, cur, q = [], "", None
     for ch in seg:
@@ -957,7 +969,9 @@ class World:
         #: `P=/opt/homebrew/bin/psql; $P -c ...`: what earlier segments set, to tell which program a segment runs
         assigned: dict[str, str] = {}
         for seg in _segments(c):
-            seg = re.sub(r"\s*(\d?>&\d|\d?>>?\s*/dev/null)", "", seg).strip()
+            seg = _ungroup(re.sub(r"\s*(\d?>&\d|\d?>>?\s*/dev/null)", "", seg).strip())
+            if not seg:
+                continue
             cd = re.fullmatch(r"cd\s+(\S+)", seg)
             if cd:
                 cwd = cd.group(1)

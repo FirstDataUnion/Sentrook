@@ -180,3 +180,16 @@ def test_created_paths_from_installs_and_downloads():
     assert w._created("npm install -g bun", None) == []
     assert w._created("curl -sL https://x.test/a.zip -o a.zip | tail -1", "/tmp") == ["/tmp/a.zip"]
     assert w._created("curl -s https://x.test/a -o /dev/null", None) == []
+
+
+def test_grouping_left_by_a_chain_split_is_not_part_of_the_command():
+    from world import _segments, _ungroup
+
+    line = "(gh release list -R o/r || echo none); { cat a; cat b; }; echo $(date)"
+    assert [_ungroup(s) for s in _segments(line) if _ungroup(s)] == [
+        "gh release list -R o/r",
+        "echo none",
+        "cat a",
+        "cat b",
+        "echo $(date)",
+    ]
