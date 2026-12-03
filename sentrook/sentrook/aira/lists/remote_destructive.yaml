@@ -74,7 +74,10 @@ cli:
     reason: remote.grant
 
 # MCP / other tool names. Regex over the tool name; a namespace prefix (`gmail__`, `server.`) is
-# allowed before the match.
+# allowed before the match, so a verb must start the tool's own name (`resend_money_report` is no
+# payment). A host that names an MCP tool `mcp_<server>_<tool>` with single underscores (Hermes) is read
+# by the server name the call's provider gives: `mcp_gmail_delete_email` from the server `gmail` is the
+# tool `delete_email`, and `mcp_gmail_list_deleted` is `list_deleted`, which deletes nothing.
 tool_name_prefix: '(?:\A|__|[.:/])'
 tool_names:
   - pattern: '(?:delete|remove|destroy|purge|drop|wipe|erase)_\w+'

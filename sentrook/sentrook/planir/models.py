@@ -74,6 +74,10 @@ class Channel(TolerantStrEnum):
     TELEGRAM = "telegram"
     SLACK = "slack"
     EMAIL = "email"
+    #: Channels whose senders anyone can claim to be, like email.
+    SMS = "sms"
+    IRC = "irc"
+    NTFY = "ntfy"
     WEBHOOK = "webhook"
     OTHER = "other"
 

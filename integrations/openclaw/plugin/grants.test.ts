@@ -8,12 +8,14 @@ import { afterEach, beforeEach, test } from "node:test";
 import { clearScanTokenCache } from "./auth.ts";
 import { helpText, OWNER_SUBCOMMANDS } from "./commands.ts";
 import {
+  CLOUD_APEXES,
   credentialPatternOk,
   destinationOk,
   nothingLiteral,
   providerOk,
   providerPattern,
   resolveConfig,
+  SHARED_HOSTING,
   wildcardDomainOk,
 } from "./config.ts";
 import * as grants from "./grants.ts";
@@ -31,8 +33,10 @@ import { bindingProblem, callCwd, callPlatform, providerFor, relevantGrants, ses
 const FIXTURES = fileURLToPath(new URL("../../fixtures/grants/", import.meta.url));
 const NOW = new Date("2026-10-29T12:00:00Z");
 const CMD = (s: string) => `/sentrook-${s}`;
-const S1 = sessionRef("S1");
-const S2 = sessionRef("S2");
+/** The install salt each test pins (the id-refs fixture's), so the session refs below, and the fixtures', are known. */
+const TEST_SALT = "golden-salt";
+const S1 = sessionRef("S1", TEST_SALT);
+const S2 = sessionRef("S2", TEST_SALT);
 const NOTE = " Cron jobs, subagents and other chats need a --persistent grant (add --expires to end it).";
 const golden = (name: string) =>
   readFileSync(path.join(FIXTURES, name), "utf8").replace(/\n+$/, "").replaceAll("{bind}", "/sentrook-bind");
@@ -55,6 +59,8 @@ let scans: any[] = [];
 beforeEach(() => {
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
   const dir = mkdtempSync(path.join(tmpdir(), "sentrook-grants-"));
+  mkdirSync(path.join(dir, "sentrook"), { recursive: true });
+  writeFileSync(path.join(dir, "sentrook", "salt"), TEST_SALT);
   Object.assign(process.env, {
     OPENCLAW_STATE_DIR: dir,
     SENTROOK_DEV_ENDPOINTS: "1",
@@ -1038,6 +1044,14 @@ for (const c of CLOUD_APEX.taken) {
     assert.deepEqual(grants.parseGrant(`credential ${c.typed}`, CMD), { kind: "credential", pattern: c.pattern, scope: "persistent" });
   });
 }
+
+test("the shared-domain lists are the ones the scanner and the Hermes plugin keep", () => {
+  // A wildcard on a suffix many owners share, or directly on a cloud's shared service domain, is refused alike on
+  // every host; the lists live in the shared fixtures so the three copies cannot drift.
+  const shared = JSON.parse(readFileSync(path.join(FIXTURES, "shared-domains.json"), "utf8"));
+  assert.deepEqual([...SHARED_HOSTING].sort(), [...shared.shared_hosting].sort());
+  assert.deepEqual([...CLOUD_APEXES].sort(), [...CLOUD_APEX.apexes].sort());
+});
 
 test("naming a session makes a credential grant a session grant", () => {
   const parsed = grants.parseGrant("credential EXAMPLE_API_KEY@api.example.invalid --session s_0123456789ab", CMD);
