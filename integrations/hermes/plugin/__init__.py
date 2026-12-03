@@ -1434,6 +1434,8 @@ def _report_text(cfg: PluginConfig, env: dict[str, str], days: int, now: datetim
         "setup_applied_at": applied.isoformat()
         if (applied := setup.applied_at(cfg.state_dir))
         else None,
+        "setup_last_apply": setup.last_apply(cfg.state_dir),
+        "setup_screen": setup.screen_waiting(cfg.state_dir, now),
         "approval_routes": _approval_routes(cfg),
     }
     data = grants.load(cfg.state_dir)
@@ -2850,6 +2852,8 @@ def register(ctx: Any) -> None:
     ep = cfg.endpoints
     try:
         _capturing(cfg, _state(cfg)[0])
+        # Local retention: old session, turn and conversation files and entries, expired grants (`Store.prune`).
+        _state(cfg)[0].prune(force=True)
     except Exception as exc:  # noqa: BLE001
         logger.warning("sentrook state not readable at startup: %s", exc)
 

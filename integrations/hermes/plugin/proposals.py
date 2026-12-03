@@ -97,6 +97,21 @@ VALUE_NAME = (
     "The credential name looks like a key's value, not its name: give the variable name, such as "
     "MY_SERVICE_TOKEN, never the key itself."
 )
+#: Files agents follow as instructions, by name (the spelling the hint uses).
+INSTRUCTION_FILES = (
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    "copilot-instructions.md",
+    ".cursorrules",
+    ".windsurfrules",
+    ".clinerules",
+)
+INSTRUCTION_FILE = (
+    "{name} is an instruction file: a file grant on it does not stop Sentrook counting what you read there as "
+    "outside content. If the owner writes and maintains the folder it is in, propose that folder as a folder item "
+    "instead, so reading their instructions doesn't count as outside content; the owner decides."
+)
 #: Characters that make a pattern match more than one name.
 _WILDCARD = re.compile(r"[*?\[\]]")
 
@@ -414,14 +429,29 @@ def check(args: Any) -> Checked | str:
     return ok, refused, notes
 
 
+def instruction_file(item: dict[str, Any]) -> str | None:
+    """The instruction file a `file` item names (`~/x/AGENTS.md`), in the hint's spelling; None for anything else."""
+    if item.get("kind") != "file" or not isinstance(item.get("pattern"), str):
+        return None
+    last = item["pattern"].rstrip("/").rsplit("/", 1)[-1].lower()
+    return next((n for n in INSTRUCTION_FILES if n.lower() == last), None)
+
+
+def file_hints(items: list[dict[str, Any]]) -> list[str]:
+    """A hint for each instruction file a stored `file` item names: a folder item is what keeps its reads the owner's."""
+    names = dict.fromkeys(n for n in map(instruction_file, items) if n)
+    return [INSTRUCTION_FILE.format(name=n) for n in names]
+
+
 def reply(
     added: int,
     refused: list[tuple[int, str]],
     cmd: Cmd,
     notes: list[tuple[int, str]] | None = None,
+    hints: list[str] | None = None,
 ) -> str:
     """What the agent hears: how many were added and where the owner reviews them, what was stored as other than it
-    was sent, and the items not added."""
+    was sent, any hint on what was added, and the items not added."""
     if added:
         lines = [
             f"Added {added} item{'' if added == 1 else 's'} to Sentrook's setup list. Ask the owner to send "
@@ -430,6 +460,7 @@ def reply(
     else:
         lines = ["Nothing was added to Sentrook's setup list."]
     lines += [f"- Item {i}: {note}" for i, note in notes or []]
+    lines += hints or []
     if refused:
         n = len(refused)
         lines.append(f"{n} item{'' if n == 1 else 's'} not added:")
@@ -523,7 +554,7 @@ def propose(
     if saved is None:
         return NOT_SAVED, {"outcome": "error", "reason": "proposals file unreadable", **log}
     pid, replaced = saved
-    return reply(len(ok), refused, cmd, notes), {
+    return reply(len(ok), refused, cmd, notes, file_hints(ok)), {
         "outcome": "stored",
         "proposal": pid,
         **({"unchecked": True} if unchecked else {}),

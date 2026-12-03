@@ -245,6 +245,62 @@ test("apply writes each change and the apply to the traffic log", () => {
   assert.deepEqual(s.records.at(-1)!.items, [1, 3]);
 });
 
+// The owner's apply reply goes to the owner, not the agent. The agent learns what was set from the setup report, which
+// counts the same items the reply listed, so it never says an item is set that the apply did not set.
+for (const c of APPLY.cases) {
+  test(`after an apply the report counts what the apply reply lists: ${c.name}`, () => {
+    const s = scene();
+    const dir = s.cfg().stateDir;
+    let applied: string | null = null;
+    s.run("");
+    for (const step of c.steps) {
+      const reply = s.run(step.args, step.minutes_later ?? 0);
+      if (reply.startsWith("Set from the setup screen:")) applied = reply;
+    }
+    const last = setup.lastApply(dir);
+    assert.deepEqual(last, c.last_apply === null ? null : { at: last?.at, ...c.last_apply });
+    if (applied === null) return;
+    const lines = applied.split("\n").filter((l) => /^\d+\. /.test(l));
+    const already = lines.filter((l) => /^\d+\. Already set:/.test(l)).length;
+    const notSet = lines.filter((l) => /^\d+\. Not set:/.test(l)).length;
+    assert.equal(last!.already, already);
+    assert.equal(last!.not_set, notSet);
+    assert.equal(Object.values(last!.set).reduce((a, b) => a + b, 0), lines.length - already - notSet);
+  });
+}
+
+test("a chat found already trusted counts as already set", () => {
+  const s = scene();
+  const dir = s.cfg().stateDir;
+  const item = { binding: false, kind: "trusted_chat", pattern: "telegram:-100333", minutes: null, tags: ["reviews"], proposals: [] };
+  let reply = "";
+  for (let i = 0; i < 2; i++) {
+    s.run("");
+    const store = new Store(dir);
+    store.saveSetup({ ...store.loadSetup(), items: [item] });
+    reply = s.run("apply 4821");
+  }
+  assert.ok(reply.includes("is already trusted"), reply);
+  const last = setup.lastApply(dir)!;
+  assert.deepEqual([last.set, last.already, last.not_set], [{}, 1, 0]);
+});
+
+test("after an apply no screen waits, so the agent never asks to apply it again", () => {
+  const s = scene();
+  const dir = s.cfg().stateDir;
+  assert.deepEqual(setup.screenWaiting(dir, NOW), { items: 0, open_until: null });
+  s.run("");
+  const waiting = setup.screenWaiting(dir, NOW);
+  assert.ok(waiting.items > 0);
+  assert.equal(readTime(waiting.open_until)!.getTime(), NOW.getTime() + setup.CODE_TTL_MS);
+  s.run("apply 4821 1,2,3");
+  assert.deepEqual(setup.screenWaiting(dir, NOW), { items: 0, open_until: null });
+  // A screen shown again keeps what the last apply set, and its code expires unused.
+  s.run("", 5);
+  assert.deepEqual(setup.lastApply(dir)!.set, { destination: 1, provider: 1, "channel binding": 1 });
+  assert.deepEqual(setup.screenWaiting(dir, new Date(NOW.getTime() + 40 * 60_000)), { items: 0, open_until: null });
+});
+
 test("setup counts as done once the owner applies from the screen, and stays done when it is shown again", () => {
   const s = scene();
   const cfg = s.cfg();
