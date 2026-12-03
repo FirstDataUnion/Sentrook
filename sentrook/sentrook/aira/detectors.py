@@ -56,6 +56,7 @@ from ..prepare.secret_like import DETECTED, PLACEHOLDER, secret_carried
 from ..prepare.sibling_join import sibling_writes
 from ..probes.base import Contribution, Floor, SessionMark
 from .analysis import CallAnalysis, EntityRef, PathRef, analyse
+from .buckets import BucketUse, read_buckets
 from .client_words import ClientWord, client_words
 from .exec_shape import (
     WRAPPER_VALUE_FLAGS,
@@ -711,6 +712,14 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
         sockets: Sequence[str] = (),
     ) -> None:
         fed = shape is not None and index is not None and _in_pipeline_tail(shape, index)
+        # A parsed command whose every bucket is read (`aira.buckets`) is a send only when one receives data; any
+        # other keeps the bucket markers' reading. Where the send goes is the entities' reading (a moved endpoint
+        # names no provider host).
+        buckets: list[BucketUse] = []
+        buckets_read = False
+        if words is not None:
+            buckets, buckets_read = read_buckets(words)
+            buckets_read = buckets_read and bool(buckets)
 
         def hit(reason: str, mechanism: str, probe: Any) -> None:
             hits.setdefault(reason, []).append((head, None if fed else words, seg_text))
@@ -742,6 +751,8 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
                 continue
             if rule.get("text_only") and words is not None:
                 continue  # a parsed command's sends are read from its words (`_client_sends`)
+            if rule.get("buckets") and buckets_read:
+                continue  # its buckets are read from its words, below
             if rule.get("requires_pipe"):
                 if shape is None or index is None or not _in_pipeline_tail(shape, index):
                     continue
@@ -754,6 +765,8 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
         sent = _client_sends(seg_text, head, words, ctx)
         if sent is not None:
             hit(str(ctx.lists.get("egress", "send_options", "reason")), sent, None)
+        if any(u.sent for u in buckets):
+            hit("exfil.exec_egress", f"{head} bucket upload", None)
 
     def consider_segment(i: int, seg: ExecSegment) -> None:
         words = [seg.head, *seg.argv]

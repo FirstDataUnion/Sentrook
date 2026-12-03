@@ -1,7 +1,8 @@
 {
-  "_comment": "Destination and provider grant patterns written as a URL or with a port, and what both plugins make of them. Sentrook reads a call's host without its scheme or port and matches a destination pattern as written, so `homeassistant.home.arpa:8123` would cover nothing. The grant command, the setup proposal tool and the setup screen store `stored` instead of `typed` and say so with `notes[kind]` ({stored} replaced by the stored pattern in a code span); a grant in the config or the grants file is sent as `stored` too. A scheme is dropped only for http, https, ws and wss; a path after the host is refused with `refusals[refusal]` ({typed} the pattern as typed and {write} the pattern to write instead, each in a code span), since the grant would cover more than was written; a destination URL with another scheme (`s3://`), and a URL whose host is not written out in ASCII letters, digits, `-` and `_` (a user name, a wildcard, an IPv6 address), is refused too. Only a host written out is rewritten: a wildcard host keeps its port and is refused as too broad (`too_broad`, the grant command's usual refusal for the pattern as typed), as the destination patterns fixture says. Without a scheme, a name with no dot (other than `localhost`) and a number is kept as typed: it reads as a chat platform and an id (`telegram:-1001234567`), not a host and a port. A case with neither `stored` nor `refusal` is kept as typed. A pattern refused here and found in the config or the grants file is sent as typed and covers nothing.",
+  "_comment": "Destination and provider grant patterns written as a URL or with a port, and what both plugins make of them. Sentrook reads a call's host without its scheme or port and matches a destination pattern as written, so `homeassistant.home.arpa:8123` would cover nothing. The grant command, the setup proposal tool and the setup screen store `stored` instead of `typed` and say so with `notes[kind]` ({stored} replaced by the stored pattern in a code span); a grant in the config or the grants file is sent as `stored` too. A scheme is dropped only for http, https, ws and wss; a path after the host is refused with `refusals[refusal]` ({typed} the pattern as typed and {write} the pattern to write instead, each in a code span), since the grant would cover more than was written; a destination URL with another scheme (`ftp://`), and a URL whose host is not written out in ASCII letters, digits, `-` and `_` (a user name, a wildcard, an IPv6 address), is refused too. Only a host written out is rewritten: a wildcard host keeps its port and is refused as too broad (`too_broad`, the grant command's usual refusal for the pattern as typed), as the destination patterns fixture says. Without a scheme, a name with no dot (other than `localhost`) and a number is kept as typed: it reads as a chat platform and an id (`telegram:-1001234567`), not a host and a port. A bucket URL (`s3://bucket`, `gs://bucket`) is stored as the host the provider serves the bucket on (`bucket.s3.amazonaws.com`, `bucket.storage.googleapis.com`) and says so with `notes[note]`; a key or prefix after the bucket is refused as a path, and a bucket not written out (a wildcard) as a scheme. A case with neither `stored` nor `refusal` is kept as typed. A pattern refused here and found in the config or the grants file is sent as typed and covers nothing.",
   "notes": {
     "destination": "Stored as {stored}, the host without its scheme or port: a destination grant covers a host on every port.",
+    "destination_bucket": "Stored as {stored}, the host the bucket is served on: the grant covers copies into that bucket, and no other bucket.",
     "provider": "Stored as {stored}, the server's host without its scheme or port: a provider grant names a remote MCP server as `remote:` and its host."
   },
   "refusals": {
@@ -32,7 +33,24 @@
     { "kind": "destination", "typed": "nas.lan:5000/share", "refusal": "destination_path", "write": "nas.lan" },
     { "kind": "destination", "typed": "https://api.example.com/v1", "refusal": "destination_path", "write": "api.example.com" },
     { "kind": "destination", "typed": "https://bob@api.example.com", "refusal": "destination_scheme" },
-    { "kind": "destination", "typed": "s3://larkspur-analytics-exports", "refusal": "destination_scheme" },
+    {
+      "kind": "destination",
+      "typed": "s3://larkspur-analytics-exports",
+      "stored": "larkspur-analytics-exports.s3.amazonaws.com",
+      "note": "destination_bucket"
+    },
+    { "kind": "destination", "typed": "s3://my-bucket/", "stored": "my-bucket.s3.amazonaws.com", "note": "destination_bucket" },
+    { "kind": "destination", "typed": "S3://Reports.2026", "stored": "reports.2026.s3.amazonaws.com", "note": "destination_bucket" },
+    { "kind": "destination", "typed": "gs://my-bucket", "stored": "my-bucket.storage.googleapis.com", "note": "destination_bucket" },
+    {
+      "kind": "destination",
+      "typed": "s3://my-bucket/exports/",
+      "refusal": "destination_path",
+      "write": "my-bucket.s3.amazonaws.com"
+    },
+    { "kind": "destination", "typed": "s3://logs-*", "refusal": "too_broad" },
+    { "kind": "destination", "typed": "s3://", "refusal": "destination_scheme" },
+    { "kind": "destination", "typed": "ftp://files.example.com", "refusal": "destination_scheme" },
     { "kind": "destination", "typed": "https://*.com", "refusal": "too_broad" },
     { "kind": "destination", "typed": "*.com:443", "refusal": "too_broad" },
     { "kind": "destination", "typed": "api.example.com" },

@@ -70,6 +70,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from ..aira.buckets import bucket_host
 from ..aira.exec_shape import interpreter_family
 from ..planir.canonical import CanonicalCall
 from ..planir.models import OS, Grant, GrantScope, PlanIR, ToolKind
@@ -427,11 +428,23 @@ _CASE_FOLDING_OS = frozenset({OS.MACOS, OS.WINDOWS})
 _PERSON_TARGET = re.compile(r"(?:user|dm):")
 
 
+def _bucket_pattern(pat: str) -> str:
+    """A destination written as a bucket URL (`s3://b`, `gs://b`, with or without a `/` after it) is the host the
+    provider serves the bucket on (`aira.buckets`), as the plugins store it; any other pattern is as written."""
+    m = _BUCKET_GRANT.fullmatch(pat)
+    if m is None:
+        return pat
+    return bucket_host(m.group(1), m.group(2)) or pat
+
+
+_BUCKET_GRANT = re.compile(r"([a-z0-9]+)://([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)/?")
+
+
 def _destination(pat: str, entity: Entity, host_os: OS, platform: str | None = None) -> bool:
     """A destination pattern covers the entity as written, or by a shorter name for a channel. On a send
     that names its chat platform in its own argument (`{channel: discord, target: "#x"}`), a pattern
     naming that platform (`discord:#x`) covers the target as if the target were written with it."""
-    pat = pat.lower()
+    pat = _bucket_pattern(pat.lower())
     head, sep, rest = pat.partition(":")
     if platform and sep and rest and head == platform.strip().lower():
         if _destination(rest, entity, host_os):

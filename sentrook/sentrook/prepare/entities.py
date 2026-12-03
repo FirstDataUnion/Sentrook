@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 import idna
 
 from ..aira import linear_search
+from ..aira.buckets import BucketUse, shell_bucket_uses
 from ..aira.exec_shape import derive_exec_shape
 from ..aira.fetch_outputs import fetch_output_files
 from ..aira.lists import load_lists
@@ -3488,6 +3489,22 @@ def working_dirs(call: CanonicalCall, *, home: str | None, workspace_root: str |
     )
 
 
+def _bucket_uses(command: str) -> list[BucketUse]:
+    """The buckets the command copies to or from (`aira.buckets`), read from its parse when it has one."""
+    if not _BUCKET_SCHEME.search(command) and "--bucket" not in command:
+        return []
+    shape = derive_exec_shape(command, load_lists().path_groups)
+    segments = (
+        [[seg.head, *seg.argv] for seg in shape.segments]
+        if shape.parse_ok and shape.segments
+        else None
+    )
+    return shell_bucket_uses(command, segments)
+
+
+_BUCKET_SCHEME = re.compile(r"(?i)\b(?:s3|gs)://")
+
+
 def extract_exec(
     command: str,
     *,
@@ -3572,6 +3589,12 @@ def extract_exec(
             else:
                 found.append(Found(EntityKind.HOST, h, h, Role.DATA_DESTINATION))
         found.append(Found(EntityKind.HOST, h, h, role))
+
+    if not inline_program and (reach is None or reach.network):
+        # A bucket is the host its provider serves it on: a copy into it sends there, one out of it fetches.
+        for use in _bucket_uses(command):
+            role = Role.DATA_DESTINATION if use.sent else Role.DATA_SOURCE
+            found.append(Found(EntityKind.HOST, use.host, use.display, role))
 
     for m in _EMAIL_RE.finditer(command):
         norm = normalise_recipient(m.group(1))

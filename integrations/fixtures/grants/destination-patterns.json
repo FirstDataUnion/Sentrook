@@ -130,6 +130,16 @@
       "target": "someone-else.herokuapp.com"
     },
     {
+      "typed": "my-bucket.s3.amazonaws.com",
+      "ok": true,
+      "target": "my-bucket.s3.amazonaws.com"
+    },
+    {
+      "typed": "my-bucket.storage.googleapis.com",
+      "ok": true,
+      "target": "my-bucket.storage.googleapis.com"
+    },
+    {
       "typed": "*.s3.amazonaws.com",
       "ok": false,
       "target": "someone-elses-bucket.s3.amazonaws.com"
