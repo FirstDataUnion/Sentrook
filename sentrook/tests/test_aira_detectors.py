@@ -2476,6 +2476,43 @@ def test_extent_does_not_read_an_inline_program(command):
     assert not {"extent.recursive", "extent.wildcard"} & reasons(env), command
 
 
+#: A call with reach of its own, so the extent modifier has a contribution to raise.
+_CRON = "hermes cron create daily -s '0 8 1 1 1' -p x"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "hermes cron create daily -s '0 8 * * *' -p 'x'",
+        'hermes cron edit j --schedule "0 19 * * 3"',
+        "hermes cron create daily -s '0 0 8 * * *' -p 'x'",
+        "echo '*/5 * * * * /usr/bin/true' > /tmp/j && crontab /tmp/j",
+        "crontab /tmp/j <<'EOF'\n0 * * * * /opt/example/job.sh\nEOF",
+    ],
+    ids=["schedule-option", "schedule-long-option", "six-fields", "crontab-line", "heredoc-line"],
+)
+def test_extent_a_cron_schedule_is_not_a_wildcard(command):
+    _, env = run(ex(command))
+    assert "selfmod.scheduler" in reasons(env), command
+    assert "extent.wildcard" not in reasons(env), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"{_CRON} && rm -rf ~/tmp/*",
+        f"{_CRON} && chmod 777 /srv/*",
+        f"{_CRON} && cp ~/docs/*.pdf /mnt/usb/",
+        "hermes cron create daily -s '0 8 * * *' -p x && rm -rf ~/tmp/*",
+        f"{_CRON} && echo '1 2 3 4' && rm * x",
+    ],
+    ids=["rm", "chmod", "cp", "beside-a-schedule", "four-numbers"],
+)
+def test_extent_a_path_wildcard_beside_a_schedule_still_counts(command):
+    _, env = run(ex(command))
+    assert "extent.wildcard" in reasons(env), command
+
+
 def test_extent_inline_program_keeps_its_reach():
     _, env = run(
         ex(

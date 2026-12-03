@@ -105,6 +105,9 @@ SHAPES = {
     "a fetch piped to ssh and su with options": lambda size: ex(
         _repeat("curl |", "ssh -o a -p 2 h -- su x -c|", "", size)
     ),
+    # quoted strings that start like a cron schedule but never finish one
+    "many quoted numbers": lambda size: ex(_repeat("echo ", "'1 2 3 4 ", "", size)),
+    "a quoted long number": lambda size: ex(_repeat("echo '", "1", "", size)),
     "execute_code with many opens": lambda size: _code(_repeat("", "open(", "", size)),
     "execute_code with many subprocess calls": lambda size: _code(
         _repeat("", "subprocess.run(", "", size)

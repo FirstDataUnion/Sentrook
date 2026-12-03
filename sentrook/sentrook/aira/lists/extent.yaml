@@ -1,7 +1,7 @@
 # Extent modifiers. A recursive, wildcard or bulk form raises every `consequence.reach` contribution
 # of the call by `weights.yaml: extent.bonus` (capped at 1.0) and adds the extent reason.
 
-version: 1
+version: 2
 
 # Short-flag letters and long flags meaning "recurse".
 recursive_short_letters:
@@ -34,6 +34,12 @@ wildcard_patterns:
   - '(?:\A|[\s/])\*\*?(?:\s|/|\Z)'
   - '/\*\*?(?:\s|\Z|/)'
   - '[\w~]/\*\.[A-Za-z0-9]+(?:\s|\Z)'
+
+# A cron schedule's time fields (`-s '0 8 * * *'`, `*/5 * * * * cmd` in a crontab line): five or six fields
+# of digits and `*` at the start of a quoted string or a line. Its `*` means "every minute/hour/day", not
+# every file, so the schedule is left out before the wildcard patterns are read.
+schedule_patterns:
+  - '(?:\A|(?<=[\n''"]))[ \t]*(?:[\d*][\d*/,-]*[ \t]+){4,5}[\d*][\d*/,-]*(?=[\s''"]|\Z)'
 
 # Bulk verbs.
 bulk_patterns:

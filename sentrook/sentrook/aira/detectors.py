@@ -6557,6 +6557,9 @@ def apply_extent(findings: list[Finding], a: CallAnalysis, ctx: Context) -> list
             reasons.append("extent.recursive")
         shell_text = _without_inline_programs(a.command or "", shape, lists)
         command_no_urls = _URL_RE.sub(" ", shell_text)
+        # A cron schedule's `*` fields are times, not files.
+        for rx in lists.patterns("extent", "schedule_patterns"):
+            command_no_urls = rx.sub(" ", command_no_urls)
         if _match_any(lists.patterns("extent", "wildcard_patterns"), command_no_urls):
             reasons.append("extent.wildcard")
         if _match_any(lists.patterns("extent", "bulk_patterns"), shell_text):
