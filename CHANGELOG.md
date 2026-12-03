@@ -1657,3 +1657,10 @@ One denied, blocked or timed-out call to a host made every later call to it the 
 - A denied step's consequence carries only to the same kind of action: a denied plain read (no URL query, variable or request data) never carries to a write or a send.
 - Left: a GET whose URL holds `$SECRET` is a read for retry purposes (the send rules judge it); an unqualified SQL function or `DO` block that writes cannot be seen from its name.
 - Tests: `test_retry_network_reads`.
+
+### Grants: no wildcard on a Google Cloud or Azure shared domain (2026-12-03)
+A wildcard on `*.amazonaws.com` or an AWS region was refused, but the same breadth on Google Cloud and Azure was taken: `*.googleapis.com`, `*.azure.com` and `*.azure.net` cover every service and many customers' endpoints, and `*.run.app` or `*.cloudfunctions.net` every customer's app, so a credential grant written that way let the key go to anyone's app there.
+- `credential_home.CLOUD_APEXES`: a wildcard directly on a cloud's shared domain (`amazonaws.com`, `amazonaws.com.cn`, `on.aws`, `googleapis.com`, `azure.com`, `azure.net`, `windows.net`) is too broad; `SHARED_HOSTING` gains `cloudfunctions.net`, `run.app`, `azurestaticapps.net`, `cloudapp.azure.com` and `storage.googleapis.com`. Credential and destination grants read a wildcard host the same way, so both are refused; a wildcard under the customer's own name (`*.myproject.appspot.com`, `*.myaccount.blob.core.windows.net`) is still taken. A link on `azure.com` or `azure.net` is no longer read as on the same service as a credential's home there.
+- Both plugins refuse the same patterns; the lists live in `integrations/fixtures/grants/shared-domains.json` and the cloud-apex fixture, and the scanner and both plugin suites check their copies against them. Both install guides say so.
+- Tests: refused and taken cases in the shared `credential-patterns.json` and `destination-patterns.json` (scanner and both plugins), and a check that each copy of the lists matches the fixtures.
+

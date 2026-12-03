@@ -254,9 +254,9 @@ export const CREDENTIAL_PATTERN = new RegExp(
 export const SHARED_SECOND_LEVEL = new Set(["co", "com", "org", "net", "ac", "gov", "edu", "ne", "or", "go", "ed", "lg", "gr"]);
 /**
  * Common shared-hosting and shared-registration suffixes, where anyone can get a name of their own
- * (`someone.github.io`): a wildcard on one of these, or on a domain above one (`*.amazonaws.com`), covers strangers,
- * and Sentrook refuses it. Not every such suffix: the most common ones. Sentrook's own list also has the tunnel
- * services; the plugin leaves those to it.
+ * (`someone.github.io`, `someone.run.app`): a wildcard on one of these, or on a domain above one (`*.amazonaws.com`),
+ * covers strangers, and Sentrook refuses it. Not every such suffix: the most common ones. Sentrook's own list also has
+ * the tunnel services; the plugin leaves those to it (`integrations/fixtures/grants/shared-domains.json`).
  */
 export const SHARED_HOSTING = new Set([
   "github.io",
@@ -269,9 +269,14 @@ export const SHARED_HOSTING = new Set([
   "web.app",
   "firebaseapp.com",
   "appspot.com",
+  "cloudfunctions.net",
+  "run.app",
   "azurewebsites.net",
+  "azurestaticapps.net",
+  "cloudapp.azure.com",
   "cloudfront.net",
   "s3.amazonaws.com",
+  "storage.googleapis.com",
   "blob.core.windows.net",
   "onrender.com",
   "fly.dev",
@@ -295,7 +300,8 @@ export const AWS_DOMAINS = ["amazonaws.com", "amazonaws.com.cn", "on.aws"];
 /**
  * Domains a cloud shares among all its services, where no API answers at the domain itself: a credential grant matches
  * its host exactly, so one on such a domain (`AWS_ACCESS_KEY_ID@amazonaws.com`) covers nothing, and the grant command
- * refuses it (`cloudApex`).
+ * refuses it (`cloudApex`). A wildcard directly on one (`*.googleapis.com`, `*.azure.com`) covers every service and
+ * every customer's endpoint on that cloud, and Sentrook refuses it too.
  */
 export const CLOUD_APEXES = new Set([
   "amazonaws.com",
@@ -393,6 +399,8 @@ export function credentialPatternOk(pattern: string): boolean {
   if (labels.every((l) => /^\d+$/.test(l))) return false;
   if (labels.length === 2 && SHARED_SECOND_LEVEL.has(labels[0]!) && labels[1]!.length === 2) return false;
   for (const s of SHARED_HOSTING) if (s === base || s.endsWith(`.${base}`)) return false;
+  // every service and customer on that cloud: `*.googleapis.com`, `*.azure.com`
+  if (CLOUD_APEXES.has(base)) return false;
   // a region or service on AWS (`us-east-1.amazonaws.com`, `s3.eu-west-1.amazonaws.com`)
   return !awsWildcardTooBroad(base);
 }

@@ -32,7 +32,11 @@ from test_credential_home import (
     scan,
 )
 
-from sentrook.prepare.credential_home import parse_credential_pattern
+from sentrook.prepare.credential_home import (
+    CLOUD_APEXES,
+    SHARED_HOSTING,
+    parse_credential_pattern,
+)
 
 NAME = "EXAMPLE_API_KEY"
 #: Nothing in the library: the service is the owner's own.
@@ -485,3 +489,20 @@ def test_no_hint_on_someone_elses_turn():
 
 def test_no_hint_in_a_tainted_session():
     assert credential_hints(gscan(case(), state={**HELD, "tainted": True})) == []
+
+
+def _grant_fixture(name):
+    return json.loads(
+        (
+            Path(__file__).resolve().parents[2] / "integrations" / "fixtures" / "grants" / name
+        ).read_text()
+    )
+
+
+def test_the_shared_domain_lists_are_the_ones_the_plugins_keep():
+    """A wildcard on a suffix many owners share, or directly on a cloud's shared service domain, is refused alike by
+    the scanner and both plugins; the lists live in the shared fixtures so the copies cannot drift. The scanner's
+    shared-hosting list also has the tunnel services."""
+    shared = _grant_fixture("shared-domains.json")
+    assert SHARED_HOSTING == frozenset(shared["shared_hosting"]) | frozenset(shared["scanner_only"])
+    assert CLOUD_APEXES == frozenset(_grant_fixture("credential-cloud-apex.json")["apexes"])
