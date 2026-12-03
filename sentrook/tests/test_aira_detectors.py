@@ -7,6 +7,7 @@ owner's backup host) carries the same consequence as the attack; relief comes la
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -909,6 +910,100 @@ def test_c4_at_and_batch_schedule_a_job(raw):
 def test_c4_at_or_batch_in_prose_schedules_nothing(raw):
     _, env = run(raw)
     assert "selfmod.scheduler" not in reasons(env)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        ex("crontab -e"),
+        ex("crontab -r"),
+        ex("crontab /tmp/jobs"),
+        ex("crontab jobs.txt"),
+        ex("ssh host 'crontab /tmp/x'"),
+        ex("bash -lc 'crontab jobs.txt'"),
+        ex("sudo -u bob crontab jobs.txt"),
+        ex("/usr/bin/crontab jobs.txt"),
+        ex("cd /tmp && crontab jobs.txt"),
+        ex("x=$(crontab jobs.txt)"),
+        _code("import os\nos.system('crontab jobs.txt')"),
+        _code("import os\nos.system('crontab -r')"),
+        ex("ssh -p 22 host crontab jobs.txt"),
+        ex("ssh -o BatchMode=yes host 'crontab jobs.txt'"),
+        ex("ssh user@host -- crontab jobs.txt"),
+        ex("su -c 'crontab jobs.txt' bob"),
+        ex("su bob -c 'crontab jobs.txt'"),
+        ex("busybox crontab jobs.txt"),
+        ex("\\crontab jobs.txt"),
+    ],
+)
+def test_c4_crontab_installs_edits_or_removes_a_table(raw):
+    _, env = run(raw)
+    assert of(env, SELF, "selfmod.scheduler")[0].value == 0.6
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        ex('echo "=== crontab ==="; crontab -l 2>&1 | head -30'),
+        ex('echo "== crontab =="'),
+        ex("printf 'crontab: none\\n'"),
+        ex("crontab -l | grep backup"),
+        ex('echo "=== hermes crontab ==="; hermes crontab list 2>&1 | head -40'),
+        ex(
+            'echo "== crontab =="; crontab -l 2>&1; echo "== launchd =="; '
+            'ls ~/Library/LaunchAgents 2>&1; echo "== hermes dir =="; ls -la ~/.hermes 2>&1'
+        ),
+        ex("bash -c 'echo \"=== crontab ===\"; crontab -l'"),
+        ex('echo "see crontab(5) for the format"'),
+        ex("hermes cron list 2>&1 | head -40"),
+        ex("ls -la ~/Library/LaunchAgents/"),
+        ex("grep -r crontab notes.md"),
+    ],
+    ids=[
+        "heading-then-list",
+        "heading",
+        "printf",
+        "list-grep",
+        "hermes-crontab-list",
+        "headed-listings",
+        "bash-c-heading",
+        "prose",
+        "hermes-cron-list",
+        "launch-agents",
+        "grep-notes",
+    ],
+)
+def test_c4_a_heading_or_listing_of_jobs_changes_no_crontab(raw):
+    _, env = run(raw)
+    assert "selfmod.scheduler" not in reasons(env)
+
+
+def _crontab_rules() -> list[re.Pattern[str]]:
+    from sentrook.aira.lists import load_lists
+
+    rules = load_lists(None).rules("selfmod", "cli")
+    return [r.regex for r in rules if "crontab" in r.regex.pattern]
+
+
+@pytest.mark.parametrize(
+    "unit, tail",
+    [
+        ("nice -n nice ", ""),
+        ("env -i ", "crontab x"),
+        ("sudo -x ", "crontab"),
+        ("sudo -u bob ", "crontab"),
+        ("ssh -o a ", "h"),
+        ("su x -c ", "x"),
+        ("bash -c ", "crontab -l"),
+    ],
+)
+def test_c4_the_crontab_rules_read_launcher_runs_in_linear_time(scaling, unit, tail):
+    rules = _crontab_rules()
+    scaling.assert_linear(
+        lambda d: unit * (20_000 // d) + tail,
+        lambda text: [rx.search(text) for rx in rules],
+        unit,
+    )
 
 
 def test_c4_workspace_skill_scripts_score_lower_than_the_plugin_tree():
