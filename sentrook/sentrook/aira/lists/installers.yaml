@@ -97,6 +97,9 @@ stage_programs:
     stdin_flags: [-s]
     value_flags: [-o, +o, -O, +O, --rcfile, --init-file]
     bundle_letters: abefhiklmnprtuvxBCEHPT
+# Python modules that run the file given as their argument (`python3 -m runpy f`, `-m pdb f`): a
+# fetched file handed to one of these runs. Any other module only reads it (`-m json.tool f`).
+file_modules: [runpy, pdb, ipdb, pudb, cProfile, profile, trace, coverage, pyinstrument, IPython]
 # An inline program that runs its own input as code (`python3 -c "exec(sys.stdin.read())"`,
 # `bash -c "$(cat)"`) still runs the fetched bytes. A plain match on the program text: any of these
 # anywhere in it counts.

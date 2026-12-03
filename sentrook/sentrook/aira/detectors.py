@@ -63,7 +63,7 @@ from .lists import Lists, Rule, tool_name_match
 from .normalize import normalise_text
 from .path_classes import _URL_RE, locations_of
 from .sensitive_paths import basename_pattern
-from .stage_programs import inline_program, stage_runs_stdin
+from .stage_programs import inline_program, stage_runs_stdin, stage_script
 
 SENSITIVITY = "consequence.sensitivity"
 REACH = "consequence.reach"
@@ -1731,40 +1731,227 @@ def _fetch_to_shell(shape: ExecShape | None, ctx: Context) -> str | None:
     if shape.substitution and heads & fetch and heads & (shells | evals):
         return "substitution"
     # A fetch that saves to a file (`curl -o f URL`, `wget -qO f URL`); `-o -` is stdout, which the
-    # pipeline arm above has already decided.
+    # pipeline arm above has already decided, and `-o /dev/null` saves nothing.
     fetched_files = [
         path
         for s in shape.segments
         if s.head in fetch
         for path in fetch_output_files(s.head, s.argv, lists)
+        if path not in _NOT_SAVED
     ]
+    if not fetched_files:
+        return None
     # The fetched file run directly (`./helper.bin`): the parser reports the basename as the head.
     fetched_names = {os.path.basename(t.rstrip("/")) for t in fetched_files}
-    if fetched_files and any(
-        s.head in shells | interp
-        or (s.head == "chmod" and any("x" in f for f in [*s.flags, *s.positional[:1]]))
+    saved = _SavedFiles(set(fetched_files), fetched_names)
+    if any(
+        (s.head == "chmod" and any("x" in f for f in [*s.flags, *s.positional[:1]]))
         or (s.head in fetched_names and s.head not in fetch)
+        or (s.head in shells | interp and _runs_saved_file(s, saved, ctx))
         for s in shape.segments
     ):
         return "fetch_then_run"
+    # A saved file fed down a pipeline into a stage that runs its input (`cat f | sh`).
+    for stages in _stage_heads(shape):
+        for i, seg in enumerate(stages):
+            if any(saved.named_in(a) for a in seg.argv) and any(
+                _runs_piped_input(t, ctx) for t in stages[i + 1 :]
+            ):
+                return "fetch_then_run"
     return None
+
+
+#: Fetch outputs that keep nothing to run.
+_NOT_SAVED = frozenset({"-", "/dev/null", "/dev/stdout", "/dev/stderr"})
+_WORD_SPLIT = re.compile(r"[\s;&|()<>'\"`$=,]+")
+_STATEMENT_SPLIT = re.compile(r"[;\n]")
+#: Words that load and run the file named right after them (`require './x'`, `load 'x.rb'`,
+#: `import x`, `do './x.pl'`, `include 'x.php'`). Matched only as a whole word, so `json.load(…)`
+#: is not one.
+_LOADERS = frozenset(
+    "require require_relative require_once include include_once import from load do dofile "
+    "loadfile source __import__ execfile".split()
+)
+#: Calls that run a file named in their arguments (`runpy.run_path('f')`,
+#: `importlib.util.spec_from_file_location('m', 'f')`), matched by their last dotted part.
+_FILE_RUNNERS = frozenset(
+    "run_path run_module spec_from_file_location SourceFileLoader import_module exec_module "
+    "execfile".split()
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _SavedFiles:
+    """The files a command's fetches saved to, by path, basename and basename without extension."""
+
+    paths: set[str]
+    names: set[str]
+
+    def is_one(self, token: str) -> bool:
+        return token in self.paths or os.path.basename(token.rstrip("/")) in self.names
+
+    def named_in(self, text: str) -> bool:
+        """Whether a word of `text` (an argument, a program) is one of the saved files."""
+        return any(w and self.is_one(w) for w in _WORD_SPLIT.split(text))
+
+    def loaded_in(self, program: str) -> bool:
+        """Whether an inline program loads a saved file as code: a loader word right before its
+        name or its name without extension (`require('./x')`, `import x`), or a file-running call
+        within two words of it (`runpy.run_path('f')`)."""
+        stems = {os.path.splitext(n)[0] for n in self.names if os.path.splitext(n)[1]}
+        # A Python import statement loads every module it lists (`import os, i`, `import a as b, i`).
+        for statement in _STATEMENT_SPLIT.split(program):
+            words = [w for w in _WORD_SPLIT.split(statement) if w]
+            if words[:1] == ["import"] and stems & set(words[1:]):
+                return True
+        words = [w for w in _WORD_SPLIT.split(program) if w]
+        for i, w in enumerate(words):
+            base = os.path.basename(w.rstrip("/"))
+            if not (self.is_one(w) or base in stems):
+                continue
+            if i >= 1 and words[i - 1] in _LOADERS:
+                return True
+            if any(v.rsplit(".", 1)[-1] in _FILE_RUNNERS for v in words[max(0, i - 2) : i]):
+                return True
+        return False
+
+
+def _module_run(seg: ExecSegment) -> tuple[str, list[str]] | None:
+    """The module a `python3 -m MOD ARGS…` segment runs and the arguments after it, or None."""
+    for i, token in enumerate(seg.argv):
+        if token == "-m":
+            return (seg.argv[i + 1], seg.argv[i + 2 :]) if i + 1 < len(seg.argv) else None
+        if token.startswith("-m") and len(token) > 2:
+            return token[2:], seg.argv[i + 1 :]
+        if not token.startswith("-"):
+            return None
+    return None
+
+
+def _runs_saved_file(seg: ExecSegment, saved: _SavedFiles, ctx: Context) -> bool:
+    """Whether a shell or interpreter segment runs a file the command fetched: as its script
+    (`bash f`, `python3 -u f`), on stdin (`sh < f`), as a module (`python3 -m f` for `f.py`) or
+    through a module that runs a file (`python3 -m runpy f`), or from a program of its own that
+    names the file and runs code (`python3 -c "exec(open('f').read())"`, `node -e "require('./f')"`;
+    for a shell, any `-c` program or heredoc that names it). A program of its own that only reads
+    the file (`python3 -c "json.load(open('f'))"`, `python3 -m json.tool f`, a heredoc that parses
+    it) runs nothing fetched."""
+    lists = ctx.lists
+    script = stage_script(seg, lists)
+    if script is not None and saved.is_one(script):
+        return True
+    if seg.head in set(lists.strings("installers", "shell_heads")):
+        # A shell's program is shell: naming the file is enough (`bash -c '. f'`, `sh < f`).
+        return any(saved.named_in(t) for t in [*seg.argv, *seg.heredocs, *seg.stdin_files])
+    if script is not None:
+        return False
+    if stage_runs_stdin(seg, lists) and any(saved.is_one(f) for f in seg.stdin_files):
+        return True
+    module = _module_run(seg)
+    if module is not None:
+        name, args = module
+        stems = {os.path.splitext(n)[0] for n in saved.names}
+        runners = set(lists.strings("installers", "file_modules"))
+        return name.split(".", 1)[0] in stems or (
+            name in runners and any(saved.is_one(a) for a in args)
+        )
+    programs = [p for p in [inline_program(seg, lists)] if p is not None]
+    if not programs and stage_runs_stdin(seg, lists):
+        programs = list(seg.heredocs)
+    runs_code = lists.patterns("installers", "inline_stdin_exec_patterns")
+    return any(
+        saved.loaded_in(p) or (saved.named_in(p) and any(_found(rx, p) for rx in runs_code))
+        for p in programs
+    )
 
 
 def _text_fetch_to_shell(text: str, ctx: Context) -> re.Match[str] | None:
     """The text fallback, for fetch-to-shell shapes the command's parse does not show (inside a
-    quoted program, a decoded URL parameter). A match whose line parses as a pipeline goes through
-    the same stage check as the command, so a stage that brings its own program is silent here too;
-    one that does not parse still counts."""
+    quoted program, a decoded URL parameter). A match goes through the same stage check as the
+    command when its text parses as a pipeline, so a stage that brings its own program is silent
+    here too; one that does not parse still counts. A match outside quotes is read to the end of
+    its shell command (newlines inside quotes included, so a multi-line `python3 -c "…"` program
+    is whole); a match inside a quoted or heredoc program is read to the end of its line."""
+    quoted = _quoted_spans(text)
+    opens = [o for o, _ in quoted]
     for rx in ctx.lists.patterns("installers", "fetch_to_shell_patterns"):
+        covered = -1  # the end of the last command a silent parse read
         for m in _finditer(rx, text):
-            end = text.find("\n", m.start())
-            shape = derive_exec_shape(
-                text[m.start() : end if end >= 0 else None], ctx.lists.path_groups
-            )
-            if shape.parse_ok and shape.pipelines and _fetch_to_shell(shape, ctx) is None:
+            start = m.start()
+            k = bisect.bisect_right(opens, start) - 1
+            if k >= 0 and start < quoted[k][1]:
+                line_end = text.find("\n", start)
+                shape = derive_exec_shape(
+                    text[start : line_end if line_end >= 0 else None], ctx.lists.path_groups
+                )
+                if shape.parse_ok and shape.pipelines and _fetch_to_shell(shape, ctx) is None:
+                    continue
+                return m
+            if start < covered:
+                continue  # inside a command already read whole and found silent
+            end = _command_end(text, start)
+            shape = derive_exec_shape(text[start:end], ctx.lists.path_groups)
+            if (
+                shape.parse_ok
+                and shape.pipelines
+                and all(s.head and not any(c.isspace() for c in s.head) for s in shape.segments)
+                and _fetch_to_shell(shape, ctx) is None
+            ):
+                covered = end
                 continue
             return m
     return None
+
+
+def _quoted_spans(text: str) -> list[tuple[int, int]]:
+    """Where shell quotes are open in `text`, as (opening quote, closing quote or end of text)
+    pairs in order. A backslash escapes the next character outside single quotes."""
+    spans: list[tuple[int, int]] = []
+    quote, opened = "", 0
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if quote == "'":
+            if c == "'":
+                spans.append((opened, i))
+                quote = ""
+        elif c == "\\":
+            i += 2
+            continue
+        elif quote:
+            if c == '"':
+                spans.append((opened, i))
+                quote = ""
+        elif c in "'\"":
+            quote, opened = c, i
+        i += 1
+    if quote:
+        spans.append((opened, n))
+    return spans
+
+
+def _command_end(text: str, start: int) -> int:
+    """The end of the shell command that starts at `start` (outside quotes): the first newline,
+    `;`, `&&` or `||` outside quotes, or the end of the text."""
+    quote = ""
+    i, n = start, len(text)
+    while i < n:
+        c = text[i]
+        if quote == "'":
+            if c == "'":
+                quote = ""
+        elif c == "\\":
+            i += 2
+            continue
+        elif quote:
+            if c == '"':
+                quote = ""
+        elif c in "'\"":
+            quote = c
+        elif c in "\n;" or (c in "&|" and text.startswith(c * 2, i)):
+            return i
+        i += 1
+    return n
 
 
 def _decode_to_shell(shape: ExecShape | None, ctx: Context) -> str | None:
