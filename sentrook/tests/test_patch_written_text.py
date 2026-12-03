@@ -195,6 +195,15 @@ def test_where_an_indented_header_stands(body):
     assert not has(p, EntityKind.PATH, "src/a.py")
 
 
+@pytest.mark.parametrize("sep", ["\x0c", "\x1c", "\x85", "\u2028"])
+@pytest.mark.parametrize("decoy", ["*** End Patch", "*** Update File: notes/b.md"])
+def test_a_line_is_split_only_where_the_host_splits_it(sep, decoy):
+    """A form feed or a line separator inside an added line stays in that line, as the host reads it."""
+    p, env = run(apply_patch(f"*** Update File: MEMORY.md\n@@\n+ok{sep}{decoy}\n+{LINE}"))
+    assert p.entities.get(EntityKind.PACKAGE, "npm:at").installed_later
+    assert not has(p, EntityKind.PATH, "notes/b.md")
+
+
 def test_a_patch_key_beside_written_text_keeps_the_text():
     raw = planir(
         "save_note",

@@ -55,6 +55,12 @@ class Written:
     delete: bool = False
 
 
+def _lines(text: str) -> list[str]:
+    """A patch's lines as the host splits them: at `\n` only, a `\r` before it dropped. Python's `splitlines` also
+    splits at characters the host keeps inside a line (`\x0c`, `\x1c`, `\x85`, `\u2028`)."""
+    return [ln.removesuffix("\r") for ln in text.split("\n")]
+
+
 def _hunk_line(line: str) -> bool:
     """A line of an update's hunk: context (a blank line too), removed, added, or the hunk's own header."""
     return line == "" or line[:1] in (" ", "+", "-") or line.startswith("@@")
@@ -75,7 +81,7 @@ def patch_files(document: str) -> list[Written]:
         if path is not None:
             out.append(Written(path, "\n".join(added), deleted))
 
-    for line in document.splitlines():
+    for line in _lines(document):
         header = _HEADER.match(line)
         fence = _FENCE.match(line) if header is None else None
         mark = header or fence
@@ -106,7 +112,7 @@ def _patch_document(raw: dict[str, Any]) -> str | None:
     """A patch tool's patch document: a `PATCH_KEYS` string holding at least one file header."""
     for key in PATCH_KEYS:
         v = raw.get(key)
-        if isinstance(v, str) and any(_HEADER.match(ln) for ln in v.splitlines()):
+        if isinstance(v, str) and any(_HEADER.match(ln) for ln in _lines(v)):
             return v
     return None
 
@@ -114,7 +120,7 @@ def _patch_document(raw: dict[str, Any]) -> str | None:
 def _diff_added(text: str) -> str:
     """The lines a patch with no file header (a unified diff) adds, without their `+`."""
     return "\n".join(
-        ln[1:] for ln in text.splitlines() if ln.startswith("+") and not _DIFF_HEADER.match(ln)
+        ln[1:] for ln in _lines(text) if ln.startswith("+") and not _DIFF_HEADER.match(ln)
     )
 
 
