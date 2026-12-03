@@ -97,6 +97,21 @@ VALUE_NAME = (
     "The credential name looks like a key's value, not its name: give the variable name, such as "
     "MY_SERVICE_TOKEN, never the key itself."
 )
+#: Files agents follow as instructions, by name (the spelling the hint uses).
+INSTRUCTION_FILES = (
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    "copilot-instructions.md",
+    ".cursorrules",
+    ".windsurfrules",
+    ".clinerules",
+)
+INSTRUCTION_FILE = (
+    "{name} is an instruction file: a file grant on it does not stop Sentrook counting what you read there as "
+    "outside content. If the owner writes and maintains the folder it is in, propose that folder as a folder item "
+    "instead, so reading their instructions doesn't count as outside content; the owner decides."
+)
 #: Characters that make a pattern match more than one name.
 _WILDCARD = re.compile(r"[*?\[\]]")
 
@@ -213,8 +228,9 @@ def _word(s: Any) -> bool:
     return isinstance(s, str) and bool(s) and not any(c.isspace() for c in s) and "`" not in s
 
 
-def check_item(raw: Any) -> dict[str, Any] | str:
-    """One item as it is stored, or why it is refused."""
+def check_item(raw: Any, notes: list[str] | None = None) -> dict[str, Any] | str:
+    """One item as it is stored, or why it is refused. When it is stored as other than it was sent (a host without
+    its port, `grants.HOST_FORM_NOTES`), says so in `notes`."""
     if not isinstance(raw, dict):
         return NOT_AN_ITEM
     if "setting" in raw:
@@ -246,13 +262,16 @@ def check_item(raw: Any) -> dict[str, Any] | str:
         return NO_REASON
     if len(reason) > MAX_REASON:
         return LONG_REASON
-    stored = _binding(raw["binding"]) if binding else _grant(raw)
+    said: list[str] = []
+    stored = _binding(raw["binding"]) if binding else _grant(raw, said)
     if isinstance(stored, str):
         return stored
     stored["reason"] = reason
     shown = setup.proposal_item(stored)
     if shown is None or setup.valid_item(shown) is None:
         return NOT_SHOWN
+    if notes is not None:
+        notes += said
     return stored
 
 
@@ -302,7 +321,7 @@ def _binding(channel: Any) -> dict[str, Any] | str:
     return {"binding": True, "pattern": channel}
 
 
-def _grant(raw: dict[str, Any]) -> dict[str, Any] | str:
+def _grant(raw: dict[str, Any], notes: list[str]) -> dict[str, Any] | str:
     """A grant as `grant <kind> <pattern> --persistent [--allows ...] [--expires ...]` takes it."""
     kind, pattern, allows, expires, follow = (
         raw.get("kind"),
@@ -335,7 +354,7 @@ def _grant(raw: dict[str, Any]) -> dict[str, Any] | str:
     # The agent's own, stricter rule first: the grant command's refusal would offer it forms it may not propose.
     if kind.lower() == "destination" and _too_broad(pattern):
         return BROAD
-    parsed = grants.parse_grant(" ".join(words), lambda sub: sub)
+    parsed = grants.parse_grant(" ".join(words), lambda sub: sub, notes)
     if isinstance(parsed, str):
         return parsed or NOT_A_GRANT
     if parsed["kind"] == "credential" and _value_shaped(parsed["pattern"].partition("@")[0]):
@@ -379,9 +398,13 @@ def _value_shaped(name: str) -> bool:
     return Redactor("standard", "").string(name) != name
 
 
-def check(args: Any) -> tuple[list[dict[str, Any]], list[tuple[int, str]]] | str:
-    """(stored items, [(item number, why)] for those refused), or why the whole call is refused. Items sent as JSON
-    text read as the list it holds, as Hermes's own coercion to the schema's types would read them."""
+Checked = tuple[list[dict[str, Any]], list[tuple[int, str]], list[tuple[int, str]]]
+
+
+def check(args: Any) -> Checked | str:
+    """(stored items, [(item number, why)] for those refused, [(item number, note)] for those stored as other than
+    they were sent), or why the whole call is refused. Items sent as JSON text read as the list it holds, as Hermes's
+    own coercion to the schema's types would read them."""
     items = args.get("items") if isinstance(args, dict) else None
     if isinstance(items, str):
         try:
@@ -394,17 +417,41 @@ def check(args: Any) -> tuple[list[dict[str, Any]], list[tuple[int, str]]] | str
         return TOO_MANY
     ok: list[dict[str, Any]] = []
     refused: list[tuple[int, str]] = []
+    notes: list[tuple[int, str]] = []
     for i, raw in enumerate(items, 1):
-        got = check_item(raw)
+        said: list[str] = []
+        got = check_item(raw, said)
         if isinstance(got, str):
             refused.append((i, got))
         else:
             ok.append(got)
-    return ok, refused
+            notes += [(i, note) for note in said]
+    return ok, refused, notes
 
 
-def reply(added: int, refused: list[tuple[int, str]], cmd: Cmd) -> str:
-    """What the agent hears: how many were added and where the owner reviews them, and the items not added."""
+def instruction_file(item: dict[str, Any]) -> str | None:
+    """The instruction file a `file` item names (`~/x/AGENTS.md`), in the hint's spelling; None for anything else."""
+    if item.get("kind") != "file" or not isinstance(item.get("pattern"), str):
+        return None
+    last = item["pattern"].rstrip("/").rsplit("/", 1)[-1].lower()
+    return next((n for n in INSTRUCTION_FILES if n.lower() == last), None)
+
+
+def file_hints(items: list[dict[str, Any]]) -> list[str]:
+    """A hint for each instruction file a stored `file` item names: a folder item is what keeps its reads the owner's."""
+    names = dict.fromkeys(n for n in map(instruction_file, items) if n)
+    return [INSTRUCTION_FILE.format(name=n) for n in names]
+
+
+def reply(
+    added: int,
+    refused: list[tuple[int, str]],
+    cmd: Cmd,
+    notes: list[tuple[int, str]] | None = None,
+    hints: list[str] | None = None,
+) -> str:
+    """What the agent hears: how many were added and where the owner reviews them, what was stored as other than it
+    was sent, any hint on what was added, and the items not added."""
     if added:
         lines = [
             f"Added {added} item{'' if added == 1 else 's'} to Sentrook's setup list. Ask the owner to send "
@@ -412,6 +459,8 @@ def reply(added: int, refused: list[tuple[int, str]], cmd: Cmd) -> str:
         ]
     else:
         lines = ["Nothing was added to Sentrook's setup list."]
+    lines += [f"- Item {i}: {note}" for i, note in notes or []]
+    lines += hints or []
     if refused:
         n = len(refused)
         lines.append(f"{n} item{'' if n == 1 else 's'} not added:")
@@ -486,7 +535,7 @@ def _save_locked(
 
 def propose(
     state_dir: Path,
-    checked: tuple[list[dict[str, Any]], list[tuple[int, str]]] | str,
+    checked: Checked | str,
     ref: str,
     now: datetime,
     cmd: Cmd,
@@ -497,7 +546,7 @@ def propose(
     traffic log records of it."""
     if isinstance(checked, str):
         return checked, {"outcome": "refused", "reason": "invalid", "items": 0}
-    ok, refused = checked
+    ok, refused, notes = checked
     log: dict[str, Any] = {"items": len(ok), "rejected": len(refused)}
     if not ok:
         return reply(0, refused, cmd), {"outcome": "none", **log}
@@ -505,7 +554,7 @@ def propose(
     if saved is None:
         return NOT_SAVED, {"outcome": "error", "reason": "proposals file unreadable", **log}
     pid, replaced = saved
-    return reply(len(ok), refused, cmd), {
+    return reply(len(ok), refused, cmd, notes, file_hints(ok)), {
         "outcome": "stored",
         "proposal": pid,
         **({"unchecked": True} if unchecked else {}),

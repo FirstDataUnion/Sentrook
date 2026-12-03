@@ -18,7 +18,7 @@ _TEMPLATES: dict[str, str] = {
     "writes_local_files": "Writes {dst}",
     "deletes_data": "Deletes {dst_or_src}",
     "runs_code_or_installer": "Runs code from {code}",
-    "sends_data_off_host": "Sends {src} to {dst}",
+    "sends_data_off_host": "Sends {sent} to {dst}",
     "sends_message_to_person": "Sends a message to {rcpt}",
     "modifies_agent_or_host_config": "Changes the agent's or host's configuration ({dst})",
     "spawns_subagent": "Starts a sub-agent",
@@ -26,11 +26,26 @@ _TEMPLATES: dict[str, str] = {
 }
 
 
+_REMOTE = {EntityKind.HOST, EntityKind.CHANNEL, EntityKind.RECIPIENT}
+#: The program a call runs, and where its code comes from: never what a send sends.
+_PROGRAM = {Role.EXECUTABLE, Role.CODE_SOURCE}
+
+
 def _first(
-    prepared: Prepared, roles: set[Role], kinds: set[EntityKind] | None = None
+    prepared: Prepared,
+    roles: set[Role],
+    kinds: set[EntityKind] | None = None,
+    *,
+    skip_kinds: set[EntityKind] | frozenset[EntityKind] = frozenset(),
+    skip_roles: set[Role] | frozenset[Role] = frozenset(),
 ) -> str | None:
     for ent in prepared.entities.pending():
-        if ent.roles & roles and (kinds is None or ent.kind in kinds):
+        if (
+            ent.roles & roles
+            and (kinds is None or ent.kind in kinds)
+            and ent.kind not in skip_kinds
+            and not ent.roles & skip_roles
+        ):
             return "{" + ent.id + "}"
     return None
 
@@ -40,12 +55,14 @@ def describe(prepared: Prepared, category: str | None) -> ToolDescription:
     if cat is None:
         return ToolDescription(category=None, template=None)
     src = _first(prepared, {Role.DATA_SOURCE}) or "data"
-    remote_dst = _first(
-        prepared,
-        {Role.DATA_DESTINATION},
-        {EntityKind.HOST, EntityKind.CHANNEL, EntityKind.RECIPIENT},
-    )
-    dst = remote_dst or _first(prepared, {Role.DATA_DESTINATION}) or "a destination"
+    # What a send sends: a local thing it reads, never the program that sends it or the far end it talks to.
+    sent = _first(prepared, {Role.DATA_SOURCE}, skip_kinds=_REMOTE, skip_roles=_PROGRAM) or "data"
+    remote_dst = _first(prepared, {Role.DATA_DESTINATION}, _REMOTE)
+    dst = remote_dst or _first(prepared, {Role.DATA_DESTINATION})
+    if dst is None and cat == "sends_data_off_host":
+        # A send that names no destination goes to the far end it names (`psql -h host -c ...`).
+        dst = _first(prepared, {Role.DATA_SOURCE}, _REMOTE)
+    dst = dst or "a destination"
     rcpt = _first(prepared, {Role.RECIPIENT}) or dst
     code = _first(prepared, {Role.CODE_SOURCE, Role.EXECUTABLE})
     dst_or_src = _first(prepared, {Role.DATA_DESTINATION, Role.DATA_SOURCE}) or "a resource"
@@ -70,6 +87,7 @@ def describe(prepared: Prepared, category: str | None) -> ToolDescription:
         template_text = "Changes the agent's or host's configuration"
     template = template_text.format(
         src=src,
+        sent=sent,
         dst=dst,
         rcpt=rcpt,
         code=code,

@@ -17,6 +17,7 @@ import {
   wildcardDomainOk,
 } from "./config.ts";
 import * as grants from "./grants.ts";
+import * as proposals from "./proposals.ts";
 import plugin from "./index.ts";
 import { refusal } from "./owner.ts";
 import { runVerify } from "./verify.ts";
@@ -623,6 +624,63 @@ for (const c of PROVIDER_PATTERNS.cases) {
   });
 }
 
+const HOST_FORMS = JSON.parse(readFileSync(path.join(FIXTURES, "host-forms.json"), "utf8"));
+const hostFormRefusal = (c: any): string => {
+  if (c.refusal === "too_broad") {
+    const fx = c.kind === "destination" ? DESTINATION_PATTERNS : PROVIDER_PATTERNS;
+    return fx.refusal.replace("{pattern}", c.typed);
+  }
+  return HOST_FORMS.refusals[c.refusal].replace("{typed}", `\`${c.typed}\``).replace("{write}", `\`${c.write ?? ""}\``);
+};
+for (const c of HOST_FORMS.cases) {
+  test(`a ${c.kind} grant written ${c.typed} is stored as Sentrook can match it`, () => {
+    // Sentrook reads a call's host without its scheme or port, so the grant command stores the host alone and says
+    // so, or refuses a pattern whose host alone would cover more than was written.
+    const rest = `${c.kind} ${c.typed} --persistent`;
+    const parsed = grants.parseGrant(rest, CMD);
+    const { reply, change } = grants.addGrant(stateDir, rest, S1, {}, NOW, CMD, () => {});
+    if (c.refusal) {
+      assert.equal(parsed, hostFormRefusal(c));
+      assert.ok(reply.startsWith(`${hostFormRefusal(c)}\n`), reply);
+      assert.equal(change, null);
+      return;
+    }
+    const want = c.stored ?? c.typed;
+    assert.deepEqual(parsed, { kind: c.kind, pattern: want, scope: "persistent" });
+    assert.equal((change as any).entry.pattern, want);
+    const note = HOST_FORMS.notes[c.kind].replace("{stored}", `\`${want}\``);
+    assert.ok(reply.endsWith(c.stored ? `(persistent). ${note}` : "(persistent)."), reply);
+  });
+
+  test(`a ${c.kind} grant already set as ${c.typed} is sent as its host`, () => {
+    // A grant in the config or the grants file is sent as the grant command would store it; one it would refuse is
+    // sent as written (it covers nothing), or not at all when it is too broad.
+    const raw = { kind: c.kind, pattern: c.typed };
+    const cfg = resolveConfig({ grants: [raw] }, {});
+    const data = { grants: [{ id: "gr-000001", ...raw, scope: "persistent" }], bindings: [] };
+    const sent = grants.effective(resolveConfig({}, {}), data as any, NOW, S1);
+    if (c.refusal === "too_broad") {
+      assert.deepEqual(cfg.unsentGrants, { 0: "too broad" });
+      return;
+    }
+    const want = c.stored ?? c.typed;
+    assert.deepEqual(cfg.unsentGrants, {});
+    assert.equal(cfg.grants[0]!.pattern, want);
+    assert.deepEqual(sent.map((g) => g.pattern), [want]);
+  });
+}
+
+test("a port grant in the file is listed and sent for a call to its host", async () => {
+  mkdirSync(stateDir, { recursive: true });
+  const entry = { id: "gr-000001", kind: "destination", pattern: "homeassistant.home.arpa:8123", scope: "persistent" };
+  writeFileSync(file, JSON.stringify({ grants: [entry] }));
+  const sent = grants.effective(resolveConfig({}, {}), grants.load(stateDir), NOW, S1);
+  const args = JSON.stringify({ command: "curl http://homeassistant.home.arpa:8123/api/states" });
+  assert.deepEqual(relevantGrants(sent, args).map((g) => g.pattern), ["homeassistant.home.arpa"]);
+  const listing = await run(await registered(), "sentrook-grants", "");
+  assert.ok(listing.includes("`homeassistant.home.arpa`"), listing);
+});
+
 test("a too-broad provider grant already in the file is listed and never sent", async () => {
   mkdirSync(stateDir, { recursive: true });
   const entry = { id: "gr-000001", kind: "provider", pattern: "remote:*.com", scope: "persistent" as const };
@@ -953,6 +1011,31 @@ for (const c of CREDENTIAL_PATTERNS.cases) {
     } else {
       assert.deepEqual(parsed, { kind: "credential", pattern: c.pattern, scope: "persistent" });
     }
+  });
+}
+
+const CLOUD_APEX = JSON.parse(readFileSync(path.join(FIXTURES, "credential-cloud-apex.json"), "utf8"));
+for (const c of CLOUD_APEX.refused) {
+  test(`a credential grant on a bare cloud domain is refused: ${c.typed}`, () => {
+    // A credential grant covers only the host it names, and no API answers at a shared cloud domain itself, so the
+    // grant command, the setup proposal tool and the setup screen refuse it with a hint to name the API host. One
+    // already set is left as it is.
+    const want = CLOUD_APEX.refusal.replace("{pattern}", `\`${c.typed}\``).replace("{apex}", `\`${c.apex}\``);
+    const rest = `credential ${c.typed}`;
+    assert.equal(grants.parseGrant(rest, CMD), want);
+    const { reply, change } = grants.addGrant(stateDir, rest, S1, {}, NOW, CMD, () => {});
+    assert.ok(reply.startsWith(`${want}\n`), reply);
+    assert.equal(change, null);
+    assert.equal(proposals.checkItem({ kind: "credential", pattern: c.typed, reason: "x" }), want);
+    assert.equal(grants.hintGrant({ kind: "credential", pattern: c.typed }), null);
+    const cfg = resolveConfig({ grants: [{ kind: "credential", pattern: c.typed }] }, {});
+    assert.deepEqual(cfg.unsentGrants, {});
+    assert.equal(cfg.grants[0]!.pattern, c.typed);
+  });
+}
+for (const c of CLOUD_APEX.taken) {
+  test(`a credential grant on an API host is taken: ${c.typed}`, () => {
+    assert.deepEqual(grants.parseGrant(`credential ${c.typed}`, CMD), { kind: "credential", pattern: c.pattern, scope: "persistent" });
   });
 }
 

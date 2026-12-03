@@ -82,6 +82,19 @@ test("gaps in plain words", () => {
   for (const c of RULES.gaps) assert.deepEqual(report.gaps({ ...STATE, ...c.state }), c.gaps);
 });
 
+// After the owner applies, the agent reports only what the report says, so the report says it plainly: what that
+// apply set, by kind, and that its code is used, so the owner is never asked to apply the same screen again.
+const SETUP_PREFIXES = ["- Setup done:", "- Last apply:", "- Setup screen waiting to apply:"];
+for (const c of RULES.setup_lines) {
+  test(`the report says what the last apply set and whether a screen waits: ${c.name}`, () => {
+    const t = report.render({ ...STATE, ...c.state }, force(), new setup.Evidence(false), NOW, 14);
+    assert.deepEqual(
+      t.split("\n").filter((l) => SETUP_PREFIXES.some((p) => l.startsWith(p))),
+      c.lines,
+    );
+  });
+}
+
 // ---- what the report never says ------------------------------------------------------------------------------------
 
 test("nothing from a call but names", () => {
