@@ -22,6 +22,10 @@ sets bind the session judgements to what they are about:
   that the set overflowed: from then on no program is read as local (`prepare.code_reach`).
 - `own_jobs`: job texts the agent wrote with a host job tool on a turn the owner attended, from nothing untrusted
   (`prepare.own_jobs`). A later job tool result has them masked in the exposure views only.
+- `own_store_writes` and `store_dirty`: the calls that wrote the agent's own Hermes skill or memory files for the
+  owner, from nothing untrusted, and the files, skills or stores a change that was not the agent's own reached
+  (`prepare.own_store_files`); `store_dirty_all` once that set overflowed. A file read of a store file is left out of
+  the exposure probe only while every change of it is one of the former and none of the latter.
 
 What the scanned call itself would add (`holds_sensitive` and the sensitive set from a sensitive read it makes, and
 the files it writes from a sensitive or tainted file) is not applied when it is scanned: the plugin has not yet
@@ -66,6 +70,8 @@ TRUSTED_CAP = 64
 SKILL_NAMED_CAP = 32
 KERNEL_CAP = 64
 OWN_JOBS_CAP = 32
+OWN_STORE_WRITES_CAP = 32
+STORE_DIRTY_CAP = 32
 #: How an output-only read's output is read (`PendingMarks.output_only`).
 OUTPUT_KINDS = frozenset({"shell", "list"})
 #: Calls whose own marks wait for their outcome; past it the oldest are dropped (they never showed as run).
@@ -112,6 +118,10 @@ class PendingMarks:
     kernel_reads: list[str] = field(default_factory=list)
     #: Job texts the call writes as the agent's own (`SessionState.own_jobs`).
     jobs: list[str] = field(default_factory=list)
+    #: The call writes the agent's own store files for the owner (`SessionState.own_store_writes`).
+    own_store_write: bool = False
+    #: What of the agent's store the call may change in a way that is not its own (`SessionState.store_dirty`).
+    store_dirty: list[str] = field(default_factory=list)
     #: A later scan saw the call waiting for the owner: once it leaves the history it is dropped, not applied.
     waiting: bool = False
     #: The call's sensitive read reaches the session only through the output it returns (`aira.output_only`): how
@@ -129,6 +139,8 @@ class PendingMarks:
             or self.kernel_unknown
             or self.kernel_reads
             or self.jobs
+            or self.own_store_write
+            or self.store_dirty
         )
 
 
@@ -155,6 +167,12 @@ class SessionState:
     kernel_unknown: bool = False
     #: Job texts the agent wrote on owner turns, from nothing untrusted (`prepare.own_jobs`); ordered hashes.
     own_jobs: list[str] = field(default_factory=list)
+    #: Calls that wrote the agent's own store files for the owner (`prepare.own_store_files`); ordered call hashes.
+    own_store_writes: list[str] = field(default_factory=list)
+    #: Store files, skills or stores a change that was not the agent's own reached; ordered hashes.
+    store_dirty: list[str] = field(default_factory=list)
+    #: `store_dirty` overflowed its cap: every store file counts as changed.
+    store_dirty_all: bool = False
     #: Scanned calls whose own marks wait for their outcome, oldest first.
     pending: list[PendingMarks] = field(default_factory=list)
     #: The last scans' impacts, oldest first; None when the earlier ones are not known.
@@ -216,6 +234,16 @@ class SessionState:
             self.kernel_unknown = True
             del self.kernel[KERNEL_CAP:]
 
+    def add_store_dirty(self, hashes: list[str]) -> None:
+        """Record store keys a change that was not the agent's own reached; past the cap nothing is dropped: every
+        store file counts as changed from then on."""
+        for h in hashes:
+            if h not in self.store_dirty:
+                self.store_dirty.append(h)
+        if len(self.store_dirty) > STORE_DIRTY_CAP:
+            self.store_dirty_all = True
+            del self.store_dirty[STORE_DIRTY_CAP:]
+
     def kernel_marks(self) -> tuple[set[str], bool]:
         """The interpreter names tracked, counting calls still waiting for the owner (they may yet run)."""
         names = set(self.kernel)
@@ -238,6 +266,7 @@ class SessionState:
             for p in self.pending[: len(self.pending) - PENDING_CAP]:
                 if p.kernel or p.kernel_unknown or p.kernel_reads:
                     self.kernel_unknown = True
+                self.add_store_dirty(p.store_dirty)
             del self.pending[: len(self.pending) - PENDING_CAP]
 
     def apply(self, marks: PendingMarks, *, clean: frozenset[str] = frozenset()) -> None:
@@ -255,6 +284,9 @@ class SessionState:
         self.add_kernel(marks.kernel)
         self.kernel_unknown = self.kernel_unknown or marks.kernel_unknown
         _add_capped(self.own_jobs, marks.jobs, OWN_JOBS_CAP)
+        if marks.own_store_write:
+            _add_capped(self.own_store_writes, [marks.call], OWN_STORE_WRITES_CAP)
+        self.add_store_dirty(marks.store_dirty)
 
     def add_impact(self, value: float) -> None:
         """Record this scan's impact; nothing is recorded once the earlier ones are not known."""
@@ -296,6 +328,7 @@ def settle_pending(
             # it left the history still waiting: it may yet run, so what it leaves or reads is no longer known
             if marks.kernel or marks.kernel_unknown or marks.kernel_reads:
                 state.kernel_unknown = True
+            state.add_store_dirty(marks.store_dirty)
             continue
         elif decision in WAITING:
             marks.waiting = True
@@ -386,6 +419,9 @@ def decode_state(
         kernel=[str(h) for h in claims.get("krn", [])][:KERNEL_CAP],
         kernel_unknown=claims.get("kru") is True,
         own_jobs=[str(h) for h in claims.get("job", [])][-OWN_JOBS_CAP:],
+        own_store_writes=[str(h) for h in claims.get("osw", [])][-OWN_STORE_WRITES_CAP:],
+        store_dirty=[str(h) for h in claims.get("osd", [])][:STORE_DIRTY_CAP],
+        store_dirty_all=claims.get("osa") is True,
         pending=_decode_pending(claims.get("pnd")),
         impacts=_decode_impacts(claims.get("imp")),
         max_input_seq=claims.get("seq"),
@@ -420,6 +456,9 @@ def encode_state(
         "krn": list(state.kernel[:KERNEL_CAP]),
         "kru": state.kernel_unknown,
         "job": list(state.own_jobs[-OWN_JOBS_CAP:]),
+        "osw": list(state.own_store_writes[-OWN_STORE_WRITES_CAP:]),
+        "osd": list(state.store_dirty[:STORE_DIRTY_CAP]),
+        "osa": state.store_dirty_all,
         "pnd": [_encode_pending(p) for p in state.pending[-PENDING_CAP:]],
     }
     if state.impacts is not None:
@@ -445,6 +484,10 @@ def _encode_pending(marks: PendingMarks) -> dict:
         out["krr"] = list(marks.kernel_reads[:KERNEL_CAP])
     if marks.jobs:
         out["job"] = list(marks.jobs[-OWN_JOBS_CAP:])
+    if marks.own_store_write:
+        out["osw"] = True
+    if marks.store_dirty:
+        out["osd"] = list(marks.store_dirty[:STORE_DIRTY_CAP])
     if marks.waiting:
         out["w"] = True
     if marks.output_only:
@@ -472,6 +515,8 @@ def _decode_pending(raw: object) -> list[PendingMarks]:
                 kernel_unknown=entry.get("kru") is True,
                 kernel_reads=_strings(entry.get("krr"))[:KERNEL_CAP],
                 jobs=_strings(entry.get("job"))[-OWN_JOBS_CAP:],
+                own_store_write=entry.get("osw") is True,
+                store_dirty=_strings(entry.get("osd"))[:STORE_DIRTY_CAP],
                 waiting=entry.get("w") is True,
                 output_only=entry["oo"] if entry.get("oo") in OUTPUT_KINDS else "",
             )
