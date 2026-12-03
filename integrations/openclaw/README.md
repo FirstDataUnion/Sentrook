@@ -347,7 +347,10 @@ domain, not at its subdomains (`@*.example.com` covers those), and the grant is 
 Write a host without a scheme, port or path: Sentrook reads a call's host without its port, so a destination grant
 covers the host on every port. `/sentrook-grant` and the agent's setup proposals store `homeassistant.home.arpa:8123` or
 `http://homeassistant.home.arpa:8123/` as `homeassistant.home.arpa` and say so, and refuse a URL with a path
-(`https://api.example.com/v1`: write `api.example.com`) or with another scheme (`s3://my-bucket`). A provider
+(`https://api.example.com/v1`: write `api.example.com`) or with another scheme (`ftp://files.example.com`). A storage
+bucket is the host its provider serves it on: `s3://my-bucket` is stored as `my-bucket.s3.amazonaws.com` and
+`gs://my-bucket` as `my-bucket.storage.googleapis.com`, and the grant covers copies into that bucket (`aws s3 cp`,
+`aws s3 sync`, `gsutil cp`) and no other bucket; a prefix inside it (`s3://my-bucket/exports/`) is refused. A provider
 written as a server's URL (`https://mcp.example.com`) is stored as `remote:mcp.example.com`. A grant written with
 a port or as a URL that is already in the config or the grants file is listed and sent as its host.
 Anyone can publish on GitHub and Hugging Face, so a script fetched from one and run counts as code from an unknown source until a

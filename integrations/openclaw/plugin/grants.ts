@@ -77,6 +77,9 @@ export const PROVIDER_TOO_BROAD =
 export const HOST_FORM_NOTES: Record<string, string> = {
   destination:
     "Stored as `{stored}`, the host without its scheme or port: a destination grant covers a host on every port.",
+  destination_bucket:
+    "Stored as `{stored}`, the host the bucket is served on: the grant covers copies into that bucket, and no other " +
+    "bucket.",
   provider:
     "Stored as `{stored}`, the server's host without its scheme or port: a provider grant names a remote MCP server " +
     "as `remote:` and its host.",
@@ -420,7 +423,7 @@ export function parseGrant(rest: string, cmd: Cmd, notes?: string[]): ParsedGran
       return HOST_FORM_REFUSALS[form.refusal]!.replace("`{typed}`", code(pattern, 80)).replace("`{write}`", code(form.write, 80));
     }
     if (form.pattern !== pattern) {
-      notes?.push(HOST_FORM_NOTES[kind]!.replace("`{stored}`", code(form.pattern)));
+      notes?.push(HOST_FORM_NOTES[form.note || kind]!.replace("`{stored}`", code(form.pattern)));
       pattern = form.pattern;
     }
   }

@@ -643,7 +643,7 @@ def test_a_grant_written_as_a_url_or_with_a_port_is_stored_as_its_host(c, tmp_pa
     stored = c.get("stored", c["typed"])
     assert parsed == {"kind": c["kind"], "pattern": stored, "scope": "persistent"}
     assert record["entry"]["pattern"] == stored
-    note = HOST_FORMS["notes"][c["kind"]].format(stored=f"`{stored}`")
+    note = HOST_FORMS["notes"][c.get("note", c["kind"])].format(stored=f"`{stored}`")
     if "stored" in c:
         assert reply.endswith(f"(persistent). {note}")
     else:

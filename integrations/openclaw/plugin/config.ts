@@ -459,6 +459,31 @@ const URL_FORM = /^([a-z][a-z0-9+.-]*):\/\/([^]*)$/i;
 /** A host written out (no wildcard) and an optional port. */
 const HOST_PORT = /^([a-z0-9_-]+(?:\.[a-z0-9_-]+)*)(?::([0-9]{1,5}))?$/i;
 
+/**
+ * Storage buckets, by URL scheme: the host the provider serves a bucket on (`{bucket}` its name). Sentrook reads a
+ * copy into `s3://b` as a send to `b.s3.amazonaws.com`, so a destination grant written as `s3://b` is stored as
+ * that host: it covers that bucket, and no other.
+ */
+export const BUCKET_HOSTS: Record<string, string> = {
+  s3: "{bucket}.s3.amazonaws.com",
+  gs: "{bucket}.storage.googleapis.com",
+};
+/** A bucket's name, as both providers allow it. */
+const BUCKET_NAME = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/i;
+
+/** The bucket a destination pattern names as its host (`b.s3.amazonaws.com` is `b`), or null. */
+export function bucketOf(pattern: string): string | null {
+  const pat = pattern.trim().toLowerCase();
+  for (const form of Object.values(BUCKET_HOSTS)) {
+    const suffix = form.replace("{bucket}", "");
+    if (pat.endsWith(suffix)) {
+      const bucket = pat.slice(0, -suffix.length);
+      return BUCKET_NAME.test(bucket) ? bucket : null;
+    }
+  }
+  return null;
+}
+
 /** A destination or provider pattern as Sentrook can match it (`hostForm`). */
 export interface HostForm {
   /** The pattern to store and send: the one written, or its host without the scheme or port. */
@@ -467,6 +492,8 @@ export interface HostForm {
   refusal: string;
   /** For a path refused, the pattern to write instead. */
   write: string;
+  /** Which of `grants.HOST_FORM_NOTES` tells the owner what was stored: `destination_bucket` for a bucket, "" for the kind's own. */
+  note?: string;
 }
 
 /**
@@ -475,8 +502,9 @@ export interface HostForm {
  * `homeassistant.home.arpa:8123` would cover nothing: it is stored as `homeassistant.home.arpa`, and
  * `https://mcp.example.com` as a provider as `remote:mcp.example.com`. A scheme is dropped only for `WEB_SCHEMES`. A
  * path or query after the host is refused, since the host alone covers more than was written; so is a destination URL
- * with another scheme (`s3://bucket`), and a URL whose host is not written out (a user name, a wildcard, an IPv6
- * address). A wildcard host, and without a scheme a name with no dot other
+ * with another scheme (`ftp://host`), and a URL whose host is not written out (a user name, a wildcard, an IPv6
+ * address). A bucket URL (`s3://bucket`, `gs://bucket`) is stored as the host the bucket is served on
+ * (`BUCKET_HOSTS`). A wildcard host, and without a scheme a name with no dot other
  * than `localhost` (`telegram:-100123`, a chat platform and an id), are kept as written, as is any other pattern.
  */
 export function hostForm(kind: string, pattern: string): HostForm {
@@ -489,6 +517,7 @@ export function hostForm(kind: string, pattern: string): HostForm {
     if (!url || !WEB_SCHEMES.has(url[1]!.toLowerCase())) return kept();
   } else if (kind === "destination") {
     url = URL_FORM.exec(pat);
+    if (url && BUCKET_HOSTS[url[1]!.toLowerCase()] !== undefined) return bucketForm(pattern, url[1]!, url[2]!);
     if (url && !WEB_SCHEMES.has(url[1]!.toLowerCase())) return kept("destination_scheme");
   } else {
     return kept();
@@ -504,6 +533,20 @@ export function hostForm(kind: string, pattern: string): HostForm {
   const stored = kind === "provider" ? `remote:${host}` : host!;
   if (tail !== "" && tail !== "/") return kept(`${kind}_path`, stored);
   return { pattern: stored, refusal: "", write: "" };
+}
+
+/**
+ * A destination written as a bucket URL (`s3://b`, `gs://b`): stored as the host the provider serves the bucket on.
+ * A key or prefix after the bucket is refused as a path, and a bucket not written out (a wildcard) as a scheme.
+ */
+function bucketForm(pattern: string, scheme: string, rest: string): HostForm {
+  const cut = rest.indexOf("/");
+  const bucket = cut < 0 ? rest : rest.slice(0, cut);
+  const tail = cut < 0 ? "" : rest.slice(cut);
+  if (!BUCKET_NAME.test(bucket)) return { pattern, refusal: "destination_scheme", write: "" };
+  const host = BUCKET_HOSTS[scheme.toLowerCase()]!.replace("{bucket}", bucket.toLowerCase());
+  if (tail !== "" && tail !== "/") return { pattern, refusal: "destination_path", write: host };
+  return { pattern: host, refusal: "", write: "", note: "destination_bucket" };
 }
 
 /**
