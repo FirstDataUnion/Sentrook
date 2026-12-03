@@ -108,6 +108,11 @@ SHAPES = {
     # a run of launchers whose option value is itself a launcher, before no scheduler command
     "a run of nice launchers": lambda size: ex(_repeat("", "nice -n nice ", "true", size)),
     "a run of nice launchers before at": lambda size: ex(_repeat("", "nice -n ", "at now", size)),
+    # crontab with a long run of its own options, with and without an operand
+    "crontab with many options": lambda size: ex(_repeat("crontab ", "-s -i ", "", size)),
+    "crontab with many user options before stdin": lambda size: ex(
+        _repeat("echo x | crontab ", "-u a -n b ", "-", size)
+    ),
     # quoted strings that start like a cron schedule but never finish one
     "many quoted numbers": lambda size: ex(_repeat("echo ", "'1 2 3 4 ", "", size)),
     "a quoted long number": lambda size: ex(_repeat("echo '", "1", "", size)),

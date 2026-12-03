@@ -1499,6 +1499,12 @@ def test_c4_the_at_rules_read_launcher_runs_in_linear_time(scaling, unit, tail):
         ex("su bob -c 'crontab jobs.txt'"),
         ex("busybox crontab jobs.txt"),
         ex("\\crontab jobs.txt"),
+        ex("crontab -s jobs.txt"),
+        ex("crontab -n host1 -- jobs.txt"),
+        ex("ssh host 'crontab -s /tmp/x'"),
+        ex("crontab -i -r"),
+        ex("crontab -s -e"),
+        ex("crontab -u bob -i -r"),
     ],
 )
 def test_c4_crontab_installs_edits_or_removes_a_table(raw):
@@ -1557,6 +1563,12 @@ def test_c4_a_heading_or_listing_of_jobs_changes_no_crontab(raw):
         ex("crontab -u root /tmp/jobs"),
         ex("bash -lc '(crontab -l; echo \"0 * * * * x\") | crontab -'"),
         _code("import os\nos.system('(crontab -l; echo \"0 * * * * x\") | crontab -')"),
+        ex("echo '0 * * * * /opt/job.sh' | crontab -s -"),
+        ex("echo '0 * * * * /opt/job.sh' | crontab -i -"),
+        ex("echo '0 * * * * /opt/job.sh' | crontab -u root -- -"),
+        ex("echo '0 * * * * /opt/job.sh' | crontab -n host1 -"),
+        ex("echo '0 * * * * /opt/job.sh' | crontab -s -u root -"),
+        ex("echo '0 * * * * /opt/job.sh' | crontab -- -"),
     ],
     ids=[
         "subshell-echo",
@@ -1570,6 +1582,12 @@ def test_c4_a_heading_or_listing_of_jobs_changes_no_crontab(raw):
         "user-file",
         "bash-lc",
         "os-system",
+        "selinux",
+        "interactive",
+        "user-end-of-options",
+        "cluster-host",
+        "selinux-user",
+        "end-of-options",
     ],
 )
 def test_c4_a_crontab_installed_from_stdin(raw):
@@ -1587,8 +1605,26 @@ def test_c4_a_crontab_installed_from_stdin(raw):
         ex('echo "=== crontab - ==="'),
         ex("command -v crontab >/dev/null && crontab -l"),
         ex("crontab --help"),
+        ex("crontab -T jobs.txt"),
+        ex("crontab -s -l"),
+        ex("crontab -n host1 -l"),
+        ex("crontab -c"),
+        ex('echo "=== crontab -s - ==="'),
     ],
-    ids=["list", "backup", "list-user", "prose", "heading", "command-v", "help"],
+    ids=[
+        "list",
+        "backup",
+        "list-user",
+        "prose",
+        "heading",
+        "command-v",
+        "help",
+        "test-syntax",
+        "selinux-list",
+        "cluster-list",
+        "cluster-query",
+        "heading-options",
+    ],
 )
 def test_c4_listing_or_naming_crontab_stdin_installs_nothing(raw):
     _, env = run(raw)
@@ -1612,6 +1648,9 @@ def _crontab_rules() -> list[re.Pattern[str]]:
         ("ssh -o a ", "h"),
         ("su x -c ", "x"),
         ("bash -c ", "crontab -l"),
+        ("crontab -s -i ", ""),
+        ("crontab -s -i -u a -n b ", "-l"),
+        ("crontab -u a ", "-"),
     ],
 )
 def test_c4_the_crontab_rules_read_launcher_runs_in_linear_time(scaling, unit, tail):
