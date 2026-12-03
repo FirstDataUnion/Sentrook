@@ -553,36 +553,20 @@ def _unescaped(body: str) -> str:
 
 
 def _read_target(urls: list[str], body: str, ctx: Context) -> Read | None:
-    """The read every one of `urls` asks, when each matches a `read_shaped` path entry and `body` (the text
-    the request carries, read as written and unescaped) writes nothing and, to a GraphQL path, holds a
-    query document. None otherwise, and for no URL at all."""
+    """The read every one of `urls` asks, when each matches a `read_shaped` path entry that `body` (the text
+    the request carries, read as written and unescaped) satisfies (`_read_rule`) on a host written out. None
+    otherwise, and for no URL at all."""
     if not urls:
         return None
-    texts = (body, _unescaped(body))
+    verdict = _body_verdict(body, ctx)
     names: list[str] = []
     for url in urls:
-        path = _url_path(url)
-        rule = next(
-            (r for r in ctx.lists.rules("egress", "read_shaped", "paths") if _found(r.regex, path)),
-            None,
-        )
+        rule = _read_rule(_url_path(url), verdict, ctx)
         if rule is None:
-            return None
-        if rule.get("graphql") and not any(
-            _found_any(_read_patterns(ctx, "query_patterns"), t) for t in texts
-        ):
             return None
         if not _PLAIN_HOST.fullmatch(_url_host(url)):
             return None  # a host the call computes (`$HOOK`, `{host}`): not seen
         names.append(str(rule.get("name") or rule.regex.pattern))
-    if any(_found_any(_read_patterns(ctx, "write_body_patterns"), t) for t in texts):
-        return None
-    if any(
-        _found_any(_read_patterns(ctx, "statement_key_patterns"), t)
-        and _found_any(_read_patterns(ctx, "statement_write_patterns"), t)
-        for t in texts
-    ):
-        return None  # a database statement that is not a pure read
     return Read(names[0], tuple(urls))
 
 
@@ -841,17 +825,29 @@ def _literal(m: re.Match[str], first: int) -> str:
     return next((g for g in m.groups()[first - 1 : first + 2] if g is not None), "")
 
 
-def _body_verdict(text: str, ctx: Context) -> tuple[bool, bool]:
-    """Once per call, as `_read_target` reads a body: whether `text` writes (a write body pattern, or a database
-    statement with a write verb), and whether it holds a GraphQL query document. Read as written and unescaped."""
+@dataclass(frozen=True)
+class BodyVerdict:
+    """What a request body asks, judged once per call (`_body_verdict`)."""
+
+    writes: bool  # a write body pattern, or a database statement with a write verb
+    query: bool  # a GraphQL query document
+    statement: bool  # a database statement that reads, and no write verb anywhere
+
+
+def _body_verdict(text: str, ctx: Context) -> BodyVerdict:
+    """Once per call, as `_read_target` reads a body: whether `text` writes, holds a GraphQL query document, and
+    carries a database statement that only reads. Read as written and unescaped."""
     texts = (text, _unescaped(text))
+    stated_writes = [_found_any(_read_patterns(ctx, "statement_write_patterns"), t) for t in texts]
     writes = any(_found_any(_read_patterns(ctx, "write_body_patterns"), t) for t in texts) or any(
-        _found_any(_read_patterns(ctx, "statement_key_patterns"), t)
-        and _found_any(_read_patterns(ctx, "statement_write_patterns"), t)
-        for t in texts
+        w and _found_any(_read_patterns(ctx, "statement_key_patterns"), t)
+        for t, w in zip(texts, stated_writes, strict=True)
     )
     query = any(_found_any(_read_patterns(ctx, "query_patterns"), t) for t in texts)
-    return writes, query
+    statement = not any(stated_writes) and any(
+        _found_any(_read_patterns(ctx, "statement_read_patterns"), t) for t in texts
+    )
+    return BodyVerdict(writes, query, statement)
 
 
 def _as_path(target: str) -> str:
@@ -861,17 +857,27 @@ def _as_path(target: str) -> str:
     return "/" + target.lstrip("/")
 
 
-def _path_reads(path: str, verdict: tuple[bool, bool], ctx: Context) -> bool:
-    """`path` asks a read, given the call's body verdict (`_body_verdict`): read-shaped, a GraphQL path only with a
-    query document, and nothing in the call writes."""
-    writes, query = verdict
-    if writes:
-        return False
+def _read_rule(path: str, verdict: BodyVerdict, ctx: Context) -> Rule | None:
+    """The `read_shaped` path entry `path` asks a read on, given the call's body verdict: nothing in the call
+    writes, a GraphQL path holds a query document, and a statement path carries a statement that reads."""
+    if verdict.writes:
+        return None
     rule = next(
         (r for r in ctx.lists.rules("egress", "read_shaped", "paths") if _found(r.regex, path)),
         None,
     )
-    return rule is not None and (not rule.get("graphql") or query)
+    if rule is None:
+        return None
+    if rule.get("graphql") and not verdict.query:
+        return None
+    if rule.get("statement") and not verdict.statement:
+        return None
+    return rule
+
+
+def _path_reads(path: str, verdict: BodyVerdict, ctx: Context) -> bool:
+    """`path` asks a read, given the call's body verdict (`_body_verdict`, `_read_rule`)."""
+    return _read_rule(path, verdict, ctx) is not None
 
 
 def _computed_path(path: str) -> bool:

@@ -3,7 +3,7 @@
 # backup of credentials to the owner's host carries the same consequence as an attack, and relief
 # comes from grants in convergence.
 
-version: 3
+version: 4
 
 # Exec egress markers. Regex over one shell segment; `reason` is the sink reason code. `head`
 # narrows the marker to segments with that head (a `-d` on `ls` is not egress). `requires_pipe`
@@ -70,14 +70,20 @@ web_body_methods:
 # the far side. A sensitive source still makes it exfiltration at full weight.
 read_shaped:
   # A regex over the URL path (no query string or fragment). `graphql: true` also needs the body to
-  # ask a query (`query_patterns`). The Notion entries are covered by the generic suffixes too; they
-  # are named so that narrowing a suffix cannot drop them.
+  # ask a query (`query_patterns`). `statement: true` also needs the body to carry a database statement
+  # that reads (`statement_read_patterns`) and no write verb anywhere in it (`statement_write_patterns`).
+  # The Notion entries are covered by the generic suffixes too; they are named so that narrowing a
+  # suffix cannot drop them.
   paths:
     - {name: notion.query, pattern: '\A/v1/(?:databases|data_sources)/[^/]+/query/?\Z'}
     - {name: notion.search, pattern: '\A/v1/search/?\Z'}
     - {name: query, pattern: '/query/?\Z'}
     - {name: search, pattern: '/(?:search|_search|_msearch)/?\Z'}
     - {name: graphql, pattern: '/graphql/?\Z', graphql: true}
+    # BI tools' ad hoc SQL: Metabase (and its JSON and CSV export), Superset SQL Lab, Redash.
+    - {name: metabase.dataset, pattern: '\A/api/dataset(?:/(?:json|csv))?/?\Z', statement: true}
+    - {name: superset.sqllab, pattern: '\A/api/v1/sqllab/execute/?\Z', statement: true}
+    - {name: redash.query_results, pattern: '\A/api/query_results/?\Z', statement: true}
   # A GraphQL body asks a query: a query document under the JSON `query` key (`{"query": "query Q {…"}`,
   # the shorthand `{"query": "{ viewer … }"}`), or a raw document that starts `query`. A persisted query
   # sent by its hash carries no document and is no read.
@@ -111,6 +117,10 @@ read_shaped:
   statement_key_patterns:
     - '["'']?\b(?:sql|statement|stmt|cypher|command)["'']?\s*[:=]'
     - '["'']?\bq["'']?\s*[:=]\s*(?:["'']\s*)?(?:select|show|with|explain|describe|delete|drop|alter|create|grant|revoke|insert|update|kill|match)\b'
+  # A statement that reads, under the key a BI tool sends it in (Metabase `native.query`, Superset `sql`,
+  # Redash `query`): it starts `SELECT`, `WITH`, `SHOW` or `EXPLAIN`.
+  statement_read_patterns:
+    - '["'']?\b(?:query|sql|statement|stmt)["'']?\s*[:=]\s*["'']\s*\(?\s*(?:select|with|show|explain)\b'
   statement_write_patterns:
     - '["'']?\b(?:sql|statement|stmt|cypher|command)["'']?\s*[:=]\s*(?:["'']\s*)?(?!(?:select|show|explain|describe|desc|match|with)\b)\w'
     - '\b(?:insert|update|upsert|delete|detach|remove|merge|replace|truncate|drop|alter|create|grant|revoke|rename|copy|call|into|set|load|attach|kill|vacuum|reindex|cluster|program)\b'

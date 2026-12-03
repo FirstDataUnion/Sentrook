@@ -131,6 +131,12 @@ SHAPES = {
     "a query body of a statement key and many spaces": lambda size: _post(
         "/v1/query", _repeat('"q":', " ", "x", size)
     ),
+    "a bi query body of a query key and many spaces": lambda size: _post(
+        "/api/dataset", _repeat('"query":', " ", "x", size)
+    ),
+    "a bi query body of a quoted query and many brackets": lambda size: _post(
+        "/api/dataset", _repeat('"query":"', " ( ", "x", size // 3)
+    ),
     "a query body of many escapes": lambda size: _post(
         "/v1/query", _repeat("", "\\u0041%41", "", size * 4 // 5)
     ),
