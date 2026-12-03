@@ -141,6 +141,18 @@ WRAPPER_VALUE_FLAGS: dict[str, frozenset[str]] = {
 #: `runuser bob -c CMD` the word after the options is a user.
 _WRAPPER_NEEDS_FLAG: dict[str, frozenset[str]] = {"runuser": frozenset({"-u", "--user"})}
 
+#: Wrapper options whose value is a command the wrapper runs through `sh -c` (`flock -c CMD FILE`).
+_WRAPPER_COMMAND_FLAGS: dict[str, frozenset[str]] = {"flock": frozenset({"-c", "--command"})}
+
+#: Wrapper options that make it act on a running process rather than run a command (`chrt -p PRIO PID`).
+_WRAPPER_NO_COMMAND_FLAGS: dict[str, frozenset[str]] = {
+    "chrt": frozenset({"-p", "--pid"}),
+    "ionice": frozenset({"-p", "--pid", "-P", "--pgid", "-u", "--uid"}),
+}
+
+#: First words after a wrapper's options that are its own subcommands, not a program (`torsocks on`).
+_WRAPPER_NOT_COMMANDS: dict[str, frozenset[str]] = {"torsocks": frozenset({"on", "off", "show"})}
+
 #: Wrapper options whose value is itself a command line, split into words in front of the rest
 #: (`env -S 'curl -d @f host'`).
 _WRAPPER_SPLIT_FLAGS: dict[str, frozenset[str]] = {"env": frozenset({"-S", "--split-string"})}
@@ -451,12 +463,16 @@ def derive_exec_shape(
     file_heads = _file_heads()
     index_by_start: dict[int, int] = {}
     shell_state = False
-    set_names: dict[str, set[str | None]] | None = None
+    # The variables set before each segment, built in one forward pass (`_literal_assignments`).
+    pending = _literal_assignments(root, source) if b"$" in source or b"`" in source else []
+    set_names: dict[str, set[str | None]] = {}
+    k = 0
     for raw in raw_segments:
-        if set_names is None and any(c in raw.head for c in "$`"):
-            set_names = _literal_assignments(root, source)
+        while k < len(pending) and pending[k][0] < raw.start:
+            set_names.setdefault(pending[k][1], set()).add(pending[k][2])
+            k += 1
         assignments.extend(raw.assignments)
-        peeled = _peel(raw.head, raw.argv, set_names or {})
+        peeled = _peel(raw.head, raw.argv, set_names)
         head, argv, stripped = peeled.head, peeled.argv, peeled.wrappers
         wrapped_assignments = peeled.assignments
         wrappers.extend(stripped)
@@ -700,6 +716,8 @@ def _peel(
         split_flags = _WRAPPER_SPLIT_FLAGS.get(wrapper, frozenset())
         value_letters = {f[1] for f in value_flags if len(f) == 2 and f[0] == "-" and f[1] != "-"}
         needs = _WRAPPER_NEEDS_FLAG.get(wrapper)
+        command_flags = _WRAPPER_COMMAND_FLAGS.get(wrapper, frozenset())
+        command: str | None = None
         seen: set[str] = set()
         split: list[str] = []
         rest = list(argv)
@@ -713,7 +731,13 @@ def _peel(
             name, eq, attached = token.partition("=")
             if token.startswith("--"):
                 seen.add(name)
-                value = attached if eq else (rest.pop(0) if name in value_flags and rest else None)
+                value = (
+                    _shell_word(attached)
+                    if eq
+                    else (rest.pop(0) if name in value_flags and rest else None)
+                )
+                if name in command_flags and value is not None:
+                    command = value
                 if name in split_flags and value is not None:
                     split = _split_words(value)
                 continue
@@ -723,12 +747,18 @@ def _peel(
                 seen.add(flag)
                 if letter not in value_letters:
                     continue
-                value = token[j + 1 :] or (rest.pop(0) if rest else None)
+                value = _shell_word(token[j + 1 :]) or (rest.pop(0) if rest else None)
+                if flag in command_flags and value is not None:
+                    command = value
                 if flag in split_flags and value is not None:
                     split = _split_words(value)
                 break
         if needs is not None and not needs & seen:
             break
+        if _WRAPPER_NO_COMMAND_FLAGS.get(wrapper, frozenset()) & seen:
+            break  # `chrt -p 10 1234`, `ionice -p 1234`: acts on a running process, runs nothing
+        if rest and rest[0] in _WRAPPER_NOT_COMMANDS.get(wrapper, frozenset()):
+            break  # `torsocks on`
         positional = _WRAPPER_POSITIONAL.get(wrapper)
         if positional is not None:
             predicate, repeats = positional
@@ -741,6 +771,10 @@ def _peel(
                     assignments.append(consumed)
                 if not repeats:
                     break
+        if command_flags and rest[:1] and rest[0] in command_flags and len(rest) > 1:
+            command, rest = rest[1], rest[2:]  # `flock FILE -c CMD`
+        if command is not None:
+            split = ["sh", "-c", command]  # `flock -c CMD` runs CMD through a shell
         rest = split + rest
         if not rest:
             # Wrapper with no command after it (e.g. `timeout --help`). Keep the wrapper as the
@@ -775,8 +809,8 @@ _LOOKUP_HEAD = re.compile(
 
 def _resolve_head(head: str, set_names: Mapping[str, set[str | None]]) -> tuple[str, bool]:
     """`head` as the program it names, and whether that is unknown. Quotes and `\\` are removed (`\\curl`,
-    `c''url`); a variable resolves to the one literal the command assigns it (`set_names`) or else its `:-`
-    default; a lookup of a name (`$(which curl)`) resolves to that name. Any other `$` or backtick left in the
+    `c''url`); a variable resolves to the one literal the command assigns it before (`set_names`), or else to its
+    `:-` default (still unknown: the environment may set it); a lookup of a name (`$(which curl)`) resolves to that name. Any other `$` or backtick left in the
     word is a program the scan cannot know."""
     word = _shell_word(head)
     if "$" not in word and "`" not in word:
@@ -788,7 +822,8 @@ def _resolve_head(head: str, set_names: Mapping[str, set[str | None]]) -> tuple[
         if len(values) == 1 and None not in values:
             return str(next(iter(values))), False
         if not values and m.group(3):
-            return m.group(3), False
+            # The default runs unless the environment sets the name: read as that program, still unknown.
+            return m.group(3), True
         return word, True
     m = _LOOKUP_HEAD.match(word)
     if m is not None:
@@ -796,17 +831,33 @@ def _resolve_head(head: str, set_names: Mapping[str, set[str | None]]) -> tuple[
     return word, True
 
 
-def _literal_assignments(root: Any, source: bytes) -> dict[str, set[str | None]]:
-    """Each variable a statement of the command sets on its own (`C=curl`, `export C=curl`, not a command's
-    `KEY=VALUE` prefix), with every value it is set to: the literal, or None for one built at run time. Iterative,
-    linear in the nodes."""
-    found: dict[str, set[str | None]] = {}
-    stack = [root]
+#: Nodes whose variables do not outlive them: a subshell, a function body, a substitution, a pipeline stage.
+_SCOPE_NODES = frozenset(
+    {
+        "subshell",
+        "function_definition",
+        "command_substitution",
+        "process_substitution",
+        "pipeline",
+    }
+)
+
+
+def _literal_assignments(root: Any, source: bytes) -> list[tuple[int, str, str | None]]:
+    """Each variable a statement of the command sets on its own in the shell that runs the command (`C=curl`,
+    `export C=curl`; not a command's `KEY=VALUE` prefix, nor one inside a subshell, function, substitution or
+    pipeline), as (where it starts, name, value) in source order: the value is the literal, or None for one built
+    at run time. Iterative, linear in the nodes."""
+    found: list[tuple[int, str, str | None]] = []
+    stack: list[tuple[Any, bool]] = [(root, False)]
     while stack:
-        node = stack.pop()
-        stack.extend(node.children)
-        if node.type != "variable_assignment" or (
-            node.parent is not None and node.parent.type == "command"
+        node, scoped = stack.pop()
+        scoped = scoped or node.type in _SCOPE_NODES
+        stack.extend((c, scoped) for c in node.children)
+        if (
+            scoped
+            or node.type != "variable_assignment"
+            or (node.parent is not None and node.parent.type == "command")
         ):
             continue
         name = node.child_by_field_name("name")
@@ -820,7 +871,8 @@ def _literal_assignments(root: Any, source: bytes) -> dict[str, set[str | None]]
             else ""
         )
         literal = None if any(c in text for c in "$`") else _shell_word(text)
-        found.setdefault(key, set()).add(literal)
+        found.append((node.start_byte, key, literal))
+    found.sort(key=lambda f: f[0])
     return found
 
 
