@@ -72,7 +72,7 @@ from .lists import Lists, Rule, tool_name_match
 from .normalize import normalise_text
 from .path_classes import _URL_RE, locations_of, url_hostnames
 from .sensitive_paths import basename_pattern
-from .stage_programs import inline_program, stage_runs_stdin, stage_script
+from .stage_programs import inline_program, stage_program_text, stage_runs_stdin, stage_script
 from .url_data import UrlCarry, shell_url_carries, web_header_carries, web_url_carry
 from .url_text import text_options, url_host, url_text
 
@@ -1958,7 +1958,71 @@ def _runs_piped_input(seg: ExecSegment, ctx: Context) -> bool:
     runners = set(lists.strings("installers", "shell_heads")) | set(
         lists.strings("installers", "interpreter_heads")
     )
-    return seg.head in runners and stage_runs_stdin(seg, lists)
+    if seg.head not in runners:
+        return False
+    if stage_runs_stdin(seg, lists):
+        return True
+    # Under `xargs -I R` each input line replaces R in the arguments, so a program of its own with
+    # R where a command goes runs the line (`xargs -I{} sh -c '{}'`, `sh -c 'set -e; {}'`). R as a
+    # command's argument (`sh -c 'mkdir -p out/{}'`) only passes the line on.
+    replace = _xargs_input(seg.wrapper_args)[1]
+    program = stage_program_text(seg, lists) if replace is not None else None
+    return program is not None and bool(
+        re.search(_COMMAND_POSITION + "[\"']?" + re.escape(str(replace)), program)
+    )
+
+
+#: Where a shell program has a command: its start, after a separator, `$(`, a backtick, `eval`, or a
+#: keyword that a command follows.
+_COMMAND_POSITION = r"(?:^|[;&|\n`]|\$\(|\beval\s|\b(?:then|do|else)\s)\s*"
+
+
+def _xargs_input(words: list[str]) -> tuple[list[str], str | None]:
+    """What the last `xargs` among a segment's wrapper words reads its lines from and puts them in
+    place of: the files it reads instead of stdin (`-a f`, `-af`, `--arg-file=f`) and its replace
+    string (`-I R`, `-i`, `--replace[=R]`; `{}` when none is named), from its own options only."""
+    at = max((k for k, w in enumerate(words) if os.path.basename(w) == "xargs"), default=-1)
+    if at < 0:
+        return [], None
+    files: list[str] = []
+    replace: str | None = None
+    rest = words[at + 1 :]
+    i = 0
+    while i < len(rest):
+        token = rest[i]
+        nxt = rest[i + 1] if i + 1 < len(rest) else None
+        i += 1
+        if token == "--" or not token.startswith("-") or token == "-":
+            break
+        if token.startswith("--"):
+            name, eq, value = token.partition("=")
+            if name == "--arg-file":
+                value = value if eq else (nxt or "")
+                i += 0 if eq else 1
+                files.append(value)
+            elif name == "--replace":
+                replace = value if eq and value else "{}"
+            continue
+        for j, letter in enumerate(token[1:], start=1):
+            attached = token[j + 1 :]
+            if letter in _XARGS_VALUE_LETTERS:
+                value = attached or nxt or ""
+                i += 0 if attached else 1
+                if letter == "a":
+                    files.append(value)
+                elif letter == "I":
+                    replace = value or None
+                break
+            if letter in "eil":
+                # The value is optional and only attached (`-i{}`, `-eEOF`).
+                if letter == "i":
+                    replace = attached or "{}"
+                break
+    return [f for f in files if f], replace
+
+
+#: The `xargs` short options that take a value, attached or as the next word.
+_XARGS_VALUE_LETTERS = frozenset("adEILnPs")
 
 
 def _pipes_into_runner(shape: ExecShape | None, ctx: Context) -> bool:
@@ -1978,10 +2042,7 @@ def _fetch_to_shell(shape: ExecShape | None, ctx: Context) -> str | None:
     evals = set(lists.strings("installers", "eval_heads"))
     for stages in _stage_heads(shape):
         for i, seg in enumerate(stages):
-            if seg.head in fetch and any(
-                t.head in evals or (t.head in shells | interp and stage_runs_stdin(t, lists))
-                for t in stages[i + 1 :]
-            ):
+            if seg.head in fetch and any(_runs_piped_input(t, ctx) for t in stages[i + 1 :]):
                 return "pipeline"
     # Heads by how deep in shell programs they run: `sh -c 'curl …$(…)'` runs curl inside the program, it does not
     # hand curl's output to the outer `sh`.
@@ -2003,20 +2064,33 @@ def _fetch_to_shell(shape: ExecShape | None, ctx: Context) -> str | None:
     ]
     if not fetched_files:
         return None
-    # The fetched file run directly (`./helper.bin`): the parser reports the basename as the head.
     fetched_names = {os.path.basename(t.rstrip("/")) for t in fetched_files}
     saved = _SavedFiles(set(fetched_files), fetched_names)
+    # A copy, move or link of a saved file is a saved file too (`mv f g && bash g`), in the order
+    # the command makes them.
+    for s in shape.segments:
+        target = _copy_target(s, saved)
+        if target is not None:
+            saved.add(target)
     if any(
         (s.head == "chmod" and any("x" in f for f in [*s.flags, *s.positional[:1]]))
-        or (s.head in fetched_names and s.head not in fetch)
+        # The saved file run directly (`./helper.bin`): the parser reports the basename as the head.
+        or (saved.run_by_name(s.head) and s.head not in fetch)
         or (s.head in shells | interp and _runs_saved_file(s, saved, ctx))
+        # Sourced: the shell runs the file in the current shell (`source f`, `. ./f`).
+        or (s.head in _SOURCE_HEADS and bool(s.positional) and saved.is_one(s.positional[0]))
+        # Its lines handed to a shell or eval as the program (`xargs -a f bash -c`).
+        or (
+            any(saved.is_one(f) for f in _xargs_input(s.wrapper_args)[0])
+            and _runs_piped_input(s, ctx)
+        )
         for s in shape.segments
     ):
         return "fetch_then_run"
     # A saved file fed down a pipeline into a stage that runs its input (`cat f | sh`).
     for stages in _stage_heads(shape):
         for i, seg in enumerate(stages):
-            if any(saved.named_in(a) for a in seg.argv) and any(
+            if any(saved.is_one(a) or saved.named_in(a) for a in seg.argv) and any(
                 _runs_piped_input(t, ctx) for t in stages[i + 1 :]
             ):
                 return "fetch_then_run"
@@ -2025,6 +2099,14 @@ def _fetch_to_shell(shape: ExecShape | None, ctx: Context) -> str | None:
 
 #: Fetch outputs that keep nothing to run.
 _NOT_SAVED = frozenset({"-", "/dev/null", "/dev/stdout", "/dev/stderr"})
+#: Shell builtins that run the file named by their first argument in the current shell.
+_SOURCE_HEADS = frozenset({"source", "."})
+#: Commands that put a file at another path, the same bytes (`mv`, `cp`, `install`) or a link to it
+#: (`ln`), and their options that take a separate value. `-t DIR` names the directory the sources
+#: go into under their own names.
+_COPY_HEADS = frozenset({"mv", "cp", "install", "ln"})
+_COPY_VALUE_LETTERS = frozenset("tSmog")
+_COPY_VALUE_OPTIONS = frozenset({"--target-directory", "--suffix", "--mode", "--owner", "--group"})
 _WORD_SPLIT = re.compile(r"[\s;&|()<>'\"`$=,]+")
 _STATEMENT_SPLIT = re.compile(r"[;\n]")
 #: Words that load and run the file named right after them (`require './x'`, `load 'x.rb'`,
@@ -2044,17 +2126,40 @@ _FILE_RUNNERS = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class _SavedFiles:
-    """The files a command's fetches saved to, by path, basename and basename without extension."""
+    """The files a command's fetches saved to, by path, basename and basename without extension.
+    A copy of one (`cp f g`) is known by its path, and by its name only as a command
+    (`install f ~/bin/g && g`): the target may be a directory (`cp f build`), whose name is not the
+    file's. So a word of a program names a copy only when the copy's name has an extension."""
 
     paths: set[str]
     names: set[str]
+    copies: set[str] = field(default_factory=set)
+    copy_names: set[str] = field(default_factory=set)
+
+    def add(self, path: str) -> None:
+        self.copies.add(os.path.normpath(path))
+        self.copy_names.add(os.path.basename(path))
 
     def is_one(self, token: str) -> bool:
-        return token in self.paths or os.path.basename(token.rstrip("/")) in self.names
+        return (
+            token in self.paths
+            or os.path.basename(token.rstrip("/")) in self.names
+            or os.path.normpath(token) in self.copies
+        )
+
+    def _in_text(self, word: str) -> bool:
+        if word in self.paths or os.path.basename(word.rstrip("/")) in self.names:
+            return True
+        path = os.path.normpath(word)
+        return path in self.copies and bool(os.path.splitext(os.path.basename(path))[1])
+
+    def run_by_name(self, head: str) -> bool:
+        """Whether a command head (the parser reports a path's basename) is a saved file."""
+        return head in self.names or head in self.copy_names
 
     def named_in(self, text: str) -> bool:
         """Whether a word of `text` (an argument, a program) is one of the saved files."""
-        return any(w and self.is_one(w) for w in _WORD_SPLIT.split(text))
+        return any(w and self._in_text(w) for w in _WORD_SPLIT.split(text))
 
     def loaded_in(self, program: str) -> bool:
         """Whether an inline program loads a saved file as code: a loader word right before its
@@ -2069,13 +2174,51 @@ class _SavedFiles:
         words = [w for w in _WORD_SPLIT.split(program) if w]
         for i, w in enumerate(words):
             base = os.path.basename(w.rstrip("/"))
-            if not (self.is_one(w) or base in stems):
+            if not (self._in_text(w) or base in stems):
                 continue
             if i >= 1 and words[i - 1] in _LOADERS:
                 return True
             if any(v.rsplit(".", 1)[-1] in _FILE_RUNNERS for v in words[max(0, i - 2) : i]):
                 return True
         return False
+
+
+def _copy_target(seg: ExecSegment, saved: _SavedFiles) -> str | None:
+    """The new path a `mv`, `cp`, `install` or `ln` of a saved file gives it under another name
+    (`cp f g.sh`, `install -m755 f ~/bin/g`), or None: when no source is a saved file, and when the
+    target is a directory the file keeps its name in (`cp f /tmp/`, `-t DIR`, several sources),
+    which the saved name already matches."""
+    if seg.head not in _COPY_HEADS:
+        return None
+    operands: list[str] = []
+    into_directory = False
+    argv = seg.argv
+    i = 0
+    while i < len(argv):
+        token = argv[i]
+        i += 1
+        if token == "--":
+            operands.extend(argv[i:])
+            break
+        if token.startswith("--"):
+            name, eq, _ = token.partition("=")
+            into_directory |= name == "--target-directory"
+            i += 1 if name in _COPY_VALUE_OPTIONS and not eq else 0
+        elif token.startswith("-") and token != "-":
+            for j, letter in enumerate(token[1:], start=1):
+                if letter in _COPY_VALUE_LETTERS:
+                    # Its value is the rest of the bundle, or the next word.
+                    into_directory |= letter == "t"
+                    i += 0 if token[j + 1 :] else 1
+                    break
+        else:
+            operands.append(token)
+    if into_directory or len(operands) != 2 or not saved.is_one(operands[0]):
+        return None
+    target = operands[1]
+    if target.endswith("/") or os.path.basename(target) in ("", ".", "..", "~"):
+        return None
+    return target
 
 
 def _module_run(seg: ExecSegment) -> tuple[str, list[str]] | None:
@@ -2103,8 +2246,14 @@ def _runs_saved_file(seg: ExecSegment, saved: _SavedFiles, ctx: Context) -> bool
     if script is not None and saved.is_one(script):
         return True
     if seg.head in set(lists.strings("installers", "shell_heads")):
-        # A shell's program is shell: naming the file is enough (`bash -c '. f'`, `sh < f`).
-        return any(saved.named_in(t) for t in [*seg.argv, *seg.heredocs, *seg.stdin_files])
+        # A shell's program is shell: naming the file is enough (`bash -c '. f'`, `sh < f`). Under
+        # `xargs` stdin is the lines xargs reads, which run only where the shell's program is them.
+        stdin = (
+            seg.stdin_files if "xargs" not in seg.wrappers or _runs_piped_input(seg, ctx) else []
+        )
+        return any(saved.is_one(t) for t in stdin) or any(
+            saved.named_in(t) for t in [*seg.argv, *seg.heredocs, *stdin]
+        )
     if script is not None:
         return False
     if stage_runs_stdin(seg, lists) and any(saved.is_one(f) for f in seg.stdin_files):
