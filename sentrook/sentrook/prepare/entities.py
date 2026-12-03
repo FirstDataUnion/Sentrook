@@ -1726,6 +1726,204 @@ def _channels_in(text: str) -> list[tuple[int, int, str]]:
 _SEGMENT_SPLIT_RE = re.compile(r"&&|\|\||[;|\n]")
 _ENV_ASSIGN_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*=")
 _WRAPPER_HEADS = frozenset({"sudo", "doas", "nohup", "time", "env", "exec", "command"})
+#: Commands whose quoted arguments are data and that run nothing a string names: a separator inside one of their
+#: literal string arguments does not cut the command (`grep -E "a|b" f`, `jq '.a | .b' f`, `echo "a; b"`). Commands
+#: that can run a string (`sh -c`, `awk`'s `system`, `sed`'s `e`, `find -exec`, `rg --pre`, `printf -v` with an array
+#: subscript, `git rebase -x`, `xargs`, a wrapper such as `sudo`) are not here: their quoted arguments are cut as
+#: unquoted text, as every caller saw them.
+_LITERAL_ARG_COMMANDS = frozenset({"grep", "egrep", "fgrep", "jq", "echo"})
+#: The commands a command may hold for any of its strings to be kept: each reads, prints, lists or changes folder, and
+#: none can make a later name run something else (an alias, a function, a sourced file, a trap, a hashed path, an
+#: option, a variable). A command naming anything else, or naming a command in any spelling but a plain word
+#: (`ev''al`, `\grep`, `"$X"`), keeps nothing: `time eval ...`, `trap ... DEBUG`, `hash -p` and the like make the
+#: names of `_LITERAL_ARG_COMMANDS` unsafe to trust.
+_SAFE_HEADS = _LITERAL_ARG_COMMANDS | frozenset(
+    "cat head tail wc ls stat cd pwd date sort uniq cut tr nl true false test [ basename dirname realpath "
+    "readlink which file du diff cmp comm column less more strings od xxd hexdump md5 md5sum shasum sha1sum "
+    "sha256sum sha512sum cksum b2sum".split()
+)
+#: Grammar nodes that can make a later name run something else: a function definition, and variable assignments and
+#: declarations (`PATH=`, `BASH_ENV=`, an exported function).
+#: A command name in its plain spelling: no quote, escape, expansion or glob.
+_PLAIN_NAME = re.compile(r"[A-Za-z0-9_./\[-]+")
+_SHADOWING_NODES = frozenset({"function_definition", "variable_assignment", "declaration_command"})
+#: Separator characters: a quoted string without any cannot change the split.
+_SEPARATOR_CHARS = frozenset(";|&\n")
+
+
+def _split_at_separators(command: str) -> list[str]:
+    """`command` cut at its command separators (`_SEGMENT_SPLIT_RE`), as `re.split` with the separator captured gives
+    it (segment, separator, segment, ...), except inside a literal string argument of a command that runs nothing a
+    string names (`_literal_arg_spans`): the `|` in `grep -n "a\\|b" f` is part of the pattern, not a pipe. Everything
+    else is cut as before, quotes or not."""
+    keep = _literal_arg_spans(command)
+    if not keep:
+        return re.split("(" + _SEGMENT_SPLIT_RE.pattern + ")", command)
+    parts: list[str] = []
+    at = 0
+    k = 0
+    for m in _SEGMENT_SPLIT_RE.finditer(command):
+        while k < len(keep) and keep[k][1] <= m.start():
+            k += 1
+        if k < len(keep) and keep[k][0] < m.start():
+            continue  # inside a kept span
+        parts += [command[at : m.start()], m.group()]
+        at = m.end()
+    parts.append(command[at:])
+    return parts
+
+
+def _literal_arg_spans(command: str) -> list[tuple[int, int]]:
+    """The quoted strings of `command` (as (start, end) character spans, quotes included) whose separators do not cut
+    it: each is a literal argument of a `_LITERAL_ARG_COMMANDS` command, by two readings that must agree exactly.
+
+    - The bash grammar (`aira.exec_shape`) parses the command with no error, and the string is a `'...'` or `"..."`
+      node that is a direct argument of a command whose name is a plain word in `_LITERAL_ARG_COMMANDS`, holding
+      nothing but text (no expansion or substitution). A command that names anything but `_SAFE_HEADS` in their
+      plain spelling, defines a function, or assigns or declares a variable keeps nothing: the name may run
+      something else.
+    - A plain left-to-right reading of quotes finds the same span (`_plain_quote_spans`). That reading stops at the
+      first thing outside quotes whose bash reading is not plain (a backslash, a backtick, `$(`, `${`, `$'`, `$"`, a
+      comment, a heredoc, arithmetic), so no string after it is kept: a disagreement between the two readings there
+      could hide a command bash runs.
+
+    A command over the parse bound, or with no quote, keeps nothing."""
+    from ..aira.exec_shape import MAX_PARSE_CHARS, ParserUnavailableError, _parser
+
+    if ("'" not in command and '"' not in command) or len(command) > MAX_PARSE_CHARS:
+        return []
+    plain = _plain_quote_spans(command)
+    if not plain:
+        return []
+
+    src = command.encode("utf-8", "surrogatepass")
+    try:
+        root = _parser().parse(src).root_node
+    except (ParserUnavailableError, ValueError):
+        return []
+    if root.has_error:
+        return []
+    char_at = _byte_to_char(command, src)
+    found: set[tuple[int, int]] = set()
+    names: list[Any] = []
+    # each node with its parent: a node's own parent lookup searches down from the root, quadratic over a long list
+    stack: list[tuple[Any, Any]] = [(root, None)]
+    literal_cmds: dict[tuple[int, int], bool] = {}
+    while stack:
+        node, cmd = stack.pop()
+        stack.extend((c, node) for c in node.children)
+        if node.type in _SHADOWING_NODES:
+            return []
+        if node.type == "command_name":
+            names.append(node)
+        if node.type not in ("string", "raw_string") or cmd is None or cmd.type != "command":
+            continue
+        key = (cmd.start_byte, cmd.end_byte)
+        if key not in literal_cmds:
+            literal_cmds[key] = _literal_arg_command(cmd, src)
+        if not literal_cmds[key]:
+            continue
+        if node.type == "string" and any(
+            c.type not in ('"', "string_content") for c in node.children
+        ):
+            continue
+        found.add((char_at(node.start_byte), char_at(node.end_byte)))
+    for name in names:
+        if _trusted_name(name, src) not in _SAFE_HEADS:
+            return []
+    return sorted(s for s in plain if s in found and _SEPARATOR_CHARS & set(command[s[0] : s[1]]))
+
+
+def _literal_arg_command(cmd: Any, src: bytes) -> bool:
+    """The command node's name is a plain word naming a `_LITERAL_ARG_COMMANDS` command (`/usr/bin/grep` too)."""
+    name = next((c for c in cmd.children if c.type == "command_name"), None)
+    if name is None or len(name.children) != 1 or name.children[0].type != "word":
+        return False
+    return _trusted_name(name, src) in _LITERAL_ARG_COMMANDS
+
+
+#: Folders whose commands are the system's own: a command named by a path elsewhere (`./grep`, `bin/echo`) may be
+#: anything an earlier call put there.
+_SYSTEM_BIN_DIRS = ("/bin/", "/usr/bin/", "/usr/local/bin/", "/opt/homebrew/bin/")
+
+
+def _trusted_name(name: Any, src: bytes) -> str | None:
+    """The command a `command_name` node names, when it is a plain word (`_PLAIN_NAME`) that is a bare name or a
+    path in a system bin folder; None otherwise."""
+    word = src[name.start_byte : name.end_byte].decode("utf-8", "replace")
+    if not _PLAIN_NAME.fullmatch(word):
+        return None
+    if "/" not in word:
+        return word
+    folder, base = word.rsplit("/", 1)
+    if f"{folder}/" in _SYSTEM_BIN_DIRS:
+        return base
+    return None
+
+
+def _byte_to_char(command: str, src: bytes):
+    """A function from a byte offset in `src` (the command, UTF-8) to the character offset in `command`."""
+    if len(src) == len(command):
+        return lambda b: b
+    starts: list[int] = []
+    at = 0
+    for ch in command:
+        starts.append(at)
+        at += len(ch.encode("utf-8", "surrogatepass"))
+    starts.append(at)
+    return lambda b: bisect.bisect_left(starts, b)
+
+
+#: Outside quotes, what ends the plain reading of quotes: a backslash, a backtick, an expansion that can hold quotes
+#: of its own (`$(`, `${`, `$'`, `$"`), a comment, a heredoc or here-string, and arithmetic.
+_NOT_PLAIN = re.compile(r"[\\`#]|\$[({'\"]|<<|\(\(")
+
+
+def _plain_quote_spans(command: str) -> list[tuple[int, int]]:
+    """The `'...'` and `"..."` strings of `command`, read left to right, up to the first thing outside quotes whose
+    bash reading is not plain (`_NOT_PLAIN`). A `"..."` string ends the reading when it holds a backtick, `$(` or `${`
+    (they may hold quotes of their own); a backslash in it escapes the next character. A quote that never closes ends
+    the reading too."""
+    spans: list[tuple[int, int]] = []
+    n = len(command)
+    i = 0
+    q1 = q2 = -1  # the next `'` and `"` at or after `i`, each looked up again only once passed
+    while i < n:
+        if 0 <= q1 < i or q1 == -1:
+            q1 = command.find("'", i)
+            q1 = n if q1 < 0 else q1
+        if 0 <= q2 < i or q2 == -1:
+            q2 = command.find('"', i)
+            q2 = n if q2 < 0 else q2
+        starts = [q for q in (q1, q2) if q < n]
+        start = min(starts) if starts else n
+        if _NOT_PLAIN.search(command, i, start):
+            break
+        if start >= n:
+            break
+        if command[start] == "'":
+            close = command.find("'", start + 1)
+            if close < 0:
+                break
+        else:
+            close = -1
+            j = start + 1
+            while j < n:
+                c = command[j]
+                if c == "\\":
+                    j += 2
+                    continue
+                if c == "`" or (c == "$" and command[j + 1 : j + 2] in ("(", "{")):
+                    break
+                if c == '"':
+                    close = j
+                    break
+                j += 1
+            if close < 0:
+                break
+        spans.append((start, close + 1))
+        i = close + 1
+    return spans
 
 
 def shell_segments(command: str) -> list[list[str]]:
@@ -1772,7 +1970,7 @@ def _parsed_segments(
     import shlex
 
     out: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = []
-    parts = re.split("(" + _SEGMENT_SPLIT_RE.pattern + ")", command or "")
+    parts = _split_at_separators(command or "")
     sep = ""
     for i, seg in enumerate(parts):
         if i % 2:
