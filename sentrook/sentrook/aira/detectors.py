@@ -52,6 +52,7 @@ from ..probes.base import Contribution, Floor, SessionMark
 from .analysis import CallAnalysis, EntityRef, PathRef
 from .exec_shape import WRAPPER_VALUE_FLAGS, ExecSegment, ExecShape, derive_exec_shape
 from .fetch_outputs import fetch_output_files
+from .inline_writes import inline_written_paths
 from .linear_search import finditer as _finditer
 from .linear_search import found as _found
 from .linear_search import search as _search
@@ -264,6 +265,10 @@ def _written_paths(a: CallAnalysis, ctx: Context) -> list[tuple[PathRef, str]]:
             add(_path_ref(a, ctx, tok), f"head:{seg.head}")
         for tok in seg.redirects:
             add(_path_ref(a, ctx, tok), "redirect")
+    # A file the inline program of an interpreter stage (`python3 -c PROG`, `node -e PROG`) opens for writing.
+    for head, program in _stage_programs(shape, ctx.lists):
+        for tok in inline_written_paths(head, program):
+            add(_path_ref(a, ctx, tok), "inline_program")
     return out
 
 
@@ -2221,19 +2226,26 @@ def _inline_programs(a: CallAnalysis, lists: Lists) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     if a.inline_code and a.command:
         out.append(("python", a.command))
-    shape = a.shape
+    for head, text in _stage_programs(a.shape, lists):
+        out.append(("python" if head.startswith("python") else "script", text))
+    return out
+
+
+def _stage_programs(shape: ExecShape | None, lists: Lists) -> list[tuple[str, str]]:
+    """`(head, program)` for each `python -c PROG`, `node -e PROG`, … stage of a parsed command,
+    each program as the tool hands it over and, if it differs, after the shell's quote removal."""
+    out: list[tuple[str, str]] = []
     if shape is None or not shape.parse_ok:
         return out
     for seg in shape.segments:
         program = inline_program(seg, lists)
         if not program:
             continue
-        language = "python" if seg.head.startswith("python") else "script"
         seen: set[str] = set()
         for text in (program, _DQ_UNESCAPE.sub(r"\1", program), _shell_word(f"'{program}'")):
             if text not in seen:
                 seen.add(text)
-                out.append((language, text))
+                out.append((seg.head, text))
     return out
 
 
