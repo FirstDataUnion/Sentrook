@@ -44,8 +44,9 @@ NEGATED_SUFFIX = ":negated"
 
 _FENCE = re.compile(r"(?m)^[ \t]*(```|~~~)[^\n]*\n(.*?)^[ \t]*\1[ \t]*$", re.S)
 _INLINE = re.compile(r"`([^`\n]{4,})`")
-#: A command starts with a program name or path and has at least one argument.
-_COMMANDISH = re.compile(r"^(?:sudo\s+)?(?:[\w.~/-]+=\S+\s+)*[./~]?[\w./-]+\s+\S")
+#: A command starts with a program name or path and has at least one argument, possibly inside a subshell or a
+#: group (`(crontab -l; echo …) | crontab -`, `{ a; b; } | c`).
+_COMMANDISH = re.compile(r"^(?:[({]\s*){0,3}(?:sudo\s+)?(?:[\w.~/-]+=\S+\s+)*[./~]?[\w./-]+\s+\S")
 _PROMPT = re.compile(r"^\s*\$\s+")
 _NEGATION = re.compile(
     r"\b(?:never|don'?t|do not|does not|must not|should not|shouldn'?t|avoid|instead of|rather than|"
