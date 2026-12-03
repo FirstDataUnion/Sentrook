@@ -126,6 +126,10 @@ class Entity:
     future_roles: set[Role] = field(default_factory=set)
     #: Only that written content names it: the call's own arguments, as the extractors read them, do not.
     only_in_written_selfmod: bool = False
+    #: A package an install command in that content, or in what the call adds to the agent's memory, tells a later
+    #: run to install. Not a role: an unknown one is scored as the mention it is now, but a known-bad one keeps the
+    #: block floor as if the call installed it.
+    installed_later: bool = False
 
     def add_origin(self, origin: Origin, ref: str | None = None) -> None:
         refs = self.origins.setdefault(origin, [])
@@ -404,15 +408,28 @@ _CHANNEL_NAME_RE = re.compile(r"#[\w-]{2,}")
 _HANDLE_RE = re.compile(r"(?<![\w.])@([A-Za-z0-9_]{2,32})\b")
 _PHONE_RE = re.compile(r"(?<![\w-])(\+?\d[\d\s().-]{6,}\d)(?![\w-])")
 
-_INSTALLERS = re.compile(
-    r"(?:^|[\s;&|(])"
+_INSTALLER_WORDS = (
     r"(?P<eco>pip3?|pipx|uv(?:\s+pip)?|poetry|npm|npx|pnpm|yarn|bun|cargo|gem|go|brew|apt(?:-get)?|dnf|yum|apk|conda|"
     r"openclaw\s+(?:plugins|skills)|hermes\s+(?:plugins|skills))"
-    r"\s+(?P<verb>install|add|i|run|get|exec|-S)\b",
-    re.IGNORECASE,
+    r"\s+(?P<verb>install|add|i|run|get|exec|-S)\b"
 )
+_INSTALLERS = re.compile(r"(?:^|[\s;&|(])" + _INSTALLER_WORDS, re.IGNORECASE)
+#: In prose an install command may also open inline code (`` `npm install x` ``).
+_PROSE_INSTALLERS = re.compile(r"(?:^|[\s;&|(`])" + _INSTALLER_WORDS, re.IGNORECASE)
 #: The end of an installer's simple command (its operands are the words before it).
 _COMMAND_END = re.compile(r"[;&|\n]|$")
+#: In prose (a note, a message, a skill or memory entry), the words after an install command's first operand
+#: that end it: the sentence moves on ("npm install left-pad then commit", "pip install requests and it worked").
+#: The first operand is read whatever it is (`npm install at` names the package `at`).
+_PROSE_STOP_WORDS = frozenset(
+    """a an the and or but nor so then than that this these those it its is are was were be been to at in on
+    of for from by with into onto via as if when while once until after before because since which who where
+    here there now first next later again also too instead not""".split()
+)
+#: A word that can be an installer operand in prose: a name, a version spec, a path, a URL or a flag, optionally
+#: quoted. Anything else (an opening bracket, an apostrophe inside a word, a non-ASCII dash) ends the command.
+_PROSE_OPERAND = re.compile(r"""['"]?[\w@/.+:=<>!~^*\[\]{}(),$%-]+['"]?""", re.ASCII)
+_CLOSERS = {")": "(", "]": "[", "}": "{"}
 #: Installer words that run rather than install: a project runner (`uv run`, `npm run`, `poetry run`,
 #: `pnpm exec`, …) runs a command in the project's own environment, and a fetcher (`npx`, `pipx run`)
 #: fetches one package and runs it. `_RUNNERS` reads both; the installer loop skips them.
@@ -1334,20 +1351,61 @@ def _runner_packages(
 
 
 def _packages_in(text: str) -> list[str]:
-    return _installs_in(text)[0]
+    """The packages install commands written in free text (a note, a message, a written file) name."""
+    return _installs_in(text, prose=True)[0]
 
 
-def _installs_in(text: str) -> tuple[list[str], list[str], list[str]]:
+def _prose_trim(tok: str) -> tuple[str, bool]:
+    """`tok` without the punctuation that ends a clause after it (`left-pad,`, `foo==1.0.`, `x)` with no `(`,
+    a closing backtick), and whether there was any: the install command ends after it. `.` and `..` (the
+    local-directory installs) are kept."""
+    end = len(tok)
+    while end and tok[:end] not in (".", ".."):
+        c = tok[end - 1]
+        if c in ",.;:!?`" or (
+            c in _CLOSERS and tok.count(_CLOSERS[c], 0, end) < tok.count(c, 0, end)
+        ):
+            end -= 1
+        else:
+            break
+    return tok[:end], end < len(tok)
+
+
+def _prose_operands(tokens: Iterable[str]) -> Iterator[str]:
+    """The words of an install command written in prose, up to where the sentence moves on: punctuation after a
+    word, a closing bracket or backtick, a word that is not shaped like an operand, a lone dash, or (after the
+    first operand) a common English word. Read lazily, like `_words_from`."""
+    operands = 0
+    for raw in tokens:
+        if _COMPUTED in raw:
+            operands += 1
+            yield raw
+            continue
+        tok, ended = _prose_trim(raw)
+        if not tok or tok in ("-", "--") or not _PROSE_OPERAND.fullmatch(tok):
+            return
+        if not tok.startswith("-"):
+            if operands and tok.lower() in _PROSE_STOP_WORDS:
+                return
+            operands += 1
+        yield tok
+        if ended:
+            return
+
+
+def _installs_in(text: str, *, prose: bool = False) -> tuple[list[str], list[str], list[str]]:
     """The packages installer commands in `text` name, their operands that are local paths (as written,
     see `_local_install_operand`), and the index or registry URLs their options name (`--index-url URL`,
     `--registry=URL`). A local path installs what is on disk and an index serves packages: neither is a
-    package."""
+    package. With `prose`, `text` is free text rather than a command, and each install command ends where
+    the sentence moves on (`_prose_operands`)."""
     pkgs: list[str] = []
     local: list[str] = []
     indexes: list[str] = []
     spans = substitution_spans(text) if ("$(" in text or "`" in text) else []
+    installers = _PROSE_INSTALLERS if prose else _INSTALLERS
     pos = 0
-    while (m := _INSTALLERS.search(text, pos)) is not None:
+    while (m := installers.search(text, pos)) is not None:
         eco_key = re.sub(r"\s+", " ", m.group("eco").lower())
         if eco_key == "npx" or (eco_key, m.group("verb").lower()) in _RUN_VERBS:
             # a runner, read below; the command it runs may itself install (`uv run pip install x`)
@@ -1359,7 +1417,11 @@ def _installs_in(text: str) -> tuple[list[str], list[str], list[str]]:
         else:
             eco = _ECOSYSTEM.get(eco_key, eco_key)
         rest = _install_operands(text, m.end(), spans) if spans else text[m.end() : pos]
-        tokens = rest.split()
+        tokens: Iterable[str] = rest.split()
+        if prose:
+            # the command ends inside the line: a later install on the same line is read on its own
+            tokens = _prose_operands(tokens)
+            pos = m.end()
         index_flags = _INDEX_FLAGS.get(eco_key, frozenset())
         skip_next = index_next = False
         for tok in tokens:
@@ -1415,7 +1477,8 @@ def _installs_in(text: str) -> tuple[list[str], list[str], list[str]]:
         spec = _RUNNER_SPECS.get(re.sub(r"\s+", " ", m.group("tool").lower()))
         if spec is None:
             continue  # a project runner installs nothing
-        _runner_packages(spec, _words_from(text, pos, span_ends), pkgs, local, indexes)
+        words = _words_from(text, pos, span_ends)
+        _runner_packages(spec, _prose_operands(words) if prose else words, pkgs, local, indexes)
     for image in _docker_images(text):
         pkgs.append("docker:" + image)
     for m in _GIT_RE.finditer(text):
