@@ -5220,13 +5220,19 @@ def _approval_loosening(
             user = m.group(1)
             base = home if os.path.basename(home) == user else os.path.dirname(home) + "/" + user
             path = base + path[m.end() :]
-        if cwd == _UNPLACED and path and not path.startswith(("/", "~", "$")):
-            # Relative to a folder the scan cannot place (see `_PATH_MAX`).
-            return _UNPLACED + "/" + os.path.normpath(path)
+        if (
+            cwd
+            and (cwd == _UNPLACED or cwd.startswith(_UNPLACED + "/"))
+            and path
+            and not path.startswith(("/", "~", "$"))
+        ):
+            # Relative to a folder the scan cannot place (see `_PATH_MAX`), however many relative
+            # `cd`s followed it: still not placed.
+            return _UNPLACED + "/" + os.path.normpath(os.path.join(cwd[len(_UNPLACED) + 1 :], path))
         base = cwd or a.cwd or ws
         if path and not path.startswith(("/", "~", "$")):
-            # `normalise_path` keeps a bare or `../` relative path as it is; this floor anchors on
-            # the host trees, so it resolves one against the cwd (or the workspace) first.
+            # Resolved against the cwd (or the workspace) here, with the folder a `cd` before it moved
+            # to: this floor anchors on the host trees.
             base_abs = base_abs_of.get(base)
             if base_abs is None:
                 base_abs = normalise_path(base, home=home, workspace_root=ws, cwd=None)

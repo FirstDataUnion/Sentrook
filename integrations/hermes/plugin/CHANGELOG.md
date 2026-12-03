@@ -6,6 +6,9 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A file grant is now sent with a call that names its file relative to where the agent works: `notes/a.md` or
+  `../notes/a.md` read from the command's working folder or else the workspace, or `a.md` after `cd notes` in a
+  command. Sentrook resolves these paths now, so such a grant covers them. The install guide says so.
 - The session, run, chat and agent references a scan sends are now hashed with a key kept only on this machine, so
   they can no longer be traced back to a chat or user id by trying candidates. The agent reference is no longer sent
   as the agent's own id. After the upgrade every session's reference changes once: session grants, snoozes for one

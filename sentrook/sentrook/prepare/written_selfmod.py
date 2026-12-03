@@ -82,6 +82,7 @@ from .entities import (
     Role,
     _hosts_in,
     _installs_in,
+    call_path,
     extract_exec,
     normalise_path,
     normalise_recipient,
@@ -358,7 +359,7 @@ def memory_texts(
         texts = [call.get("content")]
     elif kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT) and call.path:
         lists = lists or load_lists()
-        norm = normalise_path(call.path, home=home, workspace_root=workspace_root)
+        norm = call_path(call, home=home, workspace_root=workspace_root)
         if "agent_memory" not in lists.path_groups or not lists.group("agent_memory").search(norm):
             return []
         texts = written_texts(call.raw) or [call.get("content")]

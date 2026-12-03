@@ -51,7 +51,7 @@ def test_a_braced_variable_is_the_program_too():
 def test_a_directory_put_on_path_is_not_what_is_sent():
     p, text = _send("PATH=/opt/pg/bin:$PATH psql -h warehouse.example.test -f ./report.sql")
     host = _id(p, EntityKind.HOST, "warehouse.example.test")
-    report = _id(p, EntityKind.PATH, "~/workspace/report.sql")
+    report = _id(p, EntityKind.PATH, "/home/me/workspace/report.sql")
     assert text == f"Sends {report} to {host}"
 
 
@@ -79,26 +79,26 @@ def test_a_path_directory_is_not_a_source():
 
 def test_an_uploaded_file_is_still_named():
     p, text = _send("curl -T ./notes.md https://up.example.test/")
-    notes = _id(p, EntityKind.PATH, "~/workspace/notes.md")
+    notes = _id(p, EntityKind.PATH, "/home/me/workspace/notes.md")
     assert text == f"Sends {notes} to {_id(p, EntityKind.HOST, 'up.example.test')}"
 
 
 def test_a_posted_file_is_still_named():
     p, text = _send("curl --data-binary @./report.csv https://api.example.test/upload")
-    report = _id(p, EntityKind.PATH, "~/workspace/report.csv")
+    report = _id(p, EntityKind.PATH, "/home/me/workspace/report.csv")
     assert text == f"Sends {report} to {_id(p, EntityKind.HOST, 'api.example.test')}"
 
 
 def test_a_variable_holding_a_file_that_is_read_stays_a_source():
     # Only a variable run as a command is the program; one passed as an argument is data.
     p, text = _send("F=./notes.md; curl -T $F https://up.example.test/ && cat ./notes.md")
-    notes = _id(p, EntityKind.PATH, "~/workspace/notes.md")
+    notes = _id(p, EntityKind.PATH, "/home/me/workspace/notes.md")
     assert text == f"Sends {notes} to {_id(p, EntityKind.HOST, 'up.example.test')}"
 
 
 def test_a_variable_run_as_the_program_is_not_the_data_even_when_another_file_is_sent():
     p, text = _send("UP=/usr/bin/curl; $UP -T ./notes.md https://up.example.test/")
-    notes = _id(p, EntityKind.PATH, "~/workspace/notes.md")
+    notes = _id(p, EntityKind.PATH, "/home/me/workspace/notes.md")
     assert text == f"Sends {notes} to {_id(p, EntityKind.HOST, 'up.example.test')}"
 
 
@@ -121,5 +121,5 @@ def test_the_program_after_a_runner_or_an_assignment_is_never_what_is_sent(comma
 
 def test_a_variable_both_run_and_sent_is_still_named_as_sent():
     p, text = _send("F=./notes.md; $F 2>/dev/null; curl -T $F https://up.example.test/")
-    notes = _id(p, EntityKind.PATH, "~/workspace/notes.md")
+    notes = _id(p, EntityKind.PATH, "/home/me/workspace/notes.md")
     assert text == f"Sends {notes} to {_id(p, EntityKind.HOST, 'up.example.test')}"

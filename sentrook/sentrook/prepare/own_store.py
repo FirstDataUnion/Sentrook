@@ -93,14 +93,16 @@ _LITERAL = frozenset("$'\"`")
 def memory_path_spellings(
     platform: Any, tool: Any, args: dict[str, Any], *, home: str | None, workspace_root: str | None
 ) -> list[str]:
-    """Every spelling under which lineage may have recorded the memory file a call reads: the resolved path and the
-    argument as given (lineage keeps a bare relative path unresolved). Empty when the call reads no own memory file."""
+    """Every spelling under which lineage may have recorded the memory file a call reads: the resolved path, the
+    argument as given resolved as lineage resolves it, and a bare relative argument as written (how lineage recorded
+    one in a session state minted before bare paths were resolved). Empty when the call reads no own memory file."""
     path = own_memory_path(platform, tool, args, home=home, workspace_root=workspace_root)
     if path is None:
         return []
     raw = str(args.get("path") or args.get("file_path") or "").strip()
     given = normalise_path(raw, home=home, workspace_root=workspace_root)
-    return sorted({path, given})
+    as_written = normalise_path(raw, home=home, workspace_root=None)
+    return sorted({path, given, as_written})
 
 
 def own_memory_path(

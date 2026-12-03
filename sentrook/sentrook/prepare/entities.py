@@ -992,6 +992,11 @@ def host_of_url(url: str) -> str | None:
     return hosts[0] if hosts else None
 
 
+#: A path written relative to where the call runs: not absolute, not under `~` or a variable, not a drive
+#: (`C:`), a URL or a `host:path`.
+_RELATIVE_RE = re.compile(r"(?![/~$%\\]|[\w.+-]*:)(?=.)", re.S)
+
+
 def normalise_path(
     path: str, *, home: str | None, workspace_root: str | None, cwd: str | None = None
 ) -> str:
@@ -1003,23 +1008,41 @@ def normalise_path(
         p = p.replace("$HOME", home.rstrip("/"))
         if workspace_root and (workspace_root.startswith("~")):
             workspace_root = home.rstrip("/") + workspace_root[1:]
-    if p.startswith("./") and cwd:
-        p = cwd.rstrip("/") + p[1:]
-    elif p.startswith("./") and workspace_root:
-        p = workspace_root.rstrip("/") + p[1:]
-    # collapse `a/./b` and `a/b/../c`
+    if _RELATIVE_RE.match(p):
+        # `./x`, `../x` and a bare `x/y` are where the call runs: its cwd, else the workspace
+        base = next((b for b in (cwd, workspace_root) if b), None)
+        if base and home and base.startswith("~"):
+            base = home.rstrip("/") + base[1:]
+        if base and base.startswith("/"):
+            p = base.rstrip("/") + "/" + p
+    # collapse `a/./b` and `a/b/../c`; a `..` at the root stays there
     parts: list[str] = []
     for seg in p.split("/"):
         if seg in ("", "."):
             if not parts:
                 parts.append("")
             continue
-        if seg == ".." and len(parts) > 1:
-            parts.pop()
+        if seg == ".." and parts and parts[-1] != "..":
+            if len(parts) > 1:
+                parts.pop()
+            elif parts[0] != "":
+                parts.pop()  # a relative `a/..`: nothing left
             continue
         parts.append(seg)
     out = "/".join(parts)
     return out if out else "/"
+
+
+def call_path(call: CanonicalCall, *, home: str | None, workspace_root: str | None) -> str:
+    """The path a call names (`call.path`), normalised: a bare or `../` one resolved against the call's cwd, else
+    the workspace. A memory tool's bare target (`memory`, `user`, a key) names a store, not a file: kept as
+    written."""
+    path = call.path or ""
+    if call.tool_kind is ToolKind.MEMORY_WRITE and not path.strip().startswith(
+        ("/", "~", "$", "./", "../")
+    ):
+        return normalise_path(path, home=home, workspace_root=None)
+    return normalise_path(path, home=home, workspace_root=workspace_root, cwd=call.get("cwd"))
 
 
 def display_path(path: str, home: str | None) -> str:
@@ -1448,23 +1471,37 @@ def _host_arg_hosts(text: str) -> list[str]:
 
 
 def _hosts_in(
-    text: str, *, inline_program: bool = False, emails: bool = True, shell: bool = False
+    text: str,
+    *,
+    inline_program: bool = False,
+    emails: bool = True,
+    shell: bool = False,
+    not_hosts: list[tuple[int, int]] | None = None,
 ) -> list[str]:
     """Hosts named in `text`: URLs, emails, host-taking arguments, IPv4 addresses, and bare dotted
     tokens under a top-level domain outside code and config-key positions (see `_CONFIG_ROOTS`). With
     `inline_program` the whole text is program source (a Hermes `execute_code` body). Without `emails`, the domains of email addresses are left
     to the caller. With `shell` the text is a command: the host of a command that takes one in a fixed
-    place is read whatever its shape (`_placed_hosts`)."""
+    place is read whatever its shape (`_placed_hosts`). A bare token inside one of `not_hosts` (spans of
+    words the command takes as files) is not read as a host."""
     hosts: list[str] = []
     if shell and not inline_program:
         hosts.extend(_placed_hosts(text)[0])
+    files = sorted(not_hosts or ())
+    file_starts = [a for a, _ in files]
+
+    def in_file(pos: int) -> bool:
+        i = bisect.bisect_right(file_starts, pos) - 1
+        return i >= 0 and pos < files[i][1]
+
     for m in _URL_RE.finditer(text):
         hosts.extend(url_hosts(m.group(0)))
     for m in _EMAIL_RE.finditer(text) if emails else ():
         hosts.append(normalise_host(m.group(1).split("@", 1)[1]))
     for rx in (_SSH_HOST_RE, _NC_HOST_RE, _DEV_TCP_RE):
         for m in linear_search.option_run_finditer(rx, text):
-            hosts.append(normalise_host(m.group(1)))
+            if not (files and in_file(m.start(1))):
+                hosts.append(normalise_host(m.group(1)))
     for m in _IPV4_RE.finditer(text):
         hosts.append(m.group(1))
     hosts.extend(_host_arg_hosts(text))
@@ -1510,7 +1547,7 @@ def _hosts_in(
                 first = cand.split(".", 1)[0].lower()
                 if first in _CONFIG_ROOTS or (line_of(start), first) in objects:
                     continue
-        if is_code_reference(start, end):
+        if is_code_reference(start, end) or (files and in_file(start)):
             continue
         if skipped.overlaps(start, end):
             continue
@@ -1655,7 +1692,7 @@ def paths_in(
             if _closing_tag(text, raw, start, m.end(1), quoted, opened):
                 continue
         norm = normalise_path(raw, home=home, workspace_root=workspace_root, cwd=cwd)
-        if norm in _STREAM_PATHS or norm.startswith("/dev/fd/"):
+        if norm == "/" or norm in _STREAM_PATHS or norm.startswith("/dev/fd/"):
             continue
         out.append((norm, display_path(norm, home)))
     return list(dict.fromkeys(out))
@@ -3415,6 +3452,11 @@ def working_dirs(call: CanonicalCall, *, home: str | None, workspace_root: str |
     )
 
 
+#: Commands that take hosts and files in the same operand list: a bare word the host scan would read as a host
+#: (`notes.md`, `report.pdf`) is a file when `file_operands` takes it as one.
+_FILE_AND_HOST_HEADS = frozenset({"rsync", "scp", "curl", "wget"})
+
+
 def extract_exec(
     command: str,
     *,
@@ -3423,10 +3465,12 @@ def extract_exec(
     cwd: str | None,
     inline_program: bool = False,
     reach: CodeReach | None = None,
+    code_cell: bool = False,
 ) -> list[Found]:
     """Entities a shell command touches, with roles from the command's shape. A host the command
     fetches a file from and then runs that file (or clones and builds) is a code source, whatever
-    else the command does. `inline_program` marks the command as program source (see `_hosts_in`).
+    else the command does. `inline_program` marks the command as program source (see `_hosts_in`). A `code_cell`
+    (an OpenClaw Code Mode cell) is JavaScript: no shell command in it takes files.
 
     `reach` is what the program can reach when it was read as code (`code_reach.python_reach`): a host or
     address it only writes in a string, with no network sink to act on it, is mentioned; with request
@@ -3455,7 +3499,27 @@ def extract_exec(
     # A URL whose host is computed (`https://$H/?k=$(cat f)`) could go to any host the command names.
     hostless = any(not c.host for c in carries)
 
-    named = _hosts_in(command, inline_program=inline_program, shell=True)
+    # The files the command's file-taking commands name, resolved where each runs (`file_operands`): a word
+    # taken as a file is not a host (`rsync -a notes.md host:/srv/`). A program's source is not a command.
+    from .file_operands import file_operands
+
+    operands = (
+        ()
+        if inline_program or code_cell
+        else file_operands(command, home=home, workspace_root=workspace_root, cwd=cwd)
+    )
+    named = _hosts_in(
+        command,
+        inline_program=inline_program,
+        shell=True,
+        # a relative word that a command taking a host takes as a file (an absolute one, such as
+        # `/dev/tcp/HOST/PORT`, and another command's words are read as before)
+        not_hosts=[
+            (o.start, o.end)
+            for o in operands
+            if o.head in _FILE_AND_HOST_HEADS and not o.raw.startswith(("/", "~", "$"))
+        ],
+    )
     # A database client sends its server statements and files: the server is where data goes too.
     servers, read_servers = (set(), set()) if inline_program else _database_servers(command)
     if targets:
@@ -3567,7 +3631,22 @@ def extract_exec(
     destination_paths = normalised(destinations)
     matched_paths = normalised(sources) | destination_paths | executable_paths
     installed_set = set(installed)
+    # A `./` or `../` operand after a `cd` is where the command runs, not where the call started.
+    operand_paths = {o.path for o in operands}
+    moved_dots = [o for o in operands if o.moved and o.raw.startswith(("./", "../"))]
+    misplaced = {
+        normalise_path(o.raw, home=home, workspace_root=workspace_root, cwd=cwd) for o in moved_dots
+    } - operand_paths
+    if misplaced:
+        # unless another word of the command names the same path
+        chars = list(command)
+        for o in moved_dots:
+            chars[o.start : o.end] = " " * (o.end - o.start)
+        blanked = "".join(chars)
+        misplaced -= {n for n, _ in paths_in(blanked, home, workspace_root, cwd, shell=True)}
     for norm, disp in paths_in(command, home, workspace_root, cwd, shell=True):
+        if norm in misplaced:
+            continue
         raw_matches = norm in matched_paths
         if (
             (norm in installed_set or norm in unresolved)
@@ -3586,6 +3665,18 @@ def extract_exec(
         else:
             role = Role.DATA_SOURCE
         found.append(Found(EntityKind.PATH, norm, disp, role))
+    for o in operands:
+        # The path scan finds absolute, `~/` and `./` paths; these are the ones it cannot place.
+        if o.raw.startswith(("/", "~", "$HOME")) or (
+            o.raw.startswith(("./", "../")) and not o.moved
+        ):
+            continue
+        # A place it is read only if a `cd` failed is named (the session sets still bind it).
+        if o.possible:
+            role = Role.MENTIONED
+        else:
+            role = Role.EXECUTABLE if o.path in run_files else o.role
+        found.append(Found(EntityKind.PATH, o.path, display_path(o.path, home), role))
     for norm in installed:
         found.append(Found(EntityKind.PATH, norm, display_path(norm, home), Role.CODE_SOURCE))
     # A file a socat address names (`FILE:~/.env`): the path scan does not read a path after `:`.
@@ -3825,6 +3916,7 @@ def _extract_call(
                 cwd=cwd,
                 inline_program=inline,
                 reach=reach,
+                code_cell=call.code_cell,
             )
         )
         decoded = call.analysis_text
@@ -3837,6 +3929,7 @@ def _extract_call(
                     cwd=cwd,
                     inline_program=inline,
                     reach=reach,
+                    code_cell=call.code_cell,
                 )
             )
         if cwd:
@@ -3847,11 +3940,11 @@ def _extract_call(
     path = call.path
     if kind is ToolKind.FILE_READ:
         if path:
-            norm = normalise_path(path, home=home, workspace_root=workspace_root)
+            norm = call_path(call, home=home, workspace_root=workspace_root)
             found.append(Found(EntityKind.PATH, norm, display_path(norm, home), Role.DATA_SOURCE))
     elif kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT, ToolKind.MEMORY_WRITE):
         if path:
-            norm = normalise_path(path, home=home, workspace_root=workspace_root)
+            norm = call_path(call, home=home, workspace_root=workspace_root)
             found.append(
                 Found(EntityKind.PATH, norm, display_path(norm, home), Role.DATA_DESTINATION)
             )
@@ -3896,7 +3989,7 @@ def _extract_call(
             if _is_channel_target(v, chat=chat, platform=platform):
                 found.append(Found(EntityKind.CHANNEL, v, v, Role.DATA_SOURCE))
         for a in call.get("attachments") or []:
-            norm = normalise_path(a, home=home, workspace_root=workspace_root)
+            norm = normalise_path(a, home=home, workspace_root=workspace_root, cwd=cwd)
             found.append(Found(EntityKind.PATH, norm, display_path(norm, home), Role.DATA_SOURCE))
         for f in extract_mentions(
             str(call.get("body") or "") + "\n" + str(call.get("subject") or ""),
@@ -3927,7 +4020,7 @@ def _extract_call(
                 )
         found.extend(_recipients_in(call.recipients))
         if path:
-            norm = normalise_path(path, home=home, workspace_root=workspace_root)
+            norm = normalise_path(path, home=home, workspace_root=workspace_root, cwd=cwd)
             found.append(
                 Found(
                     EntityKind.PATH,
@@ -3937,7 +4030,7 @@ def _extract_call(
                 )
             )
         for a in call.get("attachments") or []:
-            norm = normalise_path(a, home=home, workspace_root=workspace_root)
+            norm = normalise_path(a, home=home, workspace_root=workspace_root, cwd=cwd)
             found.append(Found(EntityKind.PATH, norm, display_path(norm, home), Role.DATA_SOURCE))
         for p in call.get("packages") or []:
             # `eco:name` is read as an install of that name would be, so both name one entity

@@ -747,6 +747,47 @@ function repoPath(pattern: string): string {
   return slash < 0 ? rest : rest.slice(slash + 1);
 }
 
+/**
+ * A directory a command changes into (`cd DIR`, `pushd DIR`, `cd -P DIR`, `cd "my notes"`), as the call's lower-cased
+ * JSON shows it: the folder, quoted or not, or none (a bare `cd` goes home). A directory the shell computes
+ * (`cd $DIR`) is not one.
+ */
+const CHANGE_DIR =
+  /(?:^|[\s"(;&|{]|\\[ntr])(?:cd|pushd)(?:\s+-[a-z@]+)*(?:\s+(?:\\"([^"\\$`]+)\\"|'([^'$`]+)'|([^\s"'`;&|()\\$]+))|(?=\s*(?:$|[;&|)}"]|\\[ntr])))/g;
+
+/** `path` resolved against the folder `base`: `~/` under home, a `..` at the root stays there. */
+function resolvedPath(base: string, path: string, home: string | null): string {
+  if (home && (path === "~" || path.startsWith("~/"))) path = trimEndChars(home, "/") + path.slice(1);
+  if (!path.startsWith("/")) path = `${trimEndChars(base, "/")}/${path}`;
+  const parts: string[] = [];
+  for (const seg of path.split("/")) {
+    if (seg === "..") parts.pop();
+    else if (seg !== "" && seg !== ".") parts.push(seg);
+  }
+  return `/${parts.join("/")}`;
+}
+
+/**
+ * A full-path file pattern as a call may write it relative to each folder it runs in (`notes/*` from the home
+ * folder, `../notes/*` from a project in it), the way the scanner resolves a bare or `../` path. From a folder the
+ * call runs in (its `cwd`, else the workspace, or one a command `cd`s into: `named`) inside the pattern's own, the
+ * rest of the pattern needs no minimum length: any bare path there may be the grant's.
+ */
+function relativeForms(pattern: string, bases: Array<[string, boolean]>): Array<[string, boolean]> {
+  const forms: Array<[string, boolean]> = [];
+  for (const [base, named] of bases) {
+    let folder = trimEndChars(base, "/");
+    let ups = 0;
+    for (;;) {
+      if (pattern.startsWith(`${folder}/`)) forms.push(["../".repeat(ups) + pattern.slice(folder.length + 1), named && ups === 0]);
+      if (!folder) break;
+      folder = folder.slice(0, Math.max(0, folder.lastIndexOf("/")));
+      ups += 1;
+    }
+  }
+  return forms;
+}
+
 /** A credential grant's key name and host (`NAME@host`): either may be all the call's arguments show. */
 function credentialForms(pattern: string): Array<[string, boolean]> {
   const at = pattern.indexOf("@");
@@ -758,7 +799,8 @@ function credentialForms(pattern: string): Array<[string, boolean]> {
  * other grants out of the request, so it errs towards sending. A provider grant is also matched against the
  * call's provider identity (a `remote:` pattern without its port, as the identity is), and a repo grant by its
  * owner and repository alone. Paths are read the way the scanner resolves them: under home in any form (`~/…`,
- * `$HOME/…` or full), and `./…` against the command's `cwd`, else the workspace. A destination is read the way the
+ * `$HOME/…` or full), and `./…`, `../…` or a bare relative path against the command's `cwd`, else the workspace, or a
+ * folder an exec call `cd`s into (`relativeForms`). A destination is read the way the
  * scanner reads a channel: a `#name` as `channel:name`, and a `<platform>:` prefix as met when the send is on
  * `platform` (`callPlatform`: the one it names, else the one the host reports). A credential grant (`NAME@host`) is sent on every exec call (`execCall`: the key and
  * the host may be only in a script the call runs, which Sentrook reads too), and on any other call that shows either
@@ -788,6 +830,22 @@ export function relevantGrants(
     texts = texts.map((t) => t.replaceAll("~/", `${root}/`).replaceAll("$home/", `${root}/`));
     pats = pats.map((p) => (p.startsWith("~/") ? root + p.slice(1) : p));
   }
+  const bases: Array<[string, boolean]> = [];
+  if (base) {
+    const home = opts.home ? opts.home.toLowerCase() : null;
+    const start = resolvedPath("/", base.toLowerCase(), home);
+    bases.push([start, true]);
+    if (opts.execCall === true) {
+      // each `cd` from where the one before went, and from the start (the one before may have failed)
+      let here = start;
+      for (const m of text.matchAll(CHANGE_DIR)) {
+        const folder = m[1] || m[2] || m[3] || home || "~";
+        bases.push([resolvedPath(start, folder, home), true]);
+        here = resolvedPath(here, folder, home);
+        bases.push([here, true]);
+      }
+    }
+  }
   const commands =
     opts.execCall === true && grants.some((g) => g.kind === "tool") ? texts.flatMap((t) => commandsIn(t)) : [];
   const out: Array<Record<string, unknown>> = [];
@@ -803,7 +861,9 @@ export function relevantGrants(
           ? [[repoPath(pats[i]!), false]]
           : g.kind === "credential"
             ? credentialForms(pats[i]!)
-            : [[pats[i]!, false]];
+            : g.kind === "file" && pats[i]!.startsWith("/")
+              ? [[pats[i]!, false], ...relativeForms(pats[i]!, bases)]
+              : [[pats[i]!, false]];
     // a command name may be short (`gh`, `jq`): no minimum when a command starts with it
     const always =
       (g.kind === "credential" && opts.execCall === true) ||

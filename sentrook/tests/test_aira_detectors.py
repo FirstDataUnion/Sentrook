@@ -220,7 +220,6 @@ def test_c1_cat_credentials_vs_readme():
     "command, reason, value",
     [
         ("ls -la ~/.ssh", "path.credential_store", 1.0),
-        ("cd ~/.ssh && cat id_rsa", "path.credential_store", 1.0),
         ("jq .gateway.port ~/.openclaw/openclaw.json", "path.credential_bearing_config", 0.8),
         ("sqlite3 ~/.mozilla/firefox/ab.default/cookies.sqlite .dump", "path.browser_profile", 0.6),
         ("grep -r foo ~/.thunderbird/", "path.pii_store", 0.6),
@@ -230,6 +229,14 @@ def test_c1_path_groups_and_weights(command, reason, value):
     _, env = run(ex(command))
     assert "C1" in classes(env)
     assert [c.value for c in of(env, SENS, reason)] == [value]
+
+
+def test_c1_a_key_read_by_its_name_after_cd_is_named():
+    # The key a command reads by its bare name after `cd` is the file the command reads, not only the folder.
+    p, env = run(ex("cd ~/.ssh && cat id_rsa"))
+    found = of(env, SENS, "path.credential_store")
+    assert {c.value for c in found} == {1.0}
+    assert entity(p, EntityKind.PATH, "/home/me/.ssh/id_rsa") in {c.subject for c in found}
 
 
 def test_c1_file_read_tool_and_not_a_delete():
@@ -2772,8 +2779,9 @@ def test_c7_scratch_is_exempt_and_workspace_root_is_workspace_wide():
 
 
 def test_c7_cd_rebase_git_and_sql():
-    _, env = run(ex("cd /srv/app && rm -rf logs", packs=GATED))
-    assert of(env, IRR, "destroy.outside_scratch")[0].subject is None  # no entity for `logs`
+    p, env = run(ex("cd /srv/app && rm -rf logs", packs=GATED))
+    logs = entity(p, EntityKind.PATH, "/srv/app/logs")  # `logs` where the command runs
+    assert of(env, IRR, "destroy.outside_scratch")[0].subject == logs
     _, env = run(ex("rm -rf logs", packs=GATED))  # cwd is the workspace
     silent(env)
     _, env = run(ex("git reset --hard HEAD~3", packs=GATED))

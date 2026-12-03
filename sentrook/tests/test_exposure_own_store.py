@@ -384,7 +384,8 @@ def test_deeper_or_odd_memory_paths_are_still_sent(path):
 
 @pytest.mark.parametrize("spelling", ["MEMORY.md", "/home/node/.openclaw/workspace/MEMORY.md"])
 def test_a_tainted_memory_file_is_caught_under_any_spelling(spelling):
-    """Lineage keeps a bare relative path as the agent wrote it, so the guard checks every spelling."""
+    """A session state minted before bare paths were resolved holds one as the agent wrote it, so the guard checks
+    every spelling."""
     from sentrook.planir.models import PlanIR
     from sentrook.prepare import _own_store_inputs
     from sentrook.state.token import entity_hash

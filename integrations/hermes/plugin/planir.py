@@ -240,6 +240,48 @@ _CWD_KEYS = ("cwd", "dir", "working_directory", "workdir")
 _DOT_PATH = re.compile(r"(?:(?<![\w.:-])|(?<=\\[ntr]))\./")
 
 
+#: A directory a command changes into (`cd DIR`, `pushd DIR`, `cd -P DIR`, `cd "my notes"`), as the call's
+#: lower-cased JSON shows it: the folder, quoted or not, or none (a bare `cd` goes home). A directory the shell
+#: computes (`cd $DIR`) is not one.
+_CHANGE_DIR = re.compile(
+    r"(?:^|[\s\"(;&|{]|\\[ntr])(?:cd|pushd)(?:\s+-[a-z@]+)*"
+    r"(?:\s+(?:\\\"([^\"\\$`]+)\\\"|'([^'$`]+)'|([^\s\"'`;&|()\\$]+))|(?=\s*(?:$|[;&|)}\"]|\\[ntr])))"
+)
+
+
+def _resolved(base: str, path: str, home: str | None) -> str:
+    """`path` resolved against the folder `base`: `~/` under home, a `..` at the root stays there."""
+    if home and (path == "~" or path.startswith("~/")):
+        path = home.rstrip("/") + path[1:]
+    if not path.startswith("/"):
+        path = base.rstrip("/") + "/" + path
+    parts: list[str] = []
+    for seg in path.split("/"):
+        if seg == "..":
+            if parts:
+                parts.pop()
+        elif seg not in ("", "."):
+            parts.append(seg)
+    return "/" + "/".join(parts)
+
+
+def _relative_forms(pattern: str, bases: list[tuple[str, bool]]) -> list[tuple[str, bool]]:
+    """A full-path file pattern as a call may write it relative to each folder it runs in (`notes/*` from the
+    home folder, `../notes/*` from a project in it), the way the scanner resolves a bare or `../` path. From a
+    folder the call runs in (its `cwd`, else the workspace, or one a command `cd`s into: `named`) inside the
+    pattern's own, the rest of the pattern needs no minimum length: any bare path there may be the grant's."""
+    forms: list[tuple[str, bool]] = []
+    for base, named in bases:
+        folder, ups = base.rstrip("/"), 0
+        while True:
+            if pattern.startswith(folder + "/"):
+                forms.append(("../" * ups + pattern[len(folder) + 1 :], named and not ups))
+            if not folder:
+                break
+            folder, ups = folder.rsplit("/", 1)[0], ups + 1
+    return forms
+
+
 #: The arguments the scanner reads a send's chat platform from, in its order.
 _PLATFORM_KEYS = ("channel", "platform", "service")
 #: The channel targets a `#name` destination names (`user:` and `dm:` are people, never a channel).
@@ -382,7 +424,8 @@ def relevant_grants(
     the owner's other grants out of the request, so it errs towards sending. A provider grant is also
     matched against the call's provider identity (a `remote:` pattern without its port, as the identity
     is), and a repo grant by its owner and repository alone. Paths are read the way the scanner resolves them: under
-    home in any form (`~/…`, `$HOME/…` or full), and `./…` against the command's `cwd`, else the workspace.
+    home in any form (`~/…`, `$HOME/…` or full), and `./…`, `../…` or a bare relative path against the command's
+    `cwd`, else the workspace, or a folder an exec call `cd`s into (`_relative_forms`).
     A destination is read the way the scanner reads a channel: a `#name` as `channel:name`, and a
     `<platform>:` prefix as met when the send names `platform` (`call_platform`). A credential grant
     (`NAME@host`) is sent on every exec call (`exec_call`: the key and the host may be only in a script the
@@ -401,6 +444,19 @@ def relevant_grants(
         root = home.rstrip("/").lower()
         texts = [t.replace("~/", root + "/").replace("$home/", root + "/") for t in texts]
         pats = [root + p[1:] if p.startswith("~/") else p for p in pats]
+    bases: list[tuple[str, bool]] = []
+    if base:
+        low_home = home and home.lower()
+        start = _resolved("/", base.lower(), low_home)
+        bases.append((start, True))
+        if exec_call:
+            # each `cd` from where the one before went, and from the start (the one before may have failed)
+            here = start
+            for quoted, single, bare in _CHANGE_DIR.findall(text):
+                folder = quoted or single or bare or low_home or "~"
+                bases.append((_resolved(start, folder, low_home), True))
+                here = _resolved(here, folder, low_home)
+                bases.append((here, True))
     commands = (
         [c for t in texts for c in _commands(t)]
         if exec_call and any(g["kind"] == "tool" for g in grants)
@@ -432,6 +488,8 @@ def relevant_grants(
             continue
         else:
             forms = [(pat, False)]
+            if g["kind"] == "file" and pat.startswith("/"):
+                forms += _relative_forms(pat, bases)
         if any(_pieces_in(f, h, short_ok=ok) for f, ok in forms for h in hay):
             out.append({"grant_ref": f"g_{i + 1}", **_sendable(g)})
     return out

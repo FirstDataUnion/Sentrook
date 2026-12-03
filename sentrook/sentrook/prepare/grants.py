@@ -88,6 +88,7 @@ from .entities import (
     shell_segments,
     tenant_rule,
 )
+from .file_operands import file_operands
 
 DISTRUST = "suspicion.distrust"
 UNTRUSTED_ORIGIN = "suspicion.untrusted_origin"
@@ -619,6 +620,23 @@ def path_actions(
         cwd = call.get("cwd") or workspace_root or "/"
         fold = OS(host_os) in _CASE_FOLDING_OS
         found = _exec_actions(call.command or "", entity, cwd, home, workspace_root, 0, reach, fold)
+        # What the file commands do to the files they name where each runs, after any `cd` before it.
+        target = entity.value.lower() if fold else entity.value
+        operands = (
+            ()
+            if call.code_cell or call.get("interpreter")
+            else file_operands(
+                call.command or "", home=home, workspace_root=workspace_root, cwd=call.get("cwd")
+            )
+        )
+        for op in operands:
+            if (op.path.lower() if fold else op.path) == target:
+                found.add(op.action)
+                if op.moved:
+                    # read where the command runs after its `cd`, as without one
+                    found |= _exec_actions(
+                        call.command or "", entity, op.cwd, home, workspace_root, 0, reach, fold
+                    )
     if Role.EXECUTABLE in entity.roles:
         found.add("exec")
     if Role.DATA_DESTINATION in entity.roles and not found & {"write", "delete"}:
