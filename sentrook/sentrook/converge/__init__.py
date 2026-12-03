@@ -1,6 +1,6 @@
 """Convergence: probe envelopes → Response 2.0 and a new token.
 
-Order: (the model's sensitivity held under the credential-home relief) → merge → tier scores → risk → relief (recompute) → attended-owner check (the `relaxable` mark always; the ceiling when the parameters turn it on)
+Order: (the pending call's URL text counted as a send when a judge saw the call as steered, `url_text`) → (the model's sensitivity held under the credential-home relief) → merge → tier scores → risk → relief (recompute) → attended-owner check (the `relaxable` mark always; the ceiling when the parameters turn it on)
 → floors → unanswered-review retry cap (`retry_cap`: a ceiling of review) → local-code cap (`local_cap`: a ceiling of review for
 a code tool's program with no network sink in sight) → reasons → grant hints (a deterministic re-score per candidate grant, `hints`) → owner pass (`owner_pass`: whether a held
 call may be passed once, always or not at all) → tool description → flags and token. Only numbers, enums and opaque entity IDs enter here; no request text.
@@ -53,6 +53,8 @@ from .retry_cap import OWNER_REASON as OWNER_RETRY_CAP_REASON
 from .retry_cap import REASON as RETRY_CAP_REASON
 from .retry_cap import SPOOFABLE_CHANNELS, owner_asked_retry, risk_without_retry, unanswered_retry
 from .self_edit import scheduled_save, self_edit_save
+from .url_text import APPLIED as URL_TEXT_APPLIED
+from .url_text import with_url_text
 
 __all__ = ["converge", "ConvergeResult", "ConvergenceParams", "load_params"]
 
@@ -435,6 +437,11 @@ def converge(
             return cap_model_sensitivity(cs, params.credential_home_model_sensitivity_cap)
         return cs
 
+    # The pending call's URL text is a send when a judge saw the call as steered (`url_text`).
+    envelopes = with_url_text(envelopes, params.url_text_send)
+    url_text_why = next(
+        (e.evidence[URL_TEXT_APPLIED] for e in envelopes if URL_TEXT_APPLIED in e.evidence), None
+    )
     claims = hold_claims(collect(envelopes))
     merged = merge(claims)
     unjudged = exposure_unjudged(prepared, envelopes)
@@ -794,6 +801,7 @@ def converge(
                     else {}
                 ),
                 **({"local_code": code_cap.evidence()} if code_cap is not None else {}),
+                **({"url_text_send": url_text_why} if url_text_why else {}),
             },
         ),
     )

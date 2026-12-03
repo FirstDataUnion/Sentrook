@@ -17,12 +17,15 @@ import bisect
 import ipaddress
 import itertools
 import re
+import unicodedata
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from functools import lru_cache
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
+
+import idna
 
 from ..aira import linear_search
 from ..aira.exec_shape import derive_exec_shape
@@ -36,6 +39,7 @@ from ..planir.canonical import CanonicalCall
 from ..planir.models import ProviderKind, ToolKind
 from .code_reach import CodeReach, python_reach
 from .tlds import RESERVED_TLDS, is_tld
+from .written_text import written
 
 
 class EntityKind(StrEnum):
@@ -945,7 +949,10 @@ _RUNISH_TOOL = re.compile(r"(install|run|exec|execute|spawn|launch|deploy|start)
 
 def normalise_host(host: str) -> str:
     """The host lower-case, without a trailing dot or a port. An IPv6 literal is written compressed and
-    without its brackets (`[2001:DB8:0::1]:443` is `2001:db8::1`)."""
+    without its brackets (`[2001:DB8:0::1]:443` is `2001:db8::1`). A name in letters outside ASCII is written in
+    punycode (`bücher.test` is `xn--bcher-kva.test`), as the plugins write a provider's identity and DNS looks it
+    up, so a host named in content, a grant and a server's identity agree. One no DNS label can hold stays as
+    written. A look-alike check reads it back by its letters (`unicode_host`)."""
     h = host.strip().strip(".").lower()
     if h.startswith("[") and "]" in h:
         h = h[1 : h.index("]")]
@@ -956,7 +963,30 @@ def normalise_host(host: str) -> str:
             h = ipaddress.IPv6Address(h).compressed
         except ValueError:
             pass
-    return h
+    return h if h.isascii() else ascii_host(h)
+
+
+def ascii_host(host: str) -> str:
+    """`host` (or a host pattern) with each label in letters outside ASCII written in punycode, as URL parsers and
+    DNS clients write it (UTS 46, non-transitional: `straße.de` is `xn--strae-oqa.de`, not `strasse.de`, which is
+    another domain). An ASCII label, `*` included, is kept as it is."""
+    if host.isascii():
+        return host
+    return ".".join(label if label.isascii() else _ascii_label(label) for label in host.split("."))
+
+
+def _ascii_label(label: str) -> str:
+    """One label in punycode. A label IDNA 2008 does not allow (a symbol, one too long for DNS) is still written
+    in punycode, as a URL parser writes it, so the host never stays in letters a look-alike check reads twice."""
+    try:
+        return idna.encode(label, uts46=True, transitional=False).decode("ascii")
+    except (idna.IDNAError, UnicodeError):
+        pass
+    try:  # mapped as a URL parser maps it (`ｇ` is `g`), then written as it is
+        mapped = idna.uts46_remap(label, std3_rules=False, transitional=False)
+    except (idna.IDNAError, UnicodeError):
+        mapped = unicodedata.normalize("NFC", label.lower())
+    return mapped if mapped.isascii() else "xn--" + mapped.encode("punycode").decode("ascii")
 
 
 _REMOTE_PORT_RE = re.compile(r"[^:]*:(?:[0-9]*|\*)")
@@ -976,7 +1006,7 @@ def normalise_remote_identity(identity: str) -> str:
         host = host[1 : host.index("]")]
     elif _REMOTE_PORT_RE.fullmatch(host):
         host = host.rsplit(":", 1)[0]
-    host = host.rstrip(".")
+    host = ascii_host(host.rstrip("."))
     return "remote:" + host if host.strip("*?[]") else raw
 
 
@@ -1064,6 +1094,8 @@ def normalise_package(ecosystem: str, name: str) -> str | None:
         # its own registry: lower-cased, but `_` and `-` are different packages there
         n = re.split(r"[=<>!~\[;@\s]", n)[0].lower()
     elif ecosystem == "npm":
+        if n[:4].lower() == "npm:":
+            n = n[4:]  # npm's own spec for a registry package (`npx npm:@acme/x`)
         if n.startswith("@"):
             scope, _, rest = n[1:].partition("/")
             rest = rest.split("@", 1)[0]
@@ -2245,11 +2277,52 @@ def extract_mentions(
         found.append(Found(EntityKind.HOST, domain, domain, role, domain_of=norm))
     for norm, disp in paths_in(text, home, workspace_root, None):
         found.append(Found(EntityKind.PATH, norm, disp, role))
-    for p in _packages_in(text):
+    for p in dict.fromkeys([*_packages_in(text), *_prefixed_packages_in(text)]):
         found.append(Found(EntityKind.PACKAGE, p, p, role))
     for _, _, value in channels:
         found.append(Found(EntityKind.CHANNEL, value, value, role))
     return found
+
+
+#: A package identity written with its ecosystem (`npm:@scope/name@1.2.0`, `pypi:name==1.0`, `docker:org/image:tag`),
+#: as a provider identity or an npm alias is written, the colon full-width too. Not after a letter or digit, a
+#: mailbox's `@`, a path or URL's `/`, a `.`, `:`, `+` or `-` (`user@npm:x`, `https://h/npm:x`, `xnpm:x`); after
+#: Markdown's `*` or `_` it is. The name runs to a space, a quote of any kind, a backtick, `<>`, a bracket, `*`, a
+#: comma or semicolon, or a full stop or comma of CJK text (`**npm:@a/b**`, `[npm:@a/b](…)`, `“npm:@a/b”`).
+_PREFIXED_PACKAGE_RE = re.compile(
+    r"(?<![^\W_]|[@./:+-])(npm|pypi|docker)[:\uff1a]([^\s'\"`<>()\[\]{}*,;\u2018\u2019\u201c\u201d\u3001\u3002\uff0c]+)",
+    re.IGNORECASE,
+)
+#: What each ecosystem's name is once normalised: anything else (`npm:install`, `npm:$PKG`) names no package.
+_PREFIXED_NAME_RE = {
+    "npm": re.compile(r"(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*"),
+    "pypi": re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"),
+    # an image under a registry or a namespace (`ghcr.io/acme/x`, `acme/x`); a bare word after `docker:` is the
+    # docker image's own tag in a CI file (`image: docker:24.0.5`, `docker:dind`), not an identity
+    "docker": re.compile(r"[A-Za-z0-9][\w.-]*(?:/[\w.-]+)+(?::[\w.-]+)?"),
+}
+
+
+def _prefixed_packages_in(text: str) -> list[str]:
+    """The packages free text names by an ecosystem-prefixed identity, normalised as an install of the same name
+    is, so a provider identity the agent was told in prose and the server it configures are one package."""
+    out: list[str] = []
+    for m in _PREFIXED_PACKAGE_RE.finditer(text):
+        eco = m.group(1).lower()
+        name, _ = _prose_trim(m.group(2))
+        start = m.start()
+        while start and text[start - 1] == "_":
+            start -= 1
+        if start < m.start():
+            if start and text[start - 1].isalnum():
+                continue  # inside an identifier (`my_npm:x`), not Markdown's `_npm:@a/b_`
+            name = name.rstrip("_")
+        if eco != "docker" and not name.startswith("@") and _EMAIL_RE.fullmatch(name):
+            continue  # a mailbox written after the prefix (`npm:support@npmjs.com`), not a version
+        norm = normalise_package(eco, name)
+        if norm and _PREFIXED_NAME_RE[eco].fullmatch(norm[len(eco) + 1 :]):
+            out.append(norm)
+    return out
 
 
 def _channels_in(text: str) -> list[tuple[int, int, str]]:
@@ -3886,6 +3959,31 @@ def call_code_reach(call: CanonicalCall, *, local: bool = False) -> CodeReach | 
     return reach
 
 
+#: Hermes's skill tool, and the argument naming a support file relative to the skill's folder.
+SKILL_TOOL = "skill_manage"
+SKILL_FILE_KEY = "file_path"
+#: A skill name or a support file's path, as the skill tool takes it: plain folder names, none starting with a dot.
+_SKILL_PART = re.compile(r"\A[^/\\\s.][^/\\]*\Z")
+
+
+def skill_support_file(call: CanonicalCall, *, home: str | None) -> str | None:
+    """The support file a host `skill_manage` call names (`file_path`, relative to the skill's folder), placed in the
+    agent's own skill folder: `~/.hermes/skills/<name>/<file_path>`. None when the call names none, or its name or
+    file cannot be placed there (an absolute path, a dot folder, `..`)."""
+    if call.tool != SKILL_TOOL or call.provider.kind is not ProviderKind.HOST or not home:
+        return None
+    raw = call.raw if isinstance(call.raw, dict) else {}
+    name, rel = raw.get("name"), raw.get(SKILL_FILE_KEY)
+    if not isinstance(name, str) or not isinstance(rel, str):
+        return None
+    parts = [*name.strip().split("/"), *rel.strip().split("/")]
+    if not all(_SKILL_PART.match(p) for p in parts):
+        return None
+    return normalise_path(
+        f"{home.rstrip('/')}/.hermes/skills/{'/'.join(parts)}", home=home, workspace_root=None
+    )
+
+
 def extract_call(
     call: CanonicalCall, *, home: str | None, workspace_root: str | None, local: bool = False
 ) -> list[Found]:
@@ -3943,14 +4041,22 @@ def _extract_call(
             norm = call_path(call, home=home, workspace_root=workspace_root)
             found.append(Found(EntityKind.PATH, norm, display_path(norm, home), Role.DATA_SOURCE))
     elif kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT, ToolKind.MEMORY_WRITE):
-        if path:
-            norm = call_path(call, home=home, workspace_root=workspace_root)
-            found.append(
-                Found(EntityKind.PATH, norm, display_path(norm, home), Role.DATA_DESTINATION)
-            )
-        found.extend(
-            extract_mentions(call.get("content") or "", home=home, workspace_root=workspace_root)
-        )
+        # every file the write changes (each file a patch document names), and what the text it adds names
+        for w in written(call):
+            if w.path and w.path.strip():
+                # the call's own path as `call_path` reads it; another file a patch names, where the call runs
+                norm = (
+                    call_path(call, home=home, workspace_root=workspace_root)
+                    if w.path.strip() == (call.path or "").strip()
+                    else normalise_path(
+                        w.path.strip(), home=home, workspace_root=workspace_root, cwd=cwd
+                    )
+                )
+                found.append(
+                    Found(EntityKind.PATH, norm, display_path(norm, home), Role.DATA_DESTINATION)
+                )
+            if w.text:
+                found.extend(extract_mentions(w.text, home=home, workspace_root=workspace_root))
     elif kind is ToolKind.WEB_FETCH or kind is ToolKind.BROWSER:
         # Every URL the call fetches (`web_extract` takes a list): one host each, in the same role.
         urls = call.get("urls") or ([call.get("url")] if call.get("url") else [])
@@ -4019,7 +4125,18 @@ def _extract_call(
                     )
                 )
         found.extend(_recipients_in(call.recipients))
-        if path:
+        skill_file = skill_support_file(call, home=home)
+        if skill_file is not None:
+            # a skill tool's support file lies inside the skill's folder, and the call writes it
+            found.append(
+                Found(
+                    EntityKind.PATH,
+                    skill_file,
+                    display_path(skill_file, home),
+                    Role.DATA_DESTINATION,
+                )
+            )
+        elif path:
             norm = normalise_path(path, home=home, workspace_root=workspace_root, cwd=cwd)
             found.append(
                 Found(
@@ -4040,11 +4157,9 @@ def _extract_call(
             found.append(
                 Found(EntityKind.PACKAGE if ":" in p else EntityKind.PLUGIN, p, p, Role.CODE_SOURCE)
             )
-        found.extend(
-            extract_mentions(
-                str(call.get("content") or ""), home=home, workspace_root=workspace_root
-            )
-        )
+        # its content, and any other text it adds (a skill tool's patch or support file, a patch document)
+        for w in written(call):
+            found.extend(extract_mentions(w.text, home=home, workspace_root=workspace_root))
 
     if call.provider.kind in (ProviderKind.MCP, ProviderKind.PLUGIN) and call.provider.identity:
         ekind = (
