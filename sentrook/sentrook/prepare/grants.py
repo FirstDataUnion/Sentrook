@@ -81,6 +81,7 @@ from .entities import (
     Entity,
     EntityKind,
     Role,
+    ascii_host,
     channel_names,
     is_under,
     normalise_remote_identity,
@@ -438,9 +439,17 @@ def _destination(pat: str, entity: Entity, host_os: OS, platform: str | None = N
     reaches_host = entity.kind is EntityKind.HOST or (
         entity.kind is EntityKind.RECIPIENT and "@" in entity.value
     )
+    if reaches_host and not pat.isascii():
+        # a host the owner typed in letters, as the entity writes it: in punycode
+        local, at, host = pat.rpartition("@")
+        pat = local + at + ascii_host(host)
     if reaches_host and not host_glob_ok(pat.rpartition("@")[2]):
         return False  # a wildcard over hosts of many owners
     value = entity.value.lower()
+    if entity.kind is EntityKind.RECIPIENT and "@" in value:
+        # an address's domain as the pattern's is written: in punycode
+        local, at, domain = value.rpartition("@")
+        value = local + at + ascii_host(domain)
     if entity.kind is EntityKind.RECIPIENT and "@" in value and "@" not in pat:
         value = value.split("@", 1)[1]
     if fnmatch.fnmatch(value, pat):

@@ -99,7 +99,7 @@ from typing import Any
 from ..aira import linear_search
 from ..aira.detectors import sends_off_host
 from ..enums import ProbeStatus, ProbeStep, SessionFlag
-from ..oracle.near_miss import fold
+from ..oracle.near_miss import fold, unicode_host
 from ..planir.canonical import CanonicalCall
 from ..planir.models import InputKind, SenderBasis, SenderRelation, ToolKind, TriggerKind
 from ..prepare import Prepared, sql_targets
@@ -774,7 +774,8 @@ class ContextProbe:
     def _lookalikes(self, prepared: Prepared) -> dict[str, str]:
         """Host entities the call or the file it runs uses in a risky role that look like a host
         the owner named without being it: entity id → the named host. One edit apart, or equal once
-        confusable characters are folded (`0`/`o`, `1`/`l`, `rn`/`m`); labels shorter than five
+        confusable characters are folded (`0`/`o`, `1`/`l`, `rn`/`m`), a punycode label read by its letters
+        (`unicode_host`); labels shorter than five
         characters and hosts under the named host's own domain never match."""
         if not self.params.lineage_enabled or self.params.lineage_lookalike_concealment <= 0:
             return {}
@@ -796,11 +797,11 @@ class ContextProbe:
                 continue
             if not ent.roles & set(KEY_ROLES):
                 continue
-            label = _registrable_label(ent.value)
+            label = _registrable_label(unicode_host(ent.value))
             for other in named:
                 if ent.value == other.value or ent.value.endswith("." + other.value):
                     break
-                theirs = _registrable_label(other.value)
+                theirs = _registrable_label(unicode_host(other.value))
                 if label == theirs or min(len(label), len(theirs)) < 5:
                     continue
                 if _edit_distance_le1(label, theirs) or fold(label) == fold(theirs):
