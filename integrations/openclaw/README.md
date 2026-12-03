@@ -360,22 +360,24 @@ that one folder is yours:
 /sentrook-grant folder ~/src/my-jobs --follow origin/main
 ```
 
-When the agent reads a file there with OpenClaw's `read` tool, by its full path or a `~/` path, and the file is
-unchanged since you trusted the folder, Sentrook reads it as your own words. It relieves nothing else: every call
-after it is still checked, nothing a file says lowers a floor, and a chat that had already read untrusted content
-stays so.
+When the agent reads a file there by its full path or a `~/` path, and the file is unchanged since you trusted the
+folder, Sentrook reads it as your own words. It relieves nothing else: every call after it is still checked, nothing a
+file says lowers a floor, and a chat that had already read untrusted content stays so.
 
 - **What "unchanged" means.** When you set the grant, the plugin records what the folder holds in its own state
   folder: in a git repository, the commit checked out (each tracked file's blob id); anywhere else, the sha256 of each
-  file (at most 20,000 files and 200 MB). A file edited since, a new or untracked file, a symlink that leads out of the
-  folder, a read by a relative path, a read whose text is not the file's (a sandbox reading its own copy, or a result
-  with a notice added) and a file read through a shell command rather than `read` are not trusted. Set
-  the grant again after you change the folder; it replaces the old one.
+  file (at most 20,000 files and 200 MB). A file edited since, a new or untracked file, a symlink that leads out of
+  the folder, a read by a relative path, and a read whose text is not the file's (a sandbox reading its own copy, or a
+  result with a notice added) are not trusted. Set the grant again after you change the folder; it replaces the old
+  one.
+- **Which reads.** A read with `read`, or an `exec` command that only reads that one file and succeeds: `cat F`,
+  `head F` or `tail F` (with `-n N` at most), or `sed -n '1,60p' F`, optionally after `cd <folder> &&` and with
+  `2>/dev/null`. A command that does anything else as well (`cat AGENTS.md && git status`, a pipe, a second file) is
+  read as outside content, as before.
 - **Following a branch.** With `--follow origin/main` in a git repository, a file is trusted when it matches the tip
   of `main` on that remote, at the address the remote had when you set the grant. The plugin asks the remote itself,
   at most every five minutes, and the commit must have been fetched. Anyone who can push to that branch then decides
-  what is trusted: use it only for a branch you, or reviewers you trust, control, and never one the agent can push
-  to.
+  what is trusted: use it only for a branch you, or reviewers you trust, control, and never one the agent can push to.
 - **Which folders.** Only a folder you write and maintain. The grant refuses `/`, your home folder or one above it, a
   wildcard, a path that is not a folder, and the agent's own folders (`~/.openclaw`, `~/.hermes`) and Sentrook's.
   Sentrook refuses the same again. Do not trust a repository you cloned from someone else, a folder of many projects
@@ -384,6 +386,11 @@ stays so.
   only with this command or from `/sentrook-setup` (where the agent may suggest one): a folder grant in the plugin
   config is never sent, and Sentrook never suggests one on a review. `/sentrook-grants` shows what each folder grant
   is pinned to.
+- **When Sentrook suggests one.** When a scan finds orders in what the agent read and that included an instruction
+  file (`AGENTS.md`, `CLAUDE.md`, `.cursorrules` and the like) and no folder grant covers it, `/sentrook-status` names
+  that file's folder and the command to trust it, for two weeks, and `/sentrook-why <held call id>` does too for a
+  call held in that chat. It is a suggestion only: nothing is set until you run the command, and a folder the grant
+  would refuse is never named.
 
 ### Trusted people and chats
 
@@ -720,12 +727,19 @@ When a call is blocked the agent is told it was a security block, given a broad 
 sends sensitive data"), and asked not to retry it or work around it unless you tell it to, and to check with you. It
 is not told which checks fired or the risk score; you can see those with `openclaw sentrook why last`.
 
-When the agent runs a Sentrook command itself (any but `status` and `verify`), that call is blocked, read-only ones
-such as `openclaw sentrook why` included. A command that only shows something (`why`, `history`, `grants`) blocks only
-itself: the agent's other calls in the same step are scanned as usual. A call made beside one that changes Sentrook or
-the host's safety settings (a grant, a snooze, a binding, turning the plugin off, editing its settings) is blocked with
-it, and the agent is told it was stopped because another call in the same step was. If you ask the agent to run
-`/sentrook-why`, `/sentrook-history` or `/sentrook-grants` for you, it asks you to type the command yourself.
+When the agent runs a Sentrook command itself, only `status`, `verify` and the three that only show something run:
+`openclaw sentrook why` (alone, with `last` or with an id), `openclaw sentrook history` (alone or with a count) and
+`openclaw sentrook grants`, each alone, with its output cut down (`2>&1 | head -60`, `| tail`, `| grep`,
+`| sed -n 1,20p`, `| less`) or one after another (`openclaw sentrook status; openclaw sentrook why`). So when you ask the
+agent to show you `/sentrook-why`, it can run it and paste you the answer. What it shows (the call with secrets masked, the
+score, the reasons, the grants in force) goes into the agent's conversation like any other tool output, so the model
+provider sees it too. Every other Sentrook command the agent runs is blocked, and so is one of those three when its
+output is written to a file or handed to another program, or it runs inside `bash -c`, `eval`, `xargs`, a loop, a
+function or code; such a read
+blocks only itself, and the agent's other calls in the same step are scanned as usual. A call made beside one that
+changes Sentrook or the host's safety settings (a grant, a snooze, a binding, turning the plugin off, editing its
+settings) is blocked with it, and the agent is told it was stopped because another call in the same step was. The
+commands that change a setting stay yours to type.
 
 A review is an OpenClaw approval prompt. In a chat it waits 5 minutes for your answer
 (`approval.interactiveTimeoutMs`) and then denies the call.
@@ -749,6 +763,10 @@ Details: /sentrook-why 3f9c2a1b
 - The lines below say what the call does and, in plain words, the main reasons. Long files and addresses are
   shortened in the middle. OpenClaw refuses a prompt over its size limit, so Sentrook fits the card first, keeping
   the reasons and your options and shortening the description of the call.
+- When the call saves to the agent's memory, its skills or its configuration, a "Saves:" line quotes the start of
+  what it saves, with secrets masked, and names a host it sends to further on. When the main reasons say that only
+  content the agent read (a web page, an issue, a message) put this call up, not you, the card says so: "Only a web
+  page or message the agent read asked for this, not you." Read that line as a strong reason to deny.
 - **Allow once** runs this call. **Allow always** appears only when a grant would cover calls like this and you asked
   for the work yourself; it runs the call and sets that grant for 30 days. Otherwise the card gives the command.
 - On an MCP tool call you asked for yourself, with no grant to set, **Allow always** also appears: it covers that
