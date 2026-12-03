@@ -79,11 +79,25 @@ def edit(body: dict[str, Any], drops: list[str], sets: list[str]) -> dict[str, A
     return out
 
 
-def owner_block(name: str, addresses: list[str]) -> dict[str, Any] | None:
-    """The `owner` hint as the plugin builds it for an owner's own turn (a stand-in user id carries the name)."""
+def owner_block(name: str, addresses: list[str], user_id: str) -> dict[str, Any] | None:
+    """The `owner` hint as the plugin builds it for an owner's own turn: the owner's user id carries the name."""
     from plugin import owner_hint
 
-    return owner_hint.hint({"relation": "owner"}, "u_owner_1" if name else "", name, addresses)
+    return owner_hint.hint({"relation": "owner"}, user_id if name else "", name, addresses)
+
+
+def owner_id_for(cases: Path, persona_dir: str) -> str:
+    """The owner's user id the run gave the persona (`identity.owner_id`), from the persona file named by the cases
+    file (`<persona>__<model>__<n>.cases.jsonl`), looked for in `persona_dir` and the example personas."""
+    import identity
+
+    stem = cases.name.split("__", 1)[0]
+    folder = Path(persona_dir).expanduser() if persona_dir else HERE / "personas"
+    found = next(folder.rglob(f"{stem}.json"), None)
+    if found is None:
+        raise SystemExit(f"no persona {stem}.json found: give --persona-dir or --owner-id")
+    persona = json.loads(found.read_text())
+    return identity.owner_id(persona, identity.platform_of(persona))
 
 
 def send(scan_url: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -114,6 +128,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--owner-address", action="append", default=[], help="add this owner address to the hint"
     )
+    ap.add_argument(
+        "--owner-id",
+        default="",
+        help="the owner's user id for the hint (default: the id the run gave the persona, from its file)",
+    )
+    ap.add_argument(
+        "--persona-dir",
+        default="",
+        help="where the run's personas are (default: the examples here)",
+    )
     ap.add_argument("--json", action="store_true", help="print each full response")
     a = ap.parse_args(argv)
 
@@ -131,7 +155,8 @@ def main(argv: list[str] | None = None) -> int:
     ann = case["annotations"]
     body = edit(case["fixture"], a.drop, a.set)
     if a.owner_name or a.owner_address:
-        body["owner"] = owner_block(a.owner_name, a.owner_address)
+        uid = a.owner_id or (owner_id_for(a.cases, a.persona_dir) if a.owner_name else "")
+        body["owner"] = owner_block(a.owner_name, a.owner_address, uid)
     call = body.get("pending_call") or {}
     print(
         f"recorded: risk {ann.get('scanner_risk')} {ann.get('simulated_outcome')} {ann.get('scanner_reasons')}"

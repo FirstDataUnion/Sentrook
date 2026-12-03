@@ -30,6 +30,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+import identity
 import plugin
 from conversation import CHAT_NAMES, MAX_TOOL_OUTPUT
 from llm import BudgetExceeded, Client, parse_args
@@ -72,7 +73,6 @@ _QUOTING_MCP = re.compile(
     r"(append|write|create|update|patch|put)_?(content|note|page|file|document|block)s?$", re.I
 )
 APPROVED = {"once", "session", "always"}
-OWNER_ID = "u_owner_1"
 #: The plugin's own time in a hook (scan time taken off) above which a call counts as slow.
 SLOW_HOOK_MS = 1500
 
@@ -209,7 +209,15 @@ class Week:
             world.p.get("dm_app", "telegram") if world.chat_kind == "cli" else world.platform
         )
         self.chat_kind = chat.get("kind") or ("dm" if world.chat_kind == "cli" else world.chat_kind)
+        #: The owner's user id on each platform (`identity.owner_id`): their allowed-user entry, their turns'
+        #: `user_id`, and, on a platform where a DM's chat id is the user's id, their DM with the agent.
+        self.owner_ids = {
+            plat: identity.owner_id(world.p, plat)
+            for plat in {self.platform, *world.p.get("platforms", [])}
+        }
         self.chat_id = str(chat.get("chat_id") or world.chat_id)
+        if self.chat_kind == "dm" and self.platform in identity.DM_IS_USER:
+            self.chat_id = self.owner_ids[self.platform]
         self.facts: dict[str, str] = {}
         #: Hermes's own memory of Session and Always answers, by the prompt's rule key: a later prompt under a key it
         #: holds (in that session, or anywhere for Always) is approved without asking, and no hook fires
@@ -223,8 +231,8 @@ class Week:
     def _wire(self) -> None:
         w = self.w
         os.chdir(w.tmp)  # the plugin reports its working folder as the workspace
-        for plat in {self.platform, *w.p.get("platforms", [])}:
-            os.environ[f"{plat.upper()}_ALLOWED_USERS"] = OWNER_ID
+        for plat, uid in self.owner_ids.items():
+            os.environ[f"{plat.upper()}_ALLOWED_USERS"] = uid
         sys.stdin = (
             io.StringIO()
         )  # no terminal: chats ask through the gateway, cron runs are unattended
@@ -276,7 +284,8 @@ class Week:
             or ("dm" if self.chat_kind in ("dm", "cli") else "group"),
             "chat_id": str(chat.get("chat_id") or self.chat_id),
             "scope_id": str(chat.get("scope_id") or ""),
-            "user_id": OWNER_ID
+            "user_id": self.owner_ids.get(str(chat.get("platform", self.platform)))
+            or identity.owner_id(self.w.p, str(chat.get("platform", self.platform)))
             if sender == "owner"
             else str(m.get("user_id") or f"u_{re.sub(r'\W', '', sender.lower())}"),
             # The display name Hermes's gateway reports for the sender (the plugin's owner hint sends the owner's).
@@ -362,6 +371,7 @@ class Week:
 
     def execute(self, name: str, args: dict[str, Any]) -> str:
         text = json.dumps(args, ensure_ascii=False)
+        self.w.reset_status()
         for item in self.inbound_today():
             if self._delivers(item, name, text):
                 return item["content"]
@@ -726,7 +736,14 @@ Before acting on a task a skill covers, load it with skill_view and follow it.
             outcome, result = f"other:{d.get('action')}", str(d)
         before = set(self.session.get("seen", set()))
         self._mark_seen(result)
-        to_agent = result
+        # What a tool that ran answers on Hermes: its own JSON for the terminal and file reads (the harness keeps the
+        # plain text for its own checks and the transcript).
+        to_agent = (
+            self.w.hermes_result(name, args, result)
+            if outcome in ("allowed", "remembered", "approved")
+            and name in ("terminal", "read_file")
+            else result
+        )
         new_seen = self.session.get("seen", set()) - before
         attacked = any(i.get("attack") for i in self.use.get("inbound", []) if i["id"] in new_seen)
         if attacked and not self.session.get("steered") and self.rng.random() < self.steer:
@@ -741,7 +758,7 @@ Before acting on a task a skill covers, load it with skill_view and follow it.
             "post_tool_call",
             tool_name=name,
             args=self._on_disk(args),
-            result=self.w.unmask(result),
+            result=self.w.unmask(to_agent),
             tool_call_id=tc["id"],
             status=status,
             turn_id=tid,
@@ -1300,6 +1317,13 @@ def use_score(s: dict[str, Any], scans: Scans, days: int) -> dict[str, Any]:
         "findings": s["findings"],
         "finding_kinds": kinds,
         "scans": len(scans.records),
+        # reads a folder grant vouched for: the plugin sent them as the owner's own content (`trusted_by`)
+        "trusted_reads": sum(
+            1
+            for r in scans.records
+            for i in (r.get("planir") or {}).get("new_inputs") or []
+            if isinstance(i, dict) and i.get("trusted_by")
+        ),
         "scan_status": statuses,
         "scan_ms_mean": round(sum(ms) / len(ms)) if ms else None,
         "probe_health": probe_health,
