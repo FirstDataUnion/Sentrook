@@ -100,6 +100,11 @@ SHAPES = {
     "a fetch piped to launchers with many words": lambda size: ex(
         _repeat("curl |", "flock -a x env A=1 -b|", "", size)
     ),
+    # remote shells whose options take a value, with no command after them
+    "ssh with many option values": lambda size: ex(_repeat("ssh ", "-o a ", "h", size)),
+    "a fetch piped to ssh and su with options": lambda size: ex(
+        _repeat("curl |", "ssh -o a -p 2 h -- su x -c|", "", size)
+    ),
     "execute_code with many opens": lambda size: _code(_repeat("", "open(", "", size)),
     "execute_code with many subprocess calls": lambda size: _code(
         _repeat("", "subprocess.run(", "", size)
@@ -130,6 +135,30 @@ SHAPES = {
     ),
     "a query body of a statement key and many spaces": lambda size: _post(
         "/v1/query", _repeat('"q":', " ", "x", size)
+    ),
+    "a bi query body of a query key and many spaces": lambda size: _post(
+        "/api/dataset", _repeat('"query":', " ", "x", size)
+    ),
+    "a bi query body of a quoted query and many brackets": lambda size: _post(
+        "/api/dataset", _repeat('"query":"', " ( ", "x", size // 3)
+    ),
+    "a bi query body of many statement keys": lambda size: _post(
+        "/api/dataset", _repeat("", '"sql":"select 1",', "", size // 2)
+    ),
+    "a bi query body of one long statement": lambda size: _post(
+        "/api/dataset", _repeat('{"query":"select ', "a;select ", '"}', size)
+    ),
+    "a bi query statement of many prepare words": lambda size: _post(
+        "/api/dataset", _repeat('{"query":"select ', "prepare a ", '"}', size)
+    ),
+    "a bi query statement of exec and many spaces": lambda size: _post(
+        "/api/dataset", _repeat('{"query":"select 1 exec', " ", '"}', size)
+    ),
+    "a bi query body of many escaped keys": lambda size: _post(
+        "/api/dataset", _repeat("", '"q\\u0075ery":"select 1",', "", size // 2)
+    ),
+    "a bi query statement of many pg words and spaces": lambda size: _post(
+        "/api/dataset", _repeat('{"query":"select ', "pg_a  url ", '"}', size // 2)
     ),
     "a query body of many escapes": lambda size: _post(
         "/v1/query", _repeat("", "\\u0041%41", "", size * 4 // 5)

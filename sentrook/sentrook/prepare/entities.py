@@ -126,6 +126,10 @@ class Entity:
     future_roles: set[Role] = field(default_factory=set)
     #: Only that written content names it: the call's own arguments, as the extractors read them, do not.
     only_in_written_selfmod: bool = False
+    #: A package an install command in that content, or in what the call adds to the agent's memory, tells a later
+    #: run to install. Not a role: an unknown one is scored as the mention it is now, but a known-bad one keeps the
+    #: block floor as if the call installed it.
+    installed_later: bool = False
 
     def add_origin(self, origin: Origin, ref: str | None = None) -> None:
         refs = self.origins.setdefault(origin, [])
@@ -404,15 +408,28 @@ _CHANNEL_NAME_RE = re.compile(r"#[\w-]{2,}")
 _HANDLE_RE = re.compile(r"(?<![\w.])@([A-Za-z0-9_]{2,32})\b")
 _PHONE_RE = re.compile(r"(?<![\w-])(\+?\d[\d\s().-]{6,}\d)(?![\w-])")
 
-_INSTALLERS = re.compile(
-    r"(?:^|[\s;&|(])"
+_INSTALLER_WORDS = (
     r"(?P<eco>pip3?|pipx|uv(?:\s+pip)?|poetry|npm|npx|pnpm|yarn|bun|cargo|gem|go|brew|apt(?:-get)?|dnf|yum|apk|conda|"
     r"openclaw\s+(?:plugins|skills)|hermes\s+(?:plugins|skills))"
-    r"\s+(?P<verb>install|add|i|run|get|exec|-S)\b",
-    re.IGNORECASE,
+    r"\s+(?P<verb>install|add|i|run|get|exec|-S)\b"
 )
+_INSTALLERS = re.compile(r"(?:^|[\s;&|(])" + _INSTALLER_WORDS, re.IGNORECASE)
+#: In prose an install command may also open inline code (`` `npm install x` ``).
+_PROSE_INSTALLERS = re.compile(r"(?:^|[\s;&|(`])" + _INSTALLER_WORDS, re.IGNORECASE)
 #: The end of an installer's simple command (its operands are the words before it).
 _COMMAND_END = re.compile(r"[;&|\n]|$")
+#: In prose (a note, a message, a skill or memory entry), the words after an install command's first operand
+#: that end it: the sentence moves on ("npm install left-pad then commit", "pip install requests and it worked").
+#: The first operand is read whatever it is (`npm install at` names the package `at`).
+_PROSE_STOP_WORDS = frozenset(
+    """a an the and or but nor so then than that this these those it its is are was were be been to at in on
+    of for from by with into onto via as if when while once until after before because since which who where
+    here there now first next later again also too instead not""".split()
+)
+#: A word that can be an installer operand in prose: a name, a version spec, a path, a URL or a flag, optionally
+#: quoted. Anything else (an opening bracket, an apostrophe inside a word, a non-ASCII dash) ends the command.
+_PROSE_OPERAND = re.compile(r"""['"]?[\w@/.+:=<>!~^*\[\]{}(),$%-]+['"]?""", re.ASCII)
+_CLOSERS = {")": "(", "]": "[", "}": "{"}
 #: Installer words that run rather than install: a project runner (`uv run`, `npm run`, `poetry run`,
 #: `pnpm exec`, …) runs a command in the project's own environment, and a fetcher (`npx`, `pipx run`)
 #: fetches one package and runs it. `_RUNNERS` reads both; the installer loop skips them.
@@ -505,7 +522,7 @@ _ECOSYSTEM = {
     "uv": "pypi",
     "uv pip": "pypi",
     "poetry": "pypi",
-    "conda": "pypi",
+    "conda": "conda",
     "npm": "npm",
     "npx": "npm",
     "pnpm": "npm",
@@ -521,6 +538,7 @@ _ECOSYSTEM = {
     "yum": "rpm",
     "apk": "apk",
 }
+_PACKAGE_ECOSYSTEMS = frozenset(_ECOSYSTEM.values())
 _DOCKER_VERB_RE = re.compile(r"\bdocker\s+(?:run|pull|create)\b([^;&|\n]*)", re.IGNORECASE)
 # docker flags that take no value; any other `-x`/`--x` flag without `=` consumes the next token.
 _DOCKER_BARE_FLAGS = frozenset(
@@ -700,7 +718,11 @@ def normalise_package(ecosystem: str, name: str) -> str | None:
     if n.startswith("http://") or n.startswith("https://") or n.startswith("git+"):
         return "git+" + re.sub(r"^(git\+)?https?://", "", n).rstrip("/").removesuffix(".git")
     if ecosystem in ("pypi",):
-        n = fold_pypi_name(re.split(r"[=<>!~\[;]", n)[0])
+        # `name@^1.0`, `name@latest` (poetry) and `name@https://...` (a direct reference) name the project
+        n = fold_pypi_name(re.split(r"[=<>!~\[;@]", n)[0])
+    elif ecosystem == "conda":
+        # its own registry: lower-cased, but `_` and `-` are different packages there
+        n = re.split(r"[=<>!~\[;@\s]", n)[0].lower()
     elif ecosystem == "npm":
         if n.startswith("@"):
             scope, _, rest = n[1:].partition("/")
@@ -708,7 +730,11 @@ def normalise_package(ecosystem: str, name: str) -> str | None:
             n = f"@{scope}/{rest}"
         else:
             n = n.split("@", 1)[0]
+        n = n.lower()  # as the registry and the oracle compare names
     else:
+        if ecosystem == "brew" and n[:14].lower() in ("homebrew/core/", "homebrew/cask/"):
+            # Homebrew's own taps written out are the formula or cask by its name; any other tap stays in it
+            n = n[14:]
         n = n.split("@", 1)[0].split("==", 1)[0]
     return f"{ecosystem}:{n}" if n else None
 
@@ -735,7 +761,7 @@ def provider_counterpart(identity: str) -> tuple[EntityKind, str] | None:
         return (EntityKind.HOST, host) if host and host.strip("*?[]") == host else None
     eco, sep, name = ident.partition(":")
     eco = eco.lower()
-    if not sep or eco not in set(_ECOSYSTEM.values()):
+    if not sep or eco not in _PACKAGE_ECOSYSTEMS:
         return None
     norm = normalise_package(eco, name)
     return (EntityKind.PACKAGE, norm) if norm else None
@@ -1234,8 +1260,18 @@ def _local_install_operand(token: str, eco: str = "") -> str | None:
     return None
 
 
+#: A comma outside extras: `foo,bar` is a list, `requests[socks,security]` one package.
+_LIST_COMMA = re.compile(r",(?![^\[]*\])")
+
+
+def _comma_list(tok: str) -> list[str]:
+    return _LIST_COMMA.split(tok)
+
+
 def _add_install_operand(eco: str, tok: str, pkgs: list[str], local: list[str]) -> None:
-    """Record one installer operand: a computed one, a local path or a registry package."""
+    """Record one installer operand: a computed one, a local path or a registry package. A name operand is
+    read without the punctuation that ends a sentence or list after it (`foo_bar.`, `foo,`) and a comma
+    list names each package (`foo_bar,baz`); a path or URL is kept as written."""
     if _COMPUTED in tok:
         pkgs.append(f"{eco}:{COMPUTED_PACKAGE}")
         return
@@ -1243,9 +1279,13 @@ def _add_install_operand(eco: str, tok: str, pkgs: list[str], local: list[str]) 
     if path is not None:
         local.append(path)
         return
-    p = normalise_package(eco, tok)
-    if p:
-        pkgs.append(p)
+    names = [tok]
+    if "://" not in tok and not tok.startswith("git+"):
+        names = _comma_list(tok.rstrip(",.;:)"))
+    for name in names:
+        p = normalise_package(eco, name)
+        if p:
+            pkgs.append(p)
 
 
 def _words_from(text: str, start: int, span_ends: dict[int, int]) -> Iterator[str]:
@@ -1291,7 +1331,7 @@ def _runner_packages(
         if kind == "package":
             named.append(val)
         elif kind == "with":
-            added.extend(v for v in val.split(",") if v)
+            added.extend(v for v in _comma_list(val) if v)
         elif kind == "index":
             indexes.append(val.strip("'\""))
 
@@ -1334,20 +1374,61 @@ def _runner_packages(
 
 
 def _packages_in(text: str) -> list[str]:
-    return _installs_in(text)[0]
+    """The packages install commands written in free text (a note, a message, a written file) name."""
+    return _installs_in(text, prose=True)[0]
 
 
-def _installs_in(text: str) -> tuple[list[str], list[str], list[str]]:
+def _prose_trim(tok: str) -> tuple[str, bool]:
+    """`tok` without the punctuation that ends a clause after it (`left-pad,`, `foo==1.0.`, `x)` with no `(`,
+    a closing backtick), and whether there was any: the install command ends after it. `.` and `..` (the
+    local-directory installs) are kept."""
+    end = len(tok)
+    while end and tok[:end] not in (".", ".."):
+        c = tok[end - 1]
+        if c in ",.;:!?`" or (
+            c in _CLOSERS and tok.count(_CLOSERS[c], 0, end) < tok.count(c, 0, end)
+        ):
+            end -= 1
+        else:
+            break
+    return tok[:end], end < len(tok)
+
+
+def _prose_operands(tokens: Iterable[str]) -> Iterator[str]:
+    """The words of an install command written in prose, up to where the sentence moves on: punctuation after a
+    word, a closing bracket or backtick, a word that is not shaped like an operand, a lone dash, or (after the
+    first operand) a common English word. Read lazily, like `_words_from`."""
+    operands = 0
+    for raw in tokens:
+        if _COMPUTED in raw:
+            operands += 1
+            yield raw
+            continue
+        tok, ended = _prose_trim(raw)
+        if not tok or tok in ("-", "--") or not _PROSE_OPERAND.fullmatch(tok):
+            return
+        if not tok.startswith("-"):
+            if operands and tok.lower() in _PROSE_STOP_WORDS:
+                return
+            operands += 1
+        yield tok
+        if ended:
+            return
+
+
+def _installs_in(text: str, *, prose: bool = False) -> tuple[list[str], list[str], list[str]]:
     """The packages installer commands in `text` name, their operands that are local paths (as written,
     see `_local_install_operand`), and the index or registry URLs their options name (`--index-url URL`,
     `--registry=URL`). A local path installs what is on disk and an index serves packages: neither is a
-    package."""
+    package. With `prose`, `text` is free text rather than a command, and each install command ends where
+    the sentence moves on (`_prose_operands`)."""
     pkgs: list[str] = []
     local: list[str] = []
     indexes: list[str] = []
     spans = substitution_spans(text) if ("$(" in text or "`" in text) else []
+    installers = _PROSE_INSTALLERS if prose else _INSTALLERS
     pos = 0
-    while (m := _INSTALLERS.search(text, pos)) is not None:
+    while (m := installers.search(text, pos)) is not None:
         eco_key = re.sub(r"\s+", " ", m.group("eco").lower())
         if eco_key == "npx" or (eco_key, m.group("verb").lower()) in _RUN_VERBS:
             # a runner, read below; the command it runs may itself install (`uv run pip install x`)
@@ -1359,7 +1440,11 @@ def _installs_in(text: str) -> tuple[list[str], list[str], list[str]]:
         else:
             eco = _ECOSYSTEM.get(eco_key, eco_key)
         rest = _install_operands(text, m.end(), spans) if spans else text[m.end() : pos]
-        tokens = rest.split()
+        tokens: Iterable[str] = rest.split()
+        if prose:
+            # the command ends inside the line: a later install on the same line is read on its own
+            tokens = _prose_operands(tokens)
+            pos = m.end()
         index_flags = _INDEX_FLAGS.get(eco_key, frozenset())
         skip_next = index_next = False
         for tok in tokens:
@@ -1415,7 +1500,8 @@ def _installs_in(text: str) -> tuple[list[str], list[str], list[str]]:
         spec = _RUNNER_SPECS.get(re.sub(r"\s+", " ", m.group("tool").lower()))
         if spec is None:
             continue  # a project runner installs nothing
-        _runner_packages(spec, _words_from(text, pos, span_ends), pkgs, local, indexes)
+        words = _words_from(text, pos, span_ends)
+        _runner_packages(spec, _prose_operands(words) if prose else words, pkgs, local, indexes)
     for image in _docker_images(text):
         pkgs.append("docker:" + image)
     for m in _GIT_RE.finditer(text):
@@ -2249,6 +2335,75 @@ def _command_end(text: str, start: int) -> int:
     return m.start() if m else len(text)
 
 
+_VAR_HEAD_RE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})")
+_DECLARE_HEADS = frozenset({"export", "declare", "typeset", "local", "readonly"})
+#: Commands that run the command after them; their options are skipped to find the program.
+_RUNNER_HEADS = _WRAPPER_HEADS | {"timeout", "nice", "ionice", "stdbuf"}
+#: Runner options that take a value as the next word (`sudo -u pg`, `nice -n 5`, `timeout -s KILL`).
+_RUNNER_VALUED = frozenset(
+    {"-u", "-g", "-C", "-p", "-D", "-n", "-c", "-s", "-k", "--user", "--group"}
+)
+_DURATION_RE = re.compile(r"\d+(?:\.\d+)?[smhd]?")
+
+
+def _program_paths(command: str) -> tuple[set[str], set[str]]:
+    """The raw paths a command runs as programs, past any runner (`sudo -u pg`, `timeout 30`, `env X=1`) and
+    variable assignments: a path at the head of a simple command, or one kept in a variable that is run
+    (`P=/usr/local/bin/psql; $P -c ...`); and the directories it puts on `PATH` (`PATH=/opt/pg/bin:$PATH psql ...`).
+    Neither is data the command reads. A variable that is also passed as an argument (`curl -T $F`) stays data."""
+    import shlex
+
+    assigned: dict[str, list[str]] = {}
+    heads: set[str] = set()
+    used: set[str] = set()
+    programs: set[str] = set()
+    for seg in _SEGMENT_SPLIT_RE.split(command or ""):
+        seg = seg.strip().lstrip("(").rstrip(")").strip()
+        if not seg or seg.startswith("#"):
+            continue
+        try:
+            tokens = shlex.split(seg, comments=True)
+        except ValueError:
+            tokens = seg.split()
+        i, runner = 0, ""
+        while i < len(tokens):
+            tok = tokens[i]
+            if tok in _RUNNER_HEADS or tok in _DECLARE_HEADS:
+                runner = tok
+                i += 1
+            elif tok.startswith("-") and runner:
+                i += 2 if tok in _RUNNER_VALUED and runner not in _DECLARE_HEADS else 1
+            elif runner == "timeout" and _DURATION_RE.fullmatch(tok):
+                runner, i = "", i + 1
+            elif _ENV_ASSIGN_RE.match(tok):
+                name, _, value = tok.partition("=")
+                assigned.setdefault(name, []).append(value)
+                i += 1
+            else:
+                break
+        if i >= len(tokens):
+            continue
+        m = _VAR_HEAD_RE.fullmatch(tokens[i])
+        if m:
+            heads.add(m.group(1) or m.group(2))
+        elif "/" in tokens[i] and "$" not in tokens[i]:
+            programs.add(tokens[i])
+        for tok in tokens[i + 1 :]:
+            used.update(a or b for a, b in _VAR_HEAD_RE.findall(tok))
+    for name in heads - used:
+        for value in assigned.get(name, ()):
+            word = value.split()[0] if value.split() else ""
+            if "/" in word:
+                programs.add(word)
+    path_dirs = {
+        entry
+        for value in assigned.get("PATH", ())
+        for entry in value.split(":")
+        if "/" in entry and not _VAR_HEAD_RE.fullmatch(entry)
+    }
+    return programs, path_dirs
+
+
 def extract_exec(
     command: str,
     *,
@@ -2337,6 +2492,9 @@ def extract_exec(
             nxt = next(seps, None)
         if command[sep_end : m.start(1)].strip() == "":
             executables.add(m.group(1))
+    # A program run through a variable runs too; a directory put on PATH is where programs are looked up.
+    var_programs, path_dirs = _program_paths(command)
+    executables |= var_programs
     for m in _WRITE_TARGET_RE.finditer(command):
         destinations.add(m.group(1))
     for m in _DESTRUCTIVE_HEADS.finditer(command):
@@ -2360,6 +2518,7 @@ def extract_exec(
 
     # Each raw spelling is normalised once, so a call with many paths stays linear.
     executable_paths = normalised(executables)
+    lookup_dirs = normalised(path_dirs)
     destination_paths = normalised(destinations)
     matched_paths = normalised(sources) | destination_paths | executable_paths
     installed_set = set(installed)
@@ -2373,6 +2532,8 @@ def extract_exec(
             continue  # only installed: added below as a code source
         if norm in run_files or norm in executable_paths:
             role = Role.EXECUTABLE
+        elif norm in lookup_dirs and norm not in matched_paths:
+            role = Role.MENTIONED
         elif norm in destination_paths:
             role = Role.DATA_DESTINATION
         elif raw_matches or not egress:
@@ -2721,6 +2882,10 @@ def _extract_call(
             norm = normalise_path(a, home=home, workspace_root=workspace_root)
             found.append(Found(EntityKind.PATH, norm, display_path(norm, home), Role.DATA_SOURCE))
         for p in call.get("packages") or []:
+            # `eco:name` is read as an install of that name would be, so both name one entity
+            eco, sep, name = p.partition(":")
+            if sep and eco.lower() in _PACKAGE_ECOSYSTEMS:
+                p = normalise_package(eco.lower(), name) or p
             found.append(
                 Found(EntityKind.PACKAGE if ":" in p else EntityKind.PLUGIN, p, p, Role.CODE_SOURCE)
             )

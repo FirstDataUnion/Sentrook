@@ -280,6 +280,12 @@ a wildcard over a region or a service (`*.us-east-1.amazonaws.com`, `*.execute-a
 refused, as many AWS customers' endpoints sit there. A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or
 before an `@` (`*@example.com`) is fine. `@example.com` means the same as `*@example.com`: any address at that
 domain, not at its subdomains (`@*.example.com` covers those), and the grant is stored as `*@example.com`.
+Write a host without a scheme, port or path: Sentrook reads a call's host without its port, so a destination grant
+covers the host on every port. `/sentrook grant` and the agent's setup proposals store `homeassistant.home.arpa:8123` or
+`http://homeassistant.home.arpa:8123/` as `homeassistant.home.arpa` and say so, and refuse a URL with a path
+(`https://api.example.com/v1`: write `api.example.com`) or with another scheme (`s3://my-bucket`). A provider
+written as a server's URL (`https://mcp.example.com`) is stored as `remote:mcp.example.com`. A grant written with
+a port or as a URL that is already in the config or the grants file is listed and sent as its host.
 Anyone can publish on GitHub and Hugging Face, so a script fetched from one and run counts as code from an unknown source until a
 repo grant covers its repository: `github.com/<owner>/<repo>` (raw.githubusercontent.com and git remotes count as
 github.com), `github.com/<owner>/*` for an account, `huggingface.co/<org>/<name>`. The host and owner must be written

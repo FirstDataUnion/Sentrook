@@ -549,7 +549,7 @@ def _guess_kind(value: str) -> str:
     if (
         ":" in value
         and value.split(":", 1)[0]
-        in ("npm", "pypi", "docker", "crates", "gem", "go", "git+github.com")
+        in ("npm", "pypi", "conda", "docker", "crates", "gem", "go", "git+github.com")
         or value.startswith("git+")
     ):
         return "package"
