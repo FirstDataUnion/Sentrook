@@ -431,7 +431,9 @@ const proseBare = (cues: string) => new RegExp(`(?<![A-Za-z0-9_/.⟦-])(?:${cues
 /**
  * Kinds name a value's own shape (`github`, `jwt`, `private_key`). Every rule that finds a value by its
  * context (a key, a header, a sentence, a URL) says `credential`, so one value gets one placeholder
- * whichever rule found it.
+ * whichever rule found it. A shape starts and ends where no ASCII letter, digit or `_` is next to it
+ * (`(?<![A-Za-z0-9_])`, `(?![A-Za-z0-9_])`), spelt out as the Hermes plugin spells it: a letter in another script
+ * (`密钥AKIA…`, `éAKIA…é`) is a boundary on both hosts.
  */
 const SHAPES: Shape[] = [
   {
@@ -455,12 +457,12 @@ const SHAPES: Shape[] = [
     kind: "telegram",
     re: /(?:(?<![A-Za-z0-9_])|(?<=\\[nrt])|(?<=\/bot))[0-9]{5,16}:A[A-Za-z0-9_-]{34}(?![A-Za-z0-9_-])/g,
   },
-  { kind: "npm", re: /\bnpm_[A-Za-z0-9]{36}\b/g },
-  { kind: "aws_access_key", re: /\b(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b/g },
+  { kind: "npm", re: /(?<![A-Za-z0-9_])npm_[A-Za-z0-9]{36}(?![A-Za-z0-9_])/g },
+  { kind: "aws_access_key", re: /(?<![A-Za-z0-9_])(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}(?![A-Za-z0-9_])/g },
   { kind: "google_api_key", re: /AIza[0-9A-Za-z_-]{35}/g },
-  { kind: "stripe", re: /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,}/g },
-  { kind: "huggingface", re: /\bhf_[A-Za-z0-9]{20,}/g },
-  { kind: "groq", re: /\bgsk_[A-Za-z0-9]{20,}/g },
+  { kind: "stripe", re: /(?<![A-Za-z0-9_])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,}/g },
+  { kind: "huggingface", re: /(?<![A-Za-z0-9_])hf_[A-Za-z0-9]{20,}/g },
+  { kind: "groq", re: /(?<![A-Za-z0-9_])gsk_[A-Za-z0-9]{20,}/g },
   {
     kind: "credential",
     re: new RegExp(`(?:authorization["']?[ \\t]*[:=][ \\t]*["']?)?bearer[ \\t]+(?<v>(?=[^\\s"'⟦\\\\][^\\s"'\\\\]{19})[^\\s"'⟦\\\\](?:[^\\s"'\\\\]*${VALUE_END})?)`, "gi"),
@@ -650,7 +652,7 @@ const PASSPORT_CUE = String.raw`${CUE_START}passport(?:[ \t]+(?:numbers?|no\.?|#
  * N" states it in a second clause. The phrase starts after the blanks: if it could start with one, a long run of
  * blanks after the connector word would be split between the two every possible way.
  */
-const CUE_CONNECTOR = String.raw`[ \t]+(?:for|on|of|to|from)[ \t]+[^ \t\n.:;=][^\n.:;=]{0,39}?(?:[ \t]+(?:is|was)\b|[ \t]*:)[ \t]*`;
+const CUE_CONNECTOR = String.raw`[ \t]+(?:for|on|of|to|from)[ \t]+[^ \t\n.:;=][^\n.:;=]{0,39}?(?:[ \t]+(?:is|was)(?![A-Za-z0-9_])|[ \t]*:)[ \t]*`;
 const CUE_SEPARATOR = String.raw`[ \t]*(?:(?:is|was|are|were)[ \t]*(?::[ \t]*)?|[:=#-][ \t]*|,[ \t]*it(?:['’]s|[ \t]+(?:is|was))(?:[ \t]+now)?[ \t]*(?::[ \t]*)?|)`;
 /** A value ends at a character that does not continue it or a number ("6815." ends a sentence; "10:30" is not a code). */
 const CUE_END = String.raw`(?![A-Za-z0-9_-]|[.:,/][0-9])`;

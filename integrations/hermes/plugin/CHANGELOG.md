@@ -6,6 +6,11 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A secret glued to text in another script, such as `使用密钥AKIA…上传`, `éAKIA…é` or `ключAKIA…`, now leaves the
+  machine masked, as it does from the OpenClaw plugin. Python read Chinese, Japanese, Korean, accented and Cyrillic
+  letters as part of the key's word, so the AWS, npm, Stripe, Hugging Face and Groq key shapes and `sshpass -p`
+  found no boundary and the key went to the scanner raw. These shapes now end only where an ASCII letter, digit or
+  `_` would continue them.
 - A credential grant on a cloud's bare shared domain, such as `AWS_ACCESS_KEY_ID@amazonaws.com`, covered nothing:
   a credential grant covers only the host it names, and no API answers there. `/sentrook grant` and the agent's setup
   proposals now refuse one on `amazonaws.com`, `amazonaws.com.cn`, `on.aws`, `googleapis.com`, `azure.com`, `azure.net`

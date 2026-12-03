@@ -1041,3 +1041,38 @@ test("trailing punctuation after a Bearer token or a flag value stays outside it
     }
   }
 });
+
+/** Shared with the Hermes plugin's tests (`integrations/fixtures/redact-unicode`); values are built at run time. */
+const UNICODE_BODY = "Q7XK2M9PLZ4WN8RT" + "B3VC6YJ1HD5GF0SA" + "E2UQ7XK2M9PL";
+const UNICODE_VALUES: Record<string, string> = {
+  "{aws}": "AK" + "IA" + UNICODE_BODY.slice(0, 16),
+  "{npm}": "np" + "m_" + UNICODE_BODY.slice(0, 36).toLowerCase().replaceAll("q", "Q"),
+  "{stripe}": "sk_" + "test_" + UNICODE_BODY.slice(0, 24),
+  "{hf}": "hf" + "_" + UNICODE_BODY.slice(0, 30),
+  "{groq}": "gs" + "k_" + UNICODE_BODY.slice(0, 30),
+  "{ghp}": "gh" + "p_" + UNICODE_BODY.slice(0, 36),
+  "{pw}": "Tr0ub4" + "dorXq9z",
+};
+const UNICODE_FIXTURE = JSON.parse(
+  readFileSync(fileURLToPath(new URL("../../fixtures/redact-unicode/cases.json", import.meta.url)), "utf8"),
+) as { redact: { name: string; text: string; value: string; kind: string }[]; stay: { name: string; text: string }[] };
+
+test("a secret next to letters outside ASCII is replaced; an ASCII letter or digit glued to it makes another word", () => {
+  const fill = (t: string) => Object.entries(UNICODE_VALUES).reduce((acc, [k, v]) => acc.replaceAll(k, v), t);
+  const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const forms = (t: string) => {
+    const once = JSON.stringify({ output: "Notes\n" + t });
+    return [t, once, JSON.stringify({ result: once })];
+  };
+  for (const c of UNICODE_FIXTURE.redact) {
+    const text = fill(c.text);
+    const value = fill(c.value);
+    const [head, ...rest] = text.split(value);
+    const ph = `⟦secret:${c.kind}:[0-9a-f]{4}⟧`;
+    assert.match(r.string(text), new RegExp(`^${esc(head!)}${ph}${esc(rest.join(value))}$`), c.name);
+    for (const form of forms(text)) assert.ok(!r.string(form).includes(value), c.name);
+  }
+  for (const c of UNICODE_FIXTURE.stay) {
+    for (const form of forms(fill(c.text))) assert.equal(r.string(form), form, c.name);
+  }
+});
