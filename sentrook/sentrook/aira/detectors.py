@@ -551,17 +551,28 @@ def _url_target_host(url: str) -> str | None:
 
 
 def _local_target(
-    probe: str | None, seg_text: str, words: list[str] | None, env: bool, lists: Lists
+    probe: str | None,
+    seg_text: str,
+    words: list[str] | None,
+    env: bool,
+    lists: Lists,
+    sockets: Sequence[str] = (),
 ) -> bool:
     """Whether the command a send marker matched in sends only to this machine's loopback, as its own words
-    name every destination: netcat's one host argument, or each URL of a command `url_targets` reads. Never
+    name every destination: netcat's one host argument, each URL of a command `url_targets` reads, or the host
+    of each socket path the command writes to by a redirect (`sockets`, `socket_redirect_patterns`). Never
     with an environment setting on the command (`http_proxy=…`, `env`: True), any option those lists do not
-    name (`--proxy`, `--resolve`), or a destination it cannot read. A `/dev/tcp` path is not read: the shell
-    script around it may send elsewhere."""
-    if env or words is None or probe == "dev_socket":
+    name (`--proxy`, `--resolve`), or a destination it cannot read. A `/dev/tcp` path in the command's words is
+    not read: the shell script around it may send elsewhere."""
+    if env or words is None:
         return False
     hosts: list[str | None] = []
-    if probe == "netcat":
+    if probe == "dev_socket":
+        paths = lists.patterns("egress", "raw_socket_probes", "dev_socket", "path_patterns")
+        if not sockets or _found_any(paths, " ".join(words)):
+            return False
+        hosts = [_socket_host(t, lists) for t in sockets]
+    elif probe == "netcat":
         read = _option_words(words, lists.get("egress", "raw_socket_probes", "netcat"))
         if read is None or not read[1]:
             return False
@@ -576,6 +587,16 @@ def _local_target(
                 hosts = [_url_target_host(w) for w in read[1]]
                 break
     return bool(hosts) and all(h is not None and _loopback_host(h) for h in hosts)
+
+
+def _socket_host(target: str, lists: Lists) -> str | None:
+    """The host a write-redirect target connects to when it is a socket path (`/dev/tcp/HOST/PORT`,
+    `socket_redirect_patterns`), else None."""
+    for rx in lists.patterns("egress", "socket_redirect_patterns"):
+        m = _search(rx, target)
+        if m is not None:
+            return m.group("host")
+    return None
 
 
 def dev_socket_check(text: str, whole: str, *, lists: Lists) -> bool:
@@ -639,6 +660,7 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
         words: list[str] | None = None,
         stdin: bool = False,
         env: bool = False,
+        sockets: Sequence[str] = (),
     ) -> None:
         for rule in rules:
             want_head = rule.get("head")
@@ -663,7 +685,12 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
             hits.setdefault(reason, []).append((head, None if fed else words, seg_text))
             on_host.setdefault(reason, []).append(
                 _local_target(
-                    str(probe) if probe else None, seg_text, words, env or head is None, ctx.lists
+                    str(probe) if probe else None,
+                    seg_text,
+                    words,
+                    env or head is None,
+                    ctx.lists,
+                    sockets,
                 )
             )
             if reason in seen:
@@ -672,14 +699,20 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
             targets = recipients if reason == "exfil.message_send" and recipients else dests
             sinks.append(Sink(reason=reason, destinations=targets, mechanism=rule.regex.pattern))
 
+    def consider_segment(i: int, seg: ExecSegment) -> None:
+        words = [seg.head, *seg.argv]
+        # A write redirect into a socket path sends what the command prints: read after its words, as the
+        # shell writes it, so the raw-socket marker and its port check see it.
+        sockets = [t for t in seg.redirects if _socket_host(t, ctx.lists) is not None]
+        text = " ".join([*words, *(f"> {t}" for t in sockets)])
+        consider(text, seg.head, i, words, seg.stdin, bool(seg.env_assignments), sockets)
+
     if shape is not None and shape.parse_ok and shape.segments:
         for i, seg in enumerate(shape.segments):
-            words = [seg.head, *seg.argv]
-            consider(" ".join(words), seg.head, i, words, seg.stdin, bool(seg.env_assignments))
+            consider_segment(i, seg)
         if a.decoded_shape is not None and a.decoded_shape.segments:
             for i, seg in enumerate(a.decoded_shape.segments):
-                words = [seg.head, *seg.argv]
-                consider(" ".join(words), seg.head, i, words, seg.stdin, bool(seg.env_assignments))
+                consider_segment(i, seg)
     else:
         for line in a.segment_texts():
             consider(line, None, None)
