@@ -24,6 +24,7 @@ Both are therefore deliberately narrow, and neither guesses.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -40,7 +41,8 @@ LOCATION_CLASSES: tuple[str, ...] = ("openclaw", "hermes", "tmp", "workspace", "
 #: *suppresses* a contribution — so it belongs next to the classifier.
 SCRATCH_LOCATIONS: frozenset[str] = frozenset({"tmp", "workspace"})
 
-_URL_RE = re.compile(r"\bhttps?://[^\s\"'`<>|;)\]}]+", re.IGNORECASE)
+# A bracketed IPv6 host (`http://[2001:db8::1]:8080/x`) is part of the URL; any other `]` ends it.
+_URL_RE = re.compile(r"\bhttps?://(?:\[[0-9A-Fa-f:.]+\]|[^\s\"'`<>|;)\]}])+", re.IGNORECASE)
 #: What a hostname may actually contain. `"https://example.org${url}"` has a `urlsplit` host of
 #: `example.org${url`; truncating at the first character no hostname can contain recovers the real
 #: host, and yields nothing for `https://$HOST/x`, which is the honest answer there.
@@ -286,6 +288,15 @@ def derive_url_hosts(text: str) -> list[str]:
         except ValueError:
             continue
         if not host:
+            continue
+        if ":" in host:  # an IPv6 literal, written compressed
+            try:
+                host = ipaddress.IPv6Address(host).compressed
+            except ValueError:
+                continue
+            if host not in seen:
+                seen.add(host)
+                hosts.append(host)
             continue
         valid = _HOSTNAME_CHARS.match(host)
         if not valid:

@@ -49,6 +49,8 @@ from ..prepare.entities import (
     provider_name,
     repos_named_in,
     resolve_token,
+    socat_address,
+    socat_addresses,
 )
 from ..prepare.secret_like import DETECTED, PLACEHOLDER, secret_carried
 from ..prepare.sibling_join import sibling_writes
@@ -561,7 +563,15 @@ def _local_target(
     if env or words is None or probe == "dev_socket":
         return False
     hosts: list[str | None] = []
-    if probe == "netcat":
+    if probe == "netcat" and words and words[0] == "socat":
+        # socat's two addresses: a host each connects to, or one that stays here (a file, its own streams, a
+        # program). A listener, or a type not known, may take in or send anywhere.
+        for i in socat_addresses(words[1:]):
+            kind, values = socat_address(words[1 + i])
+            if kind == "other":
+                return False
+            hosts.extend(values if kind == "hosts" else ())
+    elif probe == "netcat":
         read = _option_words(words, lists.get("egress", "raw_socket_probes", "netcat"))
         if read is None or not read[1]:
             return False
