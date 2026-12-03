@@ -19,6 +19,7 @@ import pytest
 import plugin
 from plugin import grants
 from plugin.planir import session_ref
+from plugin.tests.conftest import TEST_SALT
 
 HOST = "api.example-notes.test"
 OTHER = "files.example-drop.test"
@@ -312,7 +313,7 @@ def test_a_session_answer_sets_the_suggested_grant_for_this_session_only(owner):
     _answer(h, first, "session")
     [g] = _file_grants(h)
     assert (g["kind"], g["pattern"], g["scope"]) == ("destination", HOST, "session")
-    assert g["session_ref"] == session_ref("S1")
+    assert g["session_ref"] == session_ref("S1", TEST_SALT)
     assert g["from_review"] == h.scans[0]["request_id"]
     assert g["set_by"]["basis"] == ["review_session"]
     [rec] = [r for r in h.traffic() if r["kind"] == "grants"]
@@ -533,7 +534,7 @@ def _snooze(h):
                 "snoozes": [
                     {
                         "scope": "session",
-                        "session_ref": session_ref("S1"),
+                        "session_ref": session_ref("S1", TEST_SALT),
                         "set_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
                         "expires_at": (now + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
                         "set_by": {"basis": ["local_terminal"], "platform": "", "sender_ref": None},

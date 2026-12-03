@@ -70,6 +70,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from ..aira.exec_shape import interpreter_family
 from ..planir.canonical import CanonicalCall
 from ..planir.models import OS, Grant, GrantScope, PlanIR, ToolKind
 from .credential_home import host_pattern_ok
@@ -392,7 +393,7 @@ def _command_sends(command: str, depth: int, *, uploads: bool = True) -> bool:
             return True
         if head == "aws" and "s3" in args:
             return True
-        if head.startswith("python") and "http.server" in args:
+        if interpreter_family(head).startswith("python") and "http.server" in args:
             return True
         if uploads and head in ("curl", "wget"):
             for i, tok in enumerate(args):

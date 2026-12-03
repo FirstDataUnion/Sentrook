@@ -27,6 +27,7 @@
     "consent.ts",
     "conversation.ts",
     "folders.ts",
+    "freeLimit.ts",
     "cronDelivery.ts",
     "decision.ts",
     "grants.ts",

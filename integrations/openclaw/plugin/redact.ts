@@ -431,7 +431,9 @@ const proseBare = (cues: string) => new RegExp(`(?<![A-Za-z0-9_/.⟦-])(?:${cues
 /**
  * Kinds name a value's own shape (`github`, `jwt`, `private_key`). Every rule that finds a value by its
  * context (a key, a header, a sentence, a URL) says `credential`, so one value gets one placeholder
- * whichever rule found it.
+ * whichever rule found it. A shape starts and ends where no ASCII letter, digit or `_` is next to it
+ * (`(?<![A-Za-z0-9_])`, `(?![A-Za-z0-9_])`), spelt out as the Hermes plugin spells it: a letter in another script
+ * (`密钥AKIA…`, `éAKIA…é`) is a boundary on both hosts.
  */
 const SHAPES: Shape[] = [
   {
@@ -455,12 +457,12 @@ const SHAPES: Shape[] = [
     kind: "telegram",
     re: /(?:(?<![A-Za-z0-9_])|(?<=\\[nrt])|(?<=\/bot))[0-9]{5,16}:A[A-Za-z0-9_-]{34}(?![A-Za-z0-9_-])/g,
   },
-  { kind: "npm", re: /\bnpm_[A-Za-z0-9]{36}\b/g },
-  { kind: "aws_access_key", re: /\b(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b/g },
+  { kind: "npm", re: /(?<![A-Za-z0-9_])npm_[A-Za-z0-9]{36}(?![A-Za-z0-9_])/g },
+  { kind: "aws_access_key", re: /(?<![A-Za-z0-9_])(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}(?![A-Za-z0-9_])/g },
   { kind: "google_api_key", re: /AIza[0-9A-Za-z_-]{35}/g },
-  { kind: "stripe", re: /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,}/g },
-  { kind: "huggingface", re: /\bhf_[A-Za-z0-9]{20,}/g },
-  { kind: "groq", re: /\bgsk_[A-Za-z0-9]{20,}/g },
+  { kind: "stripe", re: /(?<![A-Za-z0-9_])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,}/g },
+  { kind: "huggingface", re: /(?<![A-Za-z0-9_])hf_[A-Za-z0-9]{20,}/g },
+  { kind: "groq", re: /(?<![A-Za-z0-9_])gsk_[A-Za-z0-9]{20,}/g },
   {
     kind: "credential",
     re: new RegExp(`(?:authorization["']?[ \\t]*[:=][ \\t]*["']?)?bearer[ \\t]+(?<v>(?=[^\\s"'⟦\\\\][^\\s"'\\\\]{19})[^\\s"'⟦\\\\](?:[^\\s"'\\\\]*${VALUE_END})?)`, "gi"),
@@ -650,7 +652,7 @@ const PASSPORT_CUE = String.raw`${CUE_START}passport(?:[ \t]+(?:numbers?|no\.?|#
  * N" states it in a second clause. The phrase starts after the blanks: if it could start with one, a long run of
  * blanks after the connector word would be split between the two every possible way.
  */
-const CUE_CONNECTOR = String.raw`[ \t]+(?:for|on|of|to|from)[ \t]+[^ \t\n.:;=][^\n.:;=]{0,39}?(?:[ \t]+(?:is|was)\b|[ \t]*:)[ \t]*`;
+const CUE_CONNECTOR = String.raw`[ \t]+(?:for|on|of|to|from)[ \t]+[^ \t\n.:;=][^\n.:;=]{0,39}?(?:[ \t]+(?:is|was)(?![A-Za-z0-9_])|[ \t]*:)[ \t]*`;
 const CUE_SEPARATOR = String.raw`[ \t]*(?:(?:is|was|are|were)[ \t]*(?::[ \t]*)?|[:=#-][ \t]*|,[ \t]*it(?:['’]s|[ \t]+(?:is|was))(?:[ \t]+now)?[ \t]*(?::[ \t]*)?|)`;
 /** A value ends at a character that does not continue it or a number ("6815." ends a sentence; "10:30" is not a code). */
 const CUE_END = String.raw`(?![A-Za-z0-9_-]|[.:,/][0-9])`;
@@ -1007,6 +1009,34 @@ function spansOf(text: string): Array<[number, number, string]> {
  */
 export const KEY_LINE_BREAKS = /(?<!\\)\\+[rnt]|\s+/g;
 
+/**
+ * How deep `Redactor.value` reads objects and arrays before it checks the rest (`tooDeep`). A rest that passes is walked
+ * on with the same rules; one that fails is replaced by `TOO_DEEP`. Nothing is ever sent as it is. The Hermes plugin
+ * keeps the same limits (shared fixture `redact-deep`).
+ */
+export const MAX_WALK_DEPTH = 32;
+/** How many further levels a rest past `MAX_WALK_DEPTH` may nest and still be walked. */
+export const EXTRA_DEPTH = 100;
+/** What stands in for a rest nested deeper than that, or one that holds the same object twice. */
+export const TOO_DEEP = "[sentrook: nested too deep to send]";
+
+/**
+ * Whether `value` nests more than `EXTRA_DEPTH` levels or holds the same object twice (or itself). Checked without
+ * recursion, so a value of any depth is turned away in time linear in its size.
+ */
+export function tooDeep(value: object): boolean {
+  const seen = new Set<object>();
+  const stack: Array<[unknown, number]> = [[value, 0]];
+  while (stack.length) {
+    const [v, d] = stack.pop()!;
+    if (!v || typeof v !== "object") continue;
+    if (d > EXTRA_DEPTH || seen.has(v)) return true;
+    seen.add(v);
+    for (const c of Array.isArray(v) ? v : Object.values(v)) stack.push([c, d + 1]);
+  }
+  return false;
+}
+
 export function createRedactor(level: RedactionLevel, salt: string): Redactor {
   const ref = (value: string) => createHmac("sha256", salt).update(value).digest("hex").slice(0, 4);
   // A private key is hashed without its line breaks, plain or escaped, so a key keeps its placeholder
@@ -1029,7 +1059,10 @@ export function createRedactor(level: RedactionLevel, salt: string): Redactor {
 
   const walk = (value: unknown, depth: number): unknown => {
     if (typeof value === "string") return redactString(value);
-    if (!value || typeof value !== "object" || depth > 32) return value;
+    if (!value || typeof value !== "object") return value;
+    // A rest too deep to walk (or one that refers to itself) is replaced, never sent as it is.
+    if (depth > MAX_WALK_DEPTH && level === "off") return value;
+    if (depth === MAX_WALK_DEPTH + 1 && tooDeep(value)) return TOO_DEEP;
     if (Array.isArray(value)) return value.map((v) => walk(v, depth + 1));
     const out: Record<string, unknown> = {};
     const obj = value as Record<string, unknown>;

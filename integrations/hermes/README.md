@@ -282,7 +282,11 @@ ignores such a grant wherever it comes from. It knows the common shared suffixes
 shared host's own name (`*.myname.github.io`). On AWS (`amazonaws.com`, `amazonaws.com.cn`, `on.aws`) a wildcard must start with your
 own bucket, API or load balancer name (`*.mybucket.s3.amazonaws.com`, `*.myapi.execute-api.us-east-1.amazonaws.com`):
 a wildcard over a region or a service (`*.us-east-1.amazonaws.com`, `*.execute-api.us-east-1.amazonaws.com`) is
-refused, as many AWS customers' endpoints sit there. A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or
+refused, as many AWS customers' endpoints sit there. The same goes for Google Cloud and Azure: a wildcard directly on
+`googleapis.com`, `azure.com`, `azure.net` or `windows.net`, or on a domain where each name is a different customer's
+app, function or storage (`*.run.app`, `*.cloudfunctions.net`, `*.appspot.com`, `*.azurewebsites.net`,
+`*.cloudapp.azure.com`), is refused; one under your own name is fine (`*.myproject.appspot.com`,
+`*.myaccount.blob.core.windows.net`). A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or
 before an `@` (`*@example.com`) is fine. `@example.com` means the same as `*@example.com`: any address at that
 domain, not at its subdomains (`@*.example.com` covers those), and the grant is stored as `*@example.com`.
 Write a host without a scheme, port or path: Sentrook reads a call's host without its port, so a destination grant
@@ -372,7 +376,7 @@ and `hermes sentrook grant` needs `--persistent` or `--session <ref>`.
 
 | Command | What it does |
 | --- | --- |
-| `status` | Plugin version and running build (and `restart needed` when a Hermes process still runs an older one), mode, thresholds, scan host, whether credentials are set, traffic log, grants, whether setup is done (you have set items from `/sentrook setup`), snooze, where notices go, attended platforms, held calls (and the one held most often), passes and denials, and how many of Hermes's own skill and memory saves were allowed, blocked or held. That is for you in a direct message or on the machine; anyone else, and anyone in a group chat or server channel, gets a short form: version, mode and whether the scanner is set up (see below) |
+| `status` | Plugin version and running build (and `restart needed` when a Hermes process still runs an older one), mode, thresholds, scan host, whether credentials are set, traffic log, grants, whether setup is done (you have set items from `/sentrook setup`), snooze, today's checks with the AI model against the [free daily limit](#what-is-sent), where notices go, attended platforms, held calls (and the one held most often), passes and denials, and how many of Hermes's own skill and memory saves were allowed, blocked or held. That is for you in a direct message or on the machine; anyone else, and anyone in a group chat or server channel, gets a short form: version, mode and whether the scanner is set up (see below) |
 | `history [n]` | The last n scans (default 10) |
 | `why [request_id\|last]` | One scan in detail: the call itself (secrets masked, long text cut; unless `hide_tool_calls` is on) and the grants that would allow it next time; with the id from a held-call notice, also the hold, the answers it offers and the command of any grant Sentrook suggests |
 | `report [request_id\|last] [--full\|--github\|--save]` | A report of a scan that looks wrong, to send to us (see [Report a wrong scan](#report-a-wrong-scan)) |
@@ -406,7 +410,8 @@ If Sentrook blocks your own setup work, snooze for the duration: while a snooze 
 asks you instead of stopping. This is beta behaviour, and there are two kinds of prompt:
 
 - A block the scanner marks as having no clear attack signal (you asked in the chat, nothing came from content the
-  agent read, no known-bad or look-alike entity, no retry of a call you denied, no credential leaving for a
+  agent read, no known-bad or look-alike entity, no retry of a call you denied (unless you asked for it again in a
+  later message), no credential leaving for a
   destination you have not named or granted, no floor, and the scan was complete) becomes an approval prompt that
   says "Would be blocked, but a snooze is on." If you answer **Session** or **Always**, the same action (same tool,
   source and destination) goes through without asking until that snooze ends; a new snooze asks again.
@@ -572,6 +577,14 @@ instead of blocking it, and a snooze never skips that review.
 
 A snooze can turn a block on your own setup work into a question; see the snooze paragraph under
 [Commands](#commands).
+
+If you say no to a call, or Sentrook blocks it, and then in a later message of your own in a chat you attend you ask
+for it again (for example "that was a mis-tap, set it up again"), Sentrook asks you about the retry instead of
+blocking it, so you can approve it. This needs the scanner to read the call as following from what you asked, and
+nothing else about the call to be a strong warning sign (content the agent read, a known-bad or look-alike address,
+sensitive data leaving, a floor); a call that would be blocked anyway stays blocked. A retry in the same turn as the
+refusal, one the agent or content it read asks for, or one asked for on email, SMS, IRC or ntfy (where anyone can send
+as you) is still blocked.
 
 When a call is blocked the agent is told it was a security block, given a broad category (for example "it reads or
 sends sensitive data"), and asked not to retry it or work around it unless you tell it to, and to check with you. It
@@ -1117,18 +1130,20 @@ Data Union Ltd:
   Also the platform and the Hermes version, and whether Hermes's approvals and secret redaction are on.
 - **Hashed session IDs, and any grants you have set that could apply**: the grants and channel bindings whose
   pattern fits the call's arguments or the MCP server it calls (a `#name` also fits `channel:name`, and a
-  `<platform>:` prefix fits a send that names that platform). References to the session and agent go too; session
-  ids are sent as hashes, not as the ids themselves.
+  `<platform>:` prefix fits a send that names that platform). References to the session, its run and chat, and the agent go too,
+  never as the ids themselves: each is a hash keyed with a random value kept only on your machine
+  (`sentrook/salt`), so it cannot be traced back to a chat or user id by trying candidates.
 - **When your agent saves skills or memory in the background** (see
   [Hermes's own skill and memory saves](#hermess-own-skill-and-memory-saves)): recent messages with who sent them,
   the agent's replies and excerpts of the tool results the save draws on, all redacted the same way. To have them at
   hand, the plugin keeps the last 200 or so messages and tool results of each session, redacted, in
-  `~/.hermes/sentrook/conversations/`. When it writes one of these logs, at most once an hour, it deletes logs not
-  changed in 7 days and keeps only the 100 most recently changed. With `skill_review` set to `review` it deletes them
+  `~/.hermes/sentrook/conversations/`. Each message and tool result is deleted from the log 7 days after it was
+  added, and only the 100 most recently changed logs are kept. With `skill_review` set to `review` it deletes them
   all (at startup, or on its next hook after you change the setting) and keeps nothing.
 
 Secrets such as API keys, tokens and passwords are replaced with placeholders on your machine before anything is
-sent. This is best effort and can miss some. A secret becomes a placeholder such as `⟦secret:github:…⟧`, the whole
+sent. This is best effort and can miss some. Deeply nested arguments get the same rules; a part nested more than 132
+levels deep is replaced by a note and not sent. A secret becomes a placeholder such as `⟦secret:github:…⟧`, the whole
 value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`) or starts with digits and a symbol
 (`password=12|<rest>`; digits alone, such as a port, are kept) and, quoted, up to its closing quote with
 any spaces in it (`password='<several words>'`); a value in angle brackets keeps its brackets (`api_key: "<…>"`), and
@@ -1151,7 +1166,18 @@ and so is a quoted example value that only stands in for one, such as `"access_t
 
 To judge a call, the scan service may pass it to OpenRouter and TypeSafe (United States). The scan service does not
 store scan content. On your machine, the redacted traffic log keeps
-records for 30 days (see below) and the conversation copies above are kept for 7 days. Sentrook is a beta and does not guarantee protection.
+records for 30 days (see below) and the conversation copies above are kept for 7 days. The plugin's other files about
+sessions and turns (`sessions/` and `turns/` in `~/.hermes/sentrook/`, which hold the request, the agent's reply and
+the session's recent calls) are deleted 7 days after their last change, and a grant or an Always answer is deleted
+from disk once it expires. The plugin does this when it starts and at most once an hour while it runs. Sentrook is a
+beta and does not guarantee protection.
+
+**Free daily limit.** Each FIDU account may run a number of scans a day with the AI model for free, currently 300; the
+count resets at 00:00 UTC. Beyond it, until 00:00 UTC, scans use Sentrook's rules only and nothing is sent to
+OpenRouter or TypeSafe, so protection is weaker. Each such scan is marked as having run without some checks, you get
+one notice that day where notices go, `/sentrook why` says the AI model was off, and `/sentrook status` shows the day's count
+(`AI checks today: 120 of 300 (resets 00:00 UTC)`). Calls are still scanned and decided as usual. The plugin keeps
+only that count and time, in `~/.hermes/sentrook/free-limit.json`.
 
 A local copy of each scan (the redacted request and the response) is kept in `~/.hermes/sentrook/traffic.jsonl`,
 readable only by your user and rotated at 50 MB. Records are kept for 30 days: the plugin deletes older ones from it

@@ -138,6 +138,11 @@ READS.update(
 
 
 READS["a SQL SELECT to /query"] = _curl(f"{API}/v1/query", '{"sql": "SELECT id FROM events"}')
+
+# `'\''` inside a single-quoted word is a single quote in the same word (close, escaped quote, reopen).
+READS["a search body with an escaped single quote (curl)"] = ex(
+    f"""curl -s -X POST -d '{{"query": "name = '\\''x'\\''"}}' {API}/v1/search"""
+)
 READS["a search piped to jq"] = ex(f'curl -s -d \'{{"query": "x"}}\' {API}/v1/search | jq .')
 
 
