@@ -22,7 +22,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from . import grants
+from . import free_limit, grants
 from .decision import DEGRADED_LINE, degraded, tiers_of
 
 HISTORY_DEFAULT = 10
@@ -519,6 +519,9 @@ def format_why(
         )
         if degraded(resp):
             lines.append(DEGRADED_LINE)
+        model = free_limit.why_line(resp)
+        if model:
+            lines.append(model)
     lines += [f"action: {action}", f"review: {review_of(action, resolution, scan)}"]
     resp = resp or {}
     scores = _scores(resp)
