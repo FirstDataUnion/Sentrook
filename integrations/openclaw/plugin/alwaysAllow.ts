@@ -11,7 +11,7 @@
  * another page on every call. A later review is let through when it scores at most `MARGIN` points above the answer
  * and below the block line, carries no warning the answered review lacked (a rising consequence trend is not one),
  * the scanner neither enforced it nor applied a floor, and the scan is complete. Each answer is kept on its own, for
- * `MAX_AGE_MS` from that answer.
+ * `MAX_AGE_MS` from that answer; an older answer, and an entry with none left, is deleted (`Store.prune`).
  *
  * Where "Always allow" sets the review's suggested grant, nothing is kept here: the grant goes to the scanner.
  *
@@ -25,13 +25,12 @@ import path from "node:path";
 
 import { eligible, parties, riskOf, warnings } from "./passes.ts";
 import type { ScanResponse } from "./scanClient.ts";
-import { readTime, Store, withFileLock } from "./store.ts";
+import { ALWAYS_MAX_AGE_MS, liveAlwaysAnswers, readTime, Store, withFileLock } from "./store.ts";
 
 type Entry = Record<string, any>;
 
-const DAY_MS = 24 * 3600_000;
-/** How long one answer lets later calls through (as long as a grant "Always allow" sets). */
-export const MAX_AGE_MS = 30 * DAY_MS;
+/** How long one answer lets later calls through (as long as a grant "Always allow" sets); then it is deleted. */
+export const MAX_AGE_MS = ALWAYS_MAX_AGE_MS;
 /** How many points above the answered risk an allowance still covers (never at or above the block line). */
 export const MARGIN = 10;
 /** Warnings that do not ask again under an allowance: the session's consequence trend, bounded by `MARGIN`. */
@@ -75,12 +74,7 @@ export function load(stateDir: string): Entry | null {
   return new Store(stateDir).loadAlwaysAllows();
 }
 
-function liveAnswers(e: Entry, now: Date): Entry[] {
-  return (Array.isArray(e.answers) ? e.answers : []).filter((a: Entry) => {
-    const at = a && typeof a === "object" ? readTime(a.at) : null;
-    return at !== null && now.getTime() - at.getTime() <= MAX_AGE_MS;
-  });
-}
+const liveAnswers = (e: Entry, now: Date): Entry[] => liveAlwaysAnswers(e, now);
 
 /** Entries with at least one answer still in force. */
 export function live(data: Entry | null, now: Date): Entry[] {

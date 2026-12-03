@@ -2852,6 +2852,8 @@ def register(ctx: Any) -> None:
     ep = cfg.endpoints
     try:
         _capturing(cfg, _state(cfg)[0])
+        # Local retention: old session, turn and conversation files and entries, expired grants (`Store.prune`).
+        _state(cfg)[0].prune(force=True)
     except Exception as exc:  # noqa: BLE001
         logger.warning("sentrook state not readable at startup: %s", exc)
 

@@ -6,6 +6,10 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- The plugin now deletes its own files about sessions and turns (`sessions/` and `turns/` in `~/.hermes/sentrook/`) 7
+  days after their last change, and each message and tool result in a conversation log 7 days after it was added. It
+  also deletes a grant or an Always answer from disk once it expires. It does this when it starts and at most once an
+  hour while it runs.
 - A credential grant on a cloud's bare shared domain, such as `AWS_ACCESS_KEY_ID@amazonaws.com`, covered nothing:
   a credential grant covers only the host it names, and no API answers there. `/sentrook grant` and the agent's setup
   proposals now refuse one on `amazonaws.com`, `amazonaws.com.cn`, `on.aws`, `googleapis.com`, `azure.com`, `azure.net`

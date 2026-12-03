@@ -1128,7 +1128,11 @@ and so is a quoted example value that only stands in for one, such as `"access_t
 
 To judge a call, the scan service may pass it to OpenRouter and TypeSafe (United States). The scan service does not
 store scan content. On your machine, the redacted traffic log keeps
-records for 30 days (see below) and the conversation copies above are kept for 7 days. Sentrook is a beta and does not guarantee protection.
+records for 30 days (see below) and the conversation copies above are kept for 7 days. The plugin's other files about
+sessions and runs (`sessions/`, `runs/`, `assistant/` in `~/.openclaw/sentrook/`, which hold the request, the agent's
+last message and the session's recent calls) are deleted 7 days after their last change, and a grant or an Always
+answer is deleted from disk once it expires. The plugin does this when it starts and at most once an hour while it
+runs. Sentrook is a beta and does not guarantee protection.
 
 A local copy of each scan (the redacted request and the response) is kept in `~/.openclaw/sentrook/traffic.jsonl`,
 readable only by your user and rotated at 50 MB. Records are kept for 30 days: the plugin deletes older ones from it
