@@ -1778,8 +1778,14 @@ def _fetch_to_shell(shape: ExecShape | None, ctx: Context) -> str | None:
                 for t in stages[i + 1 :]
             ):
                 return "pipeline"
-    heads = set(shape.heads)
-    if shape.substitution and heads & fetch and heads & (shells | evals):
+    # Heads by how deep in shell programs they run: `sh -c 'curl …$(…)'` runs curl inside the program, it does not
+    # hand curl's output to the outer `sh`.
+    levels: dict[int, set[str]] = {}
+    for s in shape.segments:
+        levels.setdefault(s.nested, set()).add(s.head)
+    if not shape.segments:
+        levels = {0: set(shape.heads)}
+    if shape.substitution and any(h & fetch and h & (shells | evals) for h in levels.values()):
         return "substitution"
     # A fetch that saves to a file (`curl -o f URL`, `wget -qO f URL`); `-o -` is stdout, which the
     # pipeline arm above has already decided, and `-o /dev/null` saves nothing.

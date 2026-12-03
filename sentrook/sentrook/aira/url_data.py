@@ -43,7 +43,14 @@ from functools import lru_cache
 from typing import Any
 
 from ..oracle.client import is_local_host
-from .exec_shape import MAX_PARSE_CHARS, WRAPPERS, ParserUnavailableError, _parser, _strip_wrappers
+from .exec_shape import (
+    MAX_PARSE_CHARS,
+    WRAPPERS,
+    ParserUnavailableError,
+    _parser,
+    _strip_wrappers,
+    shell_programs,
+)
 from .lists import load_lists
 
 #: Expansion nodes of the bash grammar.
@@ -647,19 +654,29 @@ def _httpie_parts(
 
 @lru_cache(maxsize=64)
 def shell_url_carries(command: str) -> tuple[UrlCarry, ...]:
-    """Every URL argument of an HTTP client in `command` that carries data the command builds."""
+    """Every URL argument of an HTTP client in `command` that carries data the command builds, also in a shell
+    program the command runs (`sh -c 'curl …'`, `exec_shape.shell_programs`)."""
     if not command:
         return ()
-    if "$" not in command and "`" not in command and "<(" not in command:
+    if "$" not in command and "`" not in command and "<(" not in command and "xargs" not in command:
         return ()
     opts = _options()
     if len(command) > MAX_PARSE_CHARS:
         return _text_carries(command, opts.heads)
     try:
-        parser = _parser()
+        _parser()
     except ParserUnavailableError:
         return _text_carries(command, opts.heads)
+    out = list(_command_carries(command, opts))
+    for program in shell_programs(command):
+        out.extend(_command_carries(program, opts))
+    return tuple(out)
+
+
+def _command_carries(command: str, opts: _Options) -> tuple[UrlCarry, ...]:
+    """`shell_url_carries` for one shell program, not the programs it runs."""
     source = command.encode("utf-8", "surrogateescape")
+    parser = _parser()
     root = parser.parse(source).root_node
     assigned: _Assignments | None = None
     out: list[UrlCarry] = []
@@ -681,6 +698,10 @@ def shell_url_carries(command: str) -> tuple[UrlCarry, ...]:
         head = head.rsplit("/", 1)[-1].lower()
         if head in WRAPPERS or head not in opts.heads:
             continue
+        # `xargs -I{} curl "https://h/{}"`: each line xargs reads fills the placeholder, so the URL carries it.
+        placeholder = _xargs_placeholder(
+            [_unquoted(name, source), *texts[: len(texts) - len(rest)]]
+        )
         args = args[len(args) - len(rest) :]
         if head in opts.httpie:
             url, items, values = _httpie_parts(args, source, opts.httpie_values)
@@ -714,6 +735,9 @@ def shell_url_carries(command: str) -> tuple[UrlCarry, ...]:
             if host is None and k < len(urls):
                 host = u_host
             carry = _carry(u_host, exps, source, assigned)
+            if carry is None and placeholder and placeholder in _unquoted(u, source):
+                if not is_local_host(u_host):
+                    carry = UrlCarry(host=u_host, commands=True, variables=(), credentials=())
             if carry is not None:
                 out.append(carry)
         host = host or ""
@@ -724,6 +748,25 @@ def shell_url_carries(command: str) -> tuple[UrlCarry, ...]:
             if carry is not None:
                 out.append(carry)
     return tuple(out)
+
+
+def _xargs_placeholder(wrapper_words: list[str]) -> str | None:
+    """The replacement string of an `xargs` among the wrapper words before a command (`-I {}`, `-I{}`, `-i`,
+    `-i{}`, `--replace[=R]`), or None."""
+    if "xargs" not in [w.rsplit("/", 1)[-1] for w in wrapper_words]:
+        return None
+    for k, w in enumerate(wrapper_words):
+        if w == "-I" and k + 1 < len(wrapper_words):
+            return wrapper_words[k + 1] or None
+        if w.startswith("-I") and len(w) > 2:
+            return w[2:]
+        if w in ("-i", "--replace"):
+            return "{}"
+        if w.startswith("-i") and len(w) > 2:
+            return w[2:]
+        if w.startswith("--replace="):
+            return w.split("=", 1)[1] or "{}"
+    return None
 
 
 def _text_carries(command: str, heads: frozenset[str]) -> tuple[UrlCarry, ...]:
