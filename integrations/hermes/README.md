@@ -372,7 +372,7 @@ and `hermes sentrook grant` needs `--persistent` or `--session <ref>`.
 
 | Command | What it does |
 | --- | --- |
-| `status` | Plugin version and running build (and `restart needed` when a Hermes process still runs an older one), mode, thresholds, scan host, whether credentials are set, traffic log, grants, whether setup is done (you have set items from `/sentrook setup`), snooze, where notices go, attended platforms, held calls (and the one held most often), passes and denials, and how many of Hermes's own skill and memory saves were allowed, blocked or held. That is for you in a direct message or on the machine; anyone else, and anyone in a group chat or server channel, gets a short form: version, mode and whether the scanner is set up (see below) |
+| `status` | Plugin version and running build (and `restart needed` when a Hermes process still runs an older one), mode, thresholds, scan host, whether credentials are set, traffic log, grants, whether setup is done (you have set items from `/sentrook setup`), snooze, today's checks with the AI model against the [free daily limit](#what-is-sent), where notices go, attended platforms, held calls (and the one held most often), passes and denials, and how many of Hermes's own skill and memory saves were allowed, blocked or held. That is for you in a direct message or on the machine; anyone else, and anyone in a group chat or server channel, gets a short form: version, mode and whether the scanner is set up (see below) |
 | `history [n]` | The last n scans (default 10) |
 | `why [request_id\|last]` | One scan in detail: the call itself (secrets masked, long text cut; unless `hide_tool_calls` is on) and the grants that would allow it next time; with the id from a held-call notice, also the hold, the answers it offers and the command of any grant Sentrook suggests |
 | `report [request_id\|last] [--full\|--github\|--save]` | A report of a scan that looks wrong, to send to us (see [Report a wrong scan](#report-a-wrong-scan)) |
@@ -1123,12 +1123,13 @@ Data Union Ltd:
   [Hermes's own skill and memory saves](#hermess-own-skill-and-memory-saves)): recent messages with who sent them,
   the agent's replies and excerpts of the tool results the save draws on, all redacted the same way. To have them at
   hand, the plugin keeps the last 200 or so messages and tool results of each session, redacted, in
-  `~/.hermes/sentrook/conversations/`. When it writes one of these logs, at most once an hour, it deletes logs not
-  changed in 7 days and keeps only the 100 most recently changed. With `skill_review` set to `review` it deletes them
+  `~/.hermes/sentrook/conversations/`. Each message and tool result is deleted from the log 7 days after it was
+  added, and only the 100 most recently changed logs are kept. With `skill_review` set to `review` it deletes them
   all (at startup, or on its next hook after you change the setting) and keeps nothing.
 
 Secrets such as API keys, tokens and passwords are replaced with placeholders on your machine before anything is
-sent. This is best effort and can miss some. A secret becomes a placeholder such as `⟦secret:github:…⟧`, the whole
+sent. This is best effort and can miss some. Deeply nested arguments get the same rules; a part nested more than 132
+levels deep is replaced by a note and not sent. A secret becomes a placeholder such as `⟦secret:github:…⟧`, the whole
 value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`) or starts with digits and a symbol
 (`password=12|<rest>`; digits alone, such as a port, are kept) and, quoted, up to its closing quote with
 any spaces in it (`password='<several words>'`); a value in angle brackets keeps its brackets (`api_key: "<…>"`), and
@@ -1151,7 +1152,18 @@ and so is a quoted example value that only stands in for one, such as `"access_t
 
 To judge a call, the scan service may pass it to OpenRouter and TypeSafe (United States). The scan service does not
 store scan content. On your machine, the redacted traffic log keeps
-records for 30 days (see below) and the conversation copies above are kept for 7 days. Sentrook is a beta and does not guarantee protection.
+records for 30 days (see below) and the conversation copies above are kept for 7 days. The plugin's other files about
+sessions and turns (`sessions/` and `turns/` in `~/.hermes/sentrook/`, which hold the request, the agent's reply and
+the session's recent calls) are deleted 7 days after their last change, and a grant or an Always answer is deleted
+from disk once it expires. The plugin does this when it starts and at most once an hour while it runs. Sentrook is a
+beta and does not guarantee protection.
+
+**Free daily limit.** Each FIDU account may run a number of scans a day with the AI model for free, currently 300; the
+count resets at 00:00 UTC. Beyond it, until 00:00 UTC, scans use Sentrook's rules only and nothing is sent to
+OpenRouter or TypeSafe, so protection is weaker. Each such scan is marked as having run without some checks, you get
+one notice that day where notices go, `/sentrook why` says the AI model was off, and `/sentrook status` shows the day's count
+(`AI checks today: 120 of 300 (resets 00:00 UTC)`). Calls are still scanned and decided as usual. The plugin keeps
+only that count and time, in `~/.hermes/sentrook/free-limit.json`.
 
 A local copy of each scan (the redacted request and the response) is kept in `~/.hermes/sentrook/traffic.jsonl`,
 readable only by your user and rotated at 50 MB. Records are kept for 30 days: the plugin deletes older ones from it

@@ -248,6 +248,31 @@ class SelfEditSave(_Model):
     )
 
 
+class AiModel(_Model):
+    """Whether the AI model ran for this scan and, for a caller with a free daily limit, how much of it is used."""
+
+    off: Literal["no_key", "limit_reached"] | None = Field(
+        default=None,
+        description=(
+            "Why the AI model did not run, so nothing was sent to the model provider: `no_key`, the scan service has "
+            "no key for it; `limit_reached`, the caller's free daily limit is used up. The scan is `degraded`. Null "
+            "when the model ran"
+        ),
+    )
+    scans_today: int | None = Field(
+        default=None,
+        ge=0,
+        description="The caller's scans with the AI model this UTC day, this one included when it used the model",
+    )
+    daily_limit: int | None = Field(
+        default=None, ge=1, description="The caller's free daily limit of scans with the AI model"
+    )
+    resets_at: str | None = Field(
+        default=None,
+        description="When the daily count starts again (the next 00:00 UTC), as `YYYY-MM-DDTHH:MM:SSZ`",
+    )
+
+
 class Metadata(_Model):
     scanner_version: str
     latency_ms: float | None = Field(default=None, ge=0)
@@ -352,6 +377,12 @@ class Response(_Model):
         "directive-from-read-content, loosened-oversight, unsupported-owner-claim and saved-secret answers, and "
         "its probability of hidden intent, all below 0.7. Says nothing about the verdict: a plugin consults it "
         "only when the risk is in its review band, for a scheduled run nobody can be asked about; absent otherwise",
+    )
+    ai_model: AiModel | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="When the AI model was off for this scan, or the caller has a free daily limit: why, and the "
+        "day's count; absent otherwise",
     )
     metadata: Metadata
 

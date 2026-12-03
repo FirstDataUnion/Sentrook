@@ -11,6 +11,6 @@
   },
   "devDependencies": {
     "@changesets/cli": "3.1.0",
-    "@types/node": "26.6.6"
+    "@types/node": "26.6.11"
   }
 }

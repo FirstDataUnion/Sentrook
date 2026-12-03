@@ -572,6 +572,7 @@ def converge(
     degraded = (
         any(s in (ProbeStatus.ERROR, ProbeStatus.TIMEOUT) for s in probe_statuses)
         or any(env.evidence.get("fallback") for env in envelopes)
+        or any(env.evidence.get("model_off") for env in envelopes)
         or bool(coverage_codes & _DEGRADING_COVERAGE)
         or prepared.state.fresh
     )
