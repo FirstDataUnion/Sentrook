@@ -482,7 +482,7 @@ def shell_programs(command: str) -> list[str]:
     """The shell programs `command` runs as text (`ExecShape.programs`): a `sh -c` or `eval` program, an alias body,
     a literal echoed into a shell, nested down to `MAX_NESTING`. Nothing for a command that does not parse or is over
     the parse bound. Reads the structure only, not the paths."""
-    if not command or len(command) > MAX_PARSE_CHARS:
+    if not command or len(command) > MAX_PARSE_CHARS or not _PROGRAM_HINT.search(command):
         return []
     try:
         _parser()
@@ -491,6 +491,10 @@ def shell_programs(command: str) -> list[str]:
     found = _structure(command, 0, [MAX_PARSE_CHARS])
     return found.programs if found is not None and found.parse_ok else []
 
+
+#: Text without any of these hands no program to a shell (`_segment_programs`, `_piped_programs`): a shell
+#: (its `-c` or the pipe or here-string it reads), `eval`, `alias`, `find -exec`, `rg --pre`.
+_PROGRAM_HINT = re.compile(r"sh\b|\beval\b|\balias\b|-exec|-ok|--pre")
 
 #: How deep shell programs inside shell programs are read (`sh -c "bash -c '…'"`): deeper ones stay arguments.
 MAX_NESTING = 3
@@ -1177,9 +1181,15 @@ def _segment_is_inline_eval(head: str, argv: list[str]) -> bool:
 
 
 def _has_substitution(node: Any) -> bool:
-    if node.type in ("command_substitution", "process_substitution"):
-        return True
-    return any(_has_substitution(child) for child in node.children)
+    """Whether the tree holds a command or process substitution. Iterative: a deep tree (a long run of nested
+    `${a:-${b:-…}}`) does not exhaust the stack."""
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        if n.type in ("command_substitution", "process_substitution"):
+            return True
+        stack.extend(n.children)
+    return False
 
 
 def _derive_sinks(node: Any, source: bytes) -> tuple[list[str], list[str]]:
