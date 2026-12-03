@@ -54,6 +54,8 @@ from .probes.oracle import EntityOracleProbe, verdicts_for_view
 from .response.models import EntityDisplay, Response
 
 ALL_PROBES: tuple[ProbeStep, ...] = tuple(ProbeStep)
+#: The probes that ask the AI model.
+JEV_STEPS: tuple[ProbeStep, ...] = (ProbeStep.JEV_EXPOSURE, ProbeStep.JEV_CALL)
 PROBE_TIMEOUT_S = 30.0
 #: The scan time within which a scheduled save's guard judge must answer (`Scanner._scheduled_guard`): under the
 #: plugins' default scan timeout (30 s), so the extra call never turns a review into a scan failure. With less than
@@ -121,6 +123,10 @@ class ScannerConfig:
     token_key: str | bytes
     jev: JevConfig = field(default_factory=JevConfig)
     decider: Decider | None = None
+    #: Why the AI model is off for every scan, when it is (`no_key`: the service has no key for it). With a reason
+    #: and no decider, the model probes are recorded as off (`Envelope.model_off`) and the scan is `degraded`;
+    #: without one, a missing decider only leaves them unconfigured, as in library and test use.
+    model_off: str | None = None
     oracle: OracleClient | None = None
     params: ConvergenceParams = field(default_factory=load_params)
     probes_enabled: tuple[str, ...] = tuple(p.value for p in ALL_PROBES)
@@ -468,6 +474,8 @@ class Scanner:
                     envelopes[step] = Envelope.skipped(
                         step, "disabled", getattr(probe, "versions", {}) if probe else {}
                     )
+                elif probe is None and step in JEV_STEPS and self.config.model_off:
+                    envelopes[step] = Envelope.model_off(step, self.config.model_off)
                 elif probe is None:
                     envelopes[step] = Envelope.skipped(step, "not configured")
                 else:

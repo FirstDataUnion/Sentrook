@@ -624,7 +624,7 @@
       "type": "object"
     },
     "ScanStatus": {
-      "description": "`ok`: every enabled probe returned. `degraded`: a probe failed or coverage dropped, but a score\nwas computed. `error`: no usable score (preparation failed).",
+      "description": "`ok`: every enabled probe returned. `degraded`: a probe failed, the AI model was off for the scan, or\ncoverage dropped, but a score was computed. `error`: no usable score (preparation failed).",
       "enum": [
         "ok",
         "degraded",
