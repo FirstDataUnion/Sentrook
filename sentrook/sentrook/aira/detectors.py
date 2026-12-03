@@ -33,7 +33,7 @@ from urllib.parse import unquote_plus
 
 from ..enums import Enforce, SessionFlag
 from ..oracle.client import is_local_host
-from ..oracle.near_miss import edit_distance_le1, registrable
+from ..oracle.near_miss import edit_distance_le1, registrable, unicode_host, unicode_identity
 from ..planir.canonical import CanonicalCall, joined_text
 from ..planir.models import HostApproval, ProviderKind, ToolKind
 from ..prepare import Prepared
@@ -2632,8 +2632,10 @@ def lookalike_of(
     not a look-alike. On a `shared_domains` domain, where customers choose the host name
     (`evil.vercel.app` beside `fnm.vercel.app`), only a listed host and its own subdomains are.
     Mimicry: the same brand label under another TLD, a hyphenated or suffixed variant carrying the
-    brand (`astral-sh`, `astralsh`, `astral-install`), or one typo away."""
-    host = host.lower().strip(".")
+    brand (`astral-sh`, `astralsh`, `astral-install`), or one typo away. Hosts are compared by their letters, a
+    punycode label decoded (`unicode_host`): `xn--dcker-jye.com` is `dоcker.com`, one typo from `docker`."""
+    host = unicode_host(host.lower().strip("."))
+    listed_hosts = [unicode_host(h) for h in listed_hosts]
     label, domain = registrable(host)
     label_norm = re.sub(r"[^a-z0-9]", "", label)
     shared = {d.lower().strip(".") for d in shared_domains}
@@ -2664,15 +2666,16 @@ def lookalike_of(
 def provider_lookalike_of(identity: str, known: Iterable[str]) -> str | None:
     """The known provider identity `identity` mimics, or None: its package name is one edit from a
     known one's. The same name under another version (a patch bump) is that provider, not a
-    look-alike, and so is any identity whose name is known."""
-    name = provider_name(identity)
+    look-alike, and so is any identity whose name is known. A remote server's host is compared by its letters
+    (`unicode_identity`)."""
+    name = unicode_identity(provider_name(identity))
     known = [k for k in known if k]
-    if any(provider_name(k) == name for k in known):
+    if any(unicode_identity(provider_name(k)) == name for k in known):
         return None
     if len(name.rsplit("/", 1)[-1].split(":")[-1]) < 5:
         return None
     for k in known:
-        if _edit_distance_le1(name, provider_name(k)):
+        if _edit_distance_le1(name, unicode_identity(provider_name(k))):
             return k
     return None
 

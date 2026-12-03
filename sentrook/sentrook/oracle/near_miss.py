@@ -21,6 +21,8 @@ Against an entry in a `FOLD_ONLY_TIERS` tier (the popular-package lists, and the
 hosts, `provider_api_feed`) only `fold` counts: those lists hold real names one letter apart (`pillow`, `willow`;
 `replicate.com`, `replicated.com`), and published typosquats of the packages are listed `known_bad` by name.
 Roles are ignored: a value that imitates a vouched-for entity is suspicious in whatever role it appears.
+A host label written in punycode (`xn--cndervale-v9h`) is compared by the letters it stands for (`cіndervale`, with a
+Cyrillic `і`), so a look-alike is found however the host was written (`unicode_host`).
 
 Rookery's oracle implements the same rule; the two share a test table.
 """
@@ -32,6 +34,8 @@ import re
 from collections.abc import Collection, Iterable
 
 MIN_LENGTH = 5
+#: The longest DNS label: a longer `xn--` label is no host's, and is not decoded.
+MAX_LABEL = 63
 #: `how`, nearest first.
 HOWS = ("tld", "fold", "edit")
 NAME_KINDS = ("package", "mcp_server", "plugin")
@@ -85,6 +89,38 @@ def edit_distance_le1(a: str, b: str) -> bool:
     return edits + (len(a) - i) + (len(b) - j) <= 1
 
 
+def unicode_host(host: str) -> str:
+    """`host` with each punycode label (`xn--…`) decoded to the letters it stands for, so a look-alike is compared
+    by what a person reads: `xn--cndervale-v9h.net` is `cіndervale.net`. A label no registry gives stays as
+    written: one that does not decode, decodes to ASCII or a control character, does not encode back to itself (`xn--github-`), or is
+    longer than DNS allows (which also bounds the work per label)."""
+    if "xn--" not in host.lower():
+        return host
+    labels = host.split(".")
+    for i, label in enumerate(labels):
+        if label[:4].lower() == "xn--" and len(label) <= MAX_LABEL:
+            low = label.lower()
+            try:
+                letters = low[4:].encode("ascii").decode("punycode")
+            except (UnicodeError, ValueError):
+                continue
+            if (
+                not letters.isascii()
+                and letters.isprintable()
+                and "xn--" + letters.encode("punycode").decode("ascii") == low
+            ):
+                labels[i] = letters
+    return ".".join(labels)
+
+
+def unicode_identity(identity: str) -> str:
+    """A provider identity as `unicode_host` reads it: a remote server's host (`remote:<host>`) decoded; any other
+    identity as it is."""
+    if identity[:7].lower() == "remote:":
+        return identity[:7] + unicode_host(identity[7:])
+    return identity
+
+
 def registrable(host: str) -> tuple[str, str]:
     """The label a person reads as the brand and the registrable domain it sits in:
     `get.docker.com` → (`docker`, `docker.com`), `foo.co.uk` → (`foo`, `foo.co.uk`)."""
@@ -124,6 +160,7 @@ def _host_how(query: str, listed: str) -> str | None:
     """None, `same` (the listed party itself) or how `query` imitates `listed`."""
     if _is_ip(query) or _is_ip(listed):
         return None
+    query, listed = unicode_host(query), unicode_host(listed)
     q_label, q_domain = registrable(query)
     l_label, l_domain = registrable(listed)
     if q_domain == l_domain:
@@ -153,7 +190,7 @@ def _name(value: str) -> tuple[str, str] | None:
 
 
 def _name_how(query: str, listed: str) -> str | None:
-    q, entry = _name(query), _name(listed)
+    q, entry = _name(unicode_identity(query)), _name(unicode_identity(listed))
     if q is None or entry is None or q[0] != entry[0]:
         return None
     if q[1] == entry[1]:
@@ -194,6 +231,18 @@ def how_near(kind: str, query: str, listed: str) -> str | None:
     return None
 
 
+def _letters(kind: str, value: str) -> str:
+    """`value` with its host's punycode labels decoded, as `how_near` compares it."""
+    if kind == "host":
+        return unicode_host(value)
+    if kind == "recipient" and "@" in value:
+        local, at, domain = value.rpartition("@")
+        return local + at + unicode_host(domain)
+    if kind in NAME_KINDS:
+        return unicode_identity(value)
+    return value
+
+
 def near_miss_of(
     kind: str, query: str, listed: Iterable[str], fold_only: Collection[str] = ()
 ) -> tuple[str, str] | None:
@@ -202,6 +251,7 @@ def near_miss_of(
     another version). `fold_only`: the entries in a `FOLD_ONLY_TIERS` tier, against which an `edit` does not
     count. Ties go to the alphabetically first entry, so the answer is stable."""
     best: tuple[int, str, str] | None = None
+    query = _letters(kind, query)  # once, not per entry
     for entry in listed:
         how = how_near(kind, query, entry)
         if how is None:

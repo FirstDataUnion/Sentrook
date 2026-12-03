@@ -38,7 +38,7 @@ from typing import Any, Protocol
 
 import httpx
 
-from .near_miss import FOLD_ONLY_TIERS, near_miss_of
+from .near_miss import FOLD_ONLY_TIERS, near_miss_of, unicode_host, unicode_identity
 
 LOOKUP_PATH = "/entities/lookup"
 
@@ -367,6 +367,19 @@ def wire_query(q: EntityQuery) -> EntityQuery | None:
     return q
 
 
+def _decoded(q: EntityQuery) -> str | None:
+    """The value a host (or a remote MCP server's host) written in punycode is also sent as: its labels decoded
+    (`xn--cndervale-v9h.net` as `cіndervale.net`), so the oracle's near-miss rule compares the letters a person
+    reads. None for any other value, or one that does not decode."""
+    if q.kind == "host":
+        d = unicode_host(q.value)
+    elif q.kind == "mcp_server" and q.value[: len(_REMOTE)].lower() == _REMOTE:
+        d = unicode_identity(q.value)
+    else:
+        return None
+    return d if d != q.value else None
+
+
 class HttpOracle:
     """Rookery's oracle over HTTP. Wire shapes: request `{"entities": [{kind, value, roles}]}`, response
     `{"verdicts": [{kind, value, verdict, distrust?, tier?, observations?, match?, near_miss?,
@@ -386,7 +399,8 @@ class HttpOracle:
         queries: list[EntityQuery],
     ) -> tuple[dict[EntityQuery, EntityQuery], list[EntityQuery]]:
         """Each query's wire form (absent when it is not sent) and the deduplicated request: queries that
-        share a wire value (two addresses at one domain) go once, with their roles merged."""
+        share a wire value (two addresses at one domain) go once, with their roles merged. A wire host written
+        in punycode is also asked about decoded (`_decoded`), with the same roles."""
         sent: dict[EntityQuery, EntityQuery] = {}
         merged: dict[tuple[str, str], set[str]] = {}
         for q in queries:
@@ -395,11 +409,16 @@ class HttpOracle:
                 continue
             sent[q] = w
             merged.setdefault((w.kind, w.value), set()).update(w.roles)
+        for w in sent.values():
+            d = _decoded(w)
+            if d is not None:
+                merged.setdefault((w.kind, d), set()).update(merged[(w.kind, w.value)])
         request = [EntityQuery(k, v, tuple(sorted(roles))) for (k, v), roles in merged.items()]
         return sent, request
 
     def lookup(self, queries: list[EntityQuery]) -> OracleResult:
         sent, request = self._wire(queries)
+        decoded = {(w.kind, w.value): d for w in sent.values() if (d := _decoded(w)) is not None}
         if not request:
             return OracleResult(
                 verdicts={
@@ -449,6 +468,22 @@ class HttpOracle:
                     else ()
                 ),
             )
+        # A host sent in punycode takes its decoded form's answer when its own is neither exact nor known_bad:
+        # Rookery compares the letters it is sent, so a look-alike written in another script is a near miss only by
+        # those letters. A decoded form that was not asked about as itself is no answer of its own.
+        own_answers = dict(answers)
+        for (kind, value), d in decoded.items():
+            own, other = own_answers.get((kind, value)), own_answers.get((kind, d))
+            if other is None or (
+                own is not None
+                and (own.match is Match.EXACT or own.verdict is VerdictKind.KNOWN_BAD)
+            ):
+                continue
+            if other.match in (Match.EXACT, Match.NEAR_MISS):
+                answers[(kind, value)] = replace(other, value=value)
+        asked_as_is = {(w.kind, w.value) for w in sent.values()}
+        for key in {(k, d) for (k, _), d in decoded.items()} - asked_as_is:
+            answers.pop(key, None)
         # Answers are read from their own table: a query that is not sent (or that maps to another wire value)
         # never overwrites the answer a later query is given.
         out: dict[tuple[str, str], Verdict] = {}
