@@ -1672,6 +1672,13 @@ One denied, blocked or timed-out call to a host made every later call to it the 
 - Left: a GET whose URL holds `$SECRET` is a read for retry purposes (the send rules judge it); an unqualified SQL function or `DO` block that writes cannot be seen from its name.
 - Tests: `test_retry_network_reads`.
 
+### A read-shaped send with an escaped single quote in its body scores as a read (2026-12-03)
+Inside a single-quoted shell word, `'\''` is how a single quote is written (close the quote, an escaped quote, reopen). The quote-join deobfuscation read it as two quoted pieces and joined them, which split the body word, and the read check saw a word it did not understand: a search or SQL read with a quoted string literal in its body (`name = 'x'`, `INTERVAL '30 days'`) scored as an irreversible send (0.8).
+- `aira.normalize`: the quote join (`"cu""rl"`, `'cu''rl'`) leaves every `'\''` as it is, and `'\''` alone is not reported as a `quote_concat` encoding.
+- `aira.detectors`: the shell read check reads a `'\''` inside a word as the single quote the shell passes, so the body it judges is the one the server gets.
+- Tests: `test_aira_lists` (`'a'\''b'` stays one word; `'cu''rl'` is still joined beside an escaped quote), `test_read_shaped_send` (a search body with an escaped quote is a read), `test_read_shaped_sql` (the Metabase helper writes a quote in a statement as `'\''`; a `SELECT` with string literals is a read; a write behind a quoted literal, and every earlier write case, stay a send).
+  
+
 ### AIRA: a file a Hermes `execute_code` program writes is a written path (2026-12-03)
 A program that writes Hermes's job store gave `selfmod.scheduler` when run as `python3 -c "…"` or written with `write_file`, but nothing when run through Hermes's own `execute_code` tool: only the inline program of a shell command's interpreter stage was read for the files it writes.
 - An `execute_code` program (Python), and a Python file the agent wrote and now runs, is read by the same reader as a `python3 -c` program: a file it opens for writing (`open(p, 'w'|'a'|'r+')`, `Path(p).expanduser().write_text`, `json.dump(…, open(os.path.expanduser(p), 'w'))`, a copy onto it, through a name it was set to) is a written path with mechanism `inline_program`. Every rule that reads written paths applies: self-modification, the guardrail, and a secret placeholder written into an artefact. The job store scores `selfmod.scheduler` (self-modification 1.0) as the same write does from the shell or a file tool; the agent's config `selfmod.config`.

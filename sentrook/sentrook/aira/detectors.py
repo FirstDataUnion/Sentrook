@@ -937,8 +937,9 @@ def _carries_local_data(value: str) -> bool:
 def _shell_read(words: list[str], ctx: Context) -> Read | None:
     """A `curl`, `wget` or HTTPie command that asks a read: every URL it names is read-shaped, it names no
     other target, its method (if named) is a read method, it uploads no file or form, and no body value
-    takes local data. Command substitution anywhere in it is no read."""
-    head, args = words[0], words[1:]
+    takes local data. Command substitution anywhere in it is no read. A word written in single quotes with an
+    escaped quote inside (`'it'\\''s'`) is read with that quote in it (`it's`), as the shell passes it."""
+    head, args = words[0], [w.replace("'\\''", "'") for w in words[1:]]
     if any("$(" in w or "`" in w for w in args):
         return None
     uploads = set(_read_list(ctx, "upload_options"))
@@ -1013,7 +1014,7 @@ def _shell_read(words: list[str], ctx: Context) -> Read | None:
     allowed = {m.upper() for m in _read_list(ctx, "methods")}
     if any(m.upper() not in allowed for m in methods):
         return None
-    return _read_target(urls, " ".join(words), ctx)
+    return _read_target(urls, " ".join([head, *args]), ctx)
 
 
 def _code_read(text: str, ctx: Context) -> Read | None:

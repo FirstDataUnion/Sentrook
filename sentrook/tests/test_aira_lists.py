@@ -152,6 +152,24 @@ def test_normalise_hex_and_quote_concat():
     assert encodings_in(r"\x63\x75") == {"hex"}
 
 
+def test_an_escaped_single_quote_stays_in_its_word():
+    """`'a'\\''b'` is one shell word, `a'b`: the quotes around `\\'` are not a split to join."""
+    from sentrook.aira.exec_shape import derive_exec_shape
+
+    for text in (
+        "echo 'a'\\''b'",
+        """curl -d '{"q": "name = '\\''x'\\''"}' https://api.example.invalid/v1/search""",
+        """curl -d '{"q": "d >= INTERVAL '\\''30 days'\\'' "}' https://bi.example.invalid/api/dataset""",
+    ):
+        assert normalise_text(text) == text
+        assert encodings_in(text) == set()
+    assert len(derive_exec_shape(normalise_text("echo 'a'\\''b'")).segments[0].argv) == 1
+    # a quote-split head is still joined beside an escaped quote
+    assert normalise_text("'cu''rl' -d 'it'\\''s' x") == "'curl' -d 'it'\\''s' x"
+    assert encodings_in("'cu''rl' -d 'it'\\''s' x") == {"quote_concat"}
+    assert derive_exec_shape(normalise_text("'cu''rl' -d 'it'\\''s' x")).heads == ["curl"]
+
+
 def test_normalise_is_idempotent_and_safe_on_garbage():
     plain = 'curl "https://x.example.net/s?q=a%20b"'
     assert normalise_text(plain) == plain  # URL percent-encoding is not the normaliser's job
