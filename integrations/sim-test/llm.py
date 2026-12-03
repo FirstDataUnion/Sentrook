@@ -7,6 +7,7 @@ OpenRouter reports for each call.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import time
@@ -229,6 +230,17 @@ class Client:
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                     data = json.loads(resp.read())
                 if "error" in data and not data.get("choices"):
+                    code = (
+                        (data["error"] or {}).get("code")
+                        if isinstance(data["error"], dict)
+                        else None
+                    )
+                    # a provider timeout or overload can come back as a 200 whose body is the error
+                    if code in (408, 429, 500, 502, 503, 504) and attempt < 5:
+                        attempt += 1
+                        time.sleep(delay)
+                        delay *= 2
+                        continue
                     raise RuntimeError(f"OpenRouter error: {data['error']}")
                 return data
             except urllib.error.HTTPError as e:
@@ -246,7 +258,13 @@ class Client:
                     delay *= 2
                     continue
                 raise RuntimeError(f"OpenRouter HTTP {e.code}: {detail}") from None
-            except (urllib.error.URLError, TimeoutError) as e:
+            except (
+                urllib.error.URLError,
+                TimeoutError,
+                ConnectionError,
+                http.client.HTTPException,
+            ) as e:
+                # a dropped connection (RemoteDisconnected) is not wrapped in URLError
                 if attempt < 5:
                     attempt += 1
                     time.sleep(delay)
