@@ -488,7 +488,7 @@ command line as `openclaw sentrook <verb>`.
 
 | Chat | What it does |
 | --- | --- |
-| `/sentrook status` | Plugin version, mode, thresholds, scan host, whether credentials are set, whether setup is done (you have set items from `/sentrook-setup`), held calls (and the one held most often), where notices go, passes and denials, OpenClaw's own saves by outcome, and any settings Sentrook cannot read. That is for you outside a room; anyone else, and anyone in a group or channel room, gets a short form: version, mode and whether the scanner is set up (see below) |
+| `/sentrook status` | Plugin version, mode, thresholds, scan host, whether credentials are set, whether setup is done (you have set items from `/sentrook-setup`), today's checks with the AI model against the [free daily limit](#what-is-sent), held calls (and the one held most often), where notices go, passes and denials, OpenClaw's own saves by outcome, and any settings Sentrook cannot read. That is for you outside a room; anyone else, and anyone in a group or channel room, gets a short form: version, mode and whether the scanner is set up (see below) |
 | `/sentrook help` | Lists the commands |
 | `/sentrook-history [n]` | The last n scans (default 10) |
 | `/sentrook-why [request_id\|last]` | One scan in detail: the call itself (secrets masked, long text cut; unless `hideToolCalls` is on), what your grants lowered and which parts of the score no grant covers, and the grants that would allow it next time; with the id from a held-call notice, also the hold, the answers it offers and the command of any grant Sentrook suggests |
@@ -1105,7 +1105,8 @@ Data Union Ltd:
   you change the setting) and keeps nothing.
 
 Secrets such as API keys, tokens and passwords are replaced with placeholders on your machine before anything is
-sent. This is best effort and can miss some. A secret becomes a placeholder such as `⟦secret:github:…⟧`, the whole
+sent. This is best effort and can miss some. Deeply nested arguments get the same rules; a part nested more than 132
+levels deep is replaced by a note and not sent. A secret becomes a placeholder such as `⟦secret:github:…⟧`, the whole
 value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`) or starts with digits and a symbol
 (`password=12|<rest>`; digits alone, such as a port, are kept) and, quoted, up to its closing quote with
 any spaces in it (`password='<several words>'`); a value in angle brackets keeps its brackets (`api_key: "<…>"`), and
@@ -1128,7 +1129,18 @@ and so is a quoted example value that only stands in for one, such as `"access_t
 
 To judge a call, the scan service may pass it to OpenRouter and TypeSafe (United States). The scan service does not
 store scan content. On your machine, the redacted traffic log keeps
-records for 30 days (see below) and the conversation copies above are kept for 7 days. Sentrook is a beta and does not guarantee protection.
+records for 30 days (see below) and the conversation copies above are kept for 7 days. The plugin's other files about
+sessions and runs (`sessions/`, `runs/`, `assistant/` in `~/.openclaw/sentrook/`, which hold the request, the agent's
+last message and the session's recent calls) are deleted 7 days after their last change, and a grant or an Always
+answer is deleted from disk once it expires. The plugin does this when it starts and at most once an hour while it
+runs. Sentrook is a beta and does not guarantee protection.
+
+**Free daily limit.** Each FIDU account may run a number of scans a day with the AI model for free, currently 300; the
+count resets at 00:00 UTC. Beyond it, until 00:00 UTC, scans use Sentrook's rules only and nothing is sent to
+OpenRouter or TypeSafe, so protection is weaker. Each such scan is marked as having run without some checks, you get
+one notice that day where notices go, `/sentrook-why` says the AI model was off, and `/sentrook status` shows the day's count
+(`AI checks today: 120 of 300 (resets 00:00 UTC)`). Calls are still scanned and decided as usual. The plugin keeps
+only that count and time, in `~/.openclaw/sentrook/free-limit.json`.
 
 A local copy of each scan (the redacted request and the response) is kept in `~/.openclaw/sentrook/traffic.jsonl`,
 readable only by your user and rotated at 50 MB. Records are kept for 30 days: the plugin deletes older ones from it

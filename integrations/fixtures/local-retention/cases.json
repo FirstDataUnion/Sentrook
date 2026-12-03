@@ -1,0 +1,80 @@
+{
+  "about": "Local state retention, the same on both plugins. A prune runs when the plugin starts and at most once an hour per process when a session, run, turn, assistant message or conversation is written. It deletes every file in the host's `folders` not modified for more than `keep_days` days (a file exactly that old stays); it drops expired grants from grants.json and Always answers older than `always_days` days from always-allows.json (an entry with no answer left goes), writing a file only when something is dropped. A grant is expired when it has an `expires_at` at or before `now`, or one that cannot be read. `files`: a file's age in hours at `now` and whether it is kept, in each folder.",
+  "now": "2026-12-03T12:00:00Z",
+  "keep_days": 7,
+  "prune_every_s": 3600,
+  "always_days": 30,
+  "folders": {
+    "openclaw": ["sessions", "runs", "assistant", "selfedit"],
+    "hermes": ["sessions", "turns", "conversations"]
+  },
+  "files": [
+    { "name": "eight-days.json", "age_hours": 192, "kept": false },
+    { "name": "just-past.json", "age_hours": 168.5, "kept": false },
+    { "name": "seven-days.json", "age_hours": 168, "kept": true },
+    { "name": "six-days.json", "age_hours": 144, "kept": true },
+    { "name": "fresh.json", "age_hours": 0, "kept": true },
+    { "name": "left-by-a-crash.json.123.tmp", "age_hours": 200, "kept": false }
+  ],
+  "grants": {
+    "before": {
+      "version": 1,
+      "grants": [
+        { "id": "g-forever", "kind": "destination", "pattern": "api.example.com", "scope": "persistent", "granted_at": "2026-11-01T09:00:00Z" },
+        { "id": "g-later", "kind": "destination", "pattern": "later.example.com", "scope": "persistent", "granted_at": "2026-12-03T09:00:00Z", "expires_at": "2026-12-03T13:00:00Z" },
+        { "id": "g-gone", "kind": "destination", "pattern": "gone.example.com", "scope": "persistent", "granted_at": "2026-12-02T09:00:00Z", "expires_at": "2026-12-03T11:00:00Z" },
+        { "id": "g-now", "kind": "destination", "pattern": "now.example.com", "scope": "persistent", "granted_at": "2026-12-03T11:00:00Z", "expires_at": "2026-12-03T12:00:00Z" },
+        { "id": "g-unreadable", "kind": "destination", "pattern": "odd.example.com", "scope": "persistent", "granted_at": "2026-12-02T09:00:00Z", "expires_at": "tomorrow" }
+      ],
+      "bindings": [{ "id": "b-1", "channel": "telegram", "target": "12345", "kind": "owner_channel" }]
+    },
+    "after": {
+      "version": 1,
+      "grants": [
+        { "id": "g-forever", "kind": "destination", "pattern": "api.example.com", "scope": "persistent", "granted_at": "2026-11-01T09:00:00Z" },
+        { "id": "g-later", "kind": "destination", "pattern": "later.example.com", "scope": "persistent", "granted_at": "2026-12-03T09:00:00Z", "expires_at": "2026-12-03T13:00:00Z" }
+      ],
+      "bindings": [{ "id": "b-1", "channel": "telegram", "target": "12345", "kind": "owner_channel" }]
+    }
+  },
+  "always_allows": {
+    "before": {
+      "version": 1,
+      "allows": [
+        {
+          "id": "aa-000001", "key": "k1", "tool": "update_page", "server": "notes", "identity": "https://mcp.example.com",
+          "answers": [
+            { "risk": 40, "warnings": [], "request_id": "r-old", "at": "2026-11-01T12:00:00Z" },
+            { "risk": 42, "warnings": [], "request_id": "r-new", "at": "2026-11-20T12:00:00Z" }
+          ],
+          "set_at": "2026-11-20T12:00:00Z"
+        },
+        {
+          "id": "aa-000002", "key": "k2", "tool": "send", "server": "mail", "identity": "https://mail.example.com",
+          "answers": [{ "risk": 30, "warnings": [], "request_id": "r-stale", "at": "2026-11-03T11:59:59Z" }],
+          "set_at": "2026-11-03T11:59:59Z"
+        },
+        {
+          "id": "aa-000003", "key": "k3", "tool": "edit", "server": "docs", "identity": "https://docs.example.com",
+          "answers": [{ "risk": 30, "warnings": [], "request_id": "r-edge", "at": "2026-11-03T12:00:00Z" }],
+          "set_at": "2026-11-03T12:00:00Z"
+        }
+      ]
+    },
+    "after": {
+      "version": 1,
+      "allows": [
+        {
+          "id": "aa-000001", "key": "k1", "tool": "update_page", "server": "notes", "identity": "https://mcp.example.com",
+          "answers": [{ "risk": 42, "warnings": [], "request_id": "r-new", "at": "2026-11-20T12:00:00Z" }],
+          "set_at": "2026-11-20T12:00:00Z"
+        },
+        {
+          "id": "aa-000003", "key": "k3", "tool": "edit", "server": "docs", "identity": "https://docs.example.com",
+          "answers": [{ "risk": 30, "warnings": [], "request_id": "r-edge", "at": "2026-11-03T12:00:00Z" }],
+          "set_at": "2026-11-03T12:00:00Z"
+        }
+      ]
+    }
+  }
+}

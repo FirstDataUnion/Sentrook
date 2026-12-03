@@ -1,0 +1,234 @@
+{
+  "_comment": "A value nested deeper than the redactor first walks (`max_depth` levels under the top) is never sent as it is. Each suite builds `leaf` under `depth` objects `{\"a\": ...}` with the redactor salt `salt` and reads the result at the path `a` repeated `read` times: that is `expect`. Past `max_depth` the rest is walked on with the same rules, as long as it nests at most `extra_depth` further levels and holds no object twice; otherwise it becomes `too_deep`. `{gh}` and `{pw}` are values each suite builds at run time, so no literal here looks like a credential.",
+  "salt": "golden-salt",
+  "max_depth": 32,
+  "extra_depth": 100,
+  "too_deep": "[sentrook: nested too deep to send]",
+  "cases": [
+    {
+      "name": "a GitHub token 40 levels down",
+      "depth": 40,
+      "read": 33,
+      "leaf": {
+        "note": "deploy with {gh}"
+      },
+      "expect": {
+        "a": {
+          "a": {
+            "a": {
+              "a": {
+                "a": {
+                  "a": {
+                    "a": {
+                      "note": "deploy with ⟦secret:github:6776⟧"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a credential under its key 40 levels down",
+      "depth": 40,
+      "read": 33,
+      "leaf": {
+        "api_key": "{pw}"
+      },
+      "expect": {
+        "a": {
+          "a": {
+            "a": {
+              "a": {
+                "a": {
+                  "a": {
+                    "a": {
+                      "api_key": "⟦secret:credential:97f9⟧"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "tokens in a list 40 levels down",
+      "depth": 40,
+      "read": 33,
+      "leaf": [
+        "{gh}",
+        {
+          "password": "{pw}"
+        }
+      ],
+      "expect": {
+        "a": {
+          "a": {
+            "a": {
+              "a": {
+                "a": {
+                  "a": {
+                    "a": [
+                      "⟦secret:github:6776⟧",
+                      {
+                        "password": "⟦secret:credential:97f9⟧"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "one level past the first walk: walked on with the same rules",
+      "depth": 33,
+      "read": 33,
+      "leaf": {
+        "api_key": "{pw}",
+        "host": "api.example.com"
+      },
+      "expect": {
+        "api_key": "⟦secret:credential:97f9⟧",
+        "host": "api.example.com"
+      }
+    },
+    {
+      "name": "at the first walk's last level",
+      "depth": 32,
+      "read": 32,
+      "leaf": {
+        "api_key": "{pw}",
+        "host": "api.example.com"
+      },
+      "expect": {
+        "api_key": "⟦secret:credential:97f9⟧",
+        "host": "api.example.com"
+      }
+    },
+    {
+      "name": "weak values under credential keys 40 levels down",
+      "depth": 40,
+      "read": 33,
+      "leaf": {
+        "password": "hunter2",
+        "client_secret": "short1",
+        "credentials": "user:pw",
+        "apikey": "123456",
+        "pass": "p"
+      },
+      "expect": {
+        "a": {
+          "a": {
+            "a": {
+              "a": {
+                "a": {
+                  "a": {
+                    "a": {
+                      "password": "⟦secret:credential:82f7⟧",
+                      "client_secret": "⟦secret:credential:2070⟧",
+                      "credentials": "⟦secret:credential:0de1⟧",
+                      "apikey": "⟦secret:credential:c50c⟧",
+                      "pass": "⟦secret:credential:13d0⟧"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a whole-number float under a PIN key 40 levels down",
+      "depth": 40,
+      "read": 33,
+      "leaf": {
+        "pin": 1234.0
+      },
+      "expect": {
+        "a": {
+          "a": {
+            "a": {
+              "a": {
+                "a": {
+                  "a": {
+                    "a": {
+                      "pin": "⟦secret:credential:fb70⟧"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "the last level that is still walked",
+      "depth": 133,
+      "read": 133,
+      "leaf": {
+        "api_key": "{pw}"
+      },
+      "expect": {
+        "api_key": "⟦secret:credential:97f9⟧"
+      }
+    },
+    {
+      "name": "one level more is replaced",
+      "depth": 134,
+      "read": 33,
+      "leaf": {
+        "api_key": "{pw}"
+      },
+      "expect": "[sentrook: nested too deep to send]"
+    },
+    {
+      "name": "plain data past the first walk is kept",
+      "depth": 40,
+      "read": 33,
+      "leaf": {
+        "to": "ops@example.com",
+        "count": 3,
+        "ok": true,
+        "none": null
+      },
+      "expect": {
+        "a": {
+          "a": {
+            "a": {
+              "a": {
+                "a": {
+                  "a": {
+                    "a": {
+                      "to": "ops@example.com",
+                      "count": 3,
+                      "ok": true,
+                      "none": null
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "200 levels: the rest past the first walk is replaced",
+      "depth": 200,
+      "read": 33,
+      "leaf": {
+        "note": "{gh}"
+      },
+      "expect": "[sentrook: nested too deep to send]"
+    }
+  ]
+}
