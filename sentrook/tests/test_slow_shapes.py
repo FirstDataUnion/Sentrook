@@ -152,6 +152,9 @@ SHAPES = {
     "a bi query body of many escaped keys": lambda size: _post(
         "/api/dataset", _repeat("", '"q\\u0075ery":"select 1",', "", size // 2)
     ),
+    "a bi query statement of many pg words and spaces": lambda size: _post(
+        "/api/dataset", _repeat('{"query":"select ', "pg_a  url ", '"}', size // 2)
+    ),
     "a query body of many escapes": lambda size: _post(
         "/v1/query", _repeat("", "\\u0041%41", "", size * 4 // 5)
     ),

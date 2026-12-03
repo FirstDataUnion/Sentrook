@@ -128,6 +128,17 @@ read_shaped:
   # How a statement that reads starts: `SELECT`, `WITH`, `SHOW` or `EXPLAIN`.
   statement_read_verb_patterns:
     - '\A\s*\(*\s*(?:select|with|show|explain)\b'
+  # Matched on a BI tool's statement only (never on the rest of the body, where a shell option starts `--`):
+  # what makes it no read on top of `statement_write_patterns`.
+  statement_value_write_patterns:
+    # A comment, which can hide where a statement starts.
+    - '/\*|--|#'
+    # A statement SQL Server runs after a SELECT with no `;`, by its first word alone.
+    - '\b(?:exec|execute|backup|restore|deny|dbcc|shutdown|reconfigure|checkpoint|waitfor|raiserror|throw|receive|writetext|updatetext|readtext|setuser|revert|declare|send\s+on|add\s+(?:sensitivity|signature|counter)|begin\s+(?:tran|transaction|distributed|dialog|conversation)|end\s+conversation|(?:move|get)\s+conversation|(?:open|close)\s+(?:master|symmetric|all)|bulk\s+insert)\b'
+    # A Postgres function call other than a few that only read.
+    - '\bpg_(?!(?:size_pretty|total_relation_size|relation_size|table_size|indexes_size|database_size|column_size|typeof|backend_pid|postmaster_start_time|is_in_recovery|has_role|get_\w+|current_\w+|encoding_to_char|client_encoding|tablespace_size)\b)\w+"?\s*\('
+    # A function or table function that sends to or reads from another server.
+    - '\b(?:net\.\w+|http_\w+|http|url|urlCluster|s3|s3Cluster|remote|remoteSecure|cluster|clusterAllReplicas|mysql|postgresql|mongodb|redis|jdbc|odbc|hdfs|azureBlobStorage|gcs|deltaLake|hudi|iceberg|openquery|utl_http\.\w+|utl_tcp\.\w+|utl_smtp\.\w+|httpuritype|load_file|sys_exec|sys_eval|xp_\w+)"?\s*\('
   statement_write_patterns:
     - '["'']?\b(?:sql|statement|stmt|cypher|command)["'']?\s*[:=]\s*(?:["'']\s*)?(?!(?:select|show|explain|describe|desc|match|with)\b)\w'
     - '\b(?:insert|update|upsert|delete|detach|remove|merge|replace|truncate|drop|alter|create|grant|revoke|rename|copy|call|into|set|load|attach|kill|vacuum|reindex|cluster|program|execute)\b'

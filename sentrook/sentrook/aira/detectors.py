@@ -872,7 +872,10 @@ def _reads_statements(text: str, ctx: Context) -> bool:
     text = _JSON_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text)
     keys = _read_patterns(ctx, "statement_value_patterns")
     verbs = _read_patterns(ctx, "statement_read_verb_patterns")
-    writes = _read_patterns(ctx, "statement_write_patterns")
+    writes = (
+        *_read_patterns(ctx, "statement_write_patterns"),
+        *_read_patterns(ctx, "statement_value_write_patterns"),
+    )
     found = False
     for rx in keys:
         pos = 0
