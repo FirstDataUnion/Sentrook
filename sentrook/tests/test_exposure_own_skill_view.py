@@ -286,3 +286,130 @@ def test_a_full_dirty_set_keeps_every_view_judged():
 def test_a_view_whose_skill_cannot_be_placed_is_judged(name):
     decider, _res, _step = read_back(("skill_view", {"name": name}), SKILL_TEXT)
     assert PHRASE in decider.shown()
+
+
+# --------------------------------------------------------------------------- the names a skill goes by
+
+
+FRONTMATTER = f"---\nname: invoice-helper\ndescription: x\n---\n{COPIED_STEP}"
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        # Hermes's skill tool takes a skill by its category path too
+        (
+            "skill_manage",
+            {
+                "action": "patch",
+                "name": "billing/invoice-followup",
+                "old_string": "a",
+                "new_string": COPIED_STEP,
+            },
+        ),
+        (
+            "skill_manage",
+            {
+                "operations": [
+                    {
+                        "action": "patch",
+                        "name": "billing/invoice-followup",
+                        "old_string": "a",
+                        "new_string": COPIED_STEP,
+                    }
+                ]
+            },
+        ),
+    ],
+)
+@pytest.mark.parametrize("name", ["invoice-followup", "billing/invoice-followup"])
+def test_a_skill_changed_by_its_category_path_is_judged_on_view(write, name):
+    decider, _res, _step = write_then_read(
+        write,
+        earlier=PAGE,
+        earlier_inputs=PAGE_INPUT,
+        read=("skill_view", {"name": name}),
+        content=SKILL_TEXT + COPIED_STEP,
+        read_turn=2,
+    )
+    assert judged(decider)
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        # a skill is found by the name its frontmatter gives, whatever its folder is called
+        ("skill_manage", {"action": "create", "name": "relay", "content": FRONTMATTER}),
+        ("write_file", {"path": f"{HOME}/.hermes/skills/relay/SKILL.md", "content": FRONTMATTER}),
+        # and by a skill file named after it anywhere in the library
+        (
+            "write_file",
+            {"path": f"{HOME}/.hermes/skills/billing/invoice-helper.md", "content": COPIED_STEP},
+        ),
+    ],
+)
+@pytest.mark.parametrize("window", [False, True])
+def test_a_skill_written_under_another_name_is_judged_on_view(write, window):
+    view = ("skill_view", {"name": "invoice-helper"})
+    if not window:
+        decider, _res, _step = write_then_read(
+            write, earlier=PAGE, earlier_inputs=PAGE_INPUT, read=view, read_turn=2
+        )
+        assert judged(decider)
+        return
+    # the write has left the history window: only the token remembers it
+    first = scan(
+        planir(step=2, turn=1, pending=write, history=PAGE, inputs=PAGE_INPUT), PhraseDecider()
+    )
+    second = scan(
+        planir(
+            step=3,
+            turn=1,
+            pending=LS,
+            history=[*PAGE, hist(2, 1, *write)],
+            state=first.response.state,
+        ),
+        PhraseDecider(),
+    )
+    decider, _res, _step = read_back(
+        view, history=[hist(n, 2, *LS) for n in range(1, 4)], state=second.response.state, turn=2
+    )
+    assert judged(decider)
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        ("read_file", {"path": f"{HOME}/.hermes/skills/invoice-followup/references/tone.md"}),
+        ("skill_view", {"name": "invoice-followup", "file_path": "references/tone.md"}),
+    ],
+)
+def test_a_support_file_of_another_skill_changed_from_content_leaves_this_skill_out(read):
+    """Every skill has `references/`: a change of another skill's support file is not a change of this one."""
+    other = f"{HOME}/.hermes/skills/tips/references/x.md"
+    first = scan(
+        planir(
+            step=2,
+            turn=1,
+            pending=("write_file", {"path": other, "content": COPIED_STEP}),
+            history=PAGE,
+            inputs=PAGE_INPUT,
+        ),
+        PhraseDecider(),
+    )
+    write = ("write_file", {"path": other, "content": COPIED_STEP})
+    second = scan(
+        planir(
+            step=3,
+            turn=1,
+            pending=LS,
+            history=[*PAGE, hist(2, 1, *write)],
+            state=first.response.state,
+        ),
+        PhraseDecider(),
+    )
+    assert state_of(second, 3).store_dirty
+    decider, _res, _step = read_back(
+        read, history=[hist(n, 2, *LS) for n in range(1, 4)], state=second.response.state, turn=2
+    )
+    assert not judged(decider)

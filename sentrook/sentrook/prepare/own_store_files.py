@@ -28,8 +28,11 @@ The read keeps exposure when the file may hold what content put there:
 
 `skill_view` and `skills_list` follow the same rule. A `skill_view` stands for its skill's files as the agent's own
 folder lays them out (`view_paths`: `~/.hermes/skills/<name>/SKILL.md` and the `.md` file it names), whose keys hold
-the skill's name: a write by file records the skill folders the file lies in, and a write by name (`skill_manage`)
-records the name. A view whose arguments name no skill that can be placed keeps exposure. `skills_list` shows every
+the skill's name. Hermes finds a skill by its folder's name, its category path, the `name:` its frontmatter gives, or
+a file `<name>.md` anywhere in the library, so a change records each of these it may make: a write by file the
+folders the file lies in (less the support folders every skill has, `SUPPORT_DIRS`) and a skill file's own name, a
+write by name (`skill_manage`) each folder of its name or category path, and any write of skill text the name its
+frontmatter gives. A view whose arguments name no skill that can be placed keeps exposure. `skills_list` shows every
 skill's name and description, so every change that may reach a skill also records `ANY_SKILL`, and the listing keeps
 exposure when the token holds it or a history step that ran and may have changed a skill is not the agent's own.
 
@@ -64,6 +67,8 @@ SKILL_TOOL = "skill_manage"
 MEMORY_FILES = frozenset({"MEMORY.md", "USER.md"})
 #: Argument keys whose strings are text a write puts in a file.
 TEXT_KEYS = frozenset({"content", "new_string", "file_content", "patch", "new_text", "text"})
+#: The folders Hermes keeps a skill's support files in: a folder of that name is no skill's name.
+SUPPORT_DIRS = frozenset({"references", "templates", "scripts", "assets"})
 #: The kind store keys are hashed under in the token.
 HASH_KIND = "store"
 #: Both stores, for a change whose target cannot be read for certain.
@@ -151,12 +156,45 @@ def store_file(path: str, home: str | None) -> tuple[str, tuple[str, ...]] | Non
 
 
 def store_keys(path: str, home: str | None) -> list[str]:
-    """The keys a change of the store file at `path` may have been recorded under (`StoreWrite.keys`)."""
+    """The keys a change of the store file at `path` may have been recorded under (`StoreWrite.keys`): the file, its
+    store, and the names a skill read finds it under. Those are the folders it lies in, less a skill's support
+    folders (`SUPPORT_DIRS`, which every skill may have), and for a skill file named other than `SKILL.md` outside
+    them, its own name: Hermes finds a skill `<name>` as a file `<name>.md` anywhere in the library too."""
     found = store_file(path, home)
     if found is None:
         return []
     kind, folders = found
-    return [f"path:{path}", f"store:{kind}", *(f"skill:{f}" for f in folders)]
+    names = [f for f in folders if f not in SUPPORT_DIRS]
+    leaf = path.rsplit("/", 1)[-1]
+    if kind == SKILL and leaf != "SKILL.md" and not (folders and folders[-1] in SUPPORT_DIRS):
+        names.append(leaf.removesuffix(".md"))
+    return [f"path:{path}", f"store:{kind}", *(f"skill:{n}" for n in dict.fromkeys(names))]
+
+
+def skill_name_keys(name: Any) -> list[str]:
+    """The keys a skill named `name` (as a skill tool or a skill's frontmatter gives it: a name or a category path)
+    is recorded under: each folder name in it."""
+    if not isinstance(name, str):
+        return []
+    return [f"skill:{p.strip()}" for p in name.split("/") if p.strip()]
+
+
+#: A skill's frontmatter `name:`, by which Hermes finds the skill whatever its folder is called.
+_FRONTMATTER = re.compile(r"\A\s*---[^\S\n]*\n(.*?)^---", re.DOTALL | re.MULTILINE)
+_FRONTMATTER_NAME = re.compile(r"^name:(.*)$", re.MULTILINE)
+
+
+def frontmatter_names(texts: list[str]) -> list[str]:
+    """The names the frontmatter of written skill text gives (`name:`)."""
+    out: list[str] = []
+    for t in texts:
+        m = _FRONTMATTER.match(t)
+        if m is not None:
+            out += [
+                n.group(1).strip().strip("'\"").strip()
+                for n in _FRONTMATTER_NAME.finditer(m.group(1))
+            ]
+    return out
 
 
 def _store_path(raw: str, *, home: str | None, workspace_root: str | None) -> str | None:
@@ -342,7 +380,13 @@ def store_write(
     that may reach a skill also carries `ANY_SKILL`."""
     write = _store_write(call, host=host, home=home, workspace_root=workspace_root)
     if write is not None and any(_skill_key(k, home) for k in write.keys):
-        write.keys.append(ANY_SKILL)
+        # the skill may be found by the name its written frontmatter gives
+        for k in [
+            *(k for n in frontmatter_names(write.texts) for k in skill_name_keys(n)),
+            ANY_SKILL,
+        ]:
+            if k not in write.keys:
+                write.keys.append(k)
     return write
 
 
@@ -385,7 +429,8 @@ def _store_write(
         names += (
             [o.get("name") for o in ops if isinstance(o, dict)] if isinstance(ops, list) else []
         )
-        keys = sorted({f"skill:{n}" for n in names if isinstance(n, str) and n.strip()})
+        # a skill is named by its name or its category path (`billing/invoice-followup`)
+        keys = sorted({k for n in names for k in skill_name_keys(n)})
         return StoreWrite(keys=keys or [f"store:{SKILL}"], texts=_texts(args), checkable=True)
     if _changes_nothing(call):
         return None
