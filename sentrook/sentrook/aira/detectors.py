@@ -485,8 +485,6 @@ def netcat_check(words: Sequence[str], *, fed: bool, lists: Lists) -> bool:
 
 #: A port or port range as netcat takes it, or a shell variable standing for one.
 _PORT_WORD = re.compile(r"\d{1,5}(?:-\d{1,5})?|\$\{?\w+\}?")
-#: The host of a `/dev/tcp/HOST/PORT` (or `/dev/udp`) path.
-_DEV_SOCKET_HOST = re.compile(r"/dev/(?:tcp|udp)/([^/\s\"'`;|&()<>]+)/")
 #: A URL as a command or tool takes it, scheme optional: its host (a name, an IPv4 address or a bracketed
 #: IPv6 one), then a port (or a shell variable standing for one) and a path. A host with anything else in it
 #: (a variable, a `{a,b}` list curl expands, a backslash) is not read.
@@ -517,17 +515,14 @@ def _local_target(
     probe: str | None, seg_text: str, words: list[str] | None, env: bool, lists: Lists
 ) -> bool:
     """Whether the command a send marker matched in sends only to this machine's loopback, as its own words
-    name every destination: netcat's one host argument, the host of each `/dev/tcp` path, or each URL of a
-    command `url_targets` reads. Never with an environment setting on the command (`http_proxy=…`), any
-    option those lists do not name (`--proxy`, `--resolve`), or a destination it cannot read."""
-    if env:
+    name every destination: netcat's one host argument, or each URL of a command `url_targets` reads. Never
+    with an environment setting on the command (`http_proxy=…`, `env`: True), any option those lists do not
+    name (`--proxy`, `--resolve`), or a destination it cannot read. A `/dev/tcp` path is not read: the shell
+    script around it may send elsewhere."""
+    if env or words is None or probe == "dev_socket":
         return False
     hosts: list[str | None] = []
-    if probe == "dev_socket":
-        hosts = [m.group(1) for m in _DEV_SOCKET_HOST.finditer(seg_text)]
-    elif words is None:
-        return False
-    elif probe == "netcat":
+    if probe == "netcat":
         read = _option_words(words, lists.get("egress", "raw_socket_probes", "netcat"))
         if read is None or not read[1]:
             return False
@@ -546,19 +541,27 @@ def _local_target(
 
 def dev_socket_check(text: str, whole: str, *, lists: Lists) -> bool:
     """Whether `text` (one command's words, or the whole command when it could not be parsed) only checks a
-    port through `/dev/tcp` or `/dev/udp`: every such path in it is opened or given an empty write
-    (`raw_socket_probes.dev_socket.check_patterns`), and neither it nor `whole` (the call's text) writes into
-    a descriptor (`write_patterns`)."""
+    port through `/dev/tcp` or `/dev/udp`: it names such a path, every such path in it and in `whole` (the
+    call's text) is opened or given an empty write (`raw_socket_probes.dev_socket.check_patterns`), and
+    neither copies or writes through a descriptor (`write_patterns`)."""
     conf = ("egress", "raw_socket_probes", "dev_socket")
     paths = lists.patterns(*conf, "path_patterns")
     checks = lists.patterns(*conf, "check_patterns")
     if not paths or not checks:
         return False
-    if any(_found(rx, t) for rx in lists.patterns(*conf, "write_patterns") for t in (text, whole)):
+    texts = (text, whole)
+    if any(_found(rx, t) for rx in lists.patterns(*conf, "write_patterns") for t in texts):
         return False
-    ends = {m.end() for rx in paths for m in _finditer(rx, text)}
-    checked = {m.end() for rx in checks for m in _finditer(rx, text)}
-    return bool(ends) and ends <= checked
+    for t in texts:
+        starts = {m.start() for rx in paths for m in _finditer(rx, t)}
+        checked = {
+            m.start("path") if "path" in rx.groupindex else m.start()
+            for rx in checks
+            for m in _finditer(rx, t)
+        }
+        if not starts <= checked:
+            return False
+    return _found_any(paths, text)
 
 
 def _only_checks(
@@ -657,9 +660,13 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
             words = [seg.head, *seg.argv]
             fed = _in_pipeline_tail(s, i)
             clients.append((seg.head, None if fed else words, " ".join(words)))
+    # A host off loopback anywhere in the call, or a proxy it sets, may be where a send goes after all.
+    on_loopback = all(_loopback_host(h.value) for h in a.hosts) and not _found_any(
+        ctx.lists.patterns("egress", "proxy_patterns"), a.scan_text
+    )
     for sink in sinks:
         sink.read = _exec_read(sink.reason, [*hits.get(sink.reason, []), *clients], ctx)
-        sink.local = all(on_host.get(sink.reason) or [False])
+        sink.local = on_loopback and all(on_host.get(sink.reason) or [False])
     return sinks
 
 
