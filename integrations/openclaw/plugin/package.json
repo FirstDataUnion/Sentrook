@@ -56,6 +56,7 @@
     "text.ts",
     "traffic.ts",
     "trust.ts",
+    "trustHints.ts",
     "verify.ts",
     "openclaw.plugin.json",
     "README.md",

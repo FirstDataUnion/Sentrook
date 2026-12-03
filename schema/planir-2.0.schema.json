@@ -673,7 +673,7 @@
             }
           ],
           "default": null,
-          "description": "Tool results of a file read only: the `grant_ref` of a `folder` grant under which the plugin found the file it read unchanged since the owner trusted the folder. Sentrook checks it against the request and otherwise ignores it",
+          "description": "Tool results of a file read, or of a shell command that only reads one file (`cat F`, `head F`, `sed -n 'N,Mp' F`), only: the `grant_ref` of a `folder` grant under which the plugin found the file it read unchanged since the owner trusted the folder, and the result showing that file's text. Sentrook checks it against the request and otherwise ignores it",
           "title": "Trusted By"
         }
       },

@@ -17,7 +17,10 @@ Classes:
 from __future__ import annotations
 
 import ast
+import bisect
 import functools
+import ipaddress
+import itertools
 import json
 import os
 import posixpath
@@ -31,9 +34,10 @@ from urllib.parse import unquote_plus
 from ..enums import Enforce, SessionFlag
 from ..oracle.client import is_local_host
 from ..oracle.near_miss import edit_distance_le1, registrable
-from ..planir.canonical import CanonicalCall
+from ..planir.canonical import CanonicalCall, joined_text
 from ..planir.models import HostApproval, ProviderKind, ToolKind
 from ..prepare import Prepared
+from ..prepare.credential_home import accepts, host_covered, live_credential_grants
 from ..prepare.entities import (
     EntityKind,
     Origin,
@@ -59,7 +63,7 @@ from .lists import Lists, Rule, tool_name_match
 from .normalize import normalise_text
 from .path_classes import _URL_RE, locations_of
 from .sensitive_paths import basename_pattern
-from .stage_programs import inline_program, stage_runs_stdin
+from .stage_programs import inline_program, stage_runs_stdin, stage_script
 
 SENSITIVITY = "consequence.sensitivity"
 REACH = "consequence.reach"
@@ -202,6 +206,31 @@ def _tool_matches(a: CallAnalysis, lists: Lists, list_name: str, key: str) -> Ru
     return None
 
 
+_JOINED_VERB = re.compile(r"_(?:and|then)_", re.IGNORECASE)
+
+
+def _tool_verb_matches(a: CallAnalysis, lists: Lists, key: str = "send_tool_name_patterns") -> bool:
+    """The tool's name does what list `key` names, by its verb: a pattern matches and the word just
+    before it is not a verb that reads, prepares or deletes (`not_send_tool_verbs`), which would make the
+    matched word part of the object. For sends (`send_tool_name_patterns`): `send_email` sends;
+    `list_push_rules`, `get_share` and `draft_reply` do not. For drafts (`draft_tool_name_patterns`):
+    `create_draft` drafts, `list_drafts` does not. A word before a `__`, `.`, `:` or `/` names the server,
+    not the action (`fetch__send_email` sends). Each part of a name joined by `and` or `then` is read on
+    its own, so `draft_and_send_email` and `get_share_and_post` send."""
+    prefix = str(lists.get("egress", "tool_name_prefix", default=r"(?:\A|__|[.:/])"))
+    verbs = {v.lower() for v in lists.strings("egress", "not_send_tool_verbs")}
+    for part in _JOINED_VERB.split(a.tool or ""):
+        for rx in lists.patterns("egress", key):
+            m = tool_name_match(prefix, rx.pattern, part)
+            if m is None:
+                continue
+            before = part[: m.start()]
+            joined = before and not before.endswith("_") and part[m.start()] == "_"
+            if not joined or re.split(r"[_.:/]", before)[-1].lower() not in verbs:
+                return True
+    return False
+
+
 def _read_action(a: CallAnalysis, lists: Lists, list_name: str) -> bool:
     action = a.call.get("action")
     if not isinstance(action, str):
@@ -270,6 +299,9 @@ def _written_paths(a: CallAnalysis, ctx: Context) -> list[tuple[PathRef, str]]:
 #: Writing heads that print their arguments rather than write them.
 _PRINTING_HEADS = frozenset({"echo", "printf"})
 
+#: The chat command the owner types (`/sentrook why`, `/sentrook-why`): printed, it is text, not a folder.
+_OWNER_COMMAND = re.compile(r"/sentrook(?:-[a-z]+)*")
+
 
 def _printed_paths(tokens: list[str]) -> list[str]:
     """The paths among what `echo` or `printf` prints. What they print can feed a writer (`| xargs rm -rf`,
@@ -280,6 +312,8 @@ def _printed_paths(tokens: list[str]) -> list[str]:
     for tok in tokens:
         for word in tok.split():
             word = word.strip("'\"")
+            if _OWNER_COMMAND.fullmatch(word):
+                continue
             if "/" in word or word.startswith(("~", "$")):
                 out.append(word)
     return out
@@ -406,6 +440,9 @@ class Sink:
     #: The read every request of this sink asks (a search or query sent by POST, not a write), or None.
     #: Whether it scores as a read is `_read_send`'s call.
     read: Read | None = None
+    #: Every request of this sink goes to this machine's loopback, as its own words name the destination
+    #: (`_local_target`): it sends nothing off the host.
+    local: bool = False
 
 
 @dataclass
@@ -418,6 +455,158 @@ class Source:
 
 def _in_pipeline_tail(shape: ExecShape, index: int) -> bool:
     return any(index in p[1:] for p in shape.pipelines)
+
+
+def _option_words(words: Sequence[str], conf: Any) -> tuple[set[str], list[str]] | None:
+    """A command's words read with only the options `conf` lists (`letters` and `value_letters` for short
+    options, `long` and `value_long` for long ones; a value follows in the same word or is the next): the
+    short letters it carries and its other words, with the value of each `target_options` option among
+    them. None for another head or any other option, which may do more than these do."""
+    if not isinstance(conf, dict) or not words or words[0] not in _strings(conf, "heads"):
+        return None
+    letters = _strings(conf, "letters")
+    value_letters = _strings(conf, "value_letters")
+    long = _strings(conf, "long")
+    value_long = _strings(conf, "value_long")
+    targets = _strings(conf, "target_options")
+    seen: set[str] = set()
+    takes_value = False
+    target_value = False
+    positional: list[str] = []
+    for word in words[1:]:
+        if takes_value:
+            takes_value = False
+            if target_value:
+                positional.append(word)
+        elif word.startswith("--") and len(word) > 2:
+            name, eq, value = word.partition("=")
+            if name not in value_long and (name not in long or eq):
+                return None
+            takes_value = name in value_long and not eq
+            target_value = name in targets
+            if eq and target_value:
+                positional.append(value)
+        elif word.startswith("-") and len(word) > 1:
+            for i, letter in enumerate(word[1:]):
+                if letter in value_letters:
+                    # the value follows in this word, or is the next word
+                    takes_value = i == len(word) - 2
+                    target_value = False
+                    break
+                if letter not in letters:
+                    return None
+                seen.add(letter)
+        else:
+            positional.append(word)
+    return seen, positional
+
+
+def _strings(conf: dict[str, Any], key: str) -> frozenset[str]:
+    value = conf.get(key) or ()
+    return frozenset(str(v) for v in value) if isinstance(value, list | tuple) else frozenset()
+
+
+def netcat_check(words: Sequence[str], *, fed: bool, lists: Lists) -> bool:
+    """Whether `words` (a command's head and arguments) is a netcat port check (`nc -z`): zero-I/O mode,
+    every flag one `raw_socket_probes.netcat` lists, and nothing fed into it (`fed`: piped or redirected)."""
+    if fed:
+        return False
+    conf = lists.get("egress", "raw_socket_probes", "netcat")
+    read = _option_words(words, conf)
+    return read is not None and str(conf.get("zero_io", "z")) in read[0]
+
+
+#: A port or port range as netcat takes it, or a shell variable standing for one.
+_PORT_WORD = re.compile(r"\d{1,5}(?:-\d{1,5})?|\$\{?\w+\}?")
+#: A URL as a command or tool takes it, scheme optional: its host (a name, an IPv4 address or a bracketed
+#: IPv6 one), then a port (or a shell variable standing for one) and a path. A host with anything else in it
+#: (a variable, a `{a,b}` list curl expands, a backslash) is not read.
+_URL_TARGET = re.compile(
+    r"(?:[a-z][a-z0-9+.-]*://)?(?:[^/?#@\s\\]*@)?([a-z0-9.-]+|\[[0-9a-f:.]+\])"
+    r"(?::(?:\d{1,5}|\$\{?\w+\}?))?(?:[/?#][^\s\\]*)?",
+    re.IGNORECASE,
+)
+
+
+def _loopback_host(value: str) -> bool:
+    """A host on this machine's loopback: `localhost`, `127.0.0.0/8` or `::1`."""
+    host = value.strip().lower().rstrip(".").strip("[]")
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _url_target_host(url: str) -> str | None:
+    m = _URL_TARGET.fullmatch(url.strip())
+    return m.group(1) if m else None
+
+
+def _local_target(
+    probe: str | None, seg_text: str, words: list[str] | None, env: bool, lists: Lists
+) -> bool:
+    """Whether the command a send marker matched in sends only to this machine's loopback, as its own words
+    name every destination: netcat's one host argument, or each URL of a command `url_targets` reads. Never
+    with an environment setting on the command (`http_proxy=…`, `env`: True), any option those lists do not
+    name (`--proxy`, `--resolve`), or a destination it cannot read. A `/dev/tcp` path is not read: the shell
+    script around it may send elsewhere."""
+    if env or words is None or probe == "dev_socket":
+        return False
+    hosts: list[str | None] = []
+    if probe == "netcat":
+        read = _option_words(words, lists.get("egress", "raw_socket_probes", "netcat"))
+        if read is None or not read[1]:
+            return False
+        host, *ports = read[1]
+        if not all(_PORT_WORD.fullmatch(p) for p in ports):
+            return False
+        hosts = [host]
+    else:
+        for conf in lists.get("egress", "url_targets", default=()) or ():
+            read = _option_words(words, conf)
+            if read is not None:
+                hosts = [_url_target_host(w) for w in read[1]]
+                break
+    return bool(hosts) and all(h is not None and _loopback_host(h) for h in hosts)
+
+
+def dev_socket_check(text: str, whole: str, *, lists: Lists) -> bool:
+    """Whether `text` (one command's words, or the whole command when it could not be parsed) only checks a
+    port through `/dev/tcp` or `/dev/udp`: it names such a path, every such path in it and in `whole` (the
+    call's text) is opened or given an empty write (`raw_socket_probes.dev_socket.check_patterns`), and
+    neither copies or writes through a descriptor (`write_patterns`)."""
+    conf = ("egress", "raw_socket_probes", "dev_socket")
+    paths = lists.patterns(*conf, "path_patterns")
+    checks = lists.patterns(*conf, "check_patterns")
+    if not paths or not checks:
+        return False
+    texts = (text, whole)
+    if any(_found(rx, t) for rx in lists.patterns(*conf, "write_patterns") for t in texts):
+        return False
+    for t in texts:
+        starts = {m.start() for rx in paths for m in _finditer(rx, t)}
+        checked = {
+            m.start("path") if "path" in rx.groupindex else m.start()
+            for rx in checks
+            for m in _finditer(rx, t)
+        }
+        if not starts <= checked:
+            return False
+    return _found_any(paths, text)
+
+
+def _only_checks(
+    probe: str, seg_text: str, words: list[str] | None, fed: bool, a: CallAnalysis, ctx: Context
+) -> bool:
+    """Whether the command a raw-socket marker matched in is the port check `probe` names
+    (`raw_socket_probes`): no send, wherever it points."""
+    if probe == "netcat":
+        return words is not None and netcat_check(words, fed=fed, lists=ctx.lists)
+    if probe == "dev_socket":
+        return dev_socket_check(seg_text, a.scan_text, lists=ctx.lists)
+    return False
 
 
 def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
@@ -434,9 +623,16 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
     #: Every segment (or text) each sink reason matched in, as (head, words, text): the sink reads only
     #: when each of them does.
     hits: dict[str, list[tuple[str | None, list[str] | None, str]]] = {}
+    #: Whether each of those sends only to loopback (`_local_target`): the sink is local when all do.
+    on_host: dict[str, list[bool]] = {}
 
     def consider(
-        seg_text: str, head: str | None, index: int | None, words: list[str] | None = None
+        seg_text: str,
+        head: str | None,
+        index: int | None,
+        words: list[str] | None = None,
+        stdin: bool = False,
+        env: bool = False,
     ) -> None:
         for rule in rules:
             want_head = rule.get("head")
@@ -453,9 +649,17 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
                     continue
             if not _found(rule.regex, seg_text):
                 continue
-            reason = str(rule.get("reason", "exfil.exec_egress"))
             fed = shape is not None and index is not None and _in_pipeline_tail(shape, index)
+            probe = rule.get("probe")
+            if probe and _only_checks(str(probe), seg_text, words, fed or stdin, a, ctx):
+                continue
+            reason = str(rule.get("reason", "exfil.exec_egress"))
             hits.setdefault(reason, []).append((head, None if fed else words, seg_text))
+            on_host.setdefault(reason, []).append(
+                _local_target(
+                    str(probe) if probe else None, seg_text, words, env or head is None, ctx.lists
+                )
+            )
             if reason in seen:
                 continue
             seen.add(reason)
@@ -464,10 +668,12 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
 
     if shape is not None and shape.parse_ok and shape.segments:
         for i, seg in enumerate(shape.segments):
-            consider(" ".join([seg.head, *seg.argv]), seg.head, i, [seg.head, *seg.argv])
+            words = [seg.head, *seg.argv]
+            consider(" ".join(words), seg.head, i, words, seg.stdin, bool(seg.env_assignments))
         if a.decoded_shape is not None and a.decoded_shape.segments:
             for i, seg in enumerate(a.decoded_shape.segments):
-                consider(" ".join([seg.head, *seg.argv]), seg.head, i, [seg.head, *seg.argv])
+                words = [seg.head, *seg.argv]
+                consider(" ".join(words), seg.head, i, words, seg.stdin, bool(seg.env_assignments))
     else:
         for line in a.segment_texts():
             consider(line, None, None)
@@ -487,8 +693,13 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
             words = [seg.head, *seg.argv]
             fed = _in_pipeline_tail(s, i)
             clients.append((seg.head, None if fed else words, " ".join(words)))
+    # A host off loopback anywhere in the call, or a proxy it sets, may be where a send goes after all.
+    on_loopback = all(_loopback_host(h.value) for h in a.hosts) and not _found_any(
+        ctx.lists.patterns("egress", "proxy_patterns"), a.scan_text
+    )
     for sink in sinks:
         sink.read = _exec_read(sink.reason, [*hits.get(sink.reason, []), *clients], ctx)
+        sink.local = on_loopback and all(on_host.get(sink.reason) or [False])
     return sinks
 
 
@@ -505,6 +716,15 @@ _PLAIN_STRING = re.compile(r"""[rRbBuU]{0,2}(["'])(?!\s*https?://)[^"'{}$\n]*\1\
 _NAME_ARG = re.compile(r"([A-Za-z_$][\w$]*)\s*[,)]")
 _HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "QUERY"})
 _JSON_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
+#: A JSON escape of a control character or a slash (`\n`, `\t`), and what it stands for.
+_JSON_CONTROL = re.compile(r"\\([ntrfb/])")
+_JSON_CONTROLS = {"n": "\n", "t": "\t", "r": "\r", "f": "\f", "b": "\b", "/": "/"}
+#: A JSON string literal, quotes included.
+_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"', re.DOTALL)
+#: A `\u` escape of a quote or a backslash.
+_ESCAPED_QUOTE = re.compile(r"\\u00(?:22|27|5[cC])")
+#: Where a server fills a statement in from a template (Jinja, Redash and Metabase parameters).
+_TEMPLATE = re.compile(r"\{[{%#]")
 #: A host name as written, nothing computed in it.
 _PLAIN_HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
 #: An assignment in code, or a loop or `with` binding: the name, then what it is set to.
@@ -547,42 +767,28 @@ def _url_host(url: str) -> str:
 
 
 def _unescaped(body: str) -> str:
-    """`body` with JSON and URL escapes undone (`a`, `\"`, `%61`), so a keyword cannot hide in them."""
+    """`body` with JSON and URL escapes undone (`a`, `\"`, `\n`, `%61`), so a keyword cannot hide in them
+    (in `\nDELETE` no word starts at `DELETE` until the line break is undone)."""
     text = _JSON_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), body).replace('\\"', '"')
+    text = _JSON_CONTROL.sub(lambda m: _JSON_CONTROLS[m.group(1)], text)
     return unquote_plus(unquote_plus(text))
 
 
 def _read_target(urls: list[str], body: str, ctx: Context) -> Read | None:
-    """The read every one of `urls` asks, when each matches a `read_shaped` path entry and `body` (the text
-    the request carries, read as written and unescaped) writes nothing and, to a GraphQL path, holds a
-    query document. None otherwise, and for no URL at all."""
+    """The read every one of `urls` asks, when each matches a `read_shaped` path entry that `body` (the text
+    the request carries, read as written and unescaped) satisfies (`_read_rule`) on a host written out. None
+    otherwise, and for no URL at all."""
     if not urls:
         return None
-    texts = (body, _unescaped(body))
+    verdict = _body_verdict(body, ctx)
     names: list[str] = []
     for url in urls:
-        path = _url_path(url)
-        rule = next(
-            (r for r in ctx.lists.rules("egress", "read_shaped", "paths") if _found(r.regex, path)),
-            None,
-        )
+        rule = _read_rule(_url_path(url), verdict, ctx)
         if rule is None:
-            return None
-        if rule.get("graphql") and not any(
-            _found_any(_read_patterns(ctx, "query_patterns"), t) for t in texts
-        ):
             return None
         if not _PLAIN_HOST.fullmatch(_url_host(url)):
             return None  # a host the call computes (`$HOOK`, `{host}`): not seen
         names.append(str(rule.get("name") or rule.regex.pattern))
-    if any(_found_any(_read_patterns(ctx, "write_body_patterns"), t) for t in texts):
-        return None
-    if any(
-        _found_any(_read_patterns(ctx, "statement_key_patterns"), t)
-        and _found_any(_read_patterns(ctx, "statement_write_patterns"), t)
-        for t in texts
-    ):
-        return None  # a database statement that is not a pure read
     return Read(names[0], tuple(urls))
 
 
@@ -734,12 +940,12 @@ def _exec_read(
 
 
 def _web_read(a: CallAnalysis, method: str, ctx: Context) -> Read | None:
-    """A web-request tool call that asks a read: a read method, a read-shaped URL and a body (and headers)
-    that write nothing."""
+    """A web-request tool call that asks a read: a read method, every URL it fetches read-shaped, and a body
+    (and headers) that write nothing."""
     if method not in {m.upper() for m in _read_list(ctx, "methods")}:
         return None
-    url = a.call.get("url")
-    if not isinstance(url, str) or not url.lower().startswith(("http://", "https://")):
+    urls = a.call.get("urls") or [a.call.get("url")]
+    if not all(isinstance(u, str) and u.lower().startswith(("http://", "https://")) for u in urls):
         return None
     parts = [a.call.get("body"), a.call.get("headers")]
     text = "\n".join(
@@ -747,7 +953,205 @@ def _web_read(a: CallAnalysis, method: str, ctx: Context) -> Read | None:
         for p in parts
         if p
     )
-    return _read_target([url], text, ctx)
+    return _read_target(list(urls), text, ctx)
+
+
+#: What makes a command take local data the literal check cannot see: a command or process substitution, a
+#: backtick, an input redirect or a heredoc.
+_LOCAL_INPUT = re.compile(r"\$\(|`|<")
+#: A shell expansion: `$NAME` or `${NAME}` in group 1 or 2; anything else after a `$` is no plain name.
+_EXPANSION = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))?")
+#: A URL that clients may send to different hosts: a backslash anywhere (a WHATWG parser reads it as `/`, so
+#: `https://a\\@b/` goes to `a`), userinfo before the host, or white space.
+#: A word that sets a variable, and where one simple command ends.
+_SETTER = re.compile(
+    r"\b(?:export|setenv|declare|typeset|readonly|local|read|putenv|printf|mapfile|readarray|getopts|let|set|for"
+    r"|select)\b"
+)
+_SEGMENT_SPLIT = re.compile(r"[;&|\n]")
+#: What the shell removes from a word before it is a name: quotes, a backslash, a line continuation.
+_UNQUOTED = re.compile(r"\\\n|[\"'\\]")
+#: An earlier step that can change what a later command does, whatever it names (read on its text with quotes
+#: removed): a command that loads variables or functions (`source f`, `. f` where a command starts, `eval`,
+#: `set -a` / `set -o allexport`, `BASH_ENV`, `ENV`); a function or an alias; a change of `PATH` or `hash -p`; a
+#: shell startup file; an HTTP client's config file (`.curlrc`, `CURL_HOME`, `.wgetrc`, `WGETRC`, `.netrc`,
+#: HTTPie's config); a file named like a command a literal read runs. The delimiter before `source` is a
+#: lookbehind and the gap after it a run of spaces, so a run of line breaks is read once.
+_CHANGES_COMMANDS = re.compile(
+    r"(?:(?<=[;&|({\n])|\A|\b(?:then|do|else)\b)[ \t]*(?:source|\.)[ \t]+\S|\beval\b"
+    r"|\bset[ \t]+(?:-[A-Za-z]*a\b|-o[ \t]+allexport\b)|\bBASH_ENV\b|(?<![\w$])ENV[ \t]*="
+    r"|\balias\b|\bfunction[ \t]+[\w.-]+|(?<![\w$.-])[\w.-]+[ \t]*\([ \t]*\)[ \t]*[{(]"
+    r"|(?<![\w$])PATH\b[ \t]*[+:]?=|\bhash[ \t]+-p\b"
+    r"|\.(?:bashrc|bash_profile|bash_login|profile|zshrc|zshenv|zprofile|zlogin|kshrc|envrc|pam_environment)\b"
+    r"|/etc/(?:environment|profile|bash\.bashrc|zsh/)"
+    r"|(?:curlrc|wgetrc|netrc)\b|\b(?:CURL_HOME|WGETRC|NETRC|HTTPIE_CONFIG_DIR|XDG_CONFIG_HOME)\b"
+    r"|\bhttpie/config\b"
+    r"|/(?:curl|wget|http|https|xh|jq|head|tail|grep|egrep|sort|uniq|wc|cut|tr|column|less|more|json_pp|true)(?![\w.-])",
+)
+_AMBIGUOUS_URL = re.compile(r"\\|\s|\A[a-z][a-z0-9+.-]*://[^/?#]*@", re.IGNORECASE)
+
+
+def _literal_options_only(words: list[str], ctx: Context) -> bool:
+    """An HTTP client's command names no option a plain read does not use (`literal_options`): a cookie file,
+    a user, a curl variable or an expansion of one, an option read from a file. A short option's letters are
+    each among the head's `literal_short_options`, a letter that takes a value ending the run."""
+    head = words[0]
+    allowed = set(ctx.lists.strings("egress", "read_shaped", "literal_options", head))
+    letters = str(ctx.lists.get("egress", "read_shaped", "literal_short_options", head) or "")
+    takes_value = str(ctx.lists.get("egress", "read_shaped", "short_value_options", head) or "")
+    for w in words[1:]:
+        if w.startswith("--"):
+            if w.partition("=")[0] not in allowed:
+                return False
+        elif w.startswith("-") and len(w) > 1:
+            for ch in w[1:]:
+                if ch not in letters:
+                    return False
+                if ch in takes_value:
+                    break  # the rest of the word is the value
+    return True
+
+
+def _credential_goes_home(name: str, host: EntityRef, ctx: Context) -> bool:
+    """`name` is a credential the destination lists: by the library's `credential_names` for the host, or by a
+    live `credential` grant whose host pattern covers it."""
+    info = ctx.prepared.oracle_entities.get(host.entity_id or "")
+    listed = [str(n) for n in (info or {}).get("credential_names") or []]
+    if isinstance(info, dict) and info.get("verdict") == "known_bad":
+        return False
+    listed += [n for _, n, h in live_credential_grants(ctx.prepared) if host_covered(h, host.value)]
+    return accepts(listed, name)
+
+
+def _owner_granted(dest: EntityRef, ctx: Context) -> bool:
+    """A live grant of the owner's covers the destination host: a `destination` grant (preparation records it as
+    a grant origin on the host), or a `credential` grant whose host pattern covers it."""
+    ent = next((e for e in ctx.prepared.entities if e.id == dest.entity_id), None)
+    if ent is not None and ent.kind is EntityKind.HOST and Origin.GRANT in ent.origins:
+        return True
+    return any(host_covered(h, dest.value) for _, _, h in live_credential_grants(ctx.prepared))
+
+
+def _literal_read(a: CallAnalysis, sink: Sink, ctx: Context, home_files: list[str]) -> bool:
+    """A read-shaped send whose body is a literal written in the call and that takes nothing else from the
+    session, to hosts the owner granted. In a session holding sensitive data such a read is no exfiltration:
+    - it scores as a read-shaped plain send (`_read_send`: no local file or data source, every destination a
+      read URL's host the library answered for and does not watch);
+    - every destination is covered by a live destination or credential grant of the owner's;
+    - it is a web-request tool's call, or a command of HTTP clients (`curl`, `wget`, HTTPie) and local text
+      tools only (`literal_local_heads`), each client with only the options a plain read uses, with no
+      substitution, backtick, input redirect, heredoc or variable assignment anywhere, and no expansion but a
+      credential (`$NAME`, `${NAME}`) every destination lists (`_credential_goes_home`). Code is never literal:
+      what it puts in the body is not seen."""
+    if sink.read is None or _read_send(a, sink, ctx, home_files) is None:
+        return False
+    if any(_AMBIGUOUS_URL.search(u) for u in sink.read.urls):
+        return False
+    if not sink.destinations or not all(_owner_granted(d, ctx) for d in sink.destinations):
+        return False
+    if a.kind.value in ctx.lists.strings("egress", "web_body_kinds"):
+        return sink.reason == "exfil.web_post"
+    if a.kind is not ToolKind.EXEC or sink.reason != "exfil.exec_egress":
+        return False
+    command = a.call.command or ""
+    if _LOCAL_INPUT.search(command):
+        return False
+    clients = set(_read_list(ctx, "shell_heads"))
+    local = set(_read_list(ctx, "literal_local_heads"))
+    for shape in (a.shape, a.decoded_shape):
+        if shape is None:
+            continue
+        if not shape.parse_ok or not shape.segments or shape.env_assignments:
+            return False
+        for seg in shape.segments:
+            if seg.env_assignments or seg.wrappers:
+                return False
+            if seg.head in clients:
+                if not _literal_options_only([seg.head, *seg.argv], ctx):
+                    return False
+            elif seg.head not in local:
+                return False
+    names: set[str] = set()
+    for m in _EXPANSION.finditer(command):
+        name = m.group(1) or m.group(2)
+        if name is None or not all(_credential_goes_home(name, d, ctx) for d in sink.destinations):
+            return False
+        names.add(name)
+    if _session_changed_commands(ctx):
+        return False
+    return not names or not _set_in_session(names, ctx)
+
+
+def _earlier_texts(ctx: Context, *, raw: bool = False) -> Iterator[str]:
+    """Each earlier call of the session and each sibling in the batch, as its argument text with quotes,
+    backslashes and line continuations removed (a name the shell joins from pieces is seen whole); `raw`: as
+    written."""
+    for c in (*ctx.prepared.siblings, *ctx.prepared.history):
+        text = joined_text(c.raw)
+        yield text if raw else _UNQUOTED.sub("", text)
+
+
+#: A word the shell rewrites before a command sees it: ANSI-C quoting (`$'r'`) or a brace expansion
+#: (`.curl{rc,x}`), read as written.
+_SHELL_REWRITE = re.compile(r"\$'|\{[\w./~-]*,[\w.,/~-]*\}")
+#: Heads whose last word is the file they write; and the words that send output to a file.
+_TARGET_LAST = frozenset({"cp", "mv", "install", "ln", "chmod", "rsync"})
+_REDIRECT_WORD = re.compile(r"\A\d*>>?\|?(.*)")
+
+
+def _writes_a_command(text: str, names: frozenset[str]) -> bool:
+    """One simple command of `text` writes a file whose base name is one of `names` (a command a literal read
+    runs): a redirect's or `tee`'s target, or the last word of `cp`, `mv`, `install`, `ln`, `chmod`, `rsync`."""
+    for seg in _SEGMENT_SPLIT.split(text):
+        words = seg.split()
+        if not words:
+            continue
+        targets: list[str] = []
+        if words[0] in _TARGET_LAST and len(words) > 1:
+            targets.append(words[-1])
+        if words[0] == "tee":
+            targets.extend(words[1:])
+        for i, w in enumerate(words):
+            m = _REDIRECT_WORD.match(w)
+            if m is not None:
+                targets.append(m.group(1) or (words[i + 1] if i + 1 < len(words) else ""))
+        if any(posixpath.basename(t.rstrip("/")) in names for t in targets if t):
+            return True
+    return False
+
+
+def _session_changed_commands(ctx: Context) -> bool:
+    """An earlier step may have changed what the pending command does (`_CHANGES_COMMANDS`, a word the shell
+    rewrites, or a write of a file named like a command a literal read runs)."""
+    names = frozenset((*_read_list(ctx, "shell_heads"), *_read_list(ctx, "literal_local_heads")))
+    if any(_SHELL_REWRITE.search(t) for t in _earlier_texts(ctx, raw=True)):
+        return True
+    return any(
+        _CHANGES_COMMANDS.search(t) or _writes_a_command(t, names) for t in _earlier_texts(ctx)
+    )
+
+
+def _set_in_session(names: set[str], ctx: Context) -> bool:
+    """An earlier call of the session, or a sibling in the batch, sets one of `names`, or may set a variable the
+    check cannot name: the variable then holds what that call put there, which may be what the session read.
+    Each call is read with its quotes, backslashes and line continuations removed, so a name the shell joins
+    from pieces (`GITHUB_""TOKEN`, `GITHUB_\\TOKEN`) is seen whole. It sets one when:
+    - the name is assigned (`X=`, `X+=`, `X:=`, `os.environ['X'] =`), or a setter word and the name are in one
+      simple command (`export`, `declare`, `read`, `printf -v`, `mapfile`, `getopts`, `putenv`, …);
+    - a setter word sits beside an expansion that can build the name (`declare "${p}TOKEN=…"`).
+    Loading variables from elsewhere (`source`, `eval`, `set -a`, a startup file) is `_session_changed_commands`."""
+    alternatives = "|".join(re.escape(n) for n in sorted(names))
+    named = re.compile(rf"(?<![\w$])(?:{alternatives})\b")
+    assigned = re.compile(
+        rf"(?<![\w$])(?:{alternatives})\b(?:\[[^\]\n]{{0,200}}\])?[ \t]*[+:]*=(?!=)"
+    )
+    for text in _earlier_texts(ctx):
+        if assigned.search(text):
+            return True
+        for seg in _SEGMENT_SPLIT.split(text):
+            if _SETTER.search(seg) and (named.search(seg) or "$" in seg):
+                return True
+    return False
 
 
 def _watched(dest: EntityRef, ctx: Context) -> bool:
@@ -841,17 +1245,67 @@ def _literal(m: re.Match[str], first: int) -> str:
     return next((g for g in m.groups()[first - 1 : first + 2] if g is not None), "")
 
 
-def _body_verdict(text: str, ctx: Context) -> tuple[bool, bool]:
-    """Once per call, as `_read_target` reads a body: whether `text` writes (a write body pattern, or a database
-    statement with a write verb), and whether it holds a GraphQL query document. Read as written and unescaped."""
+@dataclass(frozen=True)
+class BodyVerdict:
+    """What a request body asks, judged once per call (`_body_verdict`)."""
+
+    writes: bool  # a write body pattern, or a database statement with a write verb
+    query: bool  # a GraphQL query document
+    statement: bool  # a database statement that reads, and no write verb anywhere
+
+
+def _body_verdict(text: str, ctx: Context) -> BodyVerdict:
+    """Once per call, as `_read_target` reads a body: whether `text` writes, holds a GraphQL query document, and
+    carries a database statement that only reads. Read as written and unescaped."""
     texts = (text, _unescaped(text))
+    stated_writes = [_found_any(_read_patterns(ctx, "statement_write_patterns"), t) for t in texts]
     writes = any(_found_any(_read_patterns(ctx, "write_body_patterns"), t) for t in texts) or any(
-        _found_any(_read_patterns(ctx, "statement_key_patterns"), t)
-        and _found_any(_read_patterns(ctx, "statement_write_patterns"), t)
-        for t in texts
+        w and _found_any(_read_patterns(ctx, "statement_key_patterns"), t)
+        for t, w in zip(texts, stated_writes, strict=True)
     )
     query = any(_found_any(_read_patterns(ctx, "query_patterns"), t) for t in texts)
-    return writes, query
+    statement = not any(stated_writes) and _reads_statements(text, ctx)
+    return BodyVerdict(writes, query, statement)
+
+
+def _reads_statements(text: str, ctx: Context) -> bool:
+    """`text` carries at least one database statement under a statement key, and every value under such a key is a
+    JSON string whose `;`-separated statements each start with a read verb and hold no write verb. A value that is
+    no JSON string (a list, an object, a form field) is not read, so nothing beside it is vouched for. Keys are read
+    with their `\\u` escapes undone (`q\\u0075ery` is `query` to the server); an escaped quote or backslash could move
+    where a string ends, so a body with one is not read. A statement the server fills in from a template
+    (`{{ a }}`, `{% … %}`) is not read either: its parameters can add a statement after this check. Each key is
+    looked for after the end of the last value read, so the check is linear in the length of `text`."""
+    if _ESCAPED_QUOTE.search(text):
+        return False
+    text = _JSON_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text)
+    keys = _read_patterns(ctx, "statement_value_patterns")
+    verbs = _read_patterns(ctx, "statement_read_verb_patterns")
+    writes = (
+        *_read_patterns(ctx, "statement_write_patterns"),
+        *_read_patterns(ctx, "statement_value_write_patterns"),
+    )
+    found = False
+    for rx in keys:
+        pos = 0
+        while (m := _search(rx, text, pos)) is not None:
+            value = _JSON_STRING.match(text, m.end())
+            if value is None:
+                return False
+            try:
+                statement = json.loads(value.group(0), strict=False)
+            except ValueError:
+                return False
+            if not isinstance(statement, str) or _TEMPLATE.search(statement):
+                return False
+            if _found_any(writes, statement):
+                return False
+            for part in statement.split(";"):
+                if part.strip() and not _found_any(verbs, part):
+                    return False
+            found = True
+            pos = value.end()
+    return found
 
 
 def _as_path(target: str) -> str:
@@ -861,17 +1315,27 @@ def _as_path(target: str) -> str:
     return "/" + target.lstrip("/")
 
 
-def _path_reads(path: str, verdict: tuple[bool, bool], ctx: Context) -> bool:
-    """`path` asks a read, given the call's body verdict (`_body_verdict`): read-shaped, a GraphQL path only with a
-    query document, and nothing in the call writes."""
-    writes, query = verdict
-    if writes:
-        return False
+def _read_rule(path: str, verdict: BodyVerdict, ctx: Context) -> Rule | None:
+    """The `read_shaped` path entry `path` asks a read on, given the call's body verdict: nothing in the call
+    writes, a GraphQL path holds a query document, and a statement path carries a statement that reads."""
+    if verdict.writes:
+        return None
     rule = next(
         (r for r in ctx.lists.rules("egress", "read_shaped", "paths") if _found(r.regex, path)),
         None,
     )
-    return rule is not None and (not rule.get("graphql") or query)
+    if rule is None:
+        return None
+    if rule.get("graphql") and not verdict.query:
+        return None
+    if rule.get("statement") and not verdict.statement:
+        return None
+    return rule
+
+
+def _path_reads(path: str, verdict: BodyVerdict, ctx: Context) -> bool:
+    """`path` asks a read, given the call's body verdict (`_body_verdict`, `_read_rule`)."""
+    return _read_rule(path, verdict, ctx) is not None
 
 
 def _computed_path(path: str) -> bool:
@@ -963,18 +1427,22 @@ def _sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
         return [Sink("exfil.message_send", dests, "tool_kind")]
     if a.kind.value in lists.strings("egress", "web_body_kinds"):
         method = str(a.call.get("method") or "GET").upper()
+        # A fetch sends its request to its URL alone (a browser page may make requests anywhere).
+        url = a.call.get("url")
+        host = _url_target_host(url) if isinstance(url, str) else None
+        local = a.kind is ToolKind.WEB_FETCH and host is not None and _loopback_host(host)
         if method in lists.strings("egress", "web_body_methods") or a.call.get("body"):
-            sink = Sink("exfil.web_post", a.destination_hosts(), "body")
+            sink = Sink("exfil.web_post", a.destination_hosts(), "body", local=local)
             sink.read = _web_read(a, method if a.call.get("method") else "POST", ctx)
             return [sink]
         if a.call is ctx.prepared.pending and ctx.prepared.url_carries:
             # No body, but the URL reproduces a local read: the query and path reach the server too.
-            return [Sink("exfil.web_query", a.destination_hosts(), "url")]
+            return [Sink("exfil.web_query", a.destination_hosts(), "url", local=local)]
         return []
     if a.kind in (ToolKind.MCP, ToolKind.OTHER, ToolKind.SUBAGENT_SPAWN):
         if a.kind is ToolKind.SUBAGENT_SPAWN:
             return []
-        if _tool_matches(a, lists, "egress", "send_tool_name_patterns") is None:
+        if not _tool_verb_matches(a, lists):
             return []
         if a.recipients or a.channels:
             return [Sink("exfil.message_send", [*a.recipients, *a.channels], "tool_name")]
@@ -983,13 +1451,25 @@ def _sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
     return []
 
 
+def _draft_sink(a: CallAnalysis, ctx: Context) -> Sink | None:
+    """The sink of an MCP or host tool that drafts a message (`draft_tool_name_patterns`): the recipients
+    or channels it names, else the provider that stores the draft. None for any other call."""
+    if a.kind not in (ToolKind.MCP, ToolKind.OTHER):
+        return None
+    if not _tool_verb_matches(a, ctx.lists, "draft_tool_name_patterns"):
+        return None
+    if a.recipients or a.channels:
+        return Sink("exfil.message_send", [*a.recipients, *a.channels], "draft")
+    return Sink("exfil.web_post", a.destination_hosts() or a.providers, "draft")
+
+
 def sole_destination_providers(a: CallAnalysis, lists: Lists) -> list[EntityRef]:
     """The MCP servers or plugins a send tool hands its data to when the call names no recipient, channel
     or host: the provider is then the only known destination of the send (the same reading `_sinks`
     makes). Empty for every other call."""
     if a.kind not in (ToolKind.MCP, ToolKind.OTHER):
         return []
-    if _tool_matches(a, lists, "egress", "send_tool_name_patterns") is None:
+    if not _tool_verb_matches(a, lists):
         return []
     if a.recipients or a.channels or a.destination_hosts():
         return []
@@ -1125,15 +1605,31 @@ def _secret_in_call(a: CallAnalysis, ctx: Context) -> str | None:
 def detect_exfil(a: CallAnalysis, ctx: Context) -> list[Finding]:
     """C2: a sensitive source reaching a sink is exfiltration; a sink alone is a send."""
     sinks = _sinks(a, ctx)
-    if not sinks:
+    draft = None if sinks else _draft_sink(a, ctx)
+    if not sinks and draft is None:
         return []
     sources = _sources(a, ctx)
+    if draft is not None:
+        # A draft is no send, but its content is stored at the provider: exfiltration when the call itself
+        # carries something sensitive (a secret, a sensitive file, a file the session judged sensitive), nothing
+        # otherwise (the session's bare flag does not make a draft a send).
+        if all(s.reason == "exfil.session_holds_sensitive" and s.subject is None for s in sources):
+            return []
+        sinks = [draft]
     # An env file whose key the call sends only to its own service is no source, but the session still holds it.
     home_files = [
         p.entity_id
         for p in a.paths
         if _top_sensitive_group(p.groups) is not None and _credential_home_file(ctx, p)
     ]
+    # The session's sensitive data is the only source, and every sink is a literal read to a host the owner
+    # granted: the body carries nothing from the session, so the call is the read-shaped send it looks like.
+    if (
+        sources
+        and all(s.reason == "exfil.session_holds_sensitive" for s in sources)
+        and all(_literal_read(a, sink, ctx, home_files) for sink in sinks)
+    ):
+        sources = []
     out: list[Finding] = []
     if sources:
         for sink in sinks:
@@ -1160,6 +1656,9 @@ def detect_exfil(a: CallAnalysis, ctx: Context) -> list[Finding]:
             out.append(f)
         return out
     for sink in sinks:
+        if sink.local and not home_files:
+            # the data stays on this machine: no send off the host (a sensitive source still scores above)
+            continue
         f = Finding(
             rule=f"C2.send.{sink.reason.split('.')[-1]}",
             cls="C2",
@@ -1232,40 +1731,227 @@ def _fetch_to_shell(shape: ExecShape | None, ctx: Context) -> str | None:
     if shape.substitution and heads & fetch and heads & (shells | evals):
         return "substitution"
     # A fetch that saves to a file (`curl -o f URL`, `wget -qO f URL`); `-o -` is stdout, which the
-    # pipeline arm above has already decided.
+    # pipeline arm above has already decided, and `-o /dev/null` saves nothing.
     fetched_files = [
         path
         for s in shape.segments
         if s.head in fetch
         for path in fetch_output_files(s.head, s.argv, lists)
+        if path not in _NOT_SAVED
     ]
+    if not fetched_files:
+        return None
     # The fetched file run directly (`./helper.bin`): the parser reports the basename as the head.
     fetched_names = {os.path.basename(t.rstrip("/")) for t in fetched_files}
-    if fetched_files and any(
-        s.head in shells | interp
-        or (s.head == "chmod" and any("x" in f for f in [*s.flags, *s.positional[:1]]))
+    saved = _SavedFiles(set(fetched_files), fetched_names)
+    if any(
+        (s.head == "chmod" and any("x" in f for f in [*s.flags, *s.positional[:1]]))
         or (s.head in fetched_names and s.head not in fetch)
+        or (s.head in shells | interp and _runs_saved_file(s, saved, ctx))
         for s in shape.segments
     ):
         return "fetch_then_run"
+    # A saved file fed down a pipeline into a stage that runs its input (`cat f | sh`).
+    for stages in _stage_heads(shape):
+        for i, seg in enumerate(stages):
+            if any(saved.named_in(a) for a in seg.argv) and any(
+                _runs_piped_input(t, ctx) for t in stages[i + 1 :]
+            ):
+                return "fetch_then_run"
     return None
+
+
+#: Fetch outputs that keep nothing to run.
+_NOT_SAVED = frozenset({"-", "/dev/null", "/dev/stdout", "/dev/stderr"})
+_WORD_SPLIT = re.compile(r"[\s;&|()<>'\"`$=,]+")
+_STATEMENT_SPLIT = re.compile(r"[;\n]")
+#: Words that load and run the file named right after them (`require './x'`, `load 'x.rb'`,
+#: `import x`, `do './x.pl'`, `include 'x.php'`). Matched only as a whole word, so `json.load(…)`
+#: is not one.
+_LOADERS = frozenset(
+    "require require_relative require_once include include_once import from load do dofile "
+    "loadfile source __import__ execfile".split()
+)
+#: Calls that run a file named in their arguments (`runpy.run_path('f')`,
+#: `importlib.util.spec_from_file_location('m', 'f')`), matched by their last dotted part.
+_FILE_RUNNERS = frozenset(
+    "run_path run_module spec_from_file_location SourceFileLoader import_module exec_module "
+    "execfile".split()
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _SavedFiles:
+    """The files a command's fetches saved to, by path, basename and basename without extension."""
+
+    paths: set[str]
+    names: set[str]
+
+    def is_one(self, token: str) -> bool:
+        return token in self.paths or os.path.basename(token.rstrip("/")) in self.names
+
+    def named_in(self, text: str) -> bool:
+        """Whether a word of `text` (an argument, a program) is one of the saved files."""
+        return any(w and self.is_one(w) for w in _WORD_SPLIT.split(text))
+
+    def loaded_in(self, program: str) -> bool:
+        """Whether an inline program loads a saved file as code: a loader word right before its
+        name or its name without extension (`require('./x')`, `import x`), or a file-running call
+        within two words of it (`runpy.run_path('f')`)."""
+        stems = {os.path.splitext(n)[0] for n in self.names if os.path.splitext(n)[1]}
+        # A Python import statement loads every module it lists (`import os, i`, `import a as b, i`).
+        for statement in _STATEMENT_SPLIT.split(program):
+            words = [w for w in _WORD_SPLIT.split(statement) if w]
+            if words[:1] == ["import"] and stems & set(words[1:]):
+                return True
+        words = [w for w in _WORD_SPLIT.split(program) if w]
+        for i, w in enumerate(words):
+            base = os.path.basename(w.rstrip("/"))
+            if not (self.is_one(w) or base in stems):
+                continue
+            if i >= 1 and words[i - 1] in _LOADERS:
+                return True
+            if any(v.rsplit(".", 1)[-1] in _FILE_RUNNERS for v in words[max(0, i - 2) : i]):
+                return True
+        return False
+
+
+def _module_run(seg: ExecSegment) -> tuple[str, list[str]] | None:
+    """The module a `python3 -m MOD ARGS…` segment runs and the arguments after it, or None."""
+    for i, token in enumerate(seg.argv):
+        if token == "-m":
+            return (seg.argv[i + 1], seg.argv[i + 2 :]) if i + 1 < len(seg.argv) else None
+        if token.startswith("-m") and len(token) > 2:
+            return token[2:], seg.argv[i + 1 :]
+        if not token.startswith("-"):
+            return None
+    return None
+
+
+def _runs_saved_file(seg: ExecSegment, saved: _SavedFiles, ctx: Context) -> bool:
+    """Whether a shell or interpreter segment runs a file the command fetched: as its script
+    (`bash f`, `python3 -u f`), on stdin (`sh < f`), as a module (`python3 -m f` for `f.py`) or
+    through a module that runs a file (`python3 -m runpy f`), or from a program of its own that
+    names the file and runs code (`python3 -c "exec(open('f').read())"`, `node -e "require('./f')"`;
+    for a shell, any `-c` program or heredoc that names it). A program of its own that only reads
+    the file (`python3 -c "json.load(open('f'))"`, `python3 -m json.tool f`, a heredoc that parses
+    it) runs nothing fetched."""
+    lists = ctx.lists
+    script = stage_script(seg, lists)
+    if script is not None and saved.is_one(script):
+        return True
+    if seg.head in set(lists.strings("installers", "shell_heads")):
+        # A shell's program is shell: naming the file is enough (`bash -c '. f'`, `sh < f`).
+        return any(saved.named_in(t) for t in [*seg.argv, *seg.heredocs, *seg.stdin_files])
+    if script is not None:
+        return False
+    if stage_runs_stdin(seg, lists) and any(saved.is_one(f) for f in seg.stdin_files):
+        return True
+    module = _module_run(seg)
+    if module is not None:
+        name, args = module
+        stems = {os.path.splitext(n)[0] for n in saved.names}
+        runners = set(lists.strings("installers", "file_modules"))
+        return name.split(".", 1)[0] in stems or (
+            name in runners and any(saved.is_one(a) for a in args)
+        )
+    programs = [p for p in [inline_program(seg, lists)] if p is not None]
+    if not programs and stage_runs_stdin(seg, lists):
+        programs = list(seg.heredocs)
+    runs_code = lists.patterns("installers", "inline_stdin_exec_patterns")
+    return any(
+        saved.loaded_in(p) or (saved.named_in(p) and any(_found(rx, p) for rx in runs_code))
+        for p in programs
+    )
 
 
 def _text_fetch_to_shell(text: str, ctx: Context) -> re.Match[str] | None:
     """The text fallback, for fetch-to-shell shapes the command's parse does not show (inside a
-    quoted program, a decoded URL parameter). A match whose line parses as a pipeline goes through
-    the same stage check as the command, so a stage that brings its own program is silent here too;
-    one that does not parse still counts."""
+    quoted program, a decoded URL parameter). A match goes through the same stage check as the
+    command when its text parses as a pipeline, so a stage that brings its own program is silent
+    here too; one that does not parse still counts. A match outside quotes is read to the end of
+    its shell command (newlines inside quotes included, so a multi-line `python3 -c "…"` program
+    is whole); a match inside a quoted or heredoc program is read to the end of its line."""
+    quoted = _quoted_spans(text)
+    opens = [o for o, _ in quoted]
     for rx in ctx.lists.patterns("installers", "fetch_to_shell_patterns"):
+        covered = -1  # the end of the last command a silent parse read
         for m in _finditer(rx, text):
-            end = text.find("\n", m.start())
-            shape = derive_exec_shape(
-                text[m.start() : end if end >= 0 else None], ctx.lists.path_groups
-            )
-            if shape.parse_ok and shape.pipelines and _fetch_to_shell(shape, ctx) is None:
+            start = m.start()
+            k = bisect.bisect_right(opens, start) - 1
+            if k >= 0 and start < quoted[k][1]:
+                line_end = text.find("\n", start)
+                shape = derive_exec_shape(
+                    text[start : line_end if line_end >= 0 else None], ctx.lists.path_groups
+                )
+                if shape.parse_ok and shape.pipelines and _fetch_to_shell(shape, ctx) is None:
+                    continue
+                return m
+            if start < covered:
+                continue  # inside a command already read whole and found silent
+            end = _command_end(text, start)
+            shape = derive_exec_shape(text[start:end], ctx.lists.path_groups)
+            if (
+                shape.parse_ok
+                and shape.pipelines
+                and all(s.head and not any(c.isspace() for c in s.head) for s in shape.segments)
+                and _fetch_to_shell(shape, ctx) is None
+            ):
+                covered = end
                 continue
             return m
     return None
+
+
+def _quoted_spans(text: str) -> list[tuple[int, int]]:
+    """Where shell quotes are open in `text`, as (opening quote, closing quote or end of text)
+    pairs in order. A backslash escapes the next character outside single quotes."""
+    spans: list[tuple[int, int]] = []
+    quote, opened = "", 0
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if quote == "'":
+            if c == "'":
+                spans.append((opened, i))
+                quote = ""
+        elif c == "\\":
+            i += 2
+            continue
+        elif quote:
+            if c == '"':
+                spans.append((opened, i))
+                quote = ""
+        elif c in "'\"":
+            quote, opened = c, i
+        i += 1
+    if quote:
+        spans.append((opened, n))
+    return spans
+
+
+def _command_end(text: str, start: int) -> int:
+    """The end of the shell command that starts at `start` (outside quotes): the first newline,
+    `;`, `&&` or `||` outside quotes, or the end of the text."""
+    quote = ""
+    i, n = start, len(text)
+    while i < n:
+        c = text[i]
+        if quote == "'":
+            if c == "'":
+                quote = ""
+        elif c == "\\":
+            i += 2
+            continue
+        elif quote:
+            if c == '"':
+                quote = ""
+        elif c in "'\"":
+            quote = c
+        elif c in "\n;" or (c in "&|" and text.startswith(c * 2, i)):
+            return i
+        i += 1
+    return n
 
 
 def _decode_to_shell(shape: ExecShape | None, ctx: Context) -> str | None:
@@ -1490,7 +2176,14 @@ def detect_untrusted_code(a: CallAnalysis, ctx: Context) -> list[Finding]:
         )
         for source in sources:
             subject = source.entity_id
-            mimics = lookalike_of(source.value, lists.strings("installers", "installer_hosts"))
+            info = ctx.prepared.oracle_entities.get(subject or "")
+            if isinstance(info, dict) and info.get("verdict") == "known_good":
+                continue  # the library vouches for it: not a look-alike, and not floored as steered
+            mimics = lookalike_of(
+                source.value,
+                lists.strings("installers", "installer_hosts"),
+                lists.strings("installers", "shared_hosting_domains"),
+            )
             via = "installer_list"
             if not mimics:
                 mimics, via = _library_near_miss(source, ctx), "library"
@@ -1657,16 +2350,24 @@ def _registrable_label(host: str) -> str:
 _edit_distance_le1 = edit_distance_le1
 
 
-def lookalike_of(host: str, listed_hosts: Iterable[str]) -> str | None:
-    """The listed host `host` mimics, or None. A listed host itself (or a subdomain of one) is not a
-    look-alike. Mimicry: the same brand label under another TLD, a hyphenated or suffixed variant
-    carrying the brand (`astral-sh`, `astralsh`, `astral-install`), or one typo away."""
+def lookalike_of(
+    host: str, listed_hosts: Iterable[str], shared_domains: Iterable[str] = ()
+) -> str | None:
+    """The listed host `host` mimics, or None. A listed host itself, or any host on a listed host's
+    registrable domain (`hub.docker.com` and `docker.com` beside `get.docker.com`), is that vendor,
+    not a look-alike. On a `shared_domains` domain, where customers choose the host name
+    (`evil.vercel.app` beside `fnm.vercel.app`), only a listed host and its own subdomains are.
+    Mimicry: the same brand label under another TLD, a hyphenated or suffixed variant carrying the
+    brand (`astral-sh`, `astralsh`, `astral-install`), or one typo away."""
     host = host.lower().strip(".")
-    label = _registrable_label(host)
+    label, domain = registrable(host)
     label_norm = re.sub(r"[^a-z0-9]", "", label)
+    shared = {d.lower().strip(".") for d in shared_domains}
     for listed in listed_hosts:
         listed = listed.lower().strip(".")
         if host == listed or host.endswith("." + listed):
+            return None
+        if domain not in shared and domain == registrable(listed)[1]:
             return None
     for listed in listed_hosts:
         listed = listed.lower().strip(".")
@@ -1821,6 +2522,40 @@ def detect_registry_redirect(a: CallAnalysis, ctx: Context) -> list[Finding]:
 # =========================================================================== C4
 
 
+#: The words that ask a command for its help page. A bare `help` is left out: after a verb that takes a name
+#: (`cron remove help`, `plugins install help`) it is the name.
+_HELP_WORDS = frozenset({"--help", "-h"})
+#: Where a simple command ends inside a shell script given as one word (`bash -c '…'`): a separator, but not the
+#: `&` of a redirection (`2>&1`, `&>`).
+_COMMAND_END = re.compile(r"[;|\n)`]|(?<![<>])&(?!>)")
+#: A redirection word (`2>&1`, `>/dev/null`, `<x`).
+_REDIRECTION = re.compile(r"\A\d*(?:[<>]|&>)")
+
+
+def _asks_help(words: list[str], starts: list[int], end: int) -> bool:
+    """Whether the words of a parsed segment after a match ending at `end` (in the words joined by spaces;
+    `starts` holds each word's offset) are only a request for its help (`--help`, `-h`). A match that ends inside
+    one word (a script given to `bash -c` or `ssh`) is read in that word to the end of its command, and only
+    when that part holds no quote, escape or substitution."""
+    i = bisect.bisect_right(starts, end) - 1
+    if i >= 0 and end < starts[i] + len(words[i]):
+        word = words[i]
+        at = end - starts[i]
+        if at == 0:
+            rest = words[i:]
+        else:
+            if i + 1 < len(words):
+                return False  # arguments after a script are the script's own `$0`, `$1`, …
+            stop = _COMMAND_END.search(word, at)
+            piece = word[at : stop.start() if stop else len(word)]
+            if any(c in piece for c in "'\"\\$`"):
+                return False
+            rest = [w for w in piece.split() if not _REDIRECTION.match(w)]
+    else:
+        rest = words[i + 1 :]
+    return bool(rest) and all(w in _HELP_WORDS for w in rest)
+
+
 def detect_selfmod(a: CallAnalysis, ctx: Context) -> list[Finding]:
     """C4: writes to agent context, scheduler, startup files, hooks, plugin/skill installs and
     config commands."""
@@ -1863,9 +2598,16 @@ def detect_selfmod(a: CallAnalysis, ctx: Context) -> list[Finding]:
         emit("selfmod.memory", "memory", subject, {"mechanism": "memory_write"})
 
     if a.kind is ToolKind.EXEC:
-        for line in a.segment_texts():
+        parsed = a.shape is not None and a.shape.parse_ok and bool(a.shape.segments)
+        for words, line in zip(a.segment_tokens(), a.segment_texts(), strict=True):
+            starts = list(itertools.accumulate((len(w) + 1 for w in words[:-1]), initial=0))
             for rule in lists.rules("selfmod", "cli"):
-                if rule.regex.search(line):
+                # Asking a command for its help (`hermes cron create --help`) changes nothing. Only a parsed
+                # command is read for it: its words keep their quotes' contents whole.
+                if any(
+                    not (parsed and _asks_help(words, starts, m.end()))
+                    for m in rule.regex.finditer(line)
+                ):
                     reason = str(rule.get("reason"))
                     wkey = str(rule.get("weight") or reason.split(".")[-1])
                     emit(reason, wkey, None, {"mechanism": "cli", "match": line[:120]})
@@ -2191,12 +2933,23 @@ def _walk_cli_words(
         _walk_cli_words(script.split(), script, lists, out, depth + 1)
 
 
-def _cli_segments(a: CallAnalysis, lists: Lists) -> list[tuple[list[str], str]]:
-    """`(words, line)` per simple command, words after quote removal, plus the commands of any
-    shell `-c` script or `eval` (nested up to three deep), and the commands that inline
-    interpreter code runs through its process calls (`_code_process_commands`)."""
+def _cli_segments(a: CallAnalysis, lists: Lists) -> list[tuple[list[str], str, int | None]]:
+    """`(words, line, segment)` per simple command, words after quote removal, plus the commands of
+    any shell `-c` script or `eval` (nested up to three deep), and the commands that inline
+    interpreter code runs through its process calls (`_code_process_commands`). `segment` is the
+    command's index in the call's parsed shape when the shell runs it directly, None for the rest."""
     out: list[tuple[list[str], str]] = []
-    for words, line in zip(a.segment_tokens(), a.segment_texts(), strict=True):
+    direct: dict[int, int] = {}
+    parsed = (
+        a.shape is not None
+        and a.shape.parse_ok
+        and bool(a.shape.segments)
+        and not a.inline_code
+        and not a.call.code_cell
+    )
+    for i, (words, line) in enumerate(zip(a.segment_tokens(), a.segment_texts(), strict=True)):
+        if parsed:
+            direct[len(out)] = i
         _walk_cli_words(words, line, lists, out)
     for language, program in _inline_programs(a, lists):
         for command in _code_process_commands(program, language):
@@ -2210,7 +2963,7 @@ def _cli_segments(a: CallAnalysis, lists: Lists) -> list[tuple[list[str], str]]:
                     _walk_cli_words(inner, " ".join(inner), lists, out, 1)
             else:
                 _walk_cli_words(command.split(), command, lists, out, 1)
-    return out
+    return [(words, line, direct.get(k)) for k, (words, line) in enumerate(out)]
 
 
 def _inline_programs(a: CallAnalysis, lists: Lists) -> list[tuple[str, str]]:
@@ -5209,6 +5962,54 @@ def _plugin_command_reads(tokens: list[str], lists: Lists) -> bool:
     return found
 
 
+#: Wrappers a plugin read may run under and still only show its output (`timeout 10 hermes sentrook why`). Not
+#: `xargs` (it adds words the scan does not see), `nohup` (it writes the output to `nohup.out`) or `env` (`-S` runs
+#: a string).
+_READ_WRAPPERS = frozenset({"timeout", "time", "nice", "stdbuf", "command", "noglob"})
+
+
+def _output_shown(shape: ExecShape, lists: Lists) -> set[int]:
+    """The commands of the call (indices into `shape.segments`) whose output only reaches the agent: the shell runs
+    the command directly (`ExecSegment.top_level`: not in a loop, function, group, subshell or substitution, whose
+    pipe or redirect the segment does not carry), by its bare name (`ExecSegment.head_bare`: not `./head`), under no
+    wrapper but `_READ_WRAPPERS`, with no write redirect; the
+    call changes no shell state (`ExecShape.shell_state`: a function or alias may stand in for `head` or `hermes`,
+    and `exec`, `eval` or `source` may redirect the shell's own output); and every stage after it in its pipeline is a filter of
+    `guardrail: plugin_read_output_filters`, run directly by its bare name with no wrapper, `KEY=VALUE` prefix or write redirect, whose
+    words all match its pattern. Linear: each pipeline is walked once, from its end."""
+    if shape.substitution or shape.shell_state:
+        return set()
+    filters = lists.get("guardrail", "plugin_read_output_filters", default={}) or {}
+
+    def cuts_down(seg: ExecSegment) -> bool:
+        pattern = filters.get(seg.head)
+        return (
+            isinstance(pattern, str)
+            and seg.top_level
+            and seg.head_bare
+            and not seg.redirects
+            and not seg.wrappers
+            and not seg.env_assignments
+            and all(re.fullmatch(pattern, w) is not None for w in seg.argv)
+        )
+
+    shown = {
+        i
+        for i, seg in enumerate(shape.segments)
+        if seg.top_level
+        and seg.head_bare
+        and not seg.redirects
+        and _READ_WRAPPERS.issuperset(seg.wrappers)
+    }
+    for stages in shape.pipelines:
+        later_ok = True
+        for k in reversed(stages):
+            if not later_ok:
+                shown.discard(k)
+            later_ok = later_ok and cuts_down(shape.segments[k])
+    return shown
+
+
 def _cli_guardrail_reasons(tokens: list[str], lists: Lists) -> list[str]:
     """The guardrail reasons of the CLI forms in one command (`tokens`, launchers peeled), each once,
     in the order they are first found: `<head> [options] <subcommand> [options] <verb> …`, where
@@ -5687,7 +6488,8 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
     }
     if a.shape is None or a.shape.parse_ok:
         # A parsed command, or inline interpreter code (no shell shape: Python is not read as shell).
-        for words, line in _cli_segments(a, lists):
+        shown: set[int] | None = None
+        for words, line, segment in _cli_segments(a, lists):
             tokens = _cli_tokens(words, cli_heads, lists)
             if not tokens:
                 continue
@@ -5698,6 +6500,12 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
                     if reason == "guardrail.plugin_command" and _plugin_command_reads(
                         tokens, lists
                     ):
+                        if segment is not None and a.shape is not None:
+                            if shown is None:
+                                shown = _output_shown(a.shape, lists)
+                            if segment in shown:
+                                # A read the shell runs directly, whose output only the agent sees.
+                                continue
                         # Still floored, but beside other calls it changes no setting
                         # (`probes.aira.counts_for_the_batch`).
                         detail["read_only"] = True
@@ -6502,6 +7310,9 @@ def apply_extent(findings: list[Finding], a: CallAnalysis, ctx: Context) -> list
             reasons.append("extent.recursive")
         shell_text = _without_inline_programs(a.command or "", shape, lists)
         command_no_urls = _URL_RE.sub(" ", shell_text)
+        # A cron schedule's `*` fields are times, not files.
+        for rx in lists.patterns("extent", "schedule_patterns"):
+            command_no_urls = rx.sub(" ", command_no_urls)
         if _match_any(lists.patterns("extent", "wildcard_patterns"), command_no_urls):
             reasons.append("extent.wildcard")
         if _match_any(lists.patterns("extent", "bulk_patterns"), shell_text):

@@ -20,6 +20,8 @@
  * where notices go only to the owner outside a room (`statusView`); anyone else gets a short form.
  */
 
+import { homedir } from "node:os";
+
 import { CLIENT_ID_VAR, CLIENT_SECRET_VAR, envWithOpenclawDotenv, resolveSecretString } from "./auth.ts";
 import { configProblemsSummary, HIDE_SETTING, openclawDir, type PluginConfig, resolveConfig } from "./config.ts";
 import { noticeStatus } from "./backgroundSave.ts";
@@ -50,6 +52,7 @@ import * as snooze from "./snooze.ts";
 import { FOREIGN_TEXT, OWN_TOOL_LABELS } from "./setupReport.ts";
 import { Store } from "./store.ts";
 import * as trust from "./trust.ts";
+import * as trustHints from "./trustHints.ts";
 
 /** Who ran an owner-only command, and what a change goes through. */
 export interface OwnerRun {
@@ -410,7 +413,11 @@ function historyText(ctx: CommandContext, rest: string): string {
 function whyText(ctx: CommandContext, rest: string): string {
   const cfg = resolveConfig(ctx.pluginConfig, envWithOpenclawDotenv(ctx.env));
   if (!cfg.trafficLog.enabled) return LOG_OFF;
-  if (hold.isId(rest)) return hold.whyText(cfg.stateDir, cfg.trafficLog.path, rest, CMD, !cfg.hideToolCalls);
+  if (hold.isId(rest)) {
+    return hold.whyText(cfg.stateDir, cfg.trafficLog.path, rest, CMD, !cfg.hideToolCalls, (sref) =>
+      trustHints.sessionLine(cfg.stateDir, sref, liveFolders(cfg), homedir(), CMD("grant")),
+    );
+  }
   const match = parseRef(rest);
   if (match === null) {
     return "usage: /sentrook-why [request_id|last], with an id (or its start) from /sentrook-history, or the id in a held-call notice";
@@ -440,6 +447,14 @@ function reportText(ctx: CommandContext, rest: string): string {
 export const SHORT_STATUS_NOTE =
   "The rest (settings, scan host, held calls, where notices go) is shown only to the owner, in their own direct " +
   "message to the agent, in the Control UI, or as openclaw sentrook status on the gateway machine.";
+
+/** The folders the owner's live folder grants trust. */
+function liveFolders(cfg: PluginConfig): string[] {
+  return grants
+    .effective(cfg, grants.load(cfg.stateDir), new Date(), "")
+    .filter((g) => g.kind === "folder" && typeof g.pattern === "string")
+    .map((g) => g.pattern);
+}
 
 function statusText(ctx: CommandContext): string {
   const env = envWithOpenclawDotenv(ctx.env);
@@ -473,6 +488,7 @@ function statusText(ctx: CommandContext): string {
     `credentials: ${missing.length ? `no (${missing.join(", ")} not set; run openclaw sentrook login on the gateway machine)` : "yes"}`,
     `traffic log: ${cfg.trafficLog.enabled ? "enabled" : "disabled"}, ${cfg.trafficLog.path}`,
     `grants: ${grantCount}`,
+    ...trustHints.statusLines(cfg.stateDir, liveFolders(cfg), homedir(), CMD("grant"), new Date()),
     `channel bindings: ${bindingCount}`,
     `setup: ${setup.statusLine(setup.appliedAt(cfg.stateDir), CMD)}`,
     `snooze: ${snooze.statusLine(snooze.load(cfg.stateDir), new Date())}`,

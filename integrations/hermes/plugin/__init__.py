@@ -52,6 +52,7 @@ from . import (
     snooze,
     staging,
     trust,
+    trust_hints,
 )
 from .auth import CREDENTIAL_VARS, resolve_oidc_credentials
 from .auth import missing_credentials as auth_missing_credentials
@@ -844,6 +845,7 @@ def _scan_one(
             strong = asked == "strong"
         sess.pop("error_epoch", None)  # Sentrook scans again: the next failure is a new outage
         sess["token"] = resp.get("state")
+        _note_trust_hints(cfg, sess["buffer"], resp, planir)
         sess["buffer"] = []
         entry["action_fingerprint"] = resp.get("action_fingerprint")
         entry["risk"] = resp.get("risk")
@@ -1072,6 +1074,7 @@ def _scan_one(
                     why_id=planir["request_id"] if cfg.traffic_log_enabled else None,
                     session=None if relaxed else "parties" if allow_key is not None else "exact",
                     always=always_key is not None,
+                    args=planir["pending_call"]["arguments"],
                 ),
                 "rule_key": key,
             }
@@ -2605,22 +2608,56 @@ def on_post_approval_response(**kw: Any) -> None:
 
 #: Hermes tools that read one file whole or in part: a read `folders.attest` may vouch for.
 FOLDER_READ_TOOLS = frozenset({"read_file"})
+#: Hermes's shell tool: a command that only reads one file (`folders.shell_read_path`) may be vouched for too.
+SHELL_TOOLS = frozenset({"terminal"})
 
 
-def _trusted_folder(cfg: Any, store: Store, sid: str, args: Any, result: str) -> str | None:
-    """The id of the owner's folder grant that vouches for the file this read took (`folders.attest`), or None.
-    `result` is the tool's result as the model saw it: `read_file` answers JSON whose `content` numbers each line."""
-    path = args.get("path") if isinstance(args, dict) else None
-    if not isinstance(path, str):
+def _read_shown(tool: str, args: Any, result: str) -> tuple[str, dict[str, Any]] | None:
+    """The file a read took and what it showed the model, as `folders.attest` takes them (`path`, and `seen` or
+    `shown`), or None when the call is not a read that can be vouched for. `read_file` answers JSON whose `content`
+    numbers each line. `terminal` answers JSON with the command's trimmed `output` and its `exit_code`: only a
+    foreground command that only reads one file and exited 0 without an error counts."""
+    if not isinstance(args, dict):
         return None
     try:
         body = json.loads(result)
     except ValueError:
         return None
-    content = body.get("content") if isinstance(body, dict) else None
-    seen = folders.numbered_lines(content) if isinstance(content, str) and content else None
-    if seen is None:
+    if not isinstance(body, dict):
         return None
+    if tool in FOLDER_READ_TOOLS:
+        path = args.get("path")
+        content = body.get("content")
+        seen = folders.numbered_lines(content) if isinstance(content, str) and content else None
+        if not isinstance(path, str) or seen is None:
+            return None
+        return path, {"seen": seen}
+    if tool in SHELL_TOOLS:
+        # Only a plain finished command: any other field (a status, a note the host added) is text the scanner would
+        # receive with the output, and it is not the file's.
+        if args.get("background") or set(body) - {"output", "exit_code", "error"}:
+            return None
+        if body.get("error") is not None:
+            return None
+        code, output = body.get("exit_code"), body.get("output")
+        if code != 0 or isinstance(code, bool) or not isinstance(output, str):
+            return None
+        path = folders.shell_read_path(args.get("command"), str(Path.home()))
+        if path is None:
+            return None
+        return path, {"seen": None, "shown": output}
+    return None
+
+
+def _trusted_folder(
+    cfg: Any, store: Store, sid: str, tool: str, args: Any, result: str
+) -> str | None:
+    """The id of the owner's folder grant that vouches for the file this read took (`folders.attest`), or None.
+    `result` is the tool's result as the model saw it (`_read_shown`)."""
+    read = _read_shown(tool, args, result)
+    if read is None:
+        return None
+    path, shown = read
     live = [
         (g["_id"], g["pattern"])
         for g in grants.effective(cfg, store.load_grants(), datetime.now(UTC), session_ref(sid))
@@ -2629,10 +2666,36 @@ def _trusted_folder(cfg: Any, store: Store, sid: str, args: Any, result: str) ->
     if not live:
         return None
     try:
-        return folders.attest(cfg.state_dir, live, path, home=str(Path.home()), seen=seen)
+        return folders.attest(cfg.state_dir, live, path, home=str(Path.home()), **shown)
     except Exception as exc:  # noqa: BLE001 - a read the plugin cannot check is simply not vouched for
         logger.debug("folder check failed: %s", exc)
         return None
+
+
+def _instruction_read(tool: str, args: Any) -> str | None:
+    """The instruction file (`trust_hints.NAMES`) a read took, for the owner's trust hint; None for anything else."""
+    kind = "read" if tool in FOLDER_READ_TOOLS else "shell" if tool in SHELL_TOOLS else ""
+    if not kind or not isinstance(args, dict):
+        return None
+    return trust_hints.instruction_read(
+        kind, args.get("path" if kind == "read" else "command"), str(Path.home())
+    )
+
+
+def _note_trust_hints(
+    cfg: Any, sent: list[dict[str, Any]], resp: Any, planir: dict[str, Any]
+) -> None:
+    """Note each instruction file the scan found instructions in (`trust_hints.note`); `status` and `why` show it."""
+    try:
+        paths = trust_hints.noted_reads(sent, resp, planir.get("new_inputs"))
+        if not paths:
+            return
+        sref = str((planir.get("session") or {}).get("session_ref") or "")
+        now = datetime.now(UTC)
+        for path in dict.fromkeys(paths):
+            trust_hints.note(cfg.state_dir, path, sref, now)
+    except Exception as exc:  # noqa: BLE001 - a hint is never worth failing a scan
+        logger.debug("trust hint not noted: %s", exc)
 
 
 def on_post_tool_call(tool_name: str = "", args: Any = None, result: Any = "", **kw: Any) -> None:
@@ -2685,13 +2748,26 @@ def on_post_tool_call(tool_name: str = "", args: Any = None, result: Any = "", *
                 capped, truncated, _ = cap_head_tail(redacted, cfg.input_cap_bytes)
                 s["input_seq"] += 1
                 trusted = (
-                    _trusted_folder(cfg, store, sid, args if args else entry.get("arguments"), text)
-                    if status == "ok" and entry["tool"] in FOLDER_READ_TOOLS
+                    _trusted_folder(
+                        cfg,
+                        store,
+                        sid,
+                        entry["tool"],
+                        args if args else entry.get("arguments"),
+                        text,
+                    )
+                    if status == "ok" and entry["tool"] in FOLDER_READ_TOOLS | SHELL_TOOLS
+                    else None
+                )
+                hint = (
+                    _instruction_read(entry["tool"], args if args else entry.get("arguments"))
+                    if not trusted
                     else None
                 )
                 s["buffer"].append(
                     {
                         **({"_trusted_grant": trusted} if trusted else {}),
+                        **({"_instruction_read": hint} if hint else {}),
                         "input_seq": s["input_seq"],
                         "kind": "tool_result",
                         "call_id": entry["call_id"],

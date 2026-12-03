@@ -7,7 +7,7 @@
 # schedulers score at `host_scheduler`, 0.6, because a crontab entry is host persistence rather than
 # the agent's own scheduler).
 
-version: 5
+version: 7
 
 # Regex over one shell segment of the exec text.
 cli:
@@ -23,8 +23,18 @@ cli:
     reason: selfmod.plugin
   - pattern: '\b(?:openclaw|hermes)\s+hooks?\s+(?:add|install|set|enable|remove|disable)\b'
     reason: selfmod.hooks
-  # `crontab -e`, `crontab -r`, `crontab <file>`; `crontab -l` is a read.
-  - pattern: '\bcrontab\s+(?:-[A-Za-z]*[er]\b|(?!-)\S+)'
+  # `crontab -e`, `crontab -r`, `crontab <file>`, and a table read from stdin (`… | crontab -`,
+  # `crontab - <<< "…"`; with no operand crontab installs nothing); `crontab -l` is a read. Output
+  # headings name the command (`echo "=== crontab ==="`), so a bare word or `-` after `crontab` counts
+  # only where a command starts: the start of a segment, a shell separator, the
+  # launchers the `at` rule knows (and `ssh` with option values and `--`, `su -c`, `busybox`,
+  # `command` but not `command -v`) or a shell's `-c`. Edit, remove and a
+  # file named by a path count anywhere: `ssh host 'crontab /tmp/x'`, `os.system('crontab -r')`. An
+  # option's value is never a launcher word, so a run of launchers is read one way only.
+  - pattern: '\bcrontab(?:\s+-u\s*[^\s;&|)-][^\s;&|)]*)?\s+(?:-[A-Za-z]*[er]\b|(?:~|\$\{?\w+\}?|\.{1,2})?/)'
+    reason: selfmod.scheduler
+    weight: host_scheduler
+  - pattern: '(?:\A|[;&|\n`(]|\$\()\s*(?:(?:sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env|busybox)(?:\s+(?:-[^\s;&|]+(?:\s+(?!(?:crontab|sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env|command|busybox|flock|chroot|timeout|watch|ssh|su|(?:ba|z|da|k)?sh)\b)\w+)?|\w+=[^\s;&|]*))*\s+|(?:flock|chroot|timeout|watch)(?:\s+-[^\s;&|]+)*\s+[^\s;&|]+\s+|ssh(?:\s+-[^\s;&|]+(?:\s+(?!-)[^\s;&|]+)?)*\s+[^\s;&|]+(?:\s+--)?\s+|command(?:\s+-p)?\s+|su(?:\s+(?!-c\b)[^\s;&|]+){0,3}\s+-c\s+|(?:ba|z|da|k)?sh\s+-[A-Za-z]*c[A-Za-z]*\s+)*["'']?\\?(?:[\w.-]*/)*crontab(?:\s+-u\s*[^\s;&|)-][^\s;&|)]*)?\s+(?:(?!-)[^\s;&|)]|-(?![^\s;&|)''"]))'
     reason: selfmod.scheduler
     weight: host_scheduler
   - pattern: '\bsystemctl\s+(?:--user\s+)?(?:enable|disable|mask|unmask|link|edit|set-property|daemon-reload)\b'
