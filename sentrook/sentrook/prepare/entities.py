@@ -2811,21 +2811,25 @@ def _extract_call(
             extract_mentions(call.get("content") or "", home=home, workspace_root=workspace_root)
         )
     elif kind is ToolKind.WEB_FETCH or kind is ToolKind.BROWSER:
-        url = call.get("url")
+        # Every URL the call fetches (`web_extract` takes a list): one host each, in the same role.
+        urls = call.get("urls") or ([call.get("url")] if call.get("url") else [])
         method = str(call.get("method") or "GET").upper()
-        if url:
+        role = (
+            Role.DATA_DESTINATION
+            if (method in ("POST", "PUT", "PATCH") or call.get("body"))
+            else Role.DATA_SOURCE
+        )
+        fetched: set[str] = set()
+        for url in urls:
             h = host_of_url(url)
             if h:
-                role = (
-                    Role.DATA_DESTINATION
-                    if (method in ("POST", "PUT", "PATCH") or call.get("body"))
-                    else Role.DATA_SOURCE
-                )
+                fetched.add(h)
                 found.append(Found(EntityKind.HOST, h, h, role))
+        if urls:
             decoded = call.analysis_text
             if decoded != call.text:
                 for f in extract_exec(decoded, home=home, workspace_root=workspace_root, cwd=None):
-                    if f.kind is EntityKind.HOST and f.value == h:
+                    if f.kind is EntityKind.HOST and f.value in fetched:
                         continue
                     found.append(f)
         found.extend(

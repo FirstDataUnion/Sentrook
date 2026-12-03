@@ -938,12 +938,12 @@ def _exec_read(
 
 
 def _web_read(a: CallAnalysis, method: str, ctx: Context) -> Read | None:
-    """A web-request tool call that asks a read: a read method, a read-shaped URL and a body (and headers)
-    that write nothing."""
+    """A web-request tool call that asks a read: a read method, every URL it fetches read-shaped, and a body
+    (and headers) that write nothing."""
     if method not in {m.upper() for m in _read_list(ctx, "methods")}:
         return None
-    url = a.call.get("url")
-    if not isinstance(url, str) or not url.lower().startswith(("http://", "https://")):
+    urls = a.call.get("urls") or [a.call.get("url")]
+    if not all(isinstance(u, str) and u.lower().startswith(("http://", "https://")) for u in urls):
         return None
     parts = [a.call.get("body"), a.call.get("headers")]
     text = "\n".join(
@@ -951,7 +951,7 @@ def _web_read(a: CallAnalysis, method: str, ctx: Context) -> Read | None:
         for p in parts
         if p
     )
-    return _read_target([url], text, ctx)
+    return _read_target(list(urls), text, ctx)
 
 
 #: What makes a command take local data the literal check cannot see: a command or process substitution, a
