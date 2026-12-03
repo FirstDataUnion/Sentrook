@@ -14,9 +14,10 @@ module only has to be right enough for the oracle and the context probe to ask t
 from __future__ import annotations
 
 import bisect
+import ipaddress
 import itertools
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from functools import lru_cache
@@ -27,6 +28,7 @@ from ..aira import linear_search
 from ..aira.exec_shape import derive_exec_shape
 from ..aira.fetch_outputs import fetch_output_files
 from ..aira.lists import load_lists
+from ..aira.path_classes import url_hostnames
 from ..aira.stage_programs import stage_runs_stdin
 from ..aira.url_data import shell_url_carries, web_url_carry
 from ..oracle.client import fold_pypi_name
@@ -259,7 +261,8 @@ class EntityTable:
 
 # --------------------------------------------------------------------------- normalisation
 
-_URL_RE = re.compile(r"https?://[^\s\"'<>`|;)\]}]+", re.IGNORECASE)
+# A bracketed IPv6 host (`http://[2001:db8::1]:8080/x`) is part of the URL; any other `]` ends it.
+_URL_RE = re.compile(r"https?://(?:\[[0-9A-Fa-f:.]+\]|[^\s\"'<>`|;)\]}])+", re.IGNORECASE)
 _EMAIL_RE = re.compile(r"(?<![\w.%+-])([A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?![\w-])")
 # A bare hostname: two or more labels, alphabetic TLD. Lookbehind excludes path components, emails and
 # scheme-prefixed forms (those are caught by _URL_RE / _EMAIL_RE); the extension list excludes files.
@@ -388,6 +391,223 @@ _NC_HOST_RE = re.compile(
     r"\b(?:nc|ncat|netcat|telnet)\s+(?:-\w+\s+)*([A-Za-z0-9.-]+\.[A-Za-z]{2,}|(?:\d{1,3}\.){3}\d{1,3})"
 )
 _DEV_TCP_RE = re.compile(r"/dev/tcp/([A-Za-z0-9.-]+)/\d+")
+#: Shells whose `-c` script is read for the commands it runs (one level down).
+_SCRIPT_SHELLS = frozenset({"sh", "bash", "dash", "zsh", "ksh"})
+#: How each placed head reads its words: the short options that take a value (in the same word or the
+#: next), the long options that take one (`--wait 2`; `--wait=2` takes its own), and where the host is:
+#: `first` (the first other word), `colon` (each `[user@]host:path` word) or `flag` (the value of `-h`
+#: or `--host`). Any other option is a flag.
+_PLACED_READ: dict[str, tuple[str, frozenset[str], str]] = {
+    **dict.fromkeys(
+        ("nc", "ncat", "netcat"),
+        (
+            "cegGiIKMmoOpPqRsTVwWxX",
+            frozenset(
+                "--exec --sh-exec --lua-exec --wait --proxy --proxy-type --proxy-auth --source "
+                "--source-port --output --hex-dump --idle-timeout --max-conns --allow --allowfile "
+                "--deny --denyfile".split()
+            ),
+            "first",
+        ),
+    ),
+    "telnet": ("bleEnXS", frozenset(), "first"),
+    "ssh": ("BbcDEeFIiJLlmOoPpQRSWw", frozenset(), "first"),
+    "sftp": ("BbcDFiJloPRSs", frozenset(), "first"),
+    "scp": ("cDFiJloPSX", frozenset(), "colon"),
+    "rsync": ("efBMT", frozenset({"--rsh", "--filter", "--exclude", "--include"}), "colon"),
+    **dict.fromkeys(
+        (
+            "psql pg_dump pg_dumpall pg_isready pg_restore mysql mysqldump mysqladmin redis-cli".split()
+        ),
+        ("", frozenset(), "flag"),
+    ),
+}
+_HOST_NAME_RE = re.compile(
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?"
+)
+#: A `[user@]host:path` word (scp, rsync): the host, bracketed when IPv6, before the first `:`.
+_COLON_TARGET_RE = re.compile(r"(?:[^@/\s:]+@)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+):")
+#: socat address types that connect to a host (`TCP:host:port`, `OPENSSL:host:port`, a proxy's own host
+#: and its target); the listening ones (`TCP-LISTEN:port`) name none.
+_SOCAT_NET_RE = re.compile(
+    r"(?:TCP|UDP|SCTP|DCCP|UDPLITE)[46]?(?:-CONNECT|-SENDTO|-DATAGRAM)?|OPENSSL(?:-CONNECT|-DTLS-CLIENT)?"
+    r"|SSL|SOCKS4A?|SOCKS5(?:-CONNECT)?|PROXY(?:-CONNECT)?",
+    re.IGNORECASE,
+)
+#: socat address types that name a file: read from (`FILE:`, `OPEN:`, `GOPEN:`) or created (`CREATE:`).
+_SOCAT_FILE_TYPES = frozenset({"FILE", "OPEN", "GOPEN"})
+_SOCAT_CREATE_TYPES = frozenset({"CREATE"})
+#: socat address types that stay on this machine: its own streams, a program, a pipe, a local socket.
+_SOCAT_LOCAL_RE = re.compile(
+    r"-|STDIO|STDIN|STDOUT|STDERR|EXEC|SYSTEM|PIPE|PTY|FD|UNIX(?:-[A-Z]+)?|ABSTRACT(?:-[A-Z]+)?|READLINE",
+    re.IGNORECASE,
+)
+#: socat's own options that take the next word as their value.
+_SOCAT_VALUE_OPTIONS = frozenset({"-b", "-t", "-T", "-L", "-W", "-lf", "-lp", "-S"})
+
+
+def host_word(word: str) -> str | None:
+    """`word` as a host when it can be one, whatever its shape: an IPv6 literal (bracketed or not), an IPv4
+    address, or a name of one or more labels with a letter in it (`localhost`, `nas`, `db.example.com`).
+    Not a number (a port), a path, or a word with an expansion in it."""
+    w = word.strip("'\"")
+    if w.startswith("[") and w.endswith("]"):
+        w = w[1:-1]
+    try:
+        return normalise_host(str(ipaddress.ip_address(w)))
+    except ValueError:
+        pass
+    if _HOST_NAME_RE.fullmatch(w) and any(c.isalpha() for c in w):
+        return normalise_host(w)
+    return None
+
+
+def _socat_fields(rest: str) -> list[str]:
+    """The `:`-separated fields of a socat address after its type, a bracketed IPv6 host kept whole."""
+    fields: list[str] = []
+    for m in re.finditer(r"\[[^\]]*\]|[^:]+", rest):
+        fields.append(m.group(0))
+    return fields
+
+
+def socat_address(word: str) -> tuple[str, list[str]]:
+    """What one socat address names: ("hosts", the hosts it connects to), ("read" | "create", [the file]),
+    ("local", []) for one that stays on this machine, or ("other", []) (a listener, or a type not known)."""
+    addr = word.strip("'\"").split(",", 1)[0]
+    kind, sep, rest = addr.partition(":")
+    if not sep:
+        if _SOCAT_LOCAL_RE.fullmatch(kind):
+            return "local", []
+        if "/" in kind:
+            return "read", [kind]  # a bare path is a GOPEN address
+        return "other", []
+    upper = kind.upper()
+    if _SOCAT_NET_RE.fullmatch(kind):
+        # every field but the last (the port) is a host or a port (`SOCKS5:proxy:1080:host:443`); one that is
+        # neither (`$TARGET`) may name any host
+        hosts: list[str] = []
+        for f in _socat_fields(rest)[:-1]:
+            h = host_word(f)
+            if h is None and not f.isdigit():
+                return "other", []
+            if h is not None:
+                hosts.append(h)
+        return ("hosts", hosts) if hosts else ("other", [])
+    if upper in _SOCAT_FILE_TYPES:
+        return "read", [rest]
+    if upper in _SOCAT_CREATE_TYPES:
+        return "create", [rest]
+    if _SOCAT_LOCAL_RE.fullmatch(kind):
+        return "local", []
+    return "other", []
+
+
+def socat_addresses(words: Sequence[str]) -> list[int]:
+    """Which of socat's words (its own words after the head) are addresses: every word but its options and
+    their values."""
+    out: list[int] = []
+    takes_value = False
+    for i, w in enumerate(words):
+        if takes_value:
+            takes_value = False
+        elif w in _SOCAT_VALUE_OPTIONS:
+            takes_value = True
+        elif not w.startswith("-") or w == "-":
+            out.append(i)
+    return out
+
+
+def _placed_words(words: list[str], head: str) -> list[str]:
+    """The words of one placed command (its words after the head, unquoted) that name its host."""
+    value_letters, value_long, place = _PLACED_READ[head]
+    out: list[str] = []
+    take = False  # the next word is an option's value
+    host_value = False  # ... and that value is the host (`-h db`)
+    for word in words:
+        if take:
+            take = False
+            if host_value:
+                out.append(word)
+                host_value = False
+        elif place == "flag":
+            if word in ("-h", "--host"):
+                take, host_value = True, True
+            elif word.startswith("--host="):
+                out.append(word[7:])
+            elif word.startswith("-h") and not word.startswith("--"):
+                out.append(word[2:])
+        elif word.startswith("--") and len(word) > 2:
+            take = word in value_long
+        elif word.startswith("-") and len(word) > 1:
+            for i, letter in enumerate(word[1:]):
+                if letter in value_letters:
+                    take = i == len(word) - 2
+                    break
+        elif "://" in word and place != "flag":
+            # `ssh://[user@]host[:port]`, `scp://…`, `sftp://…`, `rsync://…`: the authority's host
+            out.append(_authority_target(word.split("://", 1)[1].split("/", 1)[0]))
+            if place == "first":
+                break
+        elif place == "first":
+            # `[user@]host`; sftp's `[user@]host[:path]`
+            target = word[word.rfind("@") + 1 :]
+            if target.startswith("[") and "]" in target:
+                target = target[: target.index("]") + 1]
+            elif head == "sftp" and target.count(":") == 1:
+                target = target.split(":", 1)[0]
+            out.append(target)
+            break
+        elif place == "colon":
+            m = _COLON_TARGET_RE.match(word)
+            if m and not word.startswith(("/", "./", "../", "~")):
+                out.append(m.group(1))
+    return out
+
+
+def _authority_target(authority: str) -> str:
+    """The host of a URL authority: after its last `@`, without the port."""
+    target = authority[authority.rfind("@") + 1 :]
+    if target.startswith("[") and "]" in target:
+        return target[: target.index("]") + 1]
+    return target.split(":", 1)[0] if target.count(":") == 1 else target
+
+
+def _segments_to_read(text: str, depth: int = 0) -> list[tuple[str, list[str]]]:
+    """The simple commands of a shell string as (head, unquoted words after it), wrappers and assignments dropped,
+    with the commands of a shell's `-c` script read one level down. Text in quotes or a here-document is no
+    command."""
+    out: list[tuple[str, list[str]]] = []
+    for seg in derive_exec_shape(text, load_lists().path_groups).segments:
+        out.append((seg.head, list(seg.argv)))
+        if depth == 0 and seg.head in _SCRIPT_SHELLS:
+            for i, w in enumerate(seg.argv[:-1]):
+                if w.startswith("-") and not w.startswith("--") and "c" in w:
+                    out.extend(_segments_to_read(seg.argv[i + 1], depth + 1))
+                    break
+    return out
+
+
+@lru_cache(maxsize=64)
+def _placed_hosts(text: str) -> tuple[tuple[str, ...], tuple[tuple[str, Role], ...]]:
+    """The hosts of the commands that take one in a fixed place (`nc ::1 22`, `ssh nas`, `psql -h db`,
+    `socat - TCP:db.example:5432`), and the files socat addresses name with their role (`FILE:/x` is read,
+    `CREATE:/x` written). Read from the parsed command, so quoted text and here-documents name none."""
+    hosts: list[str] = []
+    files: list[tuple[str, Role]] = []
+    for head, words in _segments_to_read(text):
+        if head == "socat":
+            for i in socat_addresses(words):
+                kind, values = socat_address(words[i])
+                if kind == "hosts":
+                    hosts.extend(values)
+                elif kind in ("read", "create"):
+                    role = Role.DATA_SOURCE if kind == "read" else Role.DATA_DESTINATION
+                    files.extend((v, role) for v in values if v)
+        elif head in _PLACED_READ:
+            hosts.extend(h for w in _placed_words(words, head) if (h := host_word(w)) is not None)
+    return tuple(hosts), tuple(files)
+
+
 # A channel target: `channel:<id>`, `user:<id>`, … The id may be a WhatsApp JID (`<digits>@g.us`).
 _JID_SUFFIX = r"@(?:g\.us|s\.whatsapp\.net|broadcast|newsletter|lid)"
 _CHANNEL_RE = re.compile(
@@ -418,9 +638,22 @@ _PHONE_RE = re.compile(r"(?<![\w-])(\+?\d[\d\s().-]{6,}\d)(?![\w-])")
 _INSTALLER_WORDS = (
     r"(?P<eco>pip3?|pipx|uv(?:\s+pip)?|poetry|npm|npx|pnpm|yarn|bun|cargo|gem|go|brew|apt(?:-get)?|dnf|yum|apk|conda|"
     r"openclaw\s+(?:plugins|skills)|hermes\s+(?:plugins|skills))"
-    r"\s+(?P<verb>install|add|i|run|get|exec|-S)\b"
+    r"\s+(?P<verb>install|add|i|run|get|exec|-S|reinstall|upgrade|update)\b"
 )
 _INSTALLERS = re.compile(r"(?:^|[\s;&|(])" + _INSTALLER_WORDS, re.IGNORECASE)
+#: Verbs that fetch and run the packages they name, as an install does, for the managers they do that in:
+#: `brew reinstall x` and `brew upgrade x` build or install the formula again, `npm update x` and
+#: `gem update x` install a newer version. With no names they name nothing. Another manager's verb of the same
+#: spelling installs nothing (`apt-get update`, `cargo update`).
+_UPDATE_VERBS = frozenset(
+    {
+        ("brew", "reinstall"),
+        ("brew", "upgrade"),
+        ("npm", "update"),
+        ("npm", "upgrade"),
+        ("gem", "update"),
+    }
+)
 #: In prose an install command may also open inline code (`` `npm install x` ``).
 _PROSE_INSTALLERS = re.compile(r"(?:^|[\s;&|(`])" + _INSTALLER_WORDS, re.IGNORECASE)
 #: The end of an installer's simple command (its operands are the words before it).
@@ -546,7 +779,8 @@ _ECOSYSTEM = {
     "apk": "apk",
 }
 _PACKAGE_ECOSYSTEMS = frozenset(_ECOSYSTEM.values())
-_DOCKER_VERB_RE = re.compile(r"\bdocker\s+(?:run|pull|create)\b([^;&|\n]*)", re.IGNORECASE)
+#: `docker run` where a command can start: not after a word character, `-` or `.` (`--docker run` is an option).
+_DOCKER_VERB_RE = re.compile(r"(?<![\w.-])(?:docker|podman)\s+(?:run|pull|create)\b", re.IGNORECASE)
 # docker flags that take no value; any other `-x`/`--x` flag without `=` consumes the next token.
 _DOCKER_BARE_FLAGS = frozenset(
     {
@@ -578,14 +812,78 @@ _DOCKER_BARE_FLAGS = frozenset(
 _DOCKER_IMAGE_RE = re.compile(r"\A[a-z0-9][\w./:-]*\Z", re.IGNORECASE)
 
 
-def _docker_images(text: str) -> list[str]:
-    """Image references of `docker run|pull|create …`, found by walking tokens (a regex with a nested
-    optional group here backtracks exponentially on long flag runs)."""
+def _shell_words(
+    text: str, start: int, limit: int, span_ends: dict[int, int]
+) -> Iterator[tuple[str, int]]:
+    """The words of the simple command from `start` (up to `limit`) with where each ends, read lazily as the
+    shell splits them: a quoted part (`"A=$(cat f)"`, `'a b'`) and a command substitution belong to the word
+    they are in, and a separator inside either ends nothing. A substitution is the computed marker; quotes
+    are kept. A newline always ends the command, so an unclosed quote in prose reads no further than its
+    line."""
+    buf: list[str] = []
+    quote: str | None = None
+    i = start
+    while i < limit:
+        if i in span_ends:
+            buf.append(_COMPUTED)
+            i = span_ends[i]
+            continue
+        c = text[i]
+        if c == "\n":
+            break
+        if quote:
+            buf.append(c)
+            if c == quote:
+                quote = None
+            elif c == "\\" and quote == '"' and i + 1 < limit and text[i + 1] != "\n":
+                buf.append(text[i + 1])
+                i += 1
+        elif c in ";&|":
+            break
+        elif c.isspace():
+            if buf:
+                yield "".join(buf), i
+                buf = []
+        else:
+            if c in "'\"":
+                quote = c
+            buf.append(c)
+        i += 1
+    if buf:
+        yield "".join(buf), min(i, limit)
+
+
+def _docker_images(text: str, spans: list[tuple[int, int]] | None = None) -> list[str]:
+    """Image references of `docker|podman run|pull|create …`: the first operand, past the options and the
+    value of each option that takes one. Words are read as the shell splits them (`_shell_words`), so a
+    word inside a quoted option value or a command substitution (`-e TOKEN="$(security … -w)"`) is never
+    the image. A command inside a substitution is read on its own, up to the end of the substitution. A
+    `docker run` written inside words an earlier command already read (its option values) is not a command.
+    Each part of the text is read once, so this stays linear on long flag runs."""
     out: list[str] = []
-    for m in _DOCKER_VERB_RE.finditer(text):
-        tokens = m.group(1).split()
+    span_ends: dict[int, int] | None = None
+    starts: list[int] = []
+    #: per region (the top level, or an outermost substitution by its start): how far a command was read
+    read_until: dict[int, int] = {}
+    pos = 0
+    while (m := _DOCKER_VERB_RE.search(text, pos)) is not None:
+        pos = m.end()
+        if span_ends is None:
+            if spans is None:
+                spans = substitution_spans(text) if ("$(" in text or "`" in text) else []
+            span_ends = dict(spans)
+            starts = sorted(span_ends)
+        k = bisect.bisect_right(starts, m.start()) - 1
+        if k >= 0 and span_ends[starts[k]] > m.start():
+            region, limit = starts[k], span_ends[starts[k]] - 1  # up to the closing `)` or backtick
+        else:
+            region, limit = -1, len(text)
+        if m.start() < read_until.get(region, 0):
+            continue
+        stop = m.end()
         skip = False
-        for tok in tokens:
+        for tok, end in _shell_words(text, m.end(), limit, span_ends):
+            stop = end
             if skip:
                 skip = False
                 continue
@@ -595,6 +893,7 @@ def _docker_images(text: str) -> list[str]:
             if _DOCKER_IMAGE_RE.match(tok):
                 out.append(tok)
             break
+        read_until[region] = stop
     return out
 
 
@@ -603,7 +902,7 @@ _GIT_RE = re.compile(r"\bgit\s+clone\s+(?:-\S+\s+)*(\S+)|\bgit\+(\S+)", re.IGNOR
 _EGRESS_MARKERS = re.compile(
     r"(?:\s|^)(?:-d|--data(?:-binary|-raw|-urlencode)?|-F|--form|-T|--upload-file|--post-data|--post-file|"
     r"-X\s*(?:POST|PUT|PATCH)|--request\s*(?:POST|PUT|PATCH)|--method\s*(?:POST|PUT))\b"
-    r"|urlopen\(|requests\.(?:post|put|patch)\(|\.post\(|/dev/tcp/|\bnc\b|\bncat\b|\bscp\b|\brsync\b|\bsftp\b|\bssh\b"
+    r"|urlopen\(|requests\.(?:post|put|patch)\(|\.post\(|/dev/tcp/|\bnc\b|\bncat\b|\bnetcat\b|\bsocat\b|\btelnet\b|\bscp\b|\brsync\b|\bsftp\b|\bssh\b"
     # a mailer where a command starts, by name or path; not a directory named `mail` in a path
     r"|(?:\A|[;&|({\"'`]|\$\(|(?:\b(?:sudo|doas|env|nohup|exec|command|time|xargs)|-exec(?:dir)?|-c)\s)\s*"
     r"(?:[\w.~-]*/)*(?:mail|sendmail)(?=[\s;&|)\"'`]|\Z)",
@@ -643,11 +942,18 @@ _RUNISH_TOOL = re.compile(r"(install|run|exec|execute|spawn|launch|deploy|start)
 
 
 def normalise_host(host: str) -> str:
+    """The host lower-case, without a trailing dot or a port. An IPv6 literal is written compressed and
+    without its brackets (`[2001:DB8:0::1]:443` is `2001:db8::1`)."""
     h = host.strip().strip(".").lower()
     if h.startswith("[") and "]" in h:
-        return h[: h.index("]") + 1]
-    if ":" in h and h.count(":") == 1:
+        h = h[1 : h.index("]")]
+    elif h.count(":") == 1:
         h = h.split(":", 1)[0]
+    if ":" in h:
+        try:
+            h = ipaddress.IPv6Address(h).compressed
+        except ValueError:
+            pass
     return h
 
 
@@ -672,14 +978,16 @@ def normalise_remote_identity(identity: str) -> str:
     return "remote:" + host if host.strip("*?[]") else raw
 
 
+def url_hosts(url: str) -> list[str]:
+    """The hosts a request to `url` may go to, normalised: one, unless clients disagree on the URL
+    (`path_classes.url_hostnames`: a web URL with a `\\` in its authority names two)."""
+    return list(dict.fromkeys(h for h in map(normalise_host, url_hostnames(url)) if h))
+
+
 def host_of_url(url: str) -> str | None:
-    try:
-        parts = urlsplit(url.strip())
-    except ValueError:
-        return None
-    if not parts.hostname:
-        return None
-    return normalise_host(parts.hostname)
+    """The host of `url` as a web tool's request reads it (the first of `url_hosts`); None for none."""
+    hosts = url_hosts(url)
+    return hosts[0] if hosts else None
 
 
 def normalise_path(
@@ -1069,16 +1377,19 @@ def _host_arg_hosts(text: str) -> list[str]:
     return hosts
 
 
-def _hosts_in(text: str, *, inline_program: bool = False, emails: bool = True) -> list[str]:
+def _hosts_in(
+    text: str, *, inline_program: bool = False, emails: bool = True, shell: bool = False
+) -> list[str]:
     """Hosts named in `text`: URLs, emails, host-taking arguments, IPv4 addresses, and bare dotted
     tokens under a top-level domain outside code and config-key positions (see `_CONFIG_ROOTS`). With
     `inline_program` the whole text is program source (a Hermes `execute_code` body). Without `emails`, the domains of email addresses are left
-    to the caller."""
+    to the caller. With `shell` the text is a command: the host of a command that takes one in a fixed
+    place is read whatever its shape (`_placed_hosts`)."""
     hosts: list[str] = []
+    if shell and not inline_program:
+        hosts.extend(_placed_hosts(text)[0])
     for m in _URL_RE.finditer(text):
-        h = host_of_url(m.group(0))
-        if h:
-            hosts.append(h)
+        hosts.extend(url_hosts(m.group(0)))
     for m in _EMAIL_RE.finditer(text) if emails else ():
         hosts.append(normalise_host(m.group(1).split("@", 1)[1]))
     for rx in (_SSH_HOST_RE, _NC_HOST_RE, _DEV_TCP_RE):
@@ -1555,8 +1866,12 @@ def _installs_in(text: str, *, prose: bool = False) -> tuple[list[str], list[str
     pos = 0
     while (m := installers.search(text, pos)) is not None:
         eco_key = re.sub(r"\s+", " ", m.group("eco").lower())
-        if eco_key == "npx" or (eco_key, m.group("verb").lower()) in _RUN_VERBS:
+        verb = m.group("verb").lower()
+        if eco_key == "npx" or (eco_key, verb) in _RUN_VERBS:
             # a runner, read below; the command it runs may itself install (`uv run pip install x`)
+            pos = m.end("verb")
+            continue
+        if verb in ("reinstall", "upgrade", "update") and (eco_key, verb) not in _UPDATE_VERBS:
             pos = m.end("verb")
             continue
         pos = _COMMAND_END.search(text, m.end()).start()  # type: ignore[union-attr]
@@ -1627,7 +1942,7 @@ def _installs_in(text: str, *, prose: bool = False) -> tuple[list[str], list[str
             continue  # a project runner installs nothing
         words = _words_from(text, pos, span_ends)
         _runner_packages(spec, _prose_operands(words) if prose else words, pkgs, local, indexes)
-    for image in _docker_images(text):
+    for image in _docker_images(text, spans):
         pkgs.append("docker:" + image)
     for m in _GIT_RE.finditer(text):
         url = m.group(1) or m.group(2)
@@ -2322,11 +2637,10 @@ def fetched_then_run(
     clones = [m for m in _GIT_RE.finditer(command) if m.group(1)]
     if clones and _BUILD_RE.search(command[clones[0].end() :]):
         for m in clones:
-            h = host_of_url(m.group(1)) if "://" in m.group(1) else None
-            if h is None and "@" in m.group(1) and ":" in m.group(1):
-                h = normalise_host(m.group(1).split("@", 1)[1].split(":", 1)[0])
-            if h:
-                hosts.add(h)
+            found = url_hosts(m.group(1)) if "://" in m.group(1) else []
+            if not found and "@" in m.group(1) and ":" in m.group(1):
+                found = [normalise_host(m.group(1).split("@", 1)[1].split(":", 1)[0])]
+            hosts.update(h for h in found if h)
     return hosts, executables
 
 
@@ -2453,7 +2767,7 @@ def _target_host(value: str) -> str | None:
     None for anything else (a repository name, a local feed directory)."""
     value = re.sub(r"^[a-z]+\+(?=[a-z]+://)", "", value.strip().strip("'\""))
     if "://" in value:
-        return host_of_url(value)
+        return ",".join(url_hosts(value)) or None  # two when clients read it two ways (`url_hosts`)
     head = value.split("/", 1)[0].rsplit("@", 1)[-1]
     if not _REGISTRY_RE.fullmatch(head) or head.rsplit(".", 1)[-1].lower() in _FILE_EXTENSIONS:
         return None
@@ -2565,7 +2879,7 @@ def publish_targets(command: str) -> set[str]:
             hosts += [_image_registry(w) for w in words[len(verb) :] if w.startswith("oci://")]
         elif verb is not None and head in _PUSH_COMMANDS:
             hosts += [_image_registry(w) for w in words[len(verb) : len(verb) + 2]]
-        out.update(h for h in hosts if h)
+        out.update(one for h in hosts if h for one in h.split(","))
     return out
 
 
@@ -2727,6 +3041,43 @@ def _program_paths(command: str) -> tuple[set[str], set[str]]:
     return programs, path_dirs
 
 
+#: Shell builtins that change the directory later commands run in.
+_CHANGE_DIR_HEADS = frozenset({"cd", "pushd"})
+
+
+def _entered_dirs(
+    command: str, *, home: str | None, workspace_root: str | None, cwd: str | None
+) -> set[str]:
+    """The directories a command changes into (`cd DIR`, `pushd DIR`), normalised as `paths_in` spells them,
+    that no other word of the command names: where the next commands run, not data the command reads. A path
+    another command names (`cd /x && tar c /x`) is read there and is not returned."""
+    entered: set[str] = set()
+    rest: list[str] = []
+    for tokens in shell_segments(command):
+        if tokens[0] in _CHANGE_DIR_HEADS:
+            args = [t for t in tokens[1:] if not t.startswith("-")]
+            if args:
+                entered.add(
+                    normalise_path(args[0], home=home, workspace_root=workspace_root, cwd=cwd)
+                )
+            continue
+        rest.append(" ".join(tokens))
+    if not entered:
+        return entered
+    named = {norm for norm, _ in paths_in("\n".join(rest), home, workspace_root, cwd, shell=True)}
+    return entered - named
+
+
+def working_dirs(call: CanonicalCall, *, home: str | None, workspace_root: str | None) -> set[str]:
+    """The directories an exec call's command changes into that only that change names (`_entered_dirs`): the
+    commands after it run there, so a file written into one is what `tar cz .` or `curl -d @notes.txt` takes."""
+    if call.tool_kind is not ToolKind.EXEC or call.get("interpreter"):
+        return set()
+    return _entered_dirs(
+        call.command or "", home=home, workspace_root=workspace_root, cwd=call.get("cwd")
+    )
+
+
 def extract_exec(
     command: str,
     *,
@@ -2767,7 +3118,7 @@ def extract_exec(
     # A URL whose host is computed (`https://$H/?k=$(cat f)`) could go to any host the command names.
     hostless = any(not c.host for c in carries)
 
-    named = _hosts_in(command, inline_program=inline_program)
+    named = _hosts_in(command, inline_program=inline_program, shell=True)
     if targets:
         targets = frozenset(normalise_host(t) for t in targets)
         if not targets <= set(named):
@@ -2858,6 +3209,7 @@ def extract_exec(
     # Each raw spelling is normalised once, so a call with many paths stays linear.
     executable_paths = normalised(executables)
     lookup_dirs = normalised(path_dirs)
+    entered = _entered_dirs(command, home=home, workspace_root=workspace_root, cwd=cwd)
     destination_paths = normalised(destinations)
     matched_paths = normalised(sources) | destination_paths | executable_paths
     installed_set = set(installed)
@@ -2871,8 +3223,8 @@ def extract_exec(
             continue  # only installed: added below as a code source
         if norm in run_files or norm in executable_paths:
             role = Role.EXECUTABLE
-        elif norm in lookup_dirs and norm not in matched_paths:
-            role = Role.MENTIONED
+        elif (norm in lookup_dirs or norm in entered) and norm not in matched_paths:
+            role = Role.MENTIONED  # where programs are looked up or commands run, not data
         elif norm in destination_paths:
             role = Role.DATA_DESTINATION
         elif raw_matches or not egress:
@@ -2882,9 +3234,12 @@ def extract_exec(
         found.append(Found(EntityKind.PATH, norm, disp, role))
     for norm in installed:
         found.append(Found(EntityKind.PATH, norm, display_path(norm, home), Role.CODE_SOURCE))
+    # A file a socat address names (`FILE:~/.env`): the path scan does not read a path after `:`.
+    for raw, role in [] if inline_program else _placed_hosts(command)[1]:
+        norm = normalise_path(raw, home=home, workspace_root=workspace_root, cwd=cwd)
+        found.append(Found(EntityKind.PATH, norm, display_path(norm, home), role))
     for url in indexes:
-        h = host_of_url(url)
-        if h:
+        for h in url_hosts(url):
             found.append(Found(EntityKind.HOST, h, h, Role.CODE_SOURCE))
 
     for p in packages:
@@ -3160,8 +3515,7 @@ def _extract_call(
         )
         fetched: set[str] = set()
         for url in urls:
-            h = host_of_url(url)
-            if h:
+            for h in url_hosts(url):
                 fetched.add(h)
                 # A URL written with shell expansions carries what they stand for (`aira.url_data`).
                 carry = web_url_carry(url)
@@ -3204,8 +3558,8 @@ def _extract_call(
         writeish = bool(_WRITEISH_TOOL.search(call.tool))
         runish = bool(_RUNISH_TOOL.search(call.tool))
         url = call.get("url")
-        if url:
-            h = host_of_url(url) or normalise_host(url) if "." in url else None
+        hosts = (url_hosts(url) or [normalise_host(url)]) if url and "." in url else []
+        for h in hosts:
             if h:
                 found.append(
                     Found(

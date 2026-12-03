@@ -28,6 +28,10 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             item.add_marker(pytest.mark.timing)
 
 
+#: The salt the harness pins for each test's install: the shared id-refs fixture's.
+TEST_SALT = "golden-salt"
+
+
 class FakeScanner:
     """Risk from markers in the command; 500 when the command says FAIL; FLOOR enforces a review
     below the review line."""
@@ -162,6 +166,9 @@ def harness(tmp_path, monkeypatch):
             }
 
     ctx = Ctx()
+    # The install salt is pinned (the id-refs fixture's), so tests know every session ref, the fixtures' too.
+    (tmp_path / "sentrook").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "sentrook" / "salt").write_text(TEST_SALT)
     plugin.register(ctx)
     fake.ctx = ctx
     fake.dir = tmp_path

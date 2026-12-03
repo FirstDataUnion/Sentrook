@@ -26,6 +26,7 @@ from plugin.planir import (
     relevant_grants,
     session_ref,
 )
+from plugin.tests.conftest import TEST_SALT
 
 from .conftest import refusals
 
@@ -34,8 +35,8 @@ from .conftest import refusals
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "grants"
 NOW = datetime(2026, 10, 29, 12, 0, tzinfo=UTC)
 CMD = "/sentrook {}".format
-S1 = session_ref("S1")
-S2 = session_ref("S2")
+S1 = session_ref("S1", TEST_SALT)
+S2 = session_ref("S2", TEST_SALT)
 NOTE = " Cron jobs, subagents and other chats need a --persistent grant (add --expires to end it)."
 
 

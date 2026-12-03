@@ -165,6 +165,10 @@ REASONS: dict[str, ReasonText | None] = {
     ),
     "cap.attended_owner": None,
     "cap.local_code": None,
+    "cap.owner_asked_retry": ReasonText(
+        "you asked for it again after it was stopped, so you are asked, not blocked",
+        "you asked for it again after it was stopped, so you are asked, not blocked",
+    ),
     "cap.unanswered_retry": None,
     "code.decode_to_shell": ReasonText(
         "it decodes hidden code and runs it",
