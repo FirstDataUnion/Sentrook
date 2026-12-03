@@ -260,6 +260,25 @@ _HOST_PORT = re.compile(
 _AFTER_HOST = re.compile(r"[/?#]")
 
 
+#: Storage buckets, by URL scheme: the host the provider serves a bucket on (`{bucket}` its name). Sentrook reads a copy
+#: into `s3://b` as a send to `b.s3.amazonaws.com`, so a destination grant written as `s3://b` is stored as that host:
+#: it covers that bucket, and no other.
+BUCKET_HOSTS = {"s3": "{bucket}.s3.amazonaws.com", "gs": "{bucket}.storage.googleapis.com"}
+#: A bucket's name, as both providers allow it.
+_BUCKET_NAME = re.compile(r"[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?", re.IGNORECASE | re.ASCII)
+
+
+def bucket_of(pattern: str) -> str | None:
+    """The bucket a destination pattern names as its host (`b.s3.amazonaws.com` is `b`), or None."""
+    pat = pattern.strip().lower()
+    for form in BUCKET_HOSTS.values():
+        suffix = form.replace("{bucket}", "")
+        if pat.endswith(suffix):
+            bucket = pat[: -len(suffix)]
+            return bucket if _BUCKET_NAME.fullmatch(bucket) else None
+    return None
+
+
 class HostForm(NamedTuple):
     """A destination or provider pattern as Sentrook can match it (`host_form`)."""
 
@@ -270,6 +289,9 @@ class HostForm(NamedTuple):
     refusal: str = ""
     #: For a path refused, the pattern to write instead.
     write: str = ""
+    #: Which of `grants.HOST_FORM_NOTES` tells the owner what was stored: `destination_bucket` for a bucket, "" for the
+    #: kind's own.
+    note: str = ""
 
 
 def host_form(kind: str, pattern: str) -> HostForm:
@@ -278,8 +300,9 @@ def host_form(kind: str, pattern: str) -> HostForm:
     `homeassistant.home.arpa:8123` would cover nothing: it is stored as `homeassistant.home.arpa`, and
     `https://mcp.example.com` as a provider as `remote:mcp.example.com`. A scheme is dropped only for `WEB_SCHEMES`. A
     path or query after the host is refused, since the host alone covers more than was written; so is a destination URL
-    with another scheme (`s3://bucket`), and a URL whose host is not written out (a user name, a wildcard, an IPv6
-    address). A wildcard host, and without a scheme a name with no dot other
+    with another scheme (`ftp://host`), and a URL whose host is not written out (a user name, a wildcard, an IPv6
+    address). A bucket URL (`s3://bucket`, `gs://bucket`) is stored as the host the bucket is served on
+    (`BUCKET_HOSTS`). A wildcard host, and without a scheme a name with no dot other
     than `localhost` (`telegram:-100123`, a chat platform and an id), are kept as written, as is any other pattern."""
     pat = pattern.strip()
     if kind == "provider":
@@ -290,6 +313,8 @@ def host_form(kind: str, pattern: str) -> HostForm:
         rest = url.group(2)
     elif kind == "destination":
         url = _URL.fullmatch(pat)
+        if url and url.group(1).lower() in BUCKET_HOSTS:
+            return _bucket_form(pattern, url.group(1), url.group(2))
         if url and url.group(1).lower() not in WEB_SCHEMES:
             return HostForm(pattern, "destination_scheme")
         rest = url.group(2) if url else pat
@@ -309,6 +334,19 @@ def host_form(kind: str, pattern: str) -> HostForm:
     if tail not in ("", "/"):
         return HostForm(pattern, f"{kind}_path", stored)
     return HostForm(stored)
+
+
+def _bucket_form(pattern: str, scheme: str, rest: str) -> HostForm:
+    """A destination written as a bucket URL (`s3://b`, `gs://b`): stored as the host the provider serves the bucket
+    on. A key or prefix after the bucket is refused as a path, and a bucket not written out (a wildcard) as a
+    scheme."""
+    bucket, slash, key = rest.partition("/")
+    if not _BUCKET_NAME.fullmatch(bucket):
+        return HostForm(pattern, "destination_scheme")
+    host = BUCKET_HOSTS[scheme.lower()].replace("{bucket}", bucket.lower())
+    if key:
+        return HostForm(pattern, "destination_path", host)
+    return HostForm(host, note="destination_bucket")
 
 
 def destination_ok(pattern: str) -> bool:

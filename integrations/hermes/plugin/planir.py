@@ -23,6 +23,7 @@ from . import build, host_turns, owner_hint, trust
 from .config import (
     TOO_BROAD,
     PluginConfig,
+    bucket_of,
     destination_ok,
     grant_too_broad,
     nothing_literal,
@@ -344,6 +345,9 @@ def _destination_forms(pattern: str, platform: str | None) -> list[tuple[str, bo
     if bare_id:
         forms += [(prefix + bare_id, True) for prefix in _CHANNEL_PREFIXES]
         forms.append((json.dumps(bare_id), True))
+    # A bucket's host: the call names the bucket (`s3://b/key`, `--bucket b`), not the host.
+    if bucket := bucket_of(pattern):
+        forms.append((bucket, False))
     return forms
 
 

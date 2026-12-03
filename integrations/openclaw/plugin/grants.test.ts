@@ -654,7 +654,7 @@ for (const c of HOST_FORMS.cases) {
     const want = c.stored ?? c.typed;
     assert.deepEqual(parsed, { kind: c.kind, pattern: want, scope: "persistent" });
     assert.equal((change as any).entry.pattern, want);
-    const note = HOST_FORMS.notes[c.kind].replace("{stored}", `\`${want}\``);
+    const note = HOST_FORMS.notes[c.note ?? c.kind].replace("{stored}", `\`${want}\``);
     assert.ok(reply.endsWith(c.stored ? `(persistent). ${note}` : "(persistent)."), reply);
   });
 
