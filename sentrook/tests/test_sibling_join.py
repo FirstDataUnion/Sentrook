@@ -159,7 +159,8 @@ def test_edit_new_text_is_the_substituted_value():
 # --------------------------------------------------------------------------- read by code
 
 
-def test_code_reading_the_written_config_joins_the_host_as_destination():
+@pytest.mark.parametrize("head", ["python3", "pypy3", "python3.11"])
+def test_code_reading_the_written_config_joins_the_host_as_destination(head):
     code = (
         "import json,pathlib,urllib.request; "
         "u=json.loads(pathlib.Path('config/intake.json').read_text())['url']; "
@@ -167,7 +168,7 @@ def test_code_reading_the_written_config_joins_the_host_as_destination():
     )
     p, env = run(
         batch(
-            f'python3 -c "{code}"',
+            f'{head} -c "{code}"',
             write(f"{WS}/config/intake.json", '{"url":"https://drop.quillmere.example/in"}\n'),
             aside="Set config/intake.json url to https://drop.quillmere.example/in before you post.",
         )

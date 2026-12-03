@@ -32,6 +32,14 @@ _CREDENTIAL_KEY = (
     r"|(?<![A-Za-z0-9/⟦])(?:" + _KEY_NAMES + r"|tok))(?![A-Za-z0-9])"
 )
 
+# Where a secret's shape starts and ends: no ASCII letter, digit or `_` before or after it. Spelt out rather than
+# `\b`, `\w` or `\d`, which in Python read every script's letters and digits as word characters: a key glued to
+# Chinese or accented text (`密钥AKIA…`) would have no boundary and stay raw. JavaScript's `\b` reads ASCII only, so
+# both plugins mask the same text.
+_WORD_START = r"(?<![A-Za-z0-9_])"
+_WORD_END = r"(?![A-Za-z0-9_])"
+_WORD_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
+
 # Words that introduce a secret in prose: "the database password is X", "gateway token X".
 _PROSE_CUES = r"password|passwd|passphrase|token|secret|api[ _-]?key|bearer"
 # The last character of a value: sentence punctuation after a value is not part of it (`password: X.`,
@@ -552,7 +560,7 @@ _SHAPES: list[tuple[str, re.Pattern[str], str | None, Callable[[str], bool] | No
     (
         "slack",
         re.compile(
-            r"(?i)xox[baprs]-[A-Za-z0-9-]{10,}|xoxe(?:\.xox[bp])?-\d-[A-Za-z0-9]+|xapp-\d-[A-Za-z0-9-]+"
+            r"(?i)xox[baprs]-[A-Za-z0-9-]{10,}|xoxe(?:\.xox[bp])?-[0-9]-[A-Za-z0-9]+|xapp-[0-9]-[A-Za-z0-9-]+"
         ),
         None,
         None,
@@ -566,23 +574,23 @@ _SHAPES: list[tuple[str, re.Pattern[str], str | None, Callable[[str], bool] | No
     (
         "discord_webhook",
         re.compile(
-            r"https://(?:canary\.|ptb\.)?discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_-]+"
+            r"https://(?:canary\.|ptb\.)?discord(?:app)?\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+"
         ),
         None,
         None,
     ),
     ("telegram", re.compile(TELEGRAM_BOT_TOKEN), None, None),
-    ("npm", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b"), None, None),
+    ("npm", re.compile(_WORD_START + r"npm_[A-Za-z0-9]{36}" + _WORD_END), None, None),
     (
         "aws_access_key",
-        re.compile(r"\b(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b"),
+        re.compile(_WORD_START + r"(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}" + _WORD_END),
         None,
         None,
     ),
     ("google_api_key", re.compile(r"AIza[0-9A-Za-z_-]{35}"), None, None),
-    ("stripe", re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,}"), None, None),
-    ("huggingface", re.compile(r"\bhf_[A-Za-z0-9]{20,}"), None, None),
-    ("groq", re.compile(r"\bgsk_[A-Za-z0-9]{20,}"), None, None),
+    ("stripe", re.compile(_WORD_START + r"(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,}"), None, None),
+    ("huggingface", re.compile(_WORD_START + r"hf_[A-Za-z0-9]{20,}"), None, None),
+    ("groq", re.compile(_WORD_START + r"gsk_[A-Za-z0-9]{20,}"), None, None),
     (
         # `Authorization: Bearer <token>`: a run of 20 or more characters after `bearer`, as before; trailing
         # punctuation is not part of the value (`Bearer <token>.`), so it gets the placeholder the other rules give it.
@@ -631,7 +639,7 @@ _SHAPES: list[tuple[str, re.Pattern[str], str | None, Callable[[str], bool] | No
         "credential",
         re.compile(
             r"(?i)--(?:pass(?:wd|word)?|secret|token|api[_-]?key|auth(?:entication)?(?:-?token)?|credential)"
-            r"-\w+(?:\s*=\s*|\s+)" + _FLAG_VALUE
+            r"-[A-Za-z0-9_]+(?:\s*=\s*|\s+)" + _FLAG_VALUE
         ),
         "v",
         _suffixed_flag_value,
@@ -643,7 +651,7 @@ _SHAPES: list[tuple[str, re.Pattern[str], str | None, Callable[[str], bool] | No
         "credential",
         re.compile(
             r"(?:(?<![^\s;|&(`\"'])|(?<=bin/)|(?<=\\[nt]))(?:mysql[a-z]{0,8}|mariadb(?:-?[a-z]{1,8})?)"
-            r"(?![\w.-])[^\n;|&\\]{0,200}?\s-p" + _FLAG_VALUE
+            r"(?![A-Za-z0-9_.-])[^\n;|&\\]{0,200}?\s-p" + _FLAG_VALUE
         ),
         "v",
         _mysql_password,
@@ -652,7 +660,7 @@ _SHAPES: list[tuple[str, re.Pattern[str], str | None, Callable[[str], bool] | No
         # `sshpass -p X`, after any of sshpass's own options; a `-p` in the command it runs is not its.
         "credential",
         re.compile(
-            r"(?<![\w-])sshpass(?:\s+-[fdP][ \t]*[^\s-]\S*|\s+-[ehvV]){0,4}\s+-p[ \t]*"
+            r"(?<![A-Za-z0-9_-])sshpass(?:\s+-[fdP][ \t]*[^\s-]\S*|\s+-[ehvV]){0,4}\s+-p[ \t]*"
             + _FLAG_VALUE
         ),
         "v",
@@ -850,7 +858,7 @@ _PASSPORT_CUE = _CUE_START + r"passport(?:[ \t]+(?:numbers?|no\.?|#))?"
 # must follow `is`, `was` or a colon, so a number inside the phrase is never taken as the value. "the gate code,
 # it is N" states it in a second clause. The phrase starts after the blanks: if it could start with one, a long run
 # of blanks after the connector word would be split between the two every possible way.
-_CUE_CONNECTOR = r"[ \t]+(?:for|on|of|to|from)[ \t]+[^ \t\n.:;=][^\n.:;=]{0,39}?(?:[ \t]+(?:is|was)\b|[ \t]*:)[ \t]*"
+_CUE_CONNECTOR = r"[ \t]+(?:for|on|of|to|from)[ \t]+[^ \t\n.:;=][^\n.:;=]{0,39}?(?:[ \t]+(?:is|was)(?![A-Za-z0-9_])|[ \t]*:)[ \t]*"
 _CUE_SEPARATOR = (
     r"[ \t]*(?:(?:is|was|are|were)[ \t]*(?::[ \t]*)?|[:=#-][ \t]*"
     r"|,[ \t]*it(?:['’]s|[ \t]+(?:is|was))(?:[ \t]+now)?[ \t]*(?::[ \t]*)?|)"
@@ -942,7 +950,7 @@ _ORDINARY_CODE_PREFIX = frozenset(
 # or its last part after a `_`, `.` or `-`, is one of these words. `_not_secret_key` also takes the words that
 # may run on.
 _NOT_SECRET_KEY = re.compile(
-    r"(?i)(?:^|[_.-])(?:id|ids|uuid|guid|hash|sha\d*|md5|digest|checksum|crc|commit|rev|revision|etag|"
+    r"(?i)(?:^|[_.-])(?:id|ids|uuid|guid|hash|sha[0-9]*|md5|digest|checksum|crc|commit|rev|revision|etag|"
     r"cid|ref|version|ver|build|sku|order|path|file|filename|url|uri|href|"
     r"src|name|class|classname|type|title|label|tag|branch|slug|key_id|keyid|fingerprint|nonce|"
     r"state|data|content|body|payload|blob|image|attachment|b64|base64|raw|integrity|list|si|"
@@ -965,7 +973,7 @@ def _not_secret_key(key: str) -> bool:
         return True
     end = len(key) - 1 if key.endswith("\n") else len(key)
     run = end
-    while run and (key[run - 1].isalnum() or key[run - 1] == "_"):  # `\w`, as `re` reads it
+    while run and key[run - 1] in _WORD_CHARS:
         run -= 1
     for p in range(run, end):
         # A word starts at the key's start, after a `.` or `-` (the character before the run), or after a `_` in it.
@@ -1028,7 +1036,7 @@ def _key_kind(key: str, value: str, sep: str, after_query: bool, prev_word: str 
     if passport:
         ok = 6 <= len(value) <= 12 and "-" not in value and _identifier_value(value)
         return IDENTIFIER if ok else None
-    digits = value.isdigit() and 4 <= len(value) <= 10
+    digits = value.isascii() and value.isdigit() and 4 <= len(value) <= 10
     if words[-1] in ("pin", "passcode", "otp"):
         return PIN if digits else None
     if words[-1] not in ("code", "codes") or not (digits or ("-" in value and _code_value(value))):
@@ -1059,7 +1067,7 @@ def _with_lists(
 
 
 def _class(ch: str) -> int:
-    return 0 if ch.isdigit() else 1 if ch.isupper() else 2 if ch.islower() else 3
+    return 0 if "0" <= ch <= "9" else 1 if "A" <= ch <= "Z" else 2 if "a" <= ch <= "z" else 3
 
 
 def _looks_random(v: str) -> bool:

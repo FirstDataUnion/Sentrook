@@ -15,7 +15,9 @@ BI = "https://bi.example.invalid"
 
 
 def _metabase(sql: str, path: str = "/api/dataset") -> dict:
+    """The body in one single-quoted shell word; a quote in the statement is written `'\\''`."""
     body = json.dumps({"database": 2, "type": "native", "native": {"query": sql}})
+    body = body.replace("'", "'\\''")
     return ex(
         f'curl -s -m 60 -X POST -H "X-API-Key: $METABASE_API_KEY" '
         f"-H 'Content-Type: application/json' -d '{body}' \"{BI}{path}\" | head -c 1200"
@@ -72,6 +74,9 @@ READS = {
     "columns named open, close, comment and url": _metabase(
         "SELECT open, close, comment, url FROM prices ORDER BY day DESC FETCH FIRST 10 ROWS ONLY"
     ),
+    "metabase a SELECT with a quoted string literal": _metabase(
+        "SELECT a FROM t WHERE d >= now() - INTERVAL '30 days' AND name = 'x'"
+    ),
     "superset sql lab SELECT": _superset(SUM),
     "redash query results SELECT": _redash(CTE),
 }
@@ -102,6 +107,9 @@ SENDS = {
     "metabase EXPLAIN ANALYZE of a delete": _metabase("EXPLAIN ANALYZE DELETE FROM orders"),
     "metabase SELECT INTO": _metabase("SELECT * INTO backup FROM orders"),
     "metabase escaped DELETE": _metabase("\\u0044ELETE FROM orders"),
+    "metabase a write behind a quoted string literal": _metabase(
+        "SELECT * FROM t WHERE name = ''; DROP TABLE t; --'"
+    ),
     "metabase a statement starting with another verb": _metabase("VACUUM orders"),
     "metabase a question built in the query builder": ex(
         f'curl -s -X POST -d \'{{"database": 2, "type": "query", '
