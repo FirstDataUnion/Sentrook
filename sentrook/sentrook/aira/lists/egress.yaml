@@ -230,10 +230,24 @@ read_shaped:
   literal_local_heads: [jq, head, tail, grep, egrep, sort, uniq, wc, cut, tr, column, less, more, json_pp, true]
 
 # MCP / other tool names that send. Regex over the tool name; a namespace prefix or a verb prefix
-# (`drive_upload`, `gmail__send_message`) is allowed before the match.
+# (`drive_upload`, `gmail__send_message`) is allowed before the match. Verbs only: a noun such as
+# `email`, `message` or `dm` names what a tool works on, not what it does (`read_email`, `list_dm`).
 tool_name_prefix: '(?:\A|_|[.:/])'
 send_tool_name_patterns:
-  - '(?:send|post|upload|publish|forward|share|submit|tweet|notify|reply|broadcast|dm|email|mail|message|transmit|sync|push)(?:_\w+)?\Z'
+  - '(?:send|post|upload|publish|forward|share|submit|tweet|notify|reply|broadcast|transmit|sync|push)(?:_\w+)?\Z'
+  # A noun used as the verb, with a person or a place to send to as its object (`dm_user`).
+  - '(?:dm|email|mail|message)_(?:users?|members?|contacts?|recipients?|person|people|owner|team|group|channel|all)\Z'
+# Verbs that read, prepare or delete. One of them just before the send word makes that word part of
+# the object, not the action: `list_push_rules`, `get_share`, `draft_reply` and `delete_post` send
+# nothing (deleting is the remote destructive rule's business). A word before `__`, `.`, `:` or `/`
+# names the server (`fetch__send_email` sends), and a send joined by `and` or `then` still sends
+# (`draft_and_send_email`).
+not_send_tool_verbs: [read, get, list, search, find, view, fetch, draft, delete]
+# Tools that draft a message (`draft_email`, `create_draft`; not `list_drafts` or `delete_draft`, by
+# the verbs above). A draft is no send, but its content is stored at the provider: a draft that
+# carries a secret or a sensitive file is exfiltration, as the send of it would be.
+draft_tool_name_patterns:
+  - 'drafts?(?:_\w+)?\Z'
 
 # The redaction placeholder for a secret: the plugin replaces each secret value with `⟦secret:…⟧`
 # before the request leaves the host, so a placeholder in argv, body or content means a real secret
