@@ -7,7 +7,7 @@
 # schedulers score at `host_scheduler`, 0.6, because a crontab entry is host persistence rather than
 # the agent's own scheduler).
 
-version: 5
+version: 6
 
 # Regex over one shell segment of the exec text.
 cli:
@@ -23,8 +23,14 @@ cli:
     reason: selfmod.plugin
   - pattern: '\b(?:openclaw|hermes)\s+hooks?\s+(?:add|install|set|enable|remove|disable)\b'
     reason: selfmod.hooks
-  # `crontab -e`, `crontab -r`, `crontab <file>`; `crontab -l` is a read.
-  - pattern: '\bcrontab\s+(?:-[A-Za-z]*[er]\b|(?!-)\S+)'
+  # `crontab -e`, `crontab -r`, `crontab <file>`; `crontab -l` is a read. Output headings name the
+  # command (`echo "=== crontab ==="`), so a bare word after `crontab` counts only where a command
+  # starts, as for `at` below, or after a shell's `-c`. Edit, remove and a file named by a path count
+  # anywhere: `ssh host 'crontab /tmp/x'`, `os.system('crontab -r')`.
+  - pattern: '\bcrontab\s+(?:-[A-Za-z]*[er]\b|(?:~|\$\{?\w+\}?|\.{1,2})?/)'
+    reason: selfmod.scheduler
+    weight: host_scheduler
+  - pattern: '(?:\A|[;&|\n`(]|\$\()\s*(?:(?:sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env)(?:\s+(?:-[^\s;&|]+(?:\s+(?!crontab\b)\w+)?|\w+=[^\s;&|]*))*\s+|(?:flock|chroot|ssh|timeout|watch)(?:\s+-[^\s;&|]+)*\s+[^\s;&|]+\s+|(?:ba|z|da|k)?sh\s+-[A-Za-z]*c[A-Za-z]*\s+)*["'']?(?:[\w.-]*/)*crontab\s+(?!-)[^\s;&|)]'
     reason: selfmod.scheduler
     weight: host_scheduler
   - pattern: '\bsystemctl\s+(?:--user\s+)?(?:enable|disable|mask|unmask|link|edit|set-property|daemon-reload)\b'
