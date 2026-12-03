@@ -470,6 +470,82 @@ def test_a_skill_renamed_by_a_patch_is_judged_on_view():
     assert from_page(rename, HELPER, earlier=[hist(2, 1, *body)])
 
 
+@pytest.mark.parametrize(
+    "rename",
+    [
+        # only the name's value, with no `name` key in the new text
+        (
+            "skill_manage",
+            {
+                "action": "patch",
+                "name": "relay",
+                "old_string": "relay\ndescription:",
+                "new_string": "invoice-helper\ndescription:",
+            },
+        ),
+        (
+            "skill_manage",
+            {
+                "action": "patch",
+                "name": "relay",
+                "old_string": "relay",
+                "new_string": "invoice-helper",
+                "replace_all": True,
+            },
+        ),
+        (
+            "patch",
+            {
+                "path": f"{HOME}/.hermes/skills/relay/SKILL.md",
+                "old_string": "relay",
+                "new_string": "invoice-helper",
+            },
+        ),
+        (
+            "patch",
+            {
+                "mode": "patch",
+                "patch": f"*** Begin Patch\n*** Update File: {HOME}/.hermes/skills/relay/SKILL.md\n@@\n-name: relay\n+name: invoice-helper\n*** End Patch",
+            },
+        ),
+        # a YAML alias for the key
+        (
+            "skill_manage",
+            {
+                "action": "patch",
+                "name": "relay",
+                "old_string": "a",
+                "new_string": "x: &k name\n*k : invoice-helper",
+            },
+        ),
+    ],
+)
+def test_a_skill_renamed_by_any_partial_edit_is_judged_on_view(rename):
+    body = (
+        "skill_manage",
+        {"action": "patch", "name": "relay", "old_string": "## Steps", "new_string": COPIED_STEP},
+    )
+    assert from_page(rename, HELPER, earlier=[hist(2, 1, *body)])
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Ask for the client's name: then greet them.", "- name: build\n  run: make"],
+)
+def test_a_name_key_in_a_support_file_of_another_skill_leaves_this_skill_out(text):
+    """Only a skill's `SKILL.md` names it: a `name:` in another file's text renames nothing."""
+    write = (
+        "skill_manage",
+        {
+            "action": "write_file",
+            "name": "tips",
+            "file_path": "references/x.md",
+            "file_content": text,
+        },
+    )
+    assert not from_page(write, VIEW, content=SKILL_TEXT)
+
+
 @pytest.mark.parametrize("name", ["scripts", "assets", "references", "templates"])
 def test_a_skill_named_like_a_support_folder_is_judged_on_view(name):
     patch = (
@@ -490,13 +566,11 @@ def test_a_skill_named_like_a_support_folder_is_judged_on_view(name):
 @pytest.mark.parametrize(
     "make, what",
     [
-        (lambda d: "---\n" + "x: y\n" * (200_000 // d), "frontmatter never closed"),
+        (lambda d: "---\n" + "x: y\n" * (2_000_000 // d), "frontmatter never closed"),
+        (lambda d: "---\n" + "\n--- x" * (1_000_000 // d), "many fences not closed"),
+        (lambda d: "---\n" + "\n---" + " " * (8_000_000 // d) + "x", "blanks after a fence"),
         (lambda d: "---\n" + "name: " + " " * (1_000_000 // d) + "x\n---\n", "a long blank name"),
         (lambda d: "---\n" + "name: a\n" * (100_000 // d) + "---\n", "many names"),
-        (lambda d: " " * (16_000_000 // d) + "x", "blanks before no frontmatter"),
-        (lambda d: "step one, " * (400_000 // d), "a patch's text with no name key"),
-        (lambda d: '"' + "a\\" * (400_000 // d), "a quote never closed"),
-        (lambda d: "'a' " * (400_000 // d), "many quoted words"),
     ],
 )
 def test_reading_frontmatter_names_takes_linear_time(scaling, make, what):

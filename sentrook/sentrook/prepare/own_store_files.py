@@ -31,8 +31,9 @@ folder lays them out (`view_paths`: `~/.hermes/skills/<name>/SKILL.md` and the `
 the skill's name. Hermes finds a skill by its folder's name, its category path, the `name:` its frontmatter gives, or
 a file `<name>.md` anywhere in the library, so a change records each of these it may make: a write by file the
 folders the file lies in (less the support folders every skill has, `SUPPORT_DIRS`) and a skill file's own name, a
-write by name (`skill_manage`) each folder of its name or category path, and any write of skill text the name its
-frontmatter gives. A view whose arguments name no skill that can be placed keeps exposure. `skills_list` shows every
+write by name (`skill_manage`) each folder of its name or category path, and a write of a whole `SKILL.md` the name
+its frontmatter gives (`skill_file_writes`). An edit of part of a `SKILL.md` may rename its skill in a way its text
+does not show, so it counts as a change of every skill. A view whose arguments name no skill that can be placed keeps exposure. `skills_list` shows every
 skill's name and description, so every change that may reach a skill also records `ANY_SKILL`, and the listing keeps
 exposure when the token holds it or a history step that ran and may have changed a skill is not the agent's own.
 
@@ -186,11 +187,6 @@ def skill_name_keys(name: Any) -> list[str]:
 
 #: The fence that ends a skill's frontmatter, as Hermes reads it.
 _FRONTMATTER_END = re.compile(r"\n---\s*\n")
-#: A `name` key in written skill text that is not whole frontmatter (a patch's new text): it may rename the skill.
-#: Any key quoted with an escape in it may spell `name` too.
-_NAME_KEY = re.compile(
-    r"(?:^|[\s{,\[])[\"']?name[\"']?\s*:|[\"'][^\"'\n\\]*\\[^\"'\n]*[\"']\s*:", re.MULTILINE
-)
 
 
 def _frontmatter(text: str) -> dict[Any, Any] | None:
@@ -217,22 +213,75 @@ def _frontmatter(text: str) -> dict[Any, Any] | None:
 
 
 def frontmatter_names(texts: list[str]) -> tuple[list[str], bool]:
-    """The names written skill text gives its skill (its frontmatter's `name`, by which Hermes finds the skill
-    whatever its folder is called), and whether the text may name a skill in a way not read here: a `name` key
-    outside whole frontmatter (a patch that renames the skill), or a name that is not a plain value."""
+    """The names whole `SKILL.md` texts give their skill (the frontmatter's `name`, by which Hermes finds the skill
+    whatever its folder is called), and whether one gives a name not read for certain (not a plain value)."""
     names: list[str] = []
     unread = False
     for t in texts:
         fm = _frontmatter(t)
-        if fm is None:
-            unread = unread or bool(_NAME_KEY.search(t))
-            continue
-        name = fm.get("name")
+        name = fm.get("name") if fm else None
         if isinstance(name, str | int | float) and not isinstance(name, bool) and str(name).strip():
             names.append(str(name).strip())
         elif name is not None:
             unread = True
     return names, unread
+
+
+#: The file whose frontmatter names a skill: Hermes reads a skill's name only from its `SKILL.md`.
+SKILL_FILE = "SKILL.md"
+#: Skill tool actions that write a skill's whole `SKILL.md` (`content`), and those that change no `SKILL.md`.
+_WHOLE_SKILL_ACTIONS = frozenset({"create", "edit"})
+_NO_SKILL_FILE_ACTIONS = frozenset({"delete", "remove_file"})
+_V4A_ACTION = re.compile(
+    r"^\*\*\* (Update|Add|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.MULTILINE
+)
+
+
+def _is_skill_file(path: Any) -> bool:
+    return isinstance(path, str) and path.strip().rstrip("/").rsplit("/", 1)[-1] == SKILL_FILE
+
+
+def skill_file_writes(call: CanonicalCall, args: dict[str, Any]) -> tuple[list[str], bool]:
+    """How a host write may change the name a skill is found by: the whole `SKILL.md` texts it writes (whose
+    frontmatter names the skill), and whether it edits part of a `SKILL.md` (a patch, a V4A update), which may
+    rename the skill in a way its text does not show (only the name's value, a YAML alias)."""
+    whole: list[str] = []
+    partial = False
+    if call.tool in FILE_WRITE_TOOLS:
+        if call.path:
+            if _is_skill_file(call.path):
+                if call.tool == "write_file":
+                    whole += _texts(args)
+                else:
+                    partial = True
+        else:
+            body = "\n".join(_texts(args))
+            files = [
+                (m.group(1) or "Move", m.group(2) or m.group(3)) for m in _V4A_ACTION.finditer(body)
+            ]
+            skill = [action for action, p in files if _is_skill_file(p)]
+            if skill == ["Add"] and len(files) == 1:
+                whole.append("\n".join(ln[1:] for ln in body.splitlines() if ln.startswith("+")))
+            elif skill and set(skill) != {"Delete"}:
+                partial = True
+    elif call.tool == SKILL_TOOL:
+        nested = args.get("operations")
+        ops = nested if isinstance(nested, list) and nested else [args]
+        for op in ops:
+            if not isinstance(op, dict):
+                continue
+            action = str(op.get("action") or "").strip().lower()
+            file_path = op.get("file_path")
+            if action in _NO_SKILL_FILE_ACTIONS:
+                continue
+            if isinstance(file_path, str) and file_path.strip() and not _is_skill_file(file_path):
+                continue  # a support file: no skill's name
+            text = op.get("file_content") if action == "write_file" else op.get("content")
+            if action in (*_WHOLE_SKILL_ACTIONS, "write_file") and isinstance(text, str):
+                whole.append(text)
+            else:
+                partial = True
+    return whole, partial
 
 
 def _store_path(raw: str, *, home: str | None, workspace_root: str | None) -> str | None:
@@ -418,11 +467,15 @@ def store_write(
     that may reach a skill also carries `ANY_SKILL`."""
     write = _store_write(call, host=host, home=home, workspace_root=workspace_root)
     if write is not None and any(_skill_key(k, home) for k in write.keys):
-        # the skill may be found by the name its written frontmatter gives; a name not read for certain may be any
-        names, unread = frontmatter_names(write.texts)
-        keys = [k for n in names for k in skill_name_keys(n)]
-        if unread:
-            keys.append(f"store:{SKILL}")
+        # the skill may be found by the name a whole `SKILL.md` it writes gives; an edit of part of one, or a name not
+        # read for certain, may give it any name
+        keys: list[str] = []
+        if host:
+            whole, partial = skill_file_writes(call, call.raw if isinstance(call.raw, dict) else {})
+            names, unread = frontmatter_names(whole)
+            keys = [k for n in names for k in skill_name_keys(n)]
+            if partial or unread:
+                keys.append(f"store:{SKILL}")
         for k in [*keys, ANY_SKILL]:
             if k not in write.keys:
                 write.keys.append(k)
