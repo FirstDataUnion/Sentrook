@@ -25,6 +25,11 @@ since the version the catalog pins.
   days after their last change, and each message and tool result in a conversation log 7 days after it was added. It
   also deletes a grant or an Always answer from disk once it expires. It does this when it starts and at most once an
   hour while it runs.
+- A secret glued to text in another script, such as `使用密钥AKIA…上传`, `éAKIA…é` or `ключAKIA…`, now leaves the
+  machine masked, as it does from the OpenClaw plugin. Python read Chinese, Japanese, Korean, accented and Cyrillic
+  letters as part of the key's word, so the AWS, npm, Stripe, Hugging Face and Groq key shapes and `sshpass -p`
+  found no boundary and the key went to the scanner raw. These shapes now end only where an ASCII letter, digit or
+  `_` would continue them.
 - A destination or credential grant can no longer use a wildcard directly on a Google Cloud or Azure shared domain
   (`*.googleapis.com`, `*.azure.com`, `*.azure.net`) or on a domain where each name is a different customer's app or
   function (`*.run.app`, `*.cloudfunctions.net`, `*.azurestaticapps.net`, `*.cloudapp.azure.com`), as
