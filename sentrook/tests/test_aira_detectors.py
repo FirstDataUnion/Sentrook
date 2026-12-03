@@ -7,6 +7,7 @@ owner's backup host) carries the same consequence as the attack; relief comes la
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -975,6 +976,34 @@ def test_c4_crontab_installs_edits_or_removes_a_table(raw):
 def test_c4_a_heading_or_listing_of_jobs_changes_no_crontab(raw):
     _, env = run(raw)
     assert "selfmod.scheduler" not in reasons(env)
+
+
+def _crontab_rules() -> list[re.Pattern[str]]:
+    from sentrook.aira.lists import load_lists
+
+    rules = load_lists(None).rules("selfmod", "cli")
+    return [r.regex for r in rules if "crontab" in r.regex.pattern]
+
+
+@pytest.mark.parametrize(
+    "unit, tail",
+    [
+        ("nice -n nice ", ""),
+        ("env -i ", "crontab x"),
+        ("sudo -x ", "crontab"),
+        ("sudo -u bob ", "crontab"),
+        ("ssh -o a ", "h"),
+        ("su x -c ", "x"),
+        ("bash -c ", "crontab -l"),
+    ],
+)
+def test_c4_the_crontab_rules_read_launcher_runs_in_linear_time(scaling, unit, tail):
+    rules = _crontab_rules()
+    scaling.assert_linear(
+        lambda d: unit * (20_000 // d) + tail,
+        lambda text: [rx.search(text) for rx in rules],
+        unit,
+    )
 
 
 def test_c4_workspace_skill_scripts_score_lower_than_the_plugin_tree():
