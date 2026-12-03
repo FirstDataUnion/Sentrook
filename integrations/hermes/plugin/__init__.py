@@ -671,13 +671,16 @@ def _scan_one(
         kw=kw,
         cfg=cfg,
         redactor=redactor,
+        salt=store.salt(),
         sid=sid,
         sess=sess,
         turn=turn,
         facts=facts,
         env=env,
         host_cfg=host_cfg,
-        grants=grants.effective(cfg, store.load_grants(), datetime.now(UTC), session_ref(sid)),
+        grants=grants.effective(
+            cfg, store.load_grants(), datetime.now(UTC), session_ref(sid, store.salt())
+        ),
         self_edit=self_edit,
         # The background review's calls serve the owner's last request, not a turn of their own.
         request_turn=last_request if skill_review.in_background_review() else None,
@@ -1248,6 +1251,11 @@ def _own_tool(tool_name: str) -> bool:
     return getattr(entry, "handler", None) is handler
 
 
+def _session_ref_here(sid: str) -> str:
+    """The session's `session_ref` under this install's salt, for a handler with no store at hand."""
+    return session_ref(sid, _state(_load()[0])[0].salt())
+
+
 def _unchecked_key(sid: str, args: Any) -> str:
     return sid + "\n" + json.dumps(proposals.check(args), sort_keys=True, default=str)
 
@@ -1264,7 +1272,7 @@ def _tool_refused(
         traffic.write(
             {
                 "kind": _TOOL_RECORD[tool],
-                "session_ref": session_ref(sid),
+                "session_ref": _session_ref_here(sid),
                 "outcome": "refused",
                 "reason": reason,
                 **({"items": _items_asked(args)} if tool == proposals.TOOL else {}),
@@ -1294,6 +1302,7 @@ def _own_tool_gate(kw: dict[str, Any]) -> dict[str, Any] | None:
                 kw=kw,
                 cfg=cfg,
                 redactor=Redactor("standard", store.salt()),
+                salt=store.salt(),
                 sid=sid,
                 sess=sess,
                 turn=turn,
@@ -1370,7 +1379,7 @@ def report_handler(
         traffic.write(
             {
                 "kind": "setup_report",
-                "session_ref": session_ref(sid),
+                "session_ref": _session_ref_here(sid),
                 "outcome": "answered",
                 "days": days,
             }
@@ -1398,7 +1407,7 @@ def propose_handler(
             return setup_report.REFUSAL
         checked = proposals.check(args)
         unchecked = _proposal_unchecked.pop(_unchecked_key(sid, args), True)
-        ref = session_ref(sid)
+        ref = _session_ref_here(sid)
         text, logged = proposals.propose(
             cfg.state_dir, checked, ref, datetime.now(UTC), commands.CMD, unchecked=unchecked
         )
@@ -2532,7 +2541,7 @@ def on_post_approval_response(**kw: Any) -> None:
         remembered = (
             _remember(cfg, traffic, review, answer_key)
             if approved and choice in _ALWAYS and not review.get("on_error")
-            else _remember(cfg, traffic, review, answer_key, session=session_ref(sid))
+            else _remember(cfg, traffic, review, answer_key, session=session_ref(sid, store.salt()))
             if approved and choice in _SESSION and not review.get("on_error")
             else None
         )
@@ -2662,7 +2671,9 @@ def _trusted_folder(
     path, shown = read
     live = [
         (g["_id"], g["pattern"])
-        for g in grants.effective(cfg, store.load_grants(), datetime.now(UTC), session_ref(sid))
+        for g in grants.effective(
+            cfg, store.load_grants(), datetime.now(UTC), session_ref(sid, store.salt())
+        )
         if g.get("kind") == "folder" and isinstance(g.get("_id"), str)
     ]
     if not live:

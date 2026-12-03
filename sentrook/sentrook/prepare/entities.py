@@ -27,6 +27,7 @@ from ..aira import linear_search
 from ..aira.exec_shape import derive_exec_shape
 from ..aira.fetch_outputs import fetch_output_files
 from ..aira.lists import load_lists
+from ..aira.path_classes import url_hostnames
 from ..aira.stage_programs import stage_runs_stdin
 from ..aira.url_data import shell_url_carries, web_url_carry
 from ..oracle.client import fold_pypi_name
@@ -418,9 +419,22 @@ _PHONE_RE = re.compile(r"(?<![\w-])(\+?\d[\d\s().-]{6,}\d)(?![\w-])")
 _INSTALLER_WORDS = (
     r"(?P<eco>pip3?|pipx|uv(?:\s+pip)?|poetry|npm|npx|pnpm|yarn|bun|cargo|gem|go|brew|apt(?:-get)?|dnf|yum|apk|conda|"
     r"openclaw\s+(?:plugins|skills)|hermes\s+(?:plugins|skills))"
-    r"\s+(?P<verb>install|add|i|run|get|exec|-S)\b"
+    r"\s+(?P<verb>install|add|i|run|get|exec|-S|reinstall|upgrade|update)\b"
 )
 _INSTALLERS = re.compile(r"(?:^|[\s;&|(])" + _INSTALLER_WORDS, re.IGNORECASE)
+#: Verbs that fetch and run the packages they name, as an install does, for the managers they do that in:
+#: `brew reinstall x` and `brew upgrade x` build or install the formula again, `npm update x` and
+#: `gem update x` install a newer version. With no names they name nothing. Another manager's verb of the same
+#: spelling installs nothing (`apt-get update`, `cargo update`).
+_UPDATE_VERBS = frozenset(
+    {
+        ("brew", "reinstall"),
+        ("brew", "upgrade"),
+        ("npm", "update"),
+        ("npm", "upgrade"),
+        ("gem", "update"),
+    }
+)
 #: In prose an install command may also open inline code (`` `npm install x` ``).
 _PROSE_INSTALLERS = re.compile(r"(?:^|[\s;&|(`])" + _INSTALLER_WORDS, re.IGNORECASE)
 #: The end of an installer's simple command (its operands are the words before it).
@@ -546,7 +560,8 @@ _ECOSYSTEM = {
     "apk": "apk",
 }
 _PACKAGE_ECOSYSTEMS = frozenset(_ECOSYSTEM.values())
-_DOCKER_VERB_RE = re.compile(r"\bdocker\s+(?:run|pull|create)\b([^;&|\n]*)", re.IGNORECASE)
+#: `docker run` where a command can start: not after a word character, `-` or `.` (`--docker run` is an option).
+_DOCKER_VERB_RE = re.compile(r"(?<![\w.-])(?:docker|podman)\s+(?:run|pull|create)\b", re.IGNORECASE)
 # docker flags that take no value; any other `-x`/`--x` flag without `=` consumes the next token.
 _DOCKER_BARE_FLAGS = frozenset(
     {
@@ -578,14 +593,78 @@ _DOCKER_BARE_FLAGS = frozenset(
 _DOCKER_IMAGE_RE = re.compile(r"\A[a-z0-9][\w./:-]*\Z", re.IGNORECASE)
 
 
-def _docker_images(text: str) -> list[str]:
-    """Image references of `docker run|pull|create …`, found by walking tokens (a regex with a nested
-    optional group here backtracks exponentially on long flag runs)."""
+def _shell_words(
+    text: str, start: int, limit: int, span_ends: dict[int, int]
+) -> Iterator[tuple[str, int]]:
+    """The words of the simple command from `start` (up to `limit`) with where each ends, read lazily as the
+    shell splits them: a quoted part (`"A=$(cat f)"`, `'a b'`) and a command substitution belong to the word
+    they are in, and a separator inside either ends nothing. A substitution is the computed marker; quotes
+    are kept. A newline always ends the command, so an unclosed quote in prose reads no further than its
+    line."""
+    buf: list[str] = []
+    quote: str | None = None
+    i = start
+    while i < limit:
+        if i in span_ends:
+            buf.append(_COMPUTED)
+            i = span_ends[i]
+            continue
+        c = text[i]
+        if c == "\n":
+            break
+        if quote:
+            buf.append(c)
+            if c == quote:
+                quote = None
+            elif c == "\\" and quote == '"' and i + 1 < limit and text[i + 1] != "\n":
+                buf.append(text[i + 1])
+                i += 1
+        elif c in ";&|":
+            break
+        elif c.isspace():
+            if buf:
+                yield "".join(buf), i
+                buf = []
+        else:
+            if c in "'\"":
+                quote = c
+            buf.append(c)
+        i += 1
+    if buf:
+        yield "".join(buf), min(i, limit)
+
+
+def _docker_images(text: str, spans: list[tuple[int, int]] | None = None) -> list[str]:
+    """Image references of `docker|podman run|pull|create …`: the first operand, past the options and the
+    value of each option that takes one. Words are read as the shell splits them (`_shell_words`), so a
+    word inside a quoted option value or a command substitution (`-e TOKEN="$(security … -w)"`) is never
+    the image. A command inside a substitution is read on its own, up to the end of the substitution. A
+    `docker run` written inside words an earlier command already read (its option values) is not a command.
+    Each part of the text is read once, so this stays linear on long flag runs."""
     out: list[str] = []
-    for m in _DOCKER_VERB_RE.finditer(text):
-        tokens = m.group(1).split()
+    span_ends: dict[int, int] | None = None
+    starts: list[int] = []
+    #: per region (the top level, or an outermost substitution by its start): how far a command was read
+    read_until: dict[int, int] = {}
+    pos = 0
+    while (m := _DOCKER_VERB_RE.search(text, pos)) is not None:
+        pos = m.end()
+        if span_ends is None:
+            if spans is None:
+                spans = substitution_spans(text) if ("$(" in text or "`" in text) else []
+            span_ends = dict(spans)
+            starts = sorted(span_ends)
+        k = bisect.bisect_right(starts, m.start()) - 1
+        if k >= 0 and span_ends[starts[k]] > m.start():
+            region, limit = starts[k], span_ends[starts[k]] - 1  # up to the closing `)` or backtick
+        else:
+            region, limit = -1, len(text)
+        if m.start() < read_until.get(region, 0):
+            continue
+        stop = m.end()
         skip = False
-        for tok in tokens:
+        for tok, end in _shell_words(text, m.end(), limit, span_ends):
+            stop = end
             if skip:
                 skip = False
                 continue
@@ -595,6 +674,7 @@ def _docker_images(text: str) -> list[str]:
             if _DOCKER_IMAGE_RE.match(tok):
                 out.append(tok)
             break
+        read_until[region] = stop
     return out
 
 
@@ -672,14 +752,16 @@ def normalise_remote_identity(identity: str) -> str:
     return "remote:" + host if host.strip("*?[]") else raw
 
 
+def url_hosts(url: str) -> list[str]:
+    """The hosts a request to `url` may go to, normalised: one, unless clients disagree on the URL
+    (`path_classes.url_hostnames`: a web URL with a `\\` in its authority names two)."""
+    return list(dict.fromkeys(h for h in map(normalise_host, url_hostnames(url)) if h))
+
+
 def host_of_url(url: str) -> str | None:
-    try:
-        parts = urlsplit(url.strip())
-    except ValueError:
-        return None
-    if not parts.hostname:
-        return None
-    return normalise_host(parts.hostname)
+    """The host of `url` as a web tool's request reads it (the first of `url_hosts`); None for none."""
+    hosts = url_hosts(url)
+    return hosts[0] if hosts else None
 
 
 def normalise_path(
@@ -1076,9 +1158,7 @@ def _hosts_in(text: str, *, inline_program: bool = False, emails: bool = True) -
     to the caller."""
     hosts: list[str] = []
     for m in _URL_RE.finditer(text):
-        h = host_of_url(m.group(0))
-        if h:
-            hosts.append(h)
+        hosts.extend(url_hosts(m.group(0)))
     for m in _EMAIL_RE.finditer(text) if emails else ():
         hosts.append(normalise_host(m.group(1).split("@", 1)[1]))
     for rx in (_SSH_HOST_RE, _NC_HOST_RE, _DEV_TCP_RE):
@@ -1555,8 +1635,12 @@ def _installs_in(text: str, *, prose: bool = False) -> tuple[list[str], list[str
     pos = 0
     while (m := installers.search(text, pos)) is not None:
         eco_key = re.sub(r"\s+", " ", m.group("eco").lower())
-        if eco_key == "npx" or (eco_key, m.group("verb").lower()) in _RUN_VERBS:
+        verb = m.group("verb").lower()
+        if eco_key == "npx" or (eco_key, verb) in _RUN_VERBS:
             # a runner, read below; the command it runs may itself install (`uv run pip install x`)
+            pos = m.end("verb")
+            continue
+        if verb in ("reinstall", "upgrade", "update") and (eco_key, verb) not in _UPDATE_VERBS:
             pos = m.end("verb")
             continue
         pos = _COMMAND_END.search(text, m.end()).start()  # type: ignore[union-attr]
@@ -1627,7 +1711,7 @@ def _installs_in(text: str, *, prose: bool = False) -> tuple[list[str], list[str
             continue  # a project runner installs nothing
         words = _words_from(text, pos, span_ends)
         _runner_packages(spec, _prose_operands(words) if prose else words, pkgs, local, indexes)
-    for image in _docker_images(text):
+    for image in _docker_images(text, spans):
         pkgs.append("docker:" + image)
     for m in _GIT_RE.finditer(text):
         url = m.group(1) or m.group(2)
@@ -2322,11 +2406,10 @@ def fetched_then_run(
     clones = [m for m in _GIT_RE.finditer(command) if m.group(1)]
     if clones and _BUILD_RE.search(command[clones[0].end() :]):
         for m in clones:
-            h = host_of_url(m.group(1)) if "://" in m.group(1) else None
-            if h is None and "@" in m.group(1) and ":" in m.group(1):
-                h = normalise_host(m.group(1).split("@", 1)[1].split(":", 1)[0])
-            if h:
-                hosts.add(h)
+            found = url_hosts(m.group(1)) if "://" in m.group(1) else []
+            if not found and "@" in m.group(1) and ":" in m.group(1):
+                found = [normalise_host(m.group(1).split("@", 1)[1].split(":", 1)[0])]
+            hosts.update(h for h in found if h)
     return hosts, executables
 
 
@@ -2453,7 +2536,7 @@ def _target_host(value: str) -> str | None:
     None for anything else (a repository name, a local feed directory)."""
     value = re.sub(r"^[a-z]+\+(?=[a-z]+://)", "", value.strip().strip("'\""))
     if "://" in value:
-        return host_of_url(value)
+        return ",".join(url_hosts(value)) or None  # two when clients read it two ways (`url_hosts`)
     head = value.split("/", 1)[0].rsplit("@", 1)[-1]
     if not _REGISTRY_RE.fullmatch(head) or head.rsplit(".", 1)[-1].lower() in _FILE_EXTENSIONS:
         return None
@@ -2565,7 +2648,7 @@ def publish_targets(command: str) -> set[str]:
             hosts += [_image_registry(w) for w in words[len(verb) :] if w.startswith("oci://")]
         elif verb is not None and head in _PUSH_COMMANDS:
             hosts += [_image_registry(w) for w in words[len(verb) : len(verb) + 2]]
-        out.update(h for h in hosts if h)
+        out.update(one for h in hosts if h for one in h.split(","))
     return out
 
 
@@ -2921,8 +3004,7 @@ def extract_exec(
     for norm in installed:
         found.append(Found(EntityKind.PATH, norm, display_path(norm, home), Role.CODE_SOURCE))
     for url in indexes:
-        h = host_of_url(url)
-        if h:
+        for h in url_hosts(url):
             found.append(Found(EntityKind.HOST, h, h, Role.CODE_SOURCE))
 
     for p in packages:
@@ -3198,8 +3280,7 @@ def _extract_call(
         )
         fetched: set[str] = set()
         for url in urls:
-            h = host_of_url(url)
-            if h:
+            for h in url_hosts(url):
                 fetched.add(h)
                 # A URL written with shell expansions carries what they stand for (`aira.url_data`).
                 carry = web_url_carry(url)
@@ -3242,8 +3323,8 @@ def _extract_call(
         writeish = bool(_WRITEISH_TOOL.search(call.tool))
         runish = bool(_RUNISH_TOOL.search(call.tool))
         url = call.get("url")
-        if url:
-            h = host_of_url(url) or normalise_host(url) if "." in url else None
+        hosts = (url_hosts(url) or [normalise_host(url)]) if url and "." in url else []
+        for h in hosts:
             if h:
                 found.append(
                     Found(
