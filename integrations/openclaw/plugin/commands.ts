@@ -339,7 +339,7 @@ function trustText(ctx: CommandContext, kind: "chat" | "user", rest: string): st
 
 /** The `session_ref` of the session the command was sent from; null when there is none. */
 function refOf(ctx: CommandContext): string | null {
-  return ctx.session ? sessionRef(ctx.session) : null;
+  return ctx.session ? sessionRef(ctx.session, new Store(configOf(ctx).stateDir).salt()) : null;
 }
 
 function configOf(ctx: CommandContext): PluginConfig {

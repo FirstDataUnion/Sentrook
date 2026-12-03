@@ -408,7 +408,7 @@ const plugin = {
       [proposals.TOOL, "setup_proposal"],
     ]);
     const ownRecord = (tool: string, sid: string, outcome: string, extra: Json) =>
-      traffic.write({ kind: OWN_RECORD.get(tool)!, session_ref: sessionRef(sid), outcome, ...extra });
+      traffic.write({ kind: OWN_RECORD.get(tool)!, session_ref: sessionRef(sid, store.salt()), outcome, ...extra });
     const itemsAsked = (params: unknown): Json => {
       const items = params && typeof params === "object" ? (params as any).items : undefined;
       return { items: Array.isArray(items) ? items.length : 0 };
@@ -488,7 +488,7 @@ const plugin = {
         inputs: proposals.check,
         answer: (sid, params, unchecked) => {
           const { cfg } = loadConfig();
-          return proposals.propose(cfg.stateDir, proposals.check(params), sessionRef(sid), new Date(), CMD, proposals.newId, unchecked);
+          return proposals.propose(cfg.stateDir, proposals.check(params), sessionRef(sid, store.salt()), new Date(), CMD, proposals.newId, unchecked);
         },
       },
     ];
@@ -571,7 +571,7 @@ const plugin = {
       const filePath = [p?.path, p?.file_path, p?.filePath].find((v) => typeof v === "string" && v !== "");
       if (typeof filePath !== "string" || !seen) return null;
       const live = grants
-        .effective(cfg, store.loadGrants(), new Date(), sessionRef(sid))
+        .effective(cfg, store.loadGrants(), new Date(), sessionRef(sid, store.salt()))
         .filter((g) => g.kind === "folder" && typeof g._id === "string")
         .map((g): [string, string] => [g._id!, g.pattern]);
       if (!live.length) return null;
@@ -962,6 +962,7 @@ const plugin = {
             hostConfig: hostConfig(),
             cfg,
             redactor: createRedactor("standard", store.salt()),
+            salt: store.salt(),
             event,
             ctx,
             sid,
@@ -1016,7 +1017,7 @@ const plugin = {
           agentId: ctx?.agentId,
           hostConfig: hostConfig(),
           history: sess.history,
-          sessionRef: sessionRef(sid),
+          sessionRef: sessionRef(sid, store.salt()),
           openclawDir: ocDir,
         });
         return g ? [g] : [];
@@ -1063,6 +1064,7 @@ const plugin = {
         hostConfig: hostConfig(),
         cfg,
         redactor,
+        salt: store.salt(),
         event,
         ctx,
         sid,
@@ -1071,7 +1073,7 @@ const plugin = {
         assistant: store.loadAssistant(ctx?.sessionKey),
         parents: store.parents(),
         grants: [
-          ...grants.effective(cfg, store.loadGrants(), new Date(), sessionRef(sid)),
+          ...grants.effective(cfg, store.loadGrants(), new Date(), sessionRef(sid, store.salt())),
           ...jobDeliveryGrant(run, ctx, sess, sid, event?.params),
         ],
         hostVersion,

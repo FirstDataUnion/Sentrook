@@ -30,8 +30,10 @@ import { bindingProblem, callCwd, callPlatform, providerFor, relevantGrants, ses
 const FIXTURES = fileURLToPath(new URL("../../fixtures/grants/", import.meta.url));
 const NOW = new Date("2026-10-29T12:00:00Z");
 const CMD = (s: string) => `/sentrook-${s}`;
-const S1 = sessionRef("S1");
-const S2 = sessionRef("S2");
+/** The install salt each test pins (the id-refs fixture's), so the session refs below, and the fixtures', are known. */
+const TEST_SALT = "golden-salt";
+const S1 = sessionRef("S1", TEST_SALT);
+const S2 = sessionRef("S2", TEST_SALT);
 const NOTE = " Cron jobs, subagents and other chats need a --persistent grant (add --expires to end it).";
 const golden = (name: string) =>
   readFileSync(path.join(FIXTURES, name), "utf8").replace(/\n+$/, "").replaceAll("{bind}", "/sentrook-bind");
@@ -54,6 +56,8 @@ let scans: any[] = [];
 beforeEach(() => {
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
   const dir = mkdtempSync(path.join(tmpdir(), "sentrook-grants-"));
+  mkdirSync(path.join(dir, "sentrook"), { recursive: true });
+  writeFileSync(path.join(dir, "sentrook", "salt"), TEST_SALT);
   Object.assign(process.env, {
     OPENCLAW_STATE_DIR: dir,
     SENTROOK_DEV_ENDPOINTS: "1",
