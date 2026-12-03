@@ -29,7 +29,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from .sensitive_paths import PathList
 
@@ -276,6 +276,76 @@ def roll_up_path_classes(
     return [name for name in order if name in found]
 
 
+#: Schemes whose URLs the WHATWG parser reads with `\\` as `/`.
+_BACKSLASH_SCHEMES = ("http://", "https://", "ws://", "wss://", "ftp://")
+#: What the host of an authority read by hand may be: a name or an IPv4 address, or a bracketed IPv6 literal.
+_AUTHORITY_HOST_RE = re.compile(r"[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\]")
+#: What URL parsers drop from anywhere in a URL (tab, line feed, carriage return), and strip from its ends.
+_URL_NOISE_RE = re.compile(r"[\t\n\r]")
+_URL_EDGE = "".join(map(chr, range(0x21)))
+
+
+def _authority_hostname(authority: str) -> str | None:
+    """The host of an authority read by hand: after its last `@`, without the port, an IPv6 literal without its
+    brackets. None when it is none of a name, an IPv4 address or an IPv6 literal."""
+    host = authority.rsplit("@", 1)[-1]
+    if host.startswith("[") and "]" in host:
+        host = host[1 : host.index("]")]
+        return host.lower() if _AUTHORITY_HOST_RE.fullmatch(f"[{host}]") else None
+    host = host.rsplit(":", 1)[0] if ":" in host else host
+    return host.lower() if _AUTHORITY_HOST_RE.fullmatch(host) else None
+
+
+def _whatwg_hostname(authority: str) -> str | None:
+    """The host a WHATWG parser reads from an authority (already ended at its first `/`, `\\`, `?` or `#`): after
+    its last `@`, without the port, percent-decoded and mapped to ASCII as a domain name is (`evil。example`,
+    `BÜCHER.example`). A host that cannot be mapped is kept as written, lower-case: a request may still go there,
+    so it must not vanish. None for an empty one."""
+    host = authority.rsplit("@", 1)[-1]
+    if host.startswith("["):
+        return _authority_hostname(host) or host.lower()
+    host = unquote(host.rsplit(":", 1)[0] if ":" in host else host)
+    if not host:
+        return None
+    try:
+        mapped = host.encode("idna").decode("ascii")
+    except UnicodeError:
+        mapped = host
+    mapped = mapped.lower().rstrip(".")
+    return mapped or None
+
+
+def url_hostnames(url: str) -> list[str]:
+    """The hostnames a request to `url` may go to, lower-case, an IPv6 literal without brackets: one, unless
+    clients disagree on the URL. A web URL with a `\\` in its authority is read two ways. The WHATWG parser
+    (browsers, Node's `fetch`, most web tools) reads `\\` as `/` and ends the authority there, so
+    `https://evil.example\\@api.example/x` goes to `evil.example`; curl and Python's `urllib.parse` keep the
+    `\\` in the user info and go to `api.example`. Both are returned, the WHATWG reading first, so a grant or a
+    verdict on one host cannot cover a request the other may get. As WHATWG and `urllib.parse` do, tabs and line
+    breaks are dropped and control characters and spaces at the ends stripped first. Empty for a URL with no
+    host."""
+    text = _URL_NOISE_RE.sub("", url.strip(_URL_EDGE))
+    lower = text.lower()
+    rest = text.split("://", 1)[1] if "://" in text else ""
+    try:
+        legacy = urlsplit(text).hostname
+    except ValueError:  # `https://[2001:db8::1]@evil.example/x`: read by hand
+        legacy = _authority_hostname(re.split(r"[/?#]", rest, maxsplit=1)[0]) if rest else None
+    if (
+        legacy is not None and "\\" in legacy
+    ):  # `https://evil\\x/y`: only WHATWG's reading has a host
+        legacy = None
+    out = [legacy] if legacy else []
+    if not lower.startswith(_BACKSLASH_SCHEMES):
+        return out
+    if "\\" not in re.split(r"[/?#]", rest, maxsplit=1)[0]:
+        return out
+    host = _whatwg_hostname(re.split(r"[/\\?#]", rest, maxsplit=1)[0])
+    if host is None:
+        return out
+    return [host, *(h for h in out if h != host)]
+
+
 def derive_url_hosts(text: str) -> list[str]:
     """Lowercased hostnames of every http(s) URL in the text, deduplicated. Userinfo and port are
     dropped — `https://user:tok@evil.example:8443/x` is the host `evil.example` — so a credential
@@ -283,28 +353,23 @@ def derive_url_hosts(text: str) -> list[str]:
     hosts: list[str] = []
     seen: set[str] = set()
     for match in _URL_RE.finditer(text):
-        try:
-            host = urlsplit(match.group(0)).hostname
-        except ValueError:
-            continue
-        if not host:
-            continue
-        if ":" in host:  # an IPv6 literal, written compressed
-            try:
-                host = ipaddress.IPv6Address(host).compressed
-            except ValueError:
+        for host in url_hostnames(match.group(0)):
+            if ":" in host:  # an IPv6 literal, written compressed
+                try:
+                    host = ipaddress.IPv6Address(host).compressed
+                except ValueError:
+                    continue
+                if host not in seen:
+                    seen.add(host)
+                    hosts.append(host)
                 continue
-            if host not in seen:
+            valid = _HOSTNAME_CHARS.match(host)
+            if not valid:
+                continue
+            # A bare label is kept: `http://mediawiki/api.php` really does name a host on a container
+            # network, and reporting no host for it would be a fail-open answer about egress.
+            host = valid.group(0).lower().rstrip(".")
+            if host and host not in seen:
                 seen.add(host)
                 hosts.append(host)
-            continue
-        valid = _HOSTNAME_CHARS.match(host)
-        if not valid:
-            continue
-        # A bare label is kept: `http://mediawiki/api.php` really does name a host on a container
-        # network, and reporting no host for it would be a fail-open answer about egress.
-        host = valid.group(0).lower().rstrip(".")
-        if host and host not in seen:
-            seen.add(host)
-            hosts.append(host)
     return hosts

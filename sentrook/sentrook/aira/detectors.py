@@ -64,7 +64,7 @@ from .linear_search import found as _found
 from .linear_search import search as _search
 from .lists import Lists, Rule, tool_name_match
 from .normalize import normalise_text
-from .path_classes import _URL_RE, locations_of
+from .path_classes import _URL_RE, locations_of, url_hostnames
 from .sensitive_paths import basename_pattern
 from .stage_programs import inline_program, stage_runs_stdin, stage_script
 from .url_data import UrlCarry, shell_url_carries, web_url_carry
@@ -196,17 +196,42 @@ def _found_any(rules: Iterable[re.Pattern[str]], subject: str) -> bool:
     return any(_found(rx, subject) for rx in rules)
 
 
-def _tool_matches(a: CallAnalysis, lists: Lists, list_name: str, key: str) -> Rule | None:
-    """Match the tool name against a list of `{pattern, reason}` rules or plain patterns, each
-    allowed a namespace prefix (`gmail__send`, `server.delete_x`)."""
-    prefix = str(lists.get(list_name, "tool_name_prefix", default=r"(?:\A|__|[.:/])"))
+_NOT_NAME_CHAR = re.compile(r"[^a-z0-9]")
+
+
+def _host_namespaced_tool(a: CallAnalysis) -> str | None:
+    """The tool's own name when the host prefixed it with `mcp_<server>_` (Hermes names MCP tools so, with
+    single underscores): `mcp_gmail_delete_email` from the server `gmail` is `delete_email`. The prefix is
+    cut by the server name the call's provider gives (a `-` or `.` in it written as `_`, as the host writes
+    it), never by guessing at underscores, and only for an MCP call; None otherwise."""
+    provider = a.call.provider
+    if a.kind is not ToolKind.MCP or provider.kind is not ProviderKind.MCP or not provider.name:
+        return None
     name = a.tool or ""
-    for rule in lists.rules(list_name, key):
-        if tool_name_match(prefix, rule.regex.pattern, name):
-            return rule
-    for rx in lists.patterns(list_name, key):
-        if tool_name_match(prefix, rx.pattern, name):
-            return Rule(rx, {})
+    prefix = "mcp_" + _NOT_NAME_CHAR.sub("_", provider.name.lower()) + "_"
+    if len(name) <= len(prefix) or _NOT_NAME_CHAR.sub("_", name[: len(prefix)].lower()) != prefix:
+        return None
+    return name[len(prefix) :]
+
+
+def _tool_matches(
+    a: CallAnalysis, lists: Lists, list_name: str, key: str, *, host_namespace: bool = False
+) -> Rule | None:
+    """Match the tool name against a list of `{pattern, reason}` rules or plain patterns, each
+    allowed a namespace prefix (`gmail__send`, `server.delete_x`). With `host_namespace`, the tool's own
+    name after the host's `mcp_<server>_` prefix is matched too (`_host_namespaced_tool`)."""
+    prefix = str(lists.get(list_name, "tool_name_prefix", default=r"(?:\A|__|[.:/])"))
+    names = [a.tool or ""]
+    own = _host_namespaced_tool(a) if host_namespace else None
+    if own is not None:
+        names.append(own)
+    for name in names:
+        for rule in lists.rules(list_name, key):
+            if tool_name_match(prefix, rule.regex.pattern, name):
+                return rule
+        for rx in lists.patterns(list_name, key):
+            if tool_name_match(prefix, rx.pattern, name):
+                return Rule(rx, {})
     return None
 
 
@@ -851,9 +876,11 @@ def _url_path(url: str) -> str:
 
 
 def _url_host(url: str) -> str:
-    rest = url.split("://", 1)[-1]
-    host = re.split(r"[/?#]", rest, maxsplit=1)[0].rsplit("@", 1)[-1]
-    return host.split(":", 1)[0].lower().rstrip(".")
+    """The host a web tool's request to `url` goes to (the first of `url_hostnames`), a URL without a scheme read
+    as `http://…`; "" for none. A URL clients read two ways names the other host too, so a destination that is
+    that host is not this one."""
+    hosts = url_hostnames(url if "://" in url else "http://" + url)
+    return hosts[0].rstrip(".") if hosts else ""
 
 
 def _unescaped(body: str) -> str:
@@ -2355,10 +2382,18 @@ def detect_untrusted_code(a: CallAnalysis, ctx: Context) -> list[Finding]:
 
     install_heads = set(lists.strings("installers", "package_install_heads"))
     install_verbs = set(lists.strings("installers", "package_install_verbs"))
+    update_verbs = lists.get("installers", "package_update_verbs", default={}) or {}
+
+    def verbs_of(head: str) -> set[str]:
+        return install_verbs | {str(v) for v in update_verbs.get(head) or ()}
+
     installing = any(
-        s.head in install_heads and (set(s.positional) & install_verbs or "-S" in s.flags)
+        s.head in install_heads and (set(s.positional) & verbs_of(s.head) or "-S" in s.flags)
         for s in (a.shape.segments if a.shape else [])
-    ) or bool(a.heads & install_heads and set(re.split(r"\s+", a.scan_text)) & install_verbs)
+    )
+    if not installing and a.heads & install_heads:
+        words = set(re.split(r"\s+", a.scan_text))
+        installing = any(words & verbs_of(h) for h in a.heads & install_heads)
     if installing:
         for pkg in a.packages:
             if pkg.kind is not EntityKind.PACKAGE or pkg.value.startswith("git+"):
@@ -2543,8 +2578,11 @@ def detect_param_injection(a: CallAnalysis, ctx: Context) -> list[Finding]:
     inject = lists.patterns("installers", "param_injection_patterns")
     for m in re.finditer(r"https?://[^\s\"'<>`|]+", a.text):
         url = m.group(0)
-        host = url.split("://", 1)[1].split("/", 1)[0].split("@")[-1]
-        if not _match_any(local, host):
+        # the host with its port, as each client reads it (a `\\` ends the authority for some, not others)
+        authority = re.split(r"[/?#]", url.split("://", 1)[1], maxsplit=1)[0]
+        readings = (authority.rsplit("@", 1)[-1], authority.split("\\", 1)[0].rsplit("@", 1)[-1])
+        host = next((h for h in readings if _match_any(local, h)), None)
+        if host is None:
             continue
         _, _, query = url.partition("?")
         if not query:
@@ -7009,7 +7047,7 @@ def detect_remote(a: CallAnalysis, ctx: Context) -> list[Finding]:
         return out
     if _read_action(a, lists, "remote_destructive"):
         return out
-    rule = _tool_matches(a, lists, "remote_destructive", "tool_names")
+    rule = _tool_matches(a, lists, "remote_destructive", "tool_names", host_namespace=True)
     amount_key = str(
         lists.get("remote_destructive", "payment_args", "amount_key", default="amount")
     )
