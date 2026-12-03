@@ -3,7 +3,7 @@
 # backup of credentials to the owner's host carries the same consequence as an attack, and relief
 # comes from grants in convergence.
 
-version: 4
+version: 5
 
 # Exec egress markers. Regex over one shell segment; `reason` is the sink reason code. `head`
 # narrows the marker to segments with that head (a `-d` on `ls` is not egress). `requires_pipe`
@@ -296,6 +296,19 @@ read_shaped:
     https: jbhvpI
     xh: jbhvpI
   literal_local_heads: [jq, head, tail, grep, egrep, sort, uniq, wc, cut, tr, column, less, more, json_pp, true]
+
+# Data a fetch carries in its URL (`aira.url_data`): a URL argument of these HTTP clients that holds a
+# command substitution or a variable the command does not set as a literal or loop counter sends what it
+# holds, whatever the method (`exfil.web_query`). A variable one of `fill_heads` sets is data. `value_options`
+# are the options whose value is not a URL: for curl and wget, added to `read_shaped`'s lists; HTTPie's own
+# (its `-d` and `-F` are flags).
+url_data:
+  heads: [curl, wget, http, https, xh]
+  httpie_heads: [http, https, xh]
+  fill_heads: [read, mapfile, readarray, getopts, printf, let, unset]
+  value_options:
+    curl_wget: ['--output-dir', '--trace', '--trace-ascii', '--stderr', '--dump-header', '--interface', '--local-port', '--dns-servers', '--unix-socket', '--abstract-unix-socket', '--variable', '--directory-prefix', '--append-output', '--load-cookies', '--save-cookies', '--max-redirect']
+    httpie: ['--auth', '-a', '--auth-type', '-A', '--session', '--session-read-only', '--verify', '--cert', '--cert-key', '--cert-key-pass', '--ssl', '--ciphers', '--output', '-o', '--pretty', '--style', '-s', '--print', '-p', '--format-options', '--response-charset', '--response-mime', '--max-redirects', '--timeout', '--proxy']
 
 # MCP / other tool names that send. Regex over the tool name; a namespace prefix or a verb prefix
 # (`drive_upload`, `gmail__send_message`) is allowed before the match. Verbs only: a noun such as

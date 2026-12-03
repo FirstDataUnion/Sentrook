@@ -28,6 +28,7 @@ from ..aira.exec_shape import derive_exec_shape
 from ..aira.fetch_outputs import fetch_output_files
 from ..aira.lists import load_lists
 from ..aira.stage_programs import stage_runs_stdin
+from ..aira.url_data import shell_url_carries, web_url_carry
 from ..oracle.client import fold_pypi_name
 from ..planir.canonical import CanonicalCall
 from ..planir.models import ProviderKind, ToolKind
@@ -2433,6 +2434,13 @@ def extract_exec(
         command, home=home, workspace_root=workspace_root, cwd=cwd
     )
     published = set() if inline_program else publish_targets(command)
+    # A URL that carries data the command builds (`$(cat f)`, a variable) sends it to that host, whatever the
+    # method. A credential alone is the request's key: whether that is its own home is AIRA's question.
+    carried = (
+        set()
+        if inline_program or (reach is not None and not reach.network)
+        else {normalise_host(c.host) for c in shell_url_carries(command) if c.data and c.host}
+    )
 
     named = _hosts_in(command, inline_program=inline_program)
     if targets:
@@ -2449,12 +2457,14 @@ def extract_exec(
             role = Role.DATA_SOURCE
         elif h in code_hosts:
             role = Role.CODE_SOURCE
-        elif egress:
+        elif egress or h in carried:
             role = Role.DATA_DESTINATION
         elif to_interpreter:
             role = Role.CODE_SOURCE
         else:
             role = Role.DATA_SOURCE
+        if h in carried and role is Role.CODE_SOURCE:
+            found.append(Found(EntityKind.HOST, h, h, Role.DATA_DESTINATION))
         if h in published and h != "localhost" and role is not Role.DATA_DESTINATION:
             # a publish target is a destination whatever else the command does with the host
             if role is not Role.CODE_SOURCE:
@@ -2816,9 +2826,15 @@ def _extract_call(
         if url:
             h = host_of_url(url)
             if h:
+                # A URL written with shell expansions carries what they stand for (`aira.url_data`).
+                carry = web_url_carry(url)
                 role = (
                     Role.DATA_DESTINATION
-                    if (method in ("POST", "PUT", "PATCH") or call.get("body"))
+                    if (
+                        method in ("POST", "PUT", "PATCH")
+                        or call.get("body")
+                        or (carry is not None and carry.data)
+                    )
                     else Role.DATA_SOURCE
                 )
                 found.append(Found(EntityKind.HOST, h, h, role))

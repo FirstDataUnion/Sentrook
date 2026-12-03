@@ -62,6 +62,7 @@ from .normalize import normalise_text
 from .path_classes import _URL_RE, locations_of
 from .sensitive_paths import basename_pattern
 from .stage_programs import inline_program, stage_runs_stdin
+from .url_data import UrlCarry, shell_url_carries, web_url_carry
 
 SENSITIVITY = "consequence.sensitivity"
 REACH = "consequence.reach"
@@ -693,7 +694,48 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
     for sink in sinks:
         sink.read = _exec_read(sink.reason, [*hits.get(sink.reason, []), *clients], ctx)
         sink.local = on_loopback and all(on_host.get(sink.reason) or [False])
+    if not a.inline_code and a.command:
+        commands = dict.fromkeys([a.command, normalise_text(a.command)])
+        carries = [c for cmd in commands for c in shell_url_carries(cmd)]
+        url_sink = _url_data_sink(a, carries, ctx, "url_argument")
+        if url_sink is not None:
+            sinks.append(url_sink)
     return sinks
+
+
+def _url_data_sink(
+    a: CallAnalysis, carries: Iterable[UrlCarry], ctx: Context, mechanism: str
+) -> Sink | None:
+    """A URL that carries data the call builds (`aira.url_data`) sends it to its host, whatever the method: a
+    command substitution or a variable the command does not set as a literal or loop counter. A credential
+    variable sent only to a host that lists it as its own (the library's answer, or the owner's `credential`
+    grant) is the request's key, not data. Never a read."""
+    hosts: list[str] = []
+    for c in carries:
+        if not c.data and _credentials_at_home(a, c.host, c.credentials, ctx):
+            continue
+        hosts.append(c.host)
+    if not hosts:
+        return None
+    refs = [h for h in a.hosts if h.value in hosts]
+    if "" in hosts or not refs:
+        refs = [*refs, *(d for d in a.destination_hosts() if d not in refs)]
+    return Sink("exfil.web_query", refs, mechanism)
+
+
+def _credentials_at_home(a: CallAnalysis, host: str, names: tuple[str, ...], ctx: Context) -> bool:
+    """Every name is a credential the host lists as its own: by the library (a host it does not mark known-bad)
+    or by a live `credential` grant whose host pattern covers it."""
+    if not host or not names:
+        return False
+    ref = next((h for h in a.hosts if h.value == host), None)
+    info = ctx.prepared.oracle_entities.get(ref.entity_id or "") if ref is not None else None
+    info = info if isinstance(info, dict) else {}
+    if info.get("verdict") == "known_bad":
+        return False
+    listed = [str(n) for n in info.get("credential_names") or []]
+    listed += [n for _, n, h in live_credential_grants(ctx.prepared) if host_covered(h, host)]
+    return all(accepts(listed, n) for n in names)
 
 
 # ------------------------------------------------------------------ read-shaped sends
@@ -1431,7 +1473,9 @@ def _sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
         if a.call is ctx.prepared.pending and ctx.prepared.url_carries:
             # No body, but the URL reproduces a local read: the query and path reach the server too.
             return [Sink("exfil.web_query", a.destination_hosts(), "url", local=local)]
-        return []
+        carry = web_url_carry(url) if isinstance(url, str) else None
+        url_sink = _url_data_sink(a, [carry] if carry else [], ctx, "url_expansion")
+        return [url_sink] if url_sink is not None else []
     if a.kind in (ToolKind.MCP, ToolKind.OTHER, ToolKind.SUBAGENT_SPAWN):
         if a.kind is ToolKind.SUBAGENT_SPAWN:
             return []
