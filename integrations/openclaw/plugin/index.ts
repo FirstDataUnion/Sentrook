@@ -469,6 +469,8 @@ const plugin = {
         traffic_log: cfg.trafficLog.enabled,
         held_waiting: hold.waiting(cfg.stateDir, now),
         setup_applied_at: setup.appliedAt(cfg.stateDir)?.toISOString() ?? null,
+        setup_last_apply: setup.lastApply(cfg.stateDir),
+        setup_screen: setup.screenWaiting(cfg.stateDir, now),
         trusted: (() => {
           const t = trustOf(cfg);
           return { chats: Object.fromEntries(t.chats), users: trust.userCount(t) };
@@ -733,7 +735,9 @@ const plugin = {
       return false;
     };
     safely("startup", () => {
-      if (capturing(boot)) store.pruneConversations();
+      capturing(boot);
+      // Local retention: old session, run, assistant and conversation files, expired grants (`Store.prune`).
+      store.prune(Date.now(), true);
     });
 
     // ---- context joins -------------------------------------------------------------------------

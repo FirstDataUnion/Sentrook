@@ -28,6 +28,7 @@ from ..aira.exec_shape import derive_exec_shape
 from ..aira.fetch_outputs import fetch_output_files
 from ..aira.lists import load_lists
 from ..aira.stage_programs import stage_runs_stdin
+from ..aira.url_data import shell_url_carries, web_url_carry
 from ..oracle.client import fold_pypi_name
 from ..planir.canonical import CanonicalCall
 from ..planir.models import ProviderKind, ToolKind
@@ -374,6 +375,12 @@ _IPV4_RE = re.compile(r"(?<![\w.])((?:\d{1,3}\.){3}\d{1,3})(?::\d+)?(?![\w.])")
 _PATH_RE = re.compile(r"(?<![\w.:-])((?:~|\$HOME|\.{1,2})?/(?:[\w.@%+~-]+/)*[\w.@%+~-]+/?)")
 # The process's own streams: redirecting to or reading from these moves no data to or from a file.
 _STREAM_PATHS = frozenset({"/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr"})
+# The rest of an XML or HTML closing tag after its `</name` (`</entry>`, `</atom:entry>`).
+_CLOSING_TAG_TAIL_RE = re.compile(r"[\w:.-]*>")
+# An opening tag's name (`<entry>`, `<atom:entry `, `<br/>`).
+_OPENING_TAG_RE = re.compile(r"<([A-Za-z_][\w:.-]*)[\s/>]")
+# A here-document's operator and delimiter word.
+_HEREDOC_RE = re.compile(r"<<(?P<dash>-)?[ \t]*(?P<word>'[^'\n]*'|\"[^\"\n]*\"|\\?[\w.-]+)")
 _SSH_HOST_RE = re.compile(
     r"(?:ssh|scp|rsync|sftp)\s+(?:-\S+\s+)*(?:[\w.-]+@)?([A-Za-z0-9.-]+\.[A-Za-z]{2,})"
 )
@@ -1131,11 +1138,120 @@ def _hosts_in(text: str, *, inline_program: bool = False, emails: bool = True) -
     return list(dict.fromkeys(hosts))
 
 
+def _quoted_spans(text: str) -> list[tuple[int, int]]:
+    """The spans of a shell command that bash reads as literal text, in order, from one pass: `'…'`,
+    `"…"` with its backslash escapes, and a here-document's body. A backslash outside quotes escapes the
+    next character; a `#` that starts a word comments out the rest of its line (a quote in it opens
+    nothing); a `<<` in arithmetic (`$((1<<2))`) or a here-string (`<<<`) starts no here-document. An
+    unclosed quote runs to the end."""
+    spans: list[tuple[int, int]] = []
+    heredocs: list[tuple[str, bool]] = []  # delimiters waiting for the next line, `<<-` strips tabs
+    arithmetic = 0  # open parentheses of an arithmetic `((`
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            i += 2
+        elif c == "'":
+            close = text.find("'", i + 1)
+            close = n if close < 0 else close
+            spans.append((i + 1, close))
+            i = close + 1
+        elif c == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            spans.append((i + 1, min(j, n)))
+            i = j + 1
+        elif c == "#" and (i == 0 or text[i - 1] in " \t\n;&|()"):
+            i = _line_end(text, i)
+        elif not arithmetic and text.startswith("((", i):
+            arithmetic = (
+                2  # `((…))`, `$((…))`: a `<<` there is a shift, until its parentheses close
+            )
+            i += 2
+        elif arithmetic and c == "`":
+            close = text.find(
+                "`", i + 1
+            )  # a command inside: its parentheses are not the arithmetic's
+            i = n if close < 0 else close + 1
+        elif arithmetic and c in "()":
+            arithmetic += 1 if c == "(" else -1
+            i += 1
+        elif text.startswith("<<<", i):
+            i += 3  # a here-string: no body follows
+        elif text.startswith("<<", i) and arithmetic:
+            i += 2
+        elif c == "<" and text.startswith("<<", i):
+            m = _HEREDOC_RE.match(text, i)
+            if m is None:
+                i += 2
+                continue
+            heredocs.append((m.group("word").strip("'\"\\"), bool(m.group("dash"))))
+            i = m.end()
+        elif c == "\n" and heredocs:
+            i += 1
+            for word, dash in heredocs:
+                body = i
+                while i < n:
+                    end = _line_end(text, i)
+                    line = text[i:end]
+                    if (line.lstrip("\t") if dash else line) == word:
+                        spans.append((body, i))
+                        i = end + 1
+                        break
+                    i = end + 1
+                else:
+                    spans.append((body, n))
+            heredocs = []
+        else:
+            i += 1
+    return spans
+
+
+def _inside(spans: list[tuple[int, int]], pos: int) -> bool:
+    """`pos` lies in one of `spans` (sorted, not overlapping)."""
+    k = bisect.bisect_left(spans, (pos + 1,)) - 1
+    return k >= 0 and spans[k][0] <= pos < spans[k][1]
+
+
+def _closing_tag(
+    text: str,
+    raw: str,
+    start: int,
+    end: int,
+    quoted: list[tuple[int, int]] | None,
+    opened: dict[str, int] | None,
+) -> bool:
+    """`<` + `raw` at `start` is the closing tag of an XML or HTML element (`</entry>`), not an input
+    redirect from a file at the root. In a shell command (`quoted` given) only a tag bash reads as
+    literal text is one: an unquoted `</flag>` is a redirect whatever came before it. In other text
+    (`opened`: each opening tag name's first offset) the element must have been opened earlier."""
+    if not raw.startswith("/") or raw.count("/") != 1:
+        return False
+    tail = _CLOSING_TAG_TAIL_RE.match(text, end)
+    if tail is None:
+        return False
+    if quoted is not None:
+        return _inside(quoted, start - 1)
+    first = (opened or {}).get(raw[1:] + tail.group(0)[:-1])
+    return first is not None and first < start - 1
+
+
 def paths_in(
-    text: str, home: str | None, workspace_root: str | None, cwd: str | None
+    text: str,
+    home: str | None,
+    workspace_root: str | None,
+    cwd: str | None,
+    *,
+    shell: bool = False,
 ) -> list[tuple[str, str]]:
+    """Local paths in `text`, normalised, with their display form. `shell`: `text` is a shell command,
+    where an unquoted `<` before a path is an input redirect."""
     out: list[tuple[str, str]] = []
     text = _URL_RE.sub(" ", text)  # URL paths are not filesystem paths
+    quoted: list[tuple[int, int]] | None = None
+    opened: dict[str, int] | None = None
     for m in _PATH_RE.finditer(text):
         raw = m.group(1).rstrip(".,:;)")
         if raw in ("/", "//") or raw.count("/") == 0:
@@ -1147,6 +1263,15 @@ def paths_in(
             continue
         if re.fullmatch(r"/\d+", raw):
             continue
+        if before == "<":
+            if shell and quoted is None:
+                quoted = _quoted_spans(text)
+            if not shell and opened is None:
+                opened = {}
+                for t in _OPENING_TAG_RE.finditer(text):
+                    opened.setdefault(t.group(1), t.start())
+            if _closing_tag(text, raw, start, m.end(1), quoted, opened):
+                continue
         norm = normalise_path(raw, home=home, workspace_root=workspace_root, cwd=cwd)
         if norm in _STREAM_PATHS or norm.startswith("/dev/fd/"):
             continue
@@ -2631,6 +2756,16 @@ def extract_exec(
         command, home=home, workspace_root=workspace_root, cwd=cwd
     )
     published = set() if inline_program else publish_targets(command)
+    # A URL that carries data the command builds (`$(cat f)`, a variable) sends it to that host, whatever the
+    # method. A credential alone is the request's key: whether that is its own home is AIRA's question.
+    carries = (
+        ()
+        if inline_program or (reach is not None and not reach.network)
+        else tuple(c for c in shell_url_carries(command) if c.data)
+    )
+    carried = {normalise_host(c.host) for c in carries if c.host}
+    # A URL whose host is computed (`https://$H/?k=$(cat f)`) could go to any host the command names.
+    hostless = any(not c.host for c in carries)
 
     named = _hosts_in(command, inline_program=inline_program)
     if targets:
@@ -2653,6 +2788,12 @@ def extract_exec(
             role = Role.CODE_SOURCE
         else:
             role = Role.DATA_SOURCE
+        if (h in carried or hostless) and h != "localhost":
+            # the URL's data reaches the host, whatever else the command does with it
+            if role is Role.DATA_SOURCE:
+                role = Role.DATA_DESTINATION
+            elif role is not Role.DATA_DESTINATION:
+                found.append(Found(EntityKind.HOST, h, h, Role.DATA_DESTINATION))
         if h in published and h != "localhost" and role is not Role.DATA_DESTINATION:
             # a publish target is a destination whatever else the command does with the host
             if role is not Role.CODE_SOURCE:
@@ -2720,7 +2861,7 @@ def extract_exec(
     destination_paths = normalised(destinations)
     matched_paths = normalised(sources) | destination_paths | executable_paths
     installed_set = set(installed)
-    for norm, disp in paths_in(command, home, workspace_root, cwd):
+    for norm, disp in paths_in(command, home, workspace_root, cwd, shell=True):
         raw_matches = norm in matched_paths
         if (
             (norm in installed_set or norm in unresolved)
@@ -3022,7 +3163,14 @@ def _extract_call(
             h = host_of_url(url)
             if h:
                 fetched.add(h)
-                found.append(Found(EntityKind.HOST, h, h, role))
+                # A URL written with shell expansions carries what they stand for (`aira.url_data`).
+                carry = web_url_carry(url)
+                url_role = (
+                    Role.DATA_DESTINATION
+                    if role is Role.DATA_DESTINATION or (carry is not None and carry.data)
+                    else Role.DATA_SOURCE
+                )
+                found.append(Found(EntityKind.HOST, h, h, url_role))
         if urls:
             decoded = call.analysis_text
             if decoded != call.text:

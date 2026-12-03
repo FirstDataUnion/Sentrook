@@ -23,8 +23,9 @@ one stored without a session is never sent. Persistent grants are sent on every 
 grant has no session to be bound to, so one with scope session, or with an unknown scope (read as
 session), is never sent either; the listing, status, verify and the startup log name it. A scan sends a
 session grant with its `session_ref` and a grant with an expiry with its `expires_at`, and Sentrook
-checks both. An expired grant is not sent, and is dropped from the file on the next change. Other
-patterns are passed on as typed: Sentrook itself refuses patterns too broad to relieve on.
+checks both. An expired grant is not sent, and is dropped from the file on the next change or prune
+(`Store.prune`). Other patterns are passed on as typed: Sentrook itself refuses patterns too broad to
+relieve on.
 
 A `folder` grant (`grant folder <dir> [--follow origin/main]`) trusts a folder the owner keeps as their own: a file
 the agent reads from it while it is unchanged since then counts as the owner's own content, not outside text
@@ -50,6 +51,7 @@ from typing import Any
 from . import folders
 from .config import (
     PluginConfig,
+    cloud_apex,
     credential_pattern_ok,
     destination_ok,
     grant_too_broad,
@@ -59,7 +61,7 @@ from .config import (
     provider_ok,
 )
 from .planir import binding_problem
-from .store import Store, file_lock, read_time
+from .store import Store, file_lock, grant_expired, read_time
 
 KINDS = ("destination", "file", "provider", "repo", "credential", "folder")
 #: Why the grant command refuses a destination `destination_ok` refuses; `{pattern}` is the pattern as typed.
@@ -105,6 +107,13 @@ HOST_FORM_REFUSALS = {
         "`remote:mcp.example.com`."
     ),
 }
+#: Why the grant command refuses a credential grant on a shared cloud domain (`config.cloud_apex`); `{pattern}` is the
+#: pattern as typed and `{apex}` the domain.
+CLOUD_APEX = (
+    "`{pattern}` names no API host: `{apex}` is shared by every service on that cloud, and a credential grant covers "
+    "only the host it names. Name the service's API host instead, such as `ce.us-east-1.amazonaws.com` or "
+    "`sheets.googleapis.com`, or a wildcard under your own name, such as `*.mybucket.s3.amazonaws.com`."
+)
 ALLOWS = ("read", "write", "edit", "delete", "exec")
 SCOPES = ("session", "persistent")
 SESSION_REF = re.compile(r"s_[0-9a-f]{12}")
@@ -153,10 +162,7 @@ def code(s: Any, cap: int = 200) -> str:
 
 def expired(entry: dict[str, Any], now: datetime) -> bool:
     """Past its expiry. An expiry that cannot be read counts as past, so it never widens relief."""
-    if "expires_at" not in entry:
-        return False
-    at = read_time(entry["expires_at"])
-    return at is None or at <= now
+    return grant_expired(entry, now)
 
 
 def _file_grants(data: dict[str, Any] | None) -> list[tuple[dict[str, Any], dict[str, Any]]]:
@@ -407,6 +413,10 @@ def parse_grant(rest: str, cmd: Cmd, notes: list[str] | None = None) -> dict[str
                 f"{code(pos[1], 80)} is not a credential pattern: use `NAME@host`, such as "
                 "`MY_SERVICE_TOKEN@api.myservice.example` (`NAME` may end in `*` after three or more "
                 "characters, host may be `*.example.com`)."
+            )
+        if apex := cloud_apex(pattern):
+            return CLOUD_APEX.replace("`{pattern}`", code(pos[1], 80)).replace(
+                "`{apex}`", code(apex)
             )
     if kind == "destination" and not destination_ok(pattern):
         return TOO_BROAD.replace("`{pattern}`", code(pattern, 80))

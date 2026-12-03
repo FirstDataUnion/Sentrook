@@ -75,6 +75,7 @@ TEXT_CACHES = (
     "sentrook.prepare.views._protected_spans",
     "sentrook.prepare.views._secret_spans",
     "sentrook.aira.detectors._short_program_name",
+    "sentrook.aira.url_data.shell_url_carries",
 )
 
 #: `sample(work, x)` returns the CPU seconds of one call of `work(x)`.

@@ -90,6 +90,20 @@ SHARED_HOSTING = frozenset(
 #: Domains under which AWS names each customer's endpoint inside a service and a region
 #: (`<bucket>.s3.amazonaws.com`, `<id>.execute-api.us-east-1.amazonaws.com`, `<id>.lambda-url.us-east-1.on.aws`).
 AWS_DOMAINS = ("amazonaws.com", "amazonaws.com.cn", "on.aws")
+#: Domains a cloud shares among all its services, where no API answers at the domain itself: a credential grant
+#: matches its host exactly, so one on such a domain (`AWS_ACCESS_KEY_ID@amazonaws.com`) covers nothing, and the grant
+#: command refuses it (`cloud_apex`).
+CLOUD_APEXES = frozenset(
+    {
+        "amazonaws.com",
+        "amazonaws.com.cn",
+        "on.aws",
+        "googleapis.com",
+        "azure.com",
+        "azure.net",
+        "windows.net",
+    }
+)
 #: An AWS region label (`us-east-1`, `eu-west-2`, `us-gov-west-1`).
 _AWS_REGION = re.compile(r"[a-z]{2}(?:-gov|-iso[a-z]?)?-[a-z]+-[0-9]+")
 #: Labels that name an AWS service in a customer's endpoint; a label starting `s3-` (`s3-website-us-east-1`) is one
@@ -143,6 +157,13 @@ def credential_pattern_ok(pattern: str) -> bool:
         return False
     # a region or service on AWS (`us-east-1.amazonaws.com`, `s3.eu-west-1.amazonaws.com`)
     return not _aws_wildcard_too_broad(base)
+
+
+def cloud_apex(pattern: str) -> str | None:
+    """The shared cloud domain (`CLOUD_APEXES`) a credential pattern `NAME@host` names as its whole host, as
+    Sentrook reads it (lower case, no trailing dots); None for any other host."""
+    host = pattern.partition("@")[2].lower().rstrip(".")
+    return host if host in CLOUD_APEXES else None
 
 
 def _aws_service(label: str) -> bool:

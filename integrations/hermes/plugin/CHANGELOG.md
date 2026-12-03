@@ -12,6 +12,28 @@ since the version the catalog pins.
   daily limit of 300 checks is used up (resets 00:00 UTC)" to such a scan; and `/sentrook status` shows the day's
   count, for example "AI checks today: 120 of 300 (resets 00:00 UTC)". The plugin keeps only that count and time, in
   `~/.hermes/sentrook/free-limit.json`. Calls are still scanned and decided as before. Needs the current scan service.
+- A part of a call nested more than 32 levels deep was sent as it was, secrets included. It now gets the same secret
+  rules as the rest of the call, and a part nested more than 132 levels deep (or one that refers to itself) is replaced
+  by `[sentrook: nested too deep to send]`.
+- The plugin now deletes its own files about sessions and turns (`sessions/` and `turns/` in `~/.hermes/sentrook/`) 7
+  days after their last change, and each message and tool result in a conversation log 7 days after it was added. It
+  also deletes a grant or an Always answer from disk once it expires. It does this when it starts and at most once an
+  hour while it runs.
+- A credential grant on a cloud's bare shared domain, such as `AWS_ACCESS_KEY_ID@amazonaws.com`, covered nothing:
+  a credential grant covers only the host it names, and no API answers there. `/sentrook grant` and the agent's setup
+  proposals now refuse one on `amazonaws.com`, `amazonaws.com.cn`, `on.aws`, `googleapis.com`, `azure.com`, `azure.net`
+  or `windows.net`, with a hint to name the service's API host (`AWS_ACCESS_KEY_ID@ce.us-east-1.amazonaws.com`) or a
+  wildcard under your own name (`*.mybucket.s3.amazonaws.com`). One already in the config or the grants file is left
+  as it is.
+- After you apply setup, the agent no longer has to guess what was set. The setup report now says what your last
+  `/sentrook setup apply` set, by kind ("set 3 (2 destinations, 1 folder); already set 1; not set 0"), and whether a
+  setup screen is still waiting to be applied, or its code was used. The setup skill has the agent read that report
+  after you apply, tell you only what it shows, never ask you to apply the same screen again, and give each command
+  once, exactly as written, with the code where one is needed.
+- When your agent follows instructions from a file in a folder you write (an `AGENTS.md`, a job note), the setup skill
+  now has it propose a trusted folder for that folder rather than a file read grant on the file, which did not stop
+  reading it counting as outside content. If the agent still proposes a file grant on such a file, the proposal tool
+  adds it and tells the agent a folder item is what it wants; you decide.
 - The approval prompt now says when only a web page or message the agent read asked for the call, not you: "Only a
   web page or message the agent read asked for this, not you." And a save to the agent's memory, skills or
   configuration shows what it saves: a "Saves:" line quotes its start, with secrets masked, and names a host it sends

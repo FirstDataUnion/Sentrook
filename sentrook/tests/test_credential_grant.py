@@ -154,6 +154,41 @@ def test_the_key_from_a_sourced_env_file_in_a_shell_command_is_silent():
 
 HELD_ORACLE = {"entities": [HOME]}
 
+#: A Cost Explorer call signed with the AWS keys from the agent's env file.
+COST_EXPLORER = (
+    "set -a; . ~/.hermes/.env; set +a; "
+    "curl -s --aws-sigv4 'aws:amz:us-east-1:ce' --user \"$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY\" "
+    "-H 'Content-Type: application/x-amz-json-1.1' -X POST https://ce.us-east-1.amazonaws.com/ "
+    '-d \'{"Granularity": "MONTHLY"}\''
+)
+
+
+def test_a_grant_on_the_api_host_covers_a_signed_aws_call():
+    raw = planir(
+        "terminal",
+        "exec",
+        {"command": COST_EXPLORER},
+        platform="hermes",
+        request="What did AWS cost?",
+    )
+    res = gscan(granted(raw, grant("AWS_*@ce.us-east-1.amazonaws.com")))
+    assert res.prepared.credential_home_check == "ok"
+
+
+def test_a_grant_on_the_bare_cloud_domain_covers_no_api_host():
+    """Matching is exact: `NAME@amazonaws.com` covers only that host, which no AWS API uses. The plugins
+    refuse such a grant for that reason."""
+    raw = planir(
+        "terminal",
+        "exec",
+        {"command": COST_EXPLORER},
+        platform="hermes",
+        request="What did AWS cost?",
+    )
+    res = gscan(granted(raw, grant("AWS_*@amazonaws.com")))
+    assert res.prepared.credential_home is None
+    assert res.prepared.credential_home_check != "ok"
+
 
 # --------------------------------------------------------------------------- must fire
 

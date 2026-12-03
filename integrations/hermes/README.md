@@ -252,7 +252,12 @@ An agent that reads an API key from its env file and sends it to the service it 
 thing. Sentrook already knows the keys of some common providers and the hosts they go to; for any other
 service, a `credential` grant says the same: `NAME@host`, the key's environment name and the service's API host.
 The name may end in `*` after three or more characters (`MY_SERVICE_*`), and the host may be `*.example.com` (that
-domain and every name under it, but not a shared suffix such as `*.co.uk`). With it, sending that key only to that host is not treated as sensitive data
+domain and every name under it, but not a shared suffix such as `*.co.uk`). The host must be one the key is sent to:
+a credential grant covers only the host it names, so `/sentrook grant` refuses a cloud's bare shared domain, where no API
+answers (`amazonaws.com`, `amazonaws.com.cn`, `on.aws`, `googleapis.com`, `azure.com`, `azure.net`, `windows.net`).
+Name the service's API host instead (`AWS_ACCESS_KEY_ID@ce.us-east-1.amazonaws.com`) or a wildcard under your own
+name (`AWS_*@*.mybucket.s3.amazonaws.com`). One already in the config or the grants file is left as it is. With it,
+sending that key only to that host is not treated as sensitive data
 leaving the machine, and the host is not treated as unfamiliar on that call. The key sent anywhere else, written to a
 file or printed, sent alongside another secret or file, or sent to a host that content the agent read named, is
 still reviewed. A credential grant lasts until you revoke it unless you give `--scope session` or `--expires`. When a
@@ -469,7 +474,10 @@ help with one scan.
 
 ### The agent's setup report
 
-The plugin also gives the agent one read-only tool, `sentrook_setup_report`, which the setup skill uses at check-in.
+The plugin also gives the agent one read-only tool, `sentrook_setup_report`, which the setup skill uses at check-in
+and after you apply setup. Your `/sentrook setup` replies go to you, not to the agent, so the report says what your last
+`/sentrook setup apply` set, counted by kind (how many destinations, folders, channel bindings and so on, how many were
+already set and how many could not be set), and whether a setup screen is still waiting to be applied.
 It tells the agent whether setup is done, what is set and what is missing, the grants Sentrook suggested on reviews you approved at least
 twice (marked covered when a grant already lets them through), the reviews you approved at least twice with nothing
 to suggest (by tool), and the API key names Sentrook saw sent only to their own service, over the last 14 days (up
@@ -492,7 +500,9 @@ The agent has a second tool, `sentrook_propose_setup`, which the setup skill use
 the agent (a service, a folder, a key name, a channel a job posts to, a group chat or person you know) to your `/sentrook setup` list, up to 20 items
 at a time, each with a short reason. It sets nothing: you read each item on the list in Sentrook's words and set it
 with the list's code. Each item must be one `/sentrook grant ... --persistent` or `/sentrook bind add` would accept;
-the agent is told which it did not add and why. It never takes settings, attended platforms or grants for one
+the agent is told which it did not add and why. A file item on a file agents follow as instructions (such as
+`AGENTS.md` or `CLAUDE.md`) is added, but the agent is told that a folder item for the folder that holds it is what
+keeps reading it from counting as outside content, so it can offer you that instead. It never takes settings, attended platforms or grants for one
 session, a destination's wildcard may only be `*.` and one registrable domain (such as `*.example.com`, never `*`
 or `*.com`), and a key is named, never its value (a name shaped like a key itself is refused). The agent hears only how many items were added and to ask you to open
 `/sentrook setup`: never the list, its warnings or its code. A proposal is kept in `proposals.json` in the plugin's
@@ -1113,12 +1123,13 @@ Data Union Ltd:
   [Hermes's own skill and memory saves](#hermess-own-skill-and-memory-saves)): recent messages with who sent them,
   the agent's replies and excerpts of the tool results the save draws on, all redacted the same way. To have them at
   hand, the plugin keeps the last 200 or so messages and tool results of each session, redacted, in
-  `~/.hermes/sentrook/conversations/`. When it writes one of these logs, at most once an hour, it deletes logs not
-  changed in 7 days and keeps only the 100 most recently changed. With `skill_review` set to `review` it deletes them
+  `~/.hermes/sentrook/conversations/`. Each message and tool result is deleted from the log 7 days after it was
+  added, and only the 100 most recently changed logs are kept. With `skill_review` set to `review` it deletes them
   all (at startup, or on its next hook after you change the setting) and keeps nothing.
 
 Secrets such as API keys, tokens and passwords are replaced with placeholders on your machine before anything is
-sent. This is best effort and can miss some. A secret becomes a placeholder such as `⟦secret:github:…⟧`, the whole
+sent. This is best effort and can miss some. Deeply nested arguments get the same rules; a part nested more than 132
+levels deep is replaced by a note and not sent. A secret becomes a placeholder such as `⟦secret:github:…⟧`, the whole
 value even when it holds `&`, `,` or `;` (`password=<value>&<rest>`) or starts with digits and a symbol
 (`password=12|<rest>`; digits alone, such as a port, are kept) and, quoted, up to its closing quote with
 any spaces in it (`password='<several words>'`); a value in angle brackets keeps its brackets (`api_key: "<…>"`), and
@@ -1141,7 +1152,11 @@ and so is a quoted example value that only stands in for one, such as `"access_t
 
 To judge a call, the scan service may pass it to OpenRouter and TypeSafe (United States). The scan service does not
 store scan content. On your machine, the redacted traffic log keeps
-records for 30 days (see below) and the conversation copies above are kept for 7 days. Sentrook is a beta and does not guarantee protection.
+records for 30 days (see below) and the conversation copies above are kept for 7 days. The plugin's other files about
+sessions and turns (`sessions/` and `turns/` in `~/.hermes/sentrook/`, which hold the request, the agent's reply and
+the session's recent calls) are deleted 7 days after their last change, and a grant or an Always answer is deleted
+from disk once it expires. The plugin does this when it starts and at most once an hour while it runs. Sentrook is a
+beta and does not guarantee protection.
 
 **Free daily limit.** Each FIDU account may run a number of scans a day with the AI model for free, currently 300; the
 count resets at 00:00 UTC. Beyond it, until 00:00 UTC, scans use Sentrook's rules only and nothing is sent to

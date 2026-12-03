@@ -346,11 +346,47 @@ export function check(args: unknown): Checked {
   return { ok, refused, notes };
 }
 
+/** Files agents follow as instructions, by name (the spelling the hint uses). */
+export const INSTRUCTION_FILES = [
+  "AGENTS.md",
+  "CLAUDE.md",
+  "GEMINI.md",
+  "copilot-instructions.md",
+  ".cursorrules",
+  ".windsurfrules",
+  ".clinerules",
+];
+export const INSTRUCTION_FILE =
+  "{name} is an instruction file: a file grant on it does not stop Sentrook counting what you read there as " +
+  "outside content. If the owner writes and maintains the folder it is in, propose that folder as a folder item " +
+  "instead, so reading their instructions doesn't count as outside content; the owner decides.";
+
+/** The instruction file a `file` item names (`~/x/AGENTS.md`), in the hint's spelling; null for anything else. */
+export function instructionFile(item: Entry): string | null {
+  if (item?.kind !== "file" || typeof item.pattern !== "string") return null;
+  let end = item.pattern.length;
+  while (end > 0 && item.pattern[end - 1] === "/") end -= 1;
+  const last = item.pattern.slice(item.pattern.lastIndexOf("/", end - 1) + 1, end).toLowerCase();
+  return INSTRUCTION_FILES.find((n) => n.toLowerCase() === last) ?? null;
+}
+
+/** A hint for each instruction file a stored `file` item names: a folder item is what keeps its reads the owner's. */
+export function fileHints(items: Entry[]): string[] {
+  const names = [...new Set(items.map(instructionFile).filter((n): n is string => n !== null))];
+  return names.map((name) => INSTRUCTION_FILE.replace("{name}", name));
+}
+
 /**
  * What the agent hears: how many were added and where the owner reviews them, what was stored as other than it was
- * sent, and the items not added.
+ * sent, any hint on what was added, and the items not added.
  */
-export function reply(added: number, refused: Array<[number, string]>, cmd: Cmd, notes: Array<[number, string]> = []): string {
+export function reply(
+  added: number,
+  refused: Array<[number, string]>,
+  cmd: Cmd,
+  notes: Array<[number, string]> = [],
+  hints: string[] = [],
+): string {
   const lines = added
     ? [
         `Added ${added} item${added === 1 ? "" : "s"} to Sentrook's setup list. Ask the owner to send ` +
@@ -358,6 +394,7 @@ export function reply(added: number, refused: Array<[number, string]>, cmd: Cmd,
       ]
     : ["Nothing was added to Sentrook's setup list."];
   for (const [i, note] of notes) lines.push(`- Item ${i}: ${note}`);
+  lines.push(...hints);
   if (refused.length) {
     const n = refused.length;
     lines.push(`${n} item${n === 1 ? "" : "s"} not added:`);
@@ -431,7 +468,7 @@ export function propose(
   const saved = save(stateDir, ok, ref, now, makeId, unchecked);
   if (saved === null) return { text: NOT_SAVED, logged: { outcome: "error", reason: "proposals file unreadable", ...log } };
   return {
-    text: reply(ok.length, refused, cmd, notes),
+    text: reply(ok.length, refused, cmd, notes, fileHints(ok)),
     logged: {
       outcome: "stored",
       proposal: saved.id,
