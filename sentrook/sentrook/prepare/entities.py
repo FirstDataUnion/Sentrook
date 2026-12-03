@@ -709,6 +709,9 @@ def normalise_package(ecosystem: str, name: str) -> str | None:
         else:
             n = n.split("@", 1)[0]
     else:
+        if ecosystem == "brew" and n[:14].lower() in ("homebrew/core/", "homebrew/cask/"):
+            # Homebrew's own taps written out are the formula or cask by its name; any other tap stays in it
+            n = n[14:]
         n = n.split("@", 1)[0].split("==", 1)[0]
     return f"{ecosystem}:{n}" if n else None
 
