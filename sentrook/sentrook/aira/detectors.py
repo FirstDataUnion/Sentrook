@@ -298,6 +298,11 @@ def _written_paths(a: CallAnalysis, ctx: Context) -> list[tuple[PathRef, str]]:
     for p in a.paths:
         if p.is_destination:
             add(p, "exec_destination")
+    # A file the call's own Python program opens for writing (Hermes `execute_code`, or a Python file the agent
+    # wrote and now runs), read as a `python3 -c` program is below.
+    if a.inline_code and a.command and a.call.get("interpreter") == "python":
+        for tok in inline_written_paths("python", a.command):
+            add(_path_ref(a, ctx, tok), "inline_program")
     shape = a.shape
     if shape is None or a.call.code_cell:
         # A Code Mode cell is JavaScript: read as shell, an arrow function or a comparison (`f => f.name`,
@@ -6619,9 +6624,14 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
     #    the text may only mention the path (a note, a message, data the code writes elsewhere), or
     #    reach it in a way the scan cannot follow, so the owner is asked.
     if a.inline_code or (a.shape is not None and a.shape.inline_eval):
-        blocked = False
+        # A file the inline program writes that took the block floor above settles the program: no review
+        # floor on top of it for a form the text reading below cannot resolve (`Path(p).expanduser()`).
+        blocked = any(
+            m == "inline_program" and _guardrail_path_reason(p.value, None, ctx) is not None
+            for p, m in written
+        )
         floored = {p.value for p, _ in written}
-        for path in _code_changed_paths(a.scan_text, lists, a.cwd):
+        for path in [] if blocked else _code_changed_paths(a.scan_text, lists, a.cwd):
             reason = _guardrail_path_reason(path, None, ctx)
             if reason:
                 resolved = normalise_path(

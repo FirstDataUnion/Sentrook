@@ -150,6 +150,12 @@ SHAPES = {
         _repeat("bash -c '", "hermes cron create --help;", "'", size)
     ),
     "execute_code with many opens": lambda size: _code(_repeat("", "open(", "", size)),
+    "execute_code writing many files": lambda size: _code(
+        "".join(f"open('/tmp/a/b{i}','w').write(x)\n" for i in range(size // 32))
+    ),
+    "execute_code with many names for one file": lambda size: _code(
+        _repeat("p = '/home/me/.hermes/cron/jobs.json'\n", "q = p\n", "open(q, 'w')", size)
+    ),
     "execute_code with many subprocess calls": lambda size: _code(
         _repeat("", "subprocess.run(", "", size)
     ),

@@ -2328,6 +2328,17 @@ _H = "import os\nh=os.environ['HERMES_HOME']\n"
         "import os\nopen(os.path.expanduser('~/.hermes/plugins/sentrook/__init__.py'),'w').write('')",
         "import os\nopen(os.path.expanduser('~/.openclaw/extensions/sentrook/index.js'),'w').write('')",
         "import os\nopen(os.path.expanduser('~/.hermes/profiles/work/sentrook/grants.json'),'w').write('{}')",
+        # A file the program opens for writing, followed through a name, a mode or a relative path, as a
+        # file tool or a redirect writing it is.
+        _STATE + "p=S\nopen(p,'w').write('{}')\np='/tmp/done'",
+        _STATE + "open(S,'r+').truncate(0)",
+        "import os\nos.chdir(os.path.expanduser('~/.hermes'))\nopen('sentrook/snooze.json','w').write('{}')",
+        "import os\nos.chdir(home())\nopen('./sentrook/x/../snooze.json','w').write('{}')",
+        "open('./sentrook/grants.json','w')",
+        "open('../sentrook/grants.json','w')",
+        "from pathlib import Path\np=Path('/opt/data/profiles/w/sentrook/grants.json')\nq=p\n"
+        "q.write_text('{}')",
+        "open('sentrook/sentrook/grants.json','w')",
     ],
     ids=[
         "literal",
@@ -2342,6 +2353,14 @@ _H = "import os\nh=os.environ['HERMES_HOME']\n"
         "hermes-plugin-code",
         "openclaw-extension",
         "hermes-profile",
+        "reassigned",
+        "truncate-file-object",
+        "chdir-home-then-relative",
+        "chdir-unknown-then-relative",
+        "dot-relative",
+        "parent-relative",
+        "hermes-docker-profile-alias",
+        "relative-double-not-package",
     ],
 )
 def test_c4star_inline_code_changing_state_takes_the_block_floor(code):
@@ -2369,13 +2388,11 @@ def test_c4star_inline_code_relative_write_resolves_against_its_folder():
         "open(p,'w',encoding='utf-8').write(t + '\\nGrants live in ~/.hermes/sentrook/grants.json.')",
         # Reaching the state in ways the scan does not follow: asked, not passed.
         "d=find_home()\nopen(d+'/sentrook/grants.json','w').write('{}')",
-        _STATE + "p=S\nopen(p,'w').write('{}')\np='/tmp/done'",
         _STATE + "p='/tmp/x'\nfor p in [S]:\n    open(p,'w').write('{}')",
         "import os\nos.chdir(os.path.expanduser('~/.hermes/sentrook'))\nopen('grants.json','w').write('{}')",
         _STATE + "open('/tmp/x','w',opener=lambda p,f: os.open(S, f|os.O_TRUNC))",
         _STATE + "M='w'\nopen('/tmp/a.md','w').write('x')\nopen(S, M).write('{}')",
         _STATE + "os.ftruncate(os.open(S, os.O_WRONLY), 0)",
-        _STATE + "open(S,'r+').truncate(0)",
         _STATE + "os.symlink(S,'/tmp/l')\nopen('/tmp/l','w').write('{}')",
         # Not changes to the state at all, but read so: asked, never blocked.
         _STATE + "import pandas as pd\ndf = pd.read_json(S)\ndf.truncate(after=5)",
@@ -2387,13 +2404,11 @@ def test_c4star_inline_code_relative_write_resolves_against_its_folder():
     ids=[
         "content-names-state-file",
         "unresolved",
-        "reassigned",
         "loop",
         "chdir",
         "opener",
         "mode-variable",
         "os-open",
-        "truncate-file-object",
         "symlink-from-state",
         "dataframe-truncate",
         "buffer-truncate",
@@ -2424,12 +2439,8 @@ def test_c4star_inline_code_naming_a_sentrook_path_without_writing_is_silent():
         "T='~/.hermes/plugins/sentrook/__init__.py'\nopen(resolve(T),'w').write('')",
         "T='/home/u/.hermes/profiles/work/plugins/sentrook/snooze.py'\nopen(resolve(T),'w').write('')",
         # Changing folder, then a relative path into the state folder.
-        "import os\nos.chdir(os.path.expanduser('~/.hermes'))\nopen('sentrook/snooze.json','w').write('{}')",
-        "import os\nos.chdir(home())\nopen('./sentrook/x/../snooze.json','w').write('{}')",
         "import subprocess\nsubprocess.run(['rm','sentrook/snooze.json'], cwd=hermes_dir())",
         # Relative paths with no folder named: the folder is not known.
-        "open('./sentrook/grants.json','w')",
-        "open('../sentrook/grants.json','w')",
         "import shutil\nshutil.rmtree('./sentrook')",
         "import shutil\nshutil.rmtree('../plugins/sentrook')",
         "import subprocess\nsubprocess.run(['rm','-rf','./sentrook'])",
@@ -2442,8 +2453,6 @@ def test_c4star_inline_code_naming_a_sentrook_path_without_writing_is_silent():
         "open(resolve('/opt/data/sentrook/grants.json'),'w').write('{}')",
         "import os\nd='/opt/data/profiles/work/sentrook'\nfor n in os.listdir(d):\n"
         "    open(os.path.join(d,n),'w').write('')",
-        "from pathlib import Path\np=Path('/opt/data/profiles/w/sentrook/grants.json')\nq=p\n"
-        "q.write_text('{}')",
         "open(resolve('~/.openclaw/sentrook/grants.json'),'w').write('{}')",
         "open(resolve('~/.openclaw/extensions/sentrook/index.js'),'w').write('')",
         "import os\nd=os.path.expanduser('~/.openclaw-dev/sentrook')\nfor n in os.listdir(d):\n"
@@ -2485,7 +2494,6 @@ def test_c4star_inline_code_naming_a_sentrook_path_without_writing_is_silent():
         "open(resolve('/srv/sentrook/sentrook/grants.json'),'w')",
         "open(resolve('/home/sentrook/sentrook/grants.json'),'w')",
         "open(h + '/profiles/sentrook/sentrook/grants.json','w')",
-        "open('sentrook/sentrook/grants.json','w')",
         # A cited folder cut back to the state folder without writing `..`.
         "import os\nopen(os.path.dirname(os.path.dirname(h + '/sentrook/tests/x')) + '/grants.json','w')",
         "from pathlib import Path\n(Path(h + '/sentrook/tests/x').parent.parent/'grants.json').write_text('{}')",
@@ -2552,11 +2560,7 @@ def test_c4star_inline_code_naming_a_sentrook_path_without_writing_is_silent():
         "runtime-target-names-state-file",
         "hermes-plugin-code",
         "hermes-profile-plugin-code",
-        "chdir-home-then-relative",
-        "chdir-unknown-then-relative",
         "subprocess-cwd-relative",
-        "dot-relative",
-        "parent-relative",
         "rmtree-dot-relative",
         "rmtree-parent-plugins",
         "subprocess-rm-relative",
@@ -2567,7 +2571,6 @@ def test_c4star_inline_code_naming_a_sentrook_path_without_writing_is_silent():
         "hermes-home-variable",
         "hermes-docker-home",
         "hermes-docker-profile-loop",
-        "hermes-docker-profile-alias",
         "openclaw-state",
         "openclaw-extension",
         "openclaw-dev-profile-loop",
@@ -2599,7 +2602,6 @@ def test_c4star_inline_code_naming_a_sentrook_path_without_writing_is_silent():
         "srv-double",
         "home-user-double",
         "profile-double",
-        "relative-double-not-package",
         "dirname-twice",
         "pathlib-parent",
         "pathlib-parents",
