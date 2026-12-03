@@ -59,6 +59,7 @@ import {
 import { capHeadTail, createRedactor } from "./redact.ts";
 import { postScan, type ScanOk } from "./scanClient.ts";
 import { invalidEndpointEffect, type ScanFailure, scanErrorToHookResult } from "./scanErrorPolicy.ts";
+import * as freeLimit from "./freeLimit.ts";
 import * as scanFailure from "./scanFailureNotice.ts";
 import * as consent from "./consent.ts";
 import { fullStatusFor, ownerCommand, type OwnerContext, senderRef } from "./owner.ts";
@@ -434,7 +435,7 @@ const plugin = {
       [proposals.TOOL, "setup_proposal"],
     ]);
     const ownRecord = (tool: string, sid: string, outcome: string, extra: Json) =>
-      traffic.write({ kind: OWN_RECORD.get(tool)!, session_ref: sessionRef(sid), outcome, ...extra });
+      traffic.write({ kind: OWN_RECORD.get(tool)!, session_ref: sessionRef(sid, store.salt()), outcome, ...extra });
     const itemsAsked = (params: unknown): Json => {
       const items = params && typeof params === "object" ? (params as any).items : undefined;
       return { items: Array.isArray(items) ? items.length : 0 };
@@ -516,7 +517,7 @@ const plugin = {
         inputs: proposals.check,
         answer: (sid, params, unchecked) => {
           const { cfg } = loadConfig();
-          return proposals.propose(cfg.stateDir, proposals.check(params), sessionRef(sid), new Date(), CMD, proposals.newId, unchecked);
+          return proposals.propose(cfg.stateDir, proposals.check(params), sessionRef(sid, store.salt()), new Date(), CMD, proposals.newId, unchecked);
         },
       },
     ];
@@ -609,7 +610,7 @@ const plugin = {
         : [p?.path, p?.file_path, p?.filePath].find((v) => typeof v === "string" && v !== "");
       if (typeof filePath !== "string" || !seen) return null;
       const live = grants
-        .effective(cfg, store.loadGrants(), new Date(), sessionRef(sid))
+        .effective(cfg, store.loadGrants(), new Date(), sessionRef(sid, store.salt()))
         .filter((g) => g.kind === "folder" && typeof g._id === "string")
         .map((g): [string, string] => [g._id!, g.pattern]);
       if (!live.length) return null;
@@ -734,7 +735,9 @@ const plugin = {
       return false;
     };
     safely("startup", () => {
-      if (capturing(boot)) store.pruneConversations();
+      capturing(boot);
+      // Local retention: old session, run, assistant and conversation files, expired grants (`Store.prune`).
+      store.prune(Date.now(), true);
     });
 
     // ---- context joins -------------------------------------------------------------------------
@@ -1009,6 +1012,7 @@ const plugin = {
             hostConfig: hostConfig(),
             cfg,
             redactor: createRedactor("standard", store.salt()),
+            salt: store.salt(),
             event,
             ctx,
             sid,
@@ -1063,7 +1067,7 @@ const plugin = {
           agentId: ctx?.agentId,
           hostConfig: hostConfig(),
           history: sess.history,
-          sessionRef: sessionRef(sid),
+          sessionRef: sessionRef(sid, store.salt()),
           openclawDir: ocDir,
         });
         return g ? [g] : [];
@@ -1110,6 +1114,7 @@ const plugin = {
         hostConfig: hostConfig(),
         cfg,
         redactor,
+        salt: store.salt(),
         event,
         ctx,
         sid,
@@ -1118,7 +1123,7 @@ const plugin = {
         assistant: store.loadAssistant(ctx?.sessionKey),
         parents: store.parents(),
         grants: [
-          ...grants.effective(cfg, store.loadGrants(), new Date(), sessionRef(sid)),
+          ...grants.effective(cfg, store.loadGrants(), new Date(), sessionRef(sid, store.salt())),
           ...jobDeliveryGrant(run, ctx, sess, sid, event?.params),
         ],
         hostVersion,
@@ -1461,6 +1466,13 @@ const plugin = {
         else if (hook?.block && unattended) {
           notice = scanFailureCall(cfg, built, result, event.toolName, triggerKind, run, runKind, ctx);
         }
+      }
+
+      // The scanner's free daily limit: the day's count is kept for the status, and the owner is told once a day when
+      // scans run without the AI model because of it. The call's outcome never depends on it.
+      if (result.ok) {
+        const told = freeLimitNotice(cfg, result.response);
+        if (told && notice === null) notice = told;
       }
 
       // A declared exec is a self-edit only when the scanner read it as one (it writes into the run's store).
@@ -1905,6 +1917,42 @@ const plugin = {
             consent.release(cfg.stateDir, clientId);
           } catch (err) {
             api.logger.warn(`${LOG} could not reopen the consent notice: ${String(err)}`);
+          }
+        }),
+      );
+      return { status: "queued", target: target.channel };
+    }
+
+    /**
+     * Keeps the day's count of checks with the AI model from a response that carries one, and tells the owner, once
+     * per UTC day, when a scan ran without the model because the free daily limit is used up (`freeLimit.ts`).
+     * Returns what the scan record says about the notice, or null when there is nothing to say. Never throws.
+     */
+    function freeLimitNotice(cfg: PluginConfig, resp: ScanOk["response"]): Json | null {
+      const usage = freeLimit.usageOf(resp);
+      if (!usage) return null;
+      const target = store.loadNotify();
+      const outbound = outboundOf();
+      let tell = false;
+      try {
+        tell = freeLimit.keep(cfg.stateDir, resp, !!target && !!outbound?.loadAdapter);
+      } catch (err) {
+        if (!(err instanceof hold.LockTimeoutError)) api.logger.warn(`${LOG} could not keep the free-limit count: ${String(err)}`);
+        return null;
+      }
+      if (usage.off !== freeLimit.LIMIT_REACHED) return null;
+      if (!target) return { status: "unsent", target: null, reason: hold.NOTIFY_UNSET };
+      if (!outbound?.loadAdapter) return { status: "unsent", target: null, reason: "this OpenClaw has no outbound adapters for plugins" };
+      if (!tell) return null;
+      hold.track(
+        hold.deliver(outbound, hostConfig(), target, freeLimit.noticeText(usage)).then((why) => {
+          if (!why) return;
+          api.logger.warn(`${LOG} free-limit notice not delivered: ${why}`);
+          // Not delivered: the next scan over the limit announces it instead.
+          try {
+            freeLimit.release(cfg.stateDir, usage.resets_at);
+          } catch (err) {
+            api.logger.warn(`${LOG} could not reopen the free-limit notice: ${String(err)}`);
           }
         }),
       );

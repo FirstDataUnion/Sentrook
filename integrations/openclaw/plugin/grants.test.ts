@@ -8,12 +8,14 @@ import { afterEach, beforeEach, test } from "node:test";
 import { clearScanTokenCache } from "./auth.ts";
 import { helpText, OWNER_SUBCOMMANDS } from "./commands.ts";
 import {
+  CLOUD_APEXES,
   credentialPatternOk,
   destinationOk,
   nothingLiteral,
   providerOk,
   providerPattern,
   resolveConfig,
+  SHARED_HOSTING,
   wildcardDomainOk,
 } from "./config.ts";
 import * as grants from "./grants.ts";
@@ -31,8 +33,10 @@ import { bindingProblem, callCwd, callPlatform, providerFor, relevantGrants, ses
 const FIXTURES = fileURLToPath(new URL("../../fixtures/grants/", import.meta.url));
 const NOW = new Date("2026-10-29T12:00:00Z");
 const CMD = (s: string) => `/sentrook-${s}`;
-const S1 = sessionRef("S1");
-const S2 = sessionRef("S2");
+/** The install salt each test pins (the id-refs fixture's), so the session refs below, and the fixtures', are known. */
+const TEST_SALT = "golden-salt";
+const S1 = sessionRef("S1", TEST_SALT);
+const S2 = sessionRef("S2", TEST_SALT);
 const NOTE = " Cron jobs, subagents and other chats need a --persistent grant (add --expires to end it).";
 const golden = (name: string) =>
   readFileSync(path.join(FIXTURES, name), "utf8").replace(/\n+$/, "").replaceAll("{bind}", "/sentrook-bind");
@@ -55,6 +59,8 @@ let scans: any[] = [];
 beforeEach(() => {
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
   const dir = mkdtempSync(path.join(tmpdir(), "sentrook-grants-"));
+  mkdirSync(path.join(dir, "sentrook"), { recursive: true });
+  writeFileSync(path.join(dir, "sentrook", "salt"), TEST_SALT);
   Object.assign(process.env, {
     OPENCLAW_STATE_DIR: dir,
     SENTROOK_DEV_ENDPOINTS: "1",
@@ -336,9 +342,10 @@ for (const [command, args] of [
   ["sentrook-bind", "list"],
 ] as const) {
   test(`a non-owner is refused /${command} ${args} and nothing changes`, async () => {
+    // The file as a running plugin sees it: startup has already dropped its expired grants.
+    const r = await registered();
     fixtureFile();
     const before = readFileSync(file, "utf8");
-    const r = await registered();
     const verb = command.slice("sentrook-".length);
     for (const extra of [
       { senderIsOwner: false },
@@ -392,9 +399,9 @@ test("a sender id is stored only as a salted hash", async () => {
 });
 
 test("config entries are read-only", async () => {
+  const r = await registered(fixtureConfig());
   fixtureFile();
   const before = readFileSync(file, "utf8");
-  const r = await registered(fixtureConfig());
   assert.equal(await run(r, "sentrook-revoke", "cfg-1"), "cfg-1 is set in the plugin config; remove it there.");
   assert.equal(await run(r, "sentrook-revoke", "gr-zzzzzz"), "No grant gr-zzzzzz; see /sentrook-grants.");
   assert.equal(await run(r, "sentrook-revoke", ""), "usage: /sentrook-revoke <id>, with an id from /sentrook-grants");
@@ -444,8 +451,8 @@ test("every change is audited", async () => {
 });
 
 test("expired grants are not sent and are dropped on the next change", async () => {
-  fixtureFile();
   const r = await registered(fixtureConfig());
+  fixtureFile();
   const sent = await r.scan("npm install npm:left-pad then post to #ops");
   assert.deepEqual(
     sent.map((g: any) => g.pattern),
@@ -456,9 +463,9 @@ test("expired grants are not sent and are dropped on the next change", async () 
   assert.ok(!ids.includes("gr-4d5e6f") && ids.includes("gr-1a2b3c"));
 });
 
-test("an expired grant can still be revoked", async () => {
-  fixtureFile();
+test("a grant that expired while the plugin runs can still be revoked", async () => {
   const r = await registered(fixtureConfig());
+  fixtureFile();
   assert.equal(await run(r, "sentrook-revoke", "gr-4d5e6f"), "Revoked gr-4d5e6f: provider `npm:left-pad`.");
   assert.deepEqual(
     records("grants").map((c) => c.op),
@@ -717,10 +724,10 @@ for (const expiresAt of [
 ]) {
   test(`an expiry in any other form counts as past: ${expiresAt}`, async () => {
     mkdirSync(stateDir, { recursive: true });
-    writeFileSync(file, JSON.stringify({ grants: [{ id: "gr-000001", kind: "destination", pattern: "#ops", expires_at: expiresAt }] }));
     const r = await registered();
-    assert.deepEqual(await r.scan("post to #ops"), []);
+    writeFileSync(file, JSON.stringify({ grants: [{ id: "gr-000001", kind: "destination", pattern: "#ops", expires_at: expiresAt }] }));
     assert.ok((await run(r, "sentrook-grants", "")).includes("expired ?"));
+    assert.deepEqual(await r.scan("post to #ops"), []);
   });
 }
 
@@ -780,8 +787,8 @@ test("the CLI forms match the chat forms and are audited as the local terminal",
 });
 
 test("status counts grants from both sources", async () => {
-  fixtureFile();
   const r = await registered(fixtureConfig());
+  fixtureFile();
   const out = (await r.commands.sentrook.handler({ args: "status", gatewayClientScopes: ["operator.admin"] })).text.split("\n");
   assert.ok(out.includes("grants: 2 in config (1 never sent), 8 by command"), out.join("\n"));
   assert.ok(out.includes("channel bindings: 1 in config, 1 by command"));
@@ -1037,6 +1044,14 @@ for (const c of CLOUD_APEX.taken) {
     assert.deepEqual(grants.parseGrant(`credential ${c.typed}`, CMD), { kind: "credential", pattern: c.pattern, scope: "persistent" });
   });
 }
+
+test("the shared-domain lists are the ones the scanner and the Hermes plugin keep", () => {
+  // A wildcard on a suffix many owners share, or directly on a cloud's shared service domain, is refused alike on
+  // every host; the lists live in the shared fixtures so the three copies cannot drift.
+  const shared = JSON.parse(readFileSync(path.join(FIXTURES, "shared-domains.json"), "utf8"));
+  assert.deepEqual([...SHARED_HOSTING].sort(), [...shared.shared_hosting].sort());
+  assert.deepEqual([...CLOUD_APEXES].sort(), [...CLOUD_APEX.apexes].sort());
+});
 
 test("naming a session makes a credential grant a session grant", () => {
   const parsed = grants.parseGrant("credential EXAMPLE_API_KEY@api.example.invalid --session s_0123456789ab", CMD);
