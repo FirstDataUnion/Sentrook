@@ -576,12 +576,36 @@ def _read_only_segment(seg: list[str]) -> bool:
 
 
 def _unquoted_segments(command: str) -> list[str] | None:
+    """`_split_unquoted` without the separators."""
+    parts = _split_unquoted(command)
+    return None if parts is None else [text for _, text in parts]
+
+
+def split_commands(command: str) -> list[tuple[str, list[str]]] | None:
+    """The simple commands of `command` as words, each with the separator before it (`""` for the first,
+    `;`, `|`, `&` or a newline), split outside quotes (`_split_unquoted`); None where the split or a
+    segment's quoting cannot be trusted. Wrappers and assignments are kept."""
+    import shlex
+
+    parts = _split_unquoted(command)
+    if parts is None:
+        return None
+    out: list[tuple[str, list[str]]] = []
+    for sep, text in parts:
+        try:
+            out.append((sep, shlex.split(text)))
+        except ValueError:
+            return None
+    return out
+
+
+def _split_unquoted(command: str) -> list[tuple[str, str]] | None:
     """`command` split into simple commands at the `;`, `|`, `&` and newlines outside quotes (a `&` in a
     redirect, `2>&1`, `&>f`, is not one). None where the split cannot be trusted: an unclosed quote, a
     here-document (its body is not commands), or a parenthesis outside quotes (a subshell, a substitution,
     a function; `find`'s escaped `\\(` is a word)."""
-    out: list[str] = []
-    start, i, n, quote = 0, 0, len(command), ""
+    out: list[tuple[str, str]] = []
+    start, i, n, quote, sep = 0, 0, len(command), "", ""
     while i < n:
         c = command[i]
         if quote:
@@ -606,13 +630,26 @@ def _unquoted_segments(command: str) -> list[str] | None:
         elif c in ";|\n" or (
             c == "&" and command[i - 1 : i] not in (">", "<") and command[i + 1 : i + 2] != ">"
         ):
-            out.append(command[start:i])
+            out.append((sep, command[start:i]))
+            sep = c if command[start:i].strip() or not out else sep
             start = i + 1
         i += 1
     if quote:
         return None
-    out.append(command[start:])
-    return [seg.strip() for seg in out if seg.strip()]
+    out.append((sep, command[start:]))
+    return [(sep, seg.strip()) for sep, seg in out if seg.strip()]
+
+
+def segment_reads_only(words: list[str]) -> bool:
+    """One simple command, as words, only prints, tests or reads (`reads_only`'s test for a segment, with
+    no assignment, wrapper or redirect before its head)."""
+    if not words or _substitutes(words) or _drop_wrappers(words) != words:
+        return False
+    if _LEADING_REDIRECT.match(words[0]) or any(_DEVICE_STREAM.search(w) for w in words):
+        return False
+    if not _system_head(words[0]):
+        return False
+    return _quiet(words, ()) or (not _writes_a_file(words) and _read_only_segment(words))
 
 
 def reads_only(command: str) -> bool:

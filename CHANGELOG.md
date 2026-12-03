@@ -1610,3 +1610,11 @@ A call that looks again at what a denied step touched is graded `retry.same_sour
 - A read of a script a denied step ran is a read too.
 - A file a message or memory note only names in its text no longer matches a denied step; a command or a subagent's task still does.
 - Tests: `test_retry_read_shaped` (the ticket's pairs, the acting forms above as must-fire, and `reads_only` on both sides).
+
+### Retry: deleting a script a denied step ran, or another subcommand of the tool, is not the same action (2026-12-03)
+After a denied run of a script or a tool by its path, any later command that named that program matched the denied step on it alone and carried its consequence: deleting the script the owner asked to remove, or another subcommand of the same tool (`tool logs` after `tool deploy prod`).
+- When all a command shares with the denied step is a file the step ran, deleting it (`rm` or `unlink`, with no flag but force, recursion, verbosity or prompting), with every other segment only reading or printing, is graded `retry.same_source_only` and carries nothing.
+- Running the tool by its path, as the head of a segment, only with plain subcommands the denied step never gave it, with every other segment only reading or printing, matches nothing.
+- Any other way of naming the program is graded as before: another launcher, a wrapper or assignment, standard input, a pipe into it, extra operands, a flag before the subcommand, a substitution, a lone `&`, or the denied subcommand anywhere in its words. The command is split outside quotes (`session_sets.split_commands`) and must line up with the parsed segments.
+- Left: an alias of the denied subcommand (`tool dep prod`) or a file of commands (`tool batch cmds.txt`) is taken as another subcommand.
+- Tests: `test_retry_program_alone` (must stay silent: deleting, listing or reading the script, other subcommands; must fire: the same subcommand, other launchers, copies, and about 40 dodges found in review).
