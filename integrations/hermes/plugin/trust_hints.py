@@ -40,6 +40,7 @@ NAMES = frozenset(
         "SYSTEM.md",
         ".cursorrules",
         ".windsurfrules",
+        ".clinerules",
         "copilot-instructions.md",
     )
 )

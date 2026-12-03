@@ -916,3 +916,39 @@ test("old hints are not shown and at most three are", () => {
   );
   assert.deepEqual(trustHints.statusLines(w.state, [], w.home, GRANT, new Date(NOW.getTime() + 30 * 86_400_000)), []);
 });
+
+test("why <hold id> ends with the trust hint for the held call's own session only", async () => {
+  const hold = await import("./hold.ts");
+  const w = world();
+  const notes = path.join(w.home, "analytics");
+  mkdirSync(notes);
+  writeFileSync(path.join(notes, "AGENTS.md"), "# Runbook\n");
+  mkdirSync(path.join(w.home, "blog"));
+  const log = path.join(w.root, "traffic.jsonl");
+  const rid = "7777a1b2-0000-4000-8000-000000000007";
+  const record = {
+    ts: new Date().toISOString(),
+    kind: "scan",
+    request_id: rid,
+    session_ref: "s_held",
+    step: 3,
+    tool: "exec",
+    mode: "enforce",
+    verdict: "review",
+    decision: "held",
+    hold: { id: "h-abc123" },
+    planir: { request_id: rid, session: { session_ref: "s_held" }, pending_call: { tool: "exec", arguments: { command: "ls" } } },
+    response: { response_version: "2.0", request_id: rid, status: "ok", risk: 47, reasons: [] },
+  };
+  writeFileSync(log, `${JSON.stringify(record)}\n`);
+  const now = new Date();
+  const hint = (sref: string) => trustHints.sessionLine(w.state, sref, [], w.home, GRANT);
+  trustHints.note(w.state, path.join(w.home, "blog", "AGENTS.md"), "s_other", now);
+  assert.ok(!hold.whyText(w.state, log, "h-abc123", (s) => `/sentrook-${s}`, true, hint).includes("outside content"));
+  trustHints.note(w.state, path.join(notes, "AGENTS.md"), "s_held", now);
+  const lines = hold.whyText(w.state, log, "h-abc123", (s) => `/sentrook-${s}`, true, hint).split("\n");
+  assert.equal(
+    lines[lines.length - 1],
+    `instruction file read as outside content: ~/analytics/AGENTS.md (1 run, last ${now.toISOString().slice(0, 10)}); if ~/analytics is yours, trust it: /sentrook-grant folder ~/analytics`,
+  );
+});

@@ -33,6 +33,7 @@ export const NAMES: ReadonlySet<string> = new Set(
     "SYSTEM.md",
     ".cursorrules",
     ".windsurfrules",
+    ".clinerules",
     "copilot-instructions.md",
   ].map((n) => n.toLowerCase()),
 );
