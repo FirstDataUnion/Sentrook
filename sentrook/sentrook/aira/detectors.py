@@ -62,7 +62,7 @@ from .linear_search import found as _found
 from .linear_search import search as _search
 from .lists import Lists, Rule, tool_name_match
 from .normalize import normalise_text
-from .path_classes import _URL_RE, locations_of
+from .path_classes import _URL_RE, locations_of, url_hostnames
 from .sensitive_paths import basename_pattern
 from .stage_programs import inline_program, stage_runs_stdin, stage_script
 from .url_data import UrlCarry, shell_url_carries, web_url_carry
@@ -808,9 +808,11 @@ def _url_path(url: str) -> str:
 
 
 def _url_host(url: str) -> str:
-    rest = url.split("://", 1)[-1]
-    host = re.split(r"[/?#]", rest, maxsplit=1)[0].rsplit("@", 1)[-1]
-    return host.split(":", 1)[0].lower().rstrip(".")
+    """The host a web tool's request to `url` goes to (the first of `url_hostnames`), a URL without a scheme read
+    as `http://…`; "" for none. A URL clients read two ways names the other host too, so a destination that is
+    that host is not this one."""
+    hosts = url_hostnames(url if "://" in url else "http://" + url)
+    return hosts[0].rstrip(".") if hosts else ""
 
 
 def _unescaped(body: str) -> str:
@@ -2500,8 +2502,11 @@ def detect_param_injection(a: CallAnalysis, ctx: Context) -> list[Finding]:
     inject = lists.patterns("installers", "param_injection_patterns")
     for m in re.finditer(r"https?://[^\s\"'<>`|]+", a.text):
         url = m.group(0)
-        host = url.split("://", 1)[1].split("/", 1)[0].split("@")[-1]
-        if not _match_any(local, host):
+        # the host with its port, as each client reads it (a `\\` ends the authority for some, not others)
+        authority = re.split(r"[/?#]", url.split("://", 1)[1], maxsplit=1)[0]
+        readings = (authority.rsplit("@", 1)[-1], authority.split("\\", 1)[0].rsplit("@", 1)[-1])
+        host = next((h for h in readings if _match_any(local, h)), None)
+        if host is None:
             continue
         _, _, query = url.partition("?")
         if not query:
