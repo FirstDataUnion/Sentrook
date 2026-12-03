@@ -304,9 +304,21 @@ def _acting_flag(head: str, seg: list[str]) -> bool:
         t == f
         or (t.startswith(f) and f in ("-i", "-f"))
         or (f.startswith("--") and t.startswith(f + "="))
+        or (head in _ABBREVIATING_HEADS and _abbreviates(t, f))
         for t in seg[1:]
         for f in flags
     )
+
+
+#: Heads that take a long option by any prefix that names one option only (GNU `sort --compress=PROG`).
+_ABBREVIATING_HEADS = frozenset({"sort"})
+
+
+def _abbreviates(word: str, option: str) -> bool:
+    """`word` is a shortened `option` (`--compress`, `--compress=./z` for `--compress-program`): at least two
+    letters after `--`. A prefix another option shares (`--c`) is not taken for this one, as the program refuses it."""
+    name = word.split("=", 1)[0]
+    return option.startswith("--") and len(name) >= 4 and option.startswith(name)
 
 
 def _head(word: str) -> str:

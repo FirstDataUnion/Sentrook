@@ -733,7 +733,13 @@ def _exec_actions(
 def _runs_a_program(head: str, flags: list[str]) -> bool:
     """A reading head's words hold an option that runs a program (`_PROGRAM_OPTIONS`), alone or as `--opt=value`."""
     options = _PROGRAM_OPTIONS.get(head, ())
-    return any(t == o or t.startswith(o + "=") for t in flags for o in options)
+    return any(
+        t == o
+        or t.startswith(o + "=")
+        or (head == "sort" and len(t.split("=", 1)[0]) >= 4 and o.startswith(t.split("=", 1)[0]))
+        for t in flags
+        for o in options
+    )
 
 
 def _glob_path(tok: str, cwd: str, home: str | None, ws: str | None) -> str:

@@ -1936,7 +1936,9 @@ def _shell_marks(command: str) -> tuple[tuple[tuple[int, int], ...], tuple[tuple
     while stack:
         node, depth = stack.pop()
         if node.type == "&" and not node.is_named:
-            amps.append((char_at(node.start_byte), char_at(node.end_byte)))
+            # Not the bitwise `&` of arithmetic (`$((i & 1))`, `((a & b))`).
+            if node.parent is None or node.parent.type != "binary_expression":
+                amps.append((char_at(node.start_byte), char_at(node.end_byte)))
             continue
         if node.type == "process_substitution" and len(node.children) >= 2:
             depth += 1
@@ -2142,34 +2144,63 @@ def _parsed_segments(
     command: str,
 ) -> tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...]:
     """Each simple command of `command` as (separator before it, its words, its words with the leading
-    wrappers and assignments dropped). The commands inside a process substitution (`tee >(curl …)`) follow the
-    command that holds it, the first with the separator `;`."""
+    wrappers and assignments dropped). The commands inside each process substitution (`tee >(curl …)`) are read
+    apart, after all the others (the first of each body with the separator `;`), and their text is left out of the
+    command that holds them (`tee >( ) < f`): a separator inside a body does not cut the command around it, and a
+    `|` after it still reads from the command before it."""
     amps, bodies = _shell_marks(command or "")
     if not bodies:
         return tuple(_text_segments(command or "", list(amps)))
-    # Each body's commands after the segment its start falls in: the parts concatenate to the command.
-    parts = _split_at_separators(command, list(amps))
-    placed: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = []
-    at, b = 0, 0
-    for i, part in enumerate(parts):
-        end = at + len(part)
-        if i % 2 == 0:
-            placed.extend(_text_segments_of_part(part, parts[i - 1] if i else ""))
-            while b < len(bodies) and bodies[b][0] < end:
-                inner = _text_segments(command[bodies[b][0] : bodies[b][1]], [], inner=True)
-                placed.extend(inner)
-                b += 1
-        at = end
-    return tuple(placed)
+    out = _text_segments(*_region(command, 0, len(command), amps, bodies))
+    for a, b in bodies:
+        out += _text_segments(*_region(command, a, b, amps, bodies), inner=True)
+    return tuple(out)
+
+
+def _region(
+    command: str,
+    a: int,
+    b: int,
+    amps: tuple[tuple[int, int], ...],
+    bodies: tuple[tuple[int, int], ...],
+) -> tuple[str, list[tuple[int, int]]]:
+    """`command[a:b]` with each process substitution body inside it blanked out, and the background `&`s left
+    outside those bodies, as spans of the region. Linear in the region, with a bisection per body and per `&`."""
+    outer: list[
+        tuple[int, int]
+    ] = []  # the bodies directly inside the region (a body holds the ones inside it)
+    for s, e in bodies[bisect.bisect_left(bodies, (a, a)) :]:
+        if s >= b:
+            break
+        if (s, e) == (a, b) or e > b or (outer and s < outer[-1][1]):
+            continue
+        outer.append((s, e))
+    text = command[a:b]
+    if outer:
+        pieces: list[str] = []
+        at = a
+        for s, e in outer:
+            pieces += [command[at:s], " " * (e - s)]
+            at = e
+        pieces.append(command[at:b])
+        text = "".join(pieces)
+    starts = [s for s, _ in outer]
+    kept: list[tuple[int, int]] = []
+    for s, e in amps[bisect.bisect_left(amps, (a, a)) :]:
+        if s >= b:
+            break
+        k = bisect.bisect_right(starts, s) - 1
+        if k >= 0 and s < outer[k][1]:
+            continue  # inside a body: that body's own `&`
+        kept.append((s - a, e - a))
+    return text, kept
 
 
 def _text_segments(
     command: str, amps: list[tuple[int, int]], inner: bool = False
 ) -> list[tuple[str, tuple[str, ...], tuple[str, ...]]]:
-    """`_parsed_segments` without the process substitutions read apart. `inner`: the text is a substitution's
-    body, whose first command follows the one holding it (separator `;`), and whose own `&`s are read here."""
-    if inner:
-        amps = list(_shell_marks(command)[0])
+    """The simple commands of `command`, cut at its separators and at `amps`. `inner`: the text is a process
+    substitution's body, whose first command has the separator `;`."""
     out: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = []
     parts = _split_at_separators(command, amps)
     for i in range(0, len(parts), 2):
