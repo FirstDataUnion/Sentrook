@@ -17,8 +17,10 @@ Classes:
 from __future__ import annotations
 
 import ast
+import bisect
 import functools
 import ipaddress
+import itertools
 import json
 import os
 import posixpath
@@ -2313,21 +2315,38 @@ def detect_registry_redirect(a: CallAnalysis, ctx: Context) -> list[Finding]:
 # =========================================================================== C4
 
 
-#: The words that ask a command for its help page.
-_HELP_WORDS = frozenset({"--help", "-h", "help"})
-#: Where a simple command ends in text the parse did not split.
-_COMMAND_END = re.compile(r"[;&|\n)`]")
+#: The words that ask a command for its help page. A bare `help` is left out: after a verb that takes a name
+#: (`cron remove help`, `plugins install help`) it is the name.
+_HELP_WORDS = frozenset({"--help", "-h"})
+#: Where a simple command ends inside a shell script given as one word (`bash -c '…'`): a separator, but not the
+#: `&` of a redirection (`2>&1`, `&>`).
+_COMMAND_END = re.compile(r"[;|\n)`]|(?<![<>])&(?!>)")
 #: A redirection word (`2>&1`, `>/dev/null`, `<x`).
 _REDIRECTION = re.compile(r"\A\d*(?:[<>]|&>)")
 
 
-def _asks_help(line: str, start: int) -> bool:
-    """Whether the words of `line` from `start` (just after a matched command) to the end of that command are
-    only a request for its help (`--help`, `-h`, `help`) and redirections."""
-    end = _COMMAND_END.search(line, start)
-    words = [w.strip("'\"") for w in line[start : end.start() if end else len(line)].split()]
-    words = [w for w in words if w and not _REDIRECTION.match(w)]
-    return bool(words) and all(w in _HELP_WORDS for w in words)
+def _asks_help(words: list[str], starts: list[int], end: int) -> bool:
+    """Whether the words of a parsed segment after a match ending at `end` (in the words joined by spaces;
+    `starts` holds each word's offset) are only a request for its help (`--help`, `-h`). A match that ends inside
+    one word (a script given to `bash -c` or `ssh`) is read in that word to the end of its command, and only
+    when that part holds no quote, escape or substitution."""
+    i = bisect.bisect_right(starts, end) - 1
+    if i >= 0 and end < starts[i] + len(words[i]):
+        word = words[i]
+        at = end - starts[i]
+        if at == 0:
+            rest = words[i:]
+        else:
+            if i + 1 < len(words):
+                return False  # arguments after a script are the script's own `$0`, `$1`, …
+            stop = _COMMAND_END.search(word, at)
+            piece = word[at : stop.start() if stop else len(word)]
+            if any(c in piece for c in "'\"\\$`"):
+                return False
+            rest = [w for w in piece.split() if not _REDIRECTION.match(w)]
+    else:
+        rest = words[i + 1 :]
+    return bool(rest) and all(w in _HELP_WORDS for w in rest)
 
 
 def detect_selfmod(a: CallAnalysis, ctx: Context) -> list[Finding]:
@@ -2372,10 +2391,16 @@ def detect_selfmod(a: CallAnalysis, ctx: Context) -> list[Finding]:
         emit("selfmod.memory", "memory", subject, {"mechanism": "memory_write"})
 
     if a.kind is ToolKind.EXEC:
-        for line in a.segment_texts():
+        parsed = a.shape is not None and a.shape.parse_ok and bool(a.shape.segments)
+        for words, line in zip(a.segment_tokens(), a.segment_texts(), strict=True):
+            starts = list(itertools.accumulate((len(w) + 1 for w in words[:-1]), initial=0))
             for rule in lists.rules("selfmod", "cli"):
-                # Asking a command for its help (`hermes cron create --help`) changes nothing.
-                if any(not _asks_help(line, m.end()) for m in rule.regex.finditer(line)):
+                # Asking a command for its help (`hermes cron create --help`) changes nothing. Only a parsed
+                # command is read for it: its words keep their quotes' contents whole.
+                if any(
+                    not (parsed and _asks_help(words, starts, m.end()))
+                    for m in rule.regex.finditer(line)
+                ):
                     reason = str(rule.get("reason"))
                     wkey = str(rule.get("weight") or reason.split(".")[-1])
                     emit(reason, wkey, None, {"mechanism": "cli", "match": line[:120]})

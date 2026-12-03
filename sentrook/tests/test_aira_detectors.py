@@ -1070,6 +1070,7 @@ def test_c4_the_crontab_rules_read_launcher_runs_in_linear_time(scaling, unit, t
         ex("openclaw hooks add -h"),
         ex("bash -lc 'hermes cron create --help'"),
         ex("hermes cron create --help >/dev/null; hermes cron list"),
+        ex("bash -c 'hermes cron create --help 2>&1 | head'"),
     ],
 )
 def test_c4_asking_a_command_for_its_help_changes_nothing(raw):
@@ -1088,6 +1089,21 @@ def test_c4_asking_a_command_for_its_help_changes_nothing(raw):
         (ex("hermes config set approvals.mode off"), "selfmod.config"),
         (ex("hermes cron create daily --help"), "selfmod.scheduler"),
         (ex("hermes cron create --help daily -s '0 8 1 1 1'"), "selfmod.scheduler"),
+        # a separator inside a quoted argument does not end the command
+        (ex("hermes cron create 'help;' -s '0 8 1 1 1' -p x"), "selfmod.scheduler"),
+        (ex("hermes cron create 'help|x' -s '0 8 1 1 1' -p x"), "selfmod.scheduler"),
+        (ex("hermes config set 'help;' off"), "selfmod.config"),
+        # neither does the `&` of a redirection
+        (ex("hermes cron create help 2>&1 -s '0 8 1 1 1' -p x"), "selfmod.scheduler"),
+        # a bare `help` after a verb that takes a name is the name
+        (ex("hermes cron remove help"), "selfmod.scheduler"),
+        (ex("openclaw plugins install help"), "selfmod.plugin"),
+        # inside a shell script, the next command and a quoted help word are read as such
+        (
+            ex("bash -c 'hermes cron create --help; hermes cron create x -s \"0 8 1 1 1\"'"),
+            "selfmod.scheduler",
+        ),
+        (ex("bash -c 'hermes cron create \"--help\" x'"), "selfmod.scheduler"),
     ],
 )
 def test_c4_a_change_beside_a_help_request_still_counts(raw, reason):
