@@ -490,6 +490,9 @@ def _host_and_carried(
     end = start
     while end < len(flat) and flat[end] not in "/?#":
         end += 1
+    if "\\" in flat[start:end]:
+        # clients disagree on where a `\\` in the authority leaves the host: not told, as a computed one is not
+        return "", exps
     at = flat.rfind("@", start, end)
     host_start = at + 1 if at >= 0 else start
     authority = flat[host_start:end]
@@ -771,7 +774,10 @@ def _text_carries(command: str, heads: frozenset[str]) -> tuple[UrlCarry, ...]:
         names = {v.group(1) for v in _TEXT_VARIABLE.finditer(tail)}
         if not commands and not names:
             continue
-        host = "" if "$" in host or "`" in host else host.lower().strip("'\"").rstrip(".")
+        if "$" in host or "`" in host or "\\" in token[:authority_end]:
+            host = ""  # computed, or read two ways (a `\\` in the authority)
+        else:
+            host = host.lower().strip("'\"").rstrip(".")
         if is_local_host(host):
             continue
         creds = tuple(sorted(n for n in names if _credential_name(n)))
@@ -807,7 +813,9 @@ def web_url_carry(url: str) -> UrlCarry | None:
     if not commands and not names:
         return None
     creds = tuple(sorted(n for n in names if _credential_name(n)))
-    host = "" if whole_host or "$" in host_text else host_text.lower()
+    # computed, or read two ways (a `\\` in the authority ends it for a web tool, not for curl)
+    split = "\\" in url[start:end]
+    host = "" if whole_host or split or "$" in host_text else host_text.lower()
     if is_local_host(host):
         return None
     return UrlCarry(

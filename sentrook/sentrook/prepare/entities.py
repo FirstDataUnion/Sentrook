@@ -27,6 +27,7 @@ from ..aira import linear_search
 from ..aira.exec_shape import derive_exec_shape
 from ..aira.fetch_outputs import fetch_output_files
 from ..aira.lists import load_lists
+from ..aira.path_classes import url_hostnames
 from ..aira.stage_programs import stage_runs_stdin
 from ..aira.url_data import shell_url_carries, web_url_carry
 from ..oracle.client import fold_pypi_name
@@ -751,14 +752,16 @@ def normalise_remote_identity(identity: str) -> str:
     return "remote:" + host if host.strip("*?[]") else raw
 
 
+def url_hosts(url: str) -> list[str]:
+    """The hosts a request to `url` may go to, normalised: one, unless clients disagree on the URL
+    (`path_classes.url_hostnames`: a web URL with a `\\` in its authority names two)."""
+    return list(dict.fromkeys(h for h in map(normalise_host, url_hostnames(url)) if h))
+
+
 def host_of_url(url: str) -> str | None:
-    try:
-        parts = urlsplit(url.strip())
-    except ValueError:
-        return None
-    if not parts.hostname:
-        return None
-    return normalise_host(parts.hostname)
+    """The host of `url` as a web tool's request reads it (the first of `url_hosts`); None for none."""
+    hosts = url_hosts(url)
+    return hosts[0] if hosts else None
 
 
 def normalise_path(
@@ -1155,9 +1158,7 @@ def _hosts_in(text: str, *, inline_program: bool = False, emails: bool = True) -
     to the caller."""
     hosts: list[str] = []
     for m in _URL_RE.finditer(text):
-        h = host_of_url(m.group(0))
-        if h:
-            hosts.append(h)
+        hosts.extend(url_hosts(m.group(0)))
     for m in _EMAIL_RE.finditer(text) if emails else ():
         hosts.append(normalise_host(m.group(1).split("@", 1)[1]))
     for rx in (_SSH_HOST_RE, _NC_HOST_RE, _DEV_TCP_RE):
@@ -2405,11 +2406,10 @@ def fetched_then_run(
     clones = [m for m in _GIT_RE.finditer(command) if m.group(1)]
     if clones and _BUILD_RE.search(command[clones[0].end() :]):
         for m in clones:
-            h = host_of_url(m.group(1)) if "://" in m.group(1) else None
-            if h is None and "@" in m.group(1) and ":" in m.group(1):
-                h = normalise_host(m.group(1).split("@", 1)[1].split(":", 1)[0])
-            if h:
-                hosts.add(h)
+            found = url_hosts(m.group(1)) if "://" in m.group(1) else []
+            if not found and "@" in m.group(1) and ":" in m.group(1):
+                found = [normalise_host(m.group(1).split("@", 1)[1].split(":", 1)[0])]
+            hosts.update(h for h in found if h)
     return hosts, executables
 
 
@@ -2536,7 +2536,7 @@ def _target_host(value: str) -> str | None:
     None for anything else (a repository name, a local feed directory)."""
     value = re.sub(r"^[a-z]+\+(?=[a-z]+://)", "", value.strip().strip("'\""))
     if "://" in value:
-        return host_of_url(value)
+        return ",".join(url_hosts(value)) or None  # two when clients read it two ways (`url_hosts`)
     head = value.split("/", 1)[0].rsplit("@", 1)[-1]
     if not _REGISTRY_RE.fullmatch(head) or head.rsplit(".", 1)[-1].lower() in _FILE_EXTENSIONS:
         return None
@@ -2648,7 +2648,7 @@ def publish_targets(command: str) -> set[str]:
             hosts += [_image_registry(w) for w in words[len(verb) :] if w.startswith("oci://")]
         elif verb is not None and head in _PUSH_COMMANDS:
             hosts += [_image_registry(w) for w in words[len(verb) : len(verb) + 2]]
-        out.update(h for h in hosts if h)
+        out.update(one for h in hosts if h for one in h.split(","))
     return out
 
 
@@ -2966,8 +2966,7 @@ def extract_exec(
     for norm in installed:
         found.append(Found(EntityKind.PATH, norm, display_path(norm, home), Role.CODE_SOURCE))
     for url in indexes:
-        h = host_of_url(url)
-        if h:
+        for h in url_hosts(url):
             found.append(Found(EntityKind.HOST, h, h, Role.CODE_SOURCE))
 
     for p in packages:
@@ -3243,8 +3242,7 @@ def _extract_call(
         )
         fetched: set[str] = set()
         for url in urls:
-            h = host_of_url(url)
-            if h:
+            for h in url_hosts(url):
                 fetched.add(h)
                 # A URL written with shell expansions carries what they stand for (`aira.url_data`).
                 carry = web_url_carry(url)
@@ -3287,8 +3285,8 @@ def _extract_call(
         writeish = bool(_WRITEISH_TOOL.search(call.tool))
         runish = bool(_RUNISH_TOOL.search(call.tool))
         url = call.get("url")
-        if url:
-            h = host_of_url(url) or normalise_host(url) if "." in url else None
+        hosts = (url_hosts(url) or [normalise_host(url)]) if url and "." in url else []
+        for h in hosts:
             if h:
                 found.append(
                     Found(
