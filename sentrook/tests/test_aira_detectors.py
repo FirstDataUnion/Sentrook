@@ -1465,6 +1465,7 @@ def _at_rules() -> list[re.Pattern[str]]:
         ("sudo -u bob ", "batch"),
         ("ssh -o a ", "h"),
         ("flock nice ", "x"),
+        ("ssh -n ssh -n ", ""),
     ],
 )
 def test_c4_the_at_rules_read_launcher_runs_in_linear_time(scaling, unit, tail):
@@ -1648,6 +1649,10 @@ def _crontab_rules() -> list[re.Pattern[str]]:
         ("ssh -o a ", "h"),
         ("su x -c ", "x"),
         ("bash -c ", "crontab -l"),
+        ("ssh -n ssh -n ", ""),
+        ("ssh -n nice -n ", "x"),
+        ("sudo -n ssh -n ", ""),
+        ("ssh -o a h ", "x"),
         ("crontab -s -i ", ""),
         ("crontab -s -i -u a -n b ", "-l"),
         ("crontab -u a ", "-"),

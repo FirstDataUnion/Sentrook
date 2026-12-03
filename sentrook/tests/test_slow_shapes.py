@@ -108,6 +108,9 @@ SHAPES = {
     # a run of launchers whose option value is itself a launcher, before no scheduler command
     "a run of nice launchers": lambda size: ex(_repeat("", "nice -n nice ", "true", size)),
     "a run of nice launchers before at": lambda size: ex(_repeat("", "nice -n ", "at now", size)),
+    "a run of ssh launchers whose option value is ssh": lambda size: ex(
+        _repeat("", "ssh -n ssh -n ", "", size)
+    ),
     # crontab with a long run of its own options, with and without an operand
     "crontab with many options": lambda size: ex(_repeat("crontab ", "-s -i ", "", size)),
     "crontab with many user options before stdin": lambda size: ex(
