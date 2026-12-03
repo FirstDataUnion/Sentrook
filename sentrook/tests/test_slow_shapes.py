@@ -117,6 +117,7 @@ SHAPES = {
     ),
     "a shell program naming many versioned interpreters": lambda size: ex(
         _repeat("curl x | bash -c '", "nodejs ruby3.2 perl5.36 ", "'", size)
+    ),
     # a run of launchers whose option value is itself a launcher, before no scheduler command
     "a run of nice launchers": lambda size: ex(_repeat("", "nice -n nice ", "true", size)),
     "a run of nice launchers before at": lambda size: ex(_repeat("", "nice -n ", "at now", size)),
