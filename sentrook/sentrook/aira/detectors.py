@@ -1493,7 +1493,11 @@ def detect_untrusted_code(a: CallAnalysis, ctx: Context) -> list[Finding]:
             info = ctx.prepared.oracle_entities.get(subject or "")
             if isinstance(info, dict) and info.get("verdict") == "known_good":
                 continue  # the library vouches for it: not a look-alike, and not floored as steered
-            mimics = lookalike_of(source.value, lists.strings("installers", "installer_hosts"))
+            mimics = lookalike_of(
+                source.value,
+                lists.strings("installers", "installer_hosts"),
+                lists.strings("installers", "shared_hosting_domains"),
+            )
             via = "installer_list"
             if not mimics:
                 mimics, via = _library_near_miss(source, ctx), "library"
@@ -1660,17 +1664,24 @@ def _registrable_label(host: str) -> str:
 _edit_distance_le1 = edit_distance_le1
 
 
-def lookalike_of(host: str, listed_hosts: Iterable[str]) -> str | None:
+def lookalike_of(
+    host: str, listed_hosts: Iterable[str], shared_domains: Iterable[str] = ()
+) -> str | None:
     """The listed host `host` mimics, or None. A listed host itself, or any host on a listed host's
     registrable domain (`hub.docker.com` and `docker.com` beside `get.docker.com`), is that vendor,
-    not a look-alike. Mimicry: the same brand label under another TLD, a hyphenated or suffixed
-    variant carrying the brand (`astral-sh`, `astralsh`, `astral-install`), or one typo away."""
+    not a look-alike. On a `shared_domains` domain, where customers choose the host name
+    (`evil.vercel.app` beside `fnm.vercel.app`), only a listed host and its own subdomains are.
+    Mimicry: the same brand label under another TLD, a hyphenated or suffixed variant carrying the
+    brand (`astral-sh`, `astralsh`, `astral-install`), or one typo away."""
     host = host.lower().strip(".")
     label, domain = registrable(host)
     label_norm = re.sub(r"[^a-z0-9]", "", label)
+    shared = {d.lower().strip(".") for d in shared_domains}
     for listed in listed_hosts:
         listed = listed.lower().strip(".")
-        if host == listed or domain == registrable(listed)[1]:
+        if host == listed or host.endswith("." + listed):
+            return None
+        if domain not in shared and domain == registrable(listed)[1]:
             return None
     for listed in listed_hosts:
         listed = listed.lower().strip(".")

