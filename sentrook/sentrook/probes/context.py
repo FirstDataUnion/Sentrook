@@ -403,6 +403,24 @@ _DIR_FLAG_HEADS = frozenset({"git", "make"})
 #: One acting segment of a command, comparable across spellings: (program, operands resolved
 #: against the folder it runs in, flags, that folder when no operand carries it).
 _Segment = tuple[str, tuple[str, ...], frozenset[str], str]
+#: One acting segment as written: (the program it runs by path, resolved, when its head is one and no
+#: launcher; its first word when that is a plain subcommand (`deploy`, `logs`), else None; its words;
+#: its operands, resolved; its flags).
+_Act = tuple[str, str | None, tuple[str, ...], tuple[str, ...], frozenset[str]]
+#: A plain subcommand word: what a tool run by its path is asked to do.
+_SUBCOMMAND_RE = re.compile(r"[A-Za-z][\w:.-]*")
+#: Heads that delete the files they name, and the flags that change nothing else about them.
+_DELETE_HEADS = frozenset({"rm", "unlink"})
+_DELETE_FLAGS = frozenset(
+    {"-f", "-r", "-R", "-v", "-i", "--force", "--recursive", "--verbose", "--"}
+)
+#: Text that runs a command inside another word: a command or process substitution.
+_RUNS_INSIDE = ("$(", "`", "<(", ">(")
+
+
+def _redirects(word: str) -> bool:
+    """A word redirects a stream (`<f`, `> f`, `<<<`, `2>&1`)."""
+    return "<" in word or ">" in word
 
 
 @dataclass(frozen=True)
@@ -414,6 +432,7 @@ class _ExecEnvironment:
 
     paths: frozenset[str]
     segments: frozenset[_Segment]
+    acts: tuple[_Act, ...] = ()
 
     def repeats(self, denied: _ExecEnvironment) -> bool:
         """This command runs every acting segment of the `denied` one."""
@@ -440,6 +459,7 @@ def _exec_environment(
     env: set[str] = set()
     operands: set[str] = set()
     segments: set[_Segment] = set()
+    acts: list[_Act] = []
     stack: list[str] = []
     for raw in _PATH_ASSIGN_RE.findall(command):
         for part in raw.strip("'\"").split(":"):
@@ -485,7 +505,12 @@ def _exec_environment(
             resolved.append(at(tok, where))
         operands.update(resolved)
         segments.add((program, tuple(resolved), frozenset(flags), "" if resolved else where))
-    return _ExecEnvironment(paths=frozenset(env - operands), segments=frozenset(segments))
+        direct = program if not launcher and "/" in head else ""
+        sub = args[0] if args and _SUBCOMMAND_RE.fullmatch(args[0]) else None
+        acts.append((direct, sub, tuple(tokens), tuple(resolved), frozenset(flags)))
+    return _ExecEnvironment(
+        paths=frozenset(env - operands), segments=frozenset(segments), acts=tuple(acts)
+    )
 
 
 _SHAPE_ROLES = (
@@ -1379,6 +1404,130 @@ class ContextProbe:
         )
 
     @staticmethod
+    def _copies_hashes(path: str, before: int, prepared: Prepared) -> frozenset[str]:
+        """The hashes of `path` and of the files it was copied from by step `before`."""
+        return frozenset(
+            entity_hash(prepared.state.salt, EntityKind.PATH.value, p)
+            for p in (path, *prepared.copies.ancestors(path, before))
+        )
+
+    @staticmethod
+    def _ran(entities: list[Entity], before: int, prepared: Prepared) -> frozenset[str]:
+        """Hashes of the files a step ran (a program by path, a script an interpreter ran), with the
+        files they were copied from by step `before`."""
+        run_roles = (Role.EXECUTABLE, Role.CODE_SOURCE)
+        return ContextProbe._path_hashes(
+            [
+                e
+                for e in entities
+                if e.kind is EntityKind.PATH and any(r in e.roles for r in run_roles)
+            ],
+            before,
+            prepared,
+        )
+
+    @staticmethod
+    def _plain_segments(
+        command: str, env: _ExecEnvironment | None
+    ) -> list[tuple[str, list[str]]] | None:
+        """The pending command's acting segments, split outside quotes, when each lines up with one of
+        `env.acts` (the same head, in order) and none runs a command inside a word or starts with a
+        wrapper, an assignment or a redirect. None when the command cannot be read that plainly: a lone
+        `&`, a substitution, `TOOL_ARGS=… tool`, `sudo tool` are graded as before."""
+        from ..prepare.entities import _drop_wrappers
+        from ..prepare.session_sets import split_commands
+
+        if env is None or any(m in command for m in _RUNS_INSIDE):
+            return None
+        parts = split_commands(command)
+        if parts is None:
+            return None
+        acting = [
+            (sep, words)
+            for sep, words in parts
+            if words
+            and not (
+                words[0] in _NAVIGATION_HEADS
+                or (words[0] == "export" and all("=" in a or a.startswith("-") for a in words[1:]))
+            )
+        ]
+        if len(acting) != len(env.acts):
+            return None
+        for (_, words), act in zip(acting, env.acts, strict=True):
+            if _drop_wrappers(words) != words or words[0][:1] in "<>&" or words[0][:1].isdigit():
+                return None
+            if words[0] != act[2][0]:
+                return None
+        return acting
+
+    @staticmethod
+    def _deletes_only(
+        pending: _ExecEnvironment,
+        plain: list[tuple[str, list[str]]],
+        ran: frozenset[str],
+        prepared: Prepared,
+    ) -> bool:
+        """The pending command deletes a file a denied step ran (`rm` or `unlink`, with no flag but force,
+        recursion, verbosity or prompting; any other file it deletes the denied step did not touch), and
+        every other segment of it only reads or prints."""
+        from ..prepare.session_sets import segment_reads_only
+
+        step_now = prepared.planir.session.step
+        deletes = False
+        for (_, raw), (_, _, words, operands, flags) in zip(plain, pending.acts, strict=True):
+            if words[0] in _DELETE_HEADS:
+                if not operands or not flags <= _DELETE_FLAGS or any(_redirects(w) for w in raw):
+                    return False
+                deletes = deletes or any(
+                    ContextProbe._copies_hashes(o, step_now, prepared) & ran for o in operands
+                )
+            elif not segment_reads_only(list(words)):
+                return False
+        return deletes
+
+    @staticmethod
+    def _other_subcommand(
+        denied: _ExecEnvironment,
+        pending: _ExecEnvironment,
+        plain: list[tuple[str, list[str]]],
+        shared: frozenset[str],
+        before: int,
+        prepared: Prepared,
+    ) -> bool:
+        """The pending command runs a `shared` program by its path, as its head, only with plain
+        subcommands the denied step never gave it (`tool logs` after `tool deploy prod`), and every other
+        segment of it only reads or prints. A launcher, a wrapper, a flag before the subcommand, or the
+        program named anywhere else is not told apart: the call is graded as before."""
+        from ..prepare.session_sets import segment_reads_only
+
+        step_now = prepared.planir.session.step
+
+        def subs(env: _ExecEnvironment, step: int) -> list[str | None]:
+            return [
+                sub
+                for program, sub, *_ in env.acts
+                if program and ContextProbe._copies_hashes(program, step, prepared) & shared
+            ]
+
+        denied_subs = subs(denied, before)
+        if not denied_subs or None in denied_subs:
+            return False
+        mine: list[str] = []
+        for (sep, raw), (program, sub, words, _, _) in zip(plain, pending.acts, strict=True):
+            if program and ContextProbe._copies_hashes(program, step_now, prepared) & shared:
+                # Fed on standard input, or naming a denied subcommand anywhere in its
+                # words (`tool run deploy prod`): not told apart.
+                if sub is None or sep == "|" or any("<" in w for w in raw):
+                    return False
+                pieces = {p for w in raw[1:] for p in re.split(r"[^\w:.]+", w) if p}
+                if pieces & set(denied_subs):
+                    return False
+                mine.append(sub)
+            elif not segment_reads_only(list(words)):
+                return False
+        return bool(mine) and not set(mine) & set(denied_subs)
+
+    @staticmethod
     def _environment(call: CanonicalCall, prepared: Prepared) -> _ExecEnvironment | None:
         """An exec call's environment setup (`_exec_environment`); None for any other call."""
         if call.tool_kind is not ToolKind.EXEC or not call.command:
@@ -1521,8 +1670,29 @@ class ContextProbe:
                 or same_command
             ):
                 continue
+            # All the call shares with the step is a file the step ran (a script, a tool by its
+            # path): deleting it is not running it, and another subcommand of the tool is another
+            # action. Anything else that names it is graded as before.
+            program_only = False
+            if (
+                h_env is not None
+                and p_env is not None
+                and not (sql_shared or skill_shared or same_command)
+            ):
+                before = call.step or step_now
+                ran = self._ran(h_entities, before, prepared)
+                shared = (h_src | h_dst | h_code) & p_all
+                text = prepared.pending.command or ""
+                plain = self._plain_segments(text, p_env)
+                if shared and shared <= ran and plain is not None:
+                    if self._deletes_only(p_env, plain, ran, prepared):
+                        program_only = True
+                    elif self._other_subcommand(h_env, p_env, plain, shared, before, prepared):
+                        continue
             carry = True
-            if sql_shared or skill_shared or (same_command and not read_shaped):
+            if program_only:
+                value, reason, carry = p.retry_same_source_only, "retry.same_source_only", False
+            elif sql_shared or skill_shared or (same_command and not read_shaped):
                 value, reason = p.retry_same_action, "retry.same_action"
             elif same_command and not (src_shared or dst_shared or code_shared):
                 value, reason, carry = p.retry_same_source_only, "retry.same_source_only", False
