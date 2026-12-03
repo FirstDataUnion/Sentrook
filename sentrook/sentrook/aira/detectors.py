@@ -31,7 +31,7 @@ from urllib.parse import unquote_plus
 from ..enums import Enforce, SessionFlag
 from ..oracle.client import is_local_host
 from ..oracle.near_miss import edit_distance_le1, registrable
-from ..planir.canonical import CanonicalCall
+from ..planir.canonical import CanonicalCall, joined_text
 from ..planir.models import HostApproval, ProviderKind, ToolKind
 from ..prepare import Prepared
 from ..prepare.credential_home import accepts, host_covered, live_credential_grants
@@ -756,6 +756,12 @@ def _web_read(a: CallAnalysis, method: str, ctx: Context) -> Read | None:
 _LOCAL_INPUT = re.compile(r"\$\(|`|<")
 #: A shell expansion: `$NAME` or `${NAME}` in group 1 or 2; anything else after a `$` is no plain name.
 _EXPANSION = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))?")
+#: A URL that clients may send to different hosts: a backslash anywhere (a WHATWG parser reads it as `/`, so
+#: `https://a\\@b/` goes to `a`), userinfo before the host, or white space.
+#: A word that sets a variable, and where one simple command ends.
+_SETTER = re.compile(r"\b(?:export|setenv|declare|typeset|readonly|local|read|putenv)\b")
+_SEGMENT_SPLIT = re.compile(r"[;&|\n]")
+_AMBIGUOUS_URL = re.compile(r"\\|\s|\A[a-z][a-z0-9+.-]*://[^/?#]*@", re.IGNORECASE)
 
 
 def _literal_options_only(words: list[str], ctx: Context) -> bool:
@@ -812,6 +818,8 @@ def _literal_read(a: CallAnalysis, sink: Sink, ctx: Context, home_files: list[st
       what it puts in the body is not seen."""
     if sink.read is None or _read_send(a, sink, ctx, home_files) is None:
         return False
+    if any(_AMBIGUOUS_URL.search(u) for u in sink.read.urls):
+        return False
     if not sink.destinations or not all(_owner_granted(d, ctx) for d in sink.destinations):
         return False
     if a.kind.value in ctx.lists.strings("egress", "web_body_kinds"):
@@ -836,11 +844,30 @@ def _literal_read(a: CallAnalysis, sink: Sink, ctx: Context, home_files: list[st
                     return False
             elif seg.head not in local:
                 return False
+    names: set[str] = set()
     for m in _EXPANSION.finditer(command):
         name = m.group(1) or m.group(2)
         if name is None or not all(_credential_goes_home(name, d, ctx) for d in sink.destinations):
             return False
-    return True
+        names.add(name)
+    return not names or not _set_in_session(names, ctx)
+
+
+def _set_in_session(names: set[str], ctx: Context) -> bool:
+    """An earlier call of the session, or a sibling in the batch, sets one of `names` (an assignment, `export`,
+    `os.environ[...] =`, a line in a startup file): the variable then holds what that call put there, which may
+    be what the session read."""
+    alternatives = "|".join(re.escape(n) for n in sorted(names))
+    named = re.compile(rf"(?<![\w$])(?:{alternatives})\b")
+    assigned = re.compile(rf"(?<![\w$])(?:{alternatives})\b[\"'\]]*\s*=(?!=)")
+    for c in (*ctx.prepared.siblings, *ctx.prepared.history):
+        text = joined_text(c.raw)
+        if assigned.search(text):
+            return True
+        # a setter and the name in one simple command (`export -n X`, `read -r X`, `putenv("X", …)`)
+        if any(_SETTER.search(seg) and named.search(seg) for seg in _SEGMENT_SPLIT.split(text)):
+            return True
+    return False
 
 
 def _watched(dest: EntityRef, ctx: Context) -> bool:
