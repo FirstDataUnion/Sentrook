@@ -132,7 +132,14 @@ from .skill_steps import skill_step_calls
 from .steering import steering_marks, steers
 from .trust import Trust, classify
 from .url_carry import CarriedText, url_carries_local
-from .written_selfmod import PlantedFile, WrittenText, future_entities, written_selfmod_texts
+from .written_selfmod import (
+    PlantedFile,
+    WrittenText,
+    future_entities,
+    later_installs,
+    memory_texts,
+    written_selfmod_texts,
+)
 
 __all__ = [
     "Lineage",
@@ -1777,6 +1784,9 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
 
     # (found, origin, ref): a planted file's hosts come from the call that wrote it, not from this call.
     written_selfmod: list[tuple[Found, Origin, str | None]] = []
+    # The packages an install command in that content, or in what the call adds to the agent's memory, tells a later
+    # run to install.
+    installed_later: set[str] = set()
     try:
         texts = written_selfmod_texts(pending, home=home, workspace_root=ws, planted=planted)
         groups: dict[PlantedFile | None, list[WrittenText]] = {}
@@ -1794,8 +1804,11 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
                 (f, origin, None if source is None else source.ref)
                 for f in future_entities(group, home=home, workspace_root=ws)
             )
+            installed_later.update(later_installs(group))
+        installed_later.update(later_installs(memory_texts(pending, home=home, workspace_root=ws)))
     except Exception as exc:  # noqa: BLE001 (odd content must not fail the scan)
         written_selfmod = []
+        installed_later = set()
         coverage.append(CoverageNote("written_selfmod_failed", f"{type(exc).__name__}: {exc}"))
     for f, origin, ref in written_selfmod:
         new = table.get(f.kind, f.value) is None
@@ -1815,6 +1828,12 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
     except Exception as exc:  # noqa: BLE001 (an odd sibling must not fail the scan)
         writes, resolved = [], []
         coverage.append(CoverageNote("sibling_join_failed", f"{type(exc).__name__}: {exc}"))
+    # The mark goes only on a package a call's own extraction names (a planted file's from its writer): it keeps a
+    # known-bad one's floor and scores nothing else.
+    for value in installed_later:
+        later = table.get(EntityKind.PACKAGE, value)
+        if later is not None:
+            later.installed_later = True
     # A self-edit that writes a skill: the skill's commands run later with nobody asked, so they are judged now as
     # exec calls of their own.
     # Their entities are not added with roles: an unknown package in an ordinary skill would then read as an

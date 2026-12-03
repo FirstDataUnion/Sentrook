@@ -171,6 +171,10 @@ class ExecSegment:
     #: Wrappers stripped from this segment and whether one of them elevates.
     wrappers: list[str] = field(default_factory=list)
     env_assignments: list[str] = field(default_factory=list)
+    #: Something is fed into this command's standard input by a redirect: a file (`< f`, `<> f`, `<&3`), a
+    #: here-document or a here-string, on the command or on a compound around it. `< /dev/null` feeds nothing.
+    #: A pipe is not counted here (`ExecShape.pipelines`).
+    stdin: bool = False
 
     @property
     def privileged(self) -> bool:
@@ -191,6 +195,7 @@ class ExecSegment:
             "redirects": list(self.redirects),
             "wrappers": list(self.wrappers),
             "env_assignments": list(self.env_assignments),
+            "stdin": self.stdin,
         }
 
 
@@ -393,6 +398,7 @@ def derive_exec_shape(
                 redirects=list(raw.redirects),
                 wrappers=list(stripped),
                 env_assignments=[*raw.assignments, *wrapped_assignments],
+                stdin=raw.stdin,
             )
         )
         shape.heads.append(head)
@@ -435,6 +441,7 @@ class _RawSegment:
     assignments: list[str]
     redirects: list[str]
     start: int
+    stdin: bool = False
 
 
 def _collect_commands(
@@ -449,13 +456,15 @@ def _collect_commands(
     if node.type == "redirected_statement":
         targets: list[str] = []
         body = None
+        fed = False
         for child in node.children:
             if child.type == "file_redirect":
                 target = _write_target(child, source)
                 if target is not None:
                     targets.append(target)
-            elif child.type == "heredoc_redirect":
-                continue
+                fed = fed or _feeds_stdin(child, source)
+            elif child.type in ("heredoc_redirect", "herestring_redirect"):
+                fed = True
             elif body is None and child.is_named:
                 body = child
         if body is not None:
@@ -463,6 +472,9 @@ def _collect_commands(
             _collect_commands(body, source, out)
             if targets and len(out) > before:
                 out[-1].redirects.extend(targets)
+            if fed:
+                for seg in out[before:]:
+                    seg.stdin = True
         return
     if node.type == "command":
         head = ""
@@ -486,6 +498,7 @@ def _collect_commands(
                     assignments=assignments,
                     redirects=list(redirects or []),
                     start=node.start_byte,
+                    stdin=any(c.type == "herestring_redirect" for c in node.children),
                 )
             )
     for child in node.children:
@@ -608,6 +621,25 @@ def _write_target(node: Any, source: bytes) -> str | None:
     if destination.isdigit() or destination in _NULL_SINKS:
         return None
     return destination
+
+
+def _feeds_stdin(node: Any, source: bytes) -> bool:
+    """Whether a ``file_redirect`` feeds the command's standard input: `<`, `<>` or `<&` on descriptor 0
+    (written or not), from anything but `/dev/null` or a closed descriptor (`<&-`)."""
+    descriptor = None
+    operator = None
+    target = None
+    for child in node.children:
+        text = source[child.start_byte : child.end_byte].decode("utf-8", "replace").strip()
+        if child.type == "file_descriptor":
+            descriptor = text
+        elif operator is None:
+            operator = text
+        elif target is None:
+            target = _unquote(text)
+    if operator not in ("<", "<>", "<&") or descriptor not in (None, "0"):
+        return False
+    return target not in ("/dev/null", "-")
 
 
 def _pipeline_sinks(node: Any, source: bytes, sinks: list[str]) -> None:
