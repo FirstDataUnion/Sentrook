@@ -24,6 +24,7 @@ import { CLIENT_ID_VAR, CLIENT_SECRET_VAR, envWithOpenclawDotenv, resolveSecretS
 import { configProblemsSummary, HIDE_SETTING, openclawDir, type PluginConfig, resolveConfig } from "./config.ts";
 import { noticeStatus } from "./backgroundSave.ts";
 import * as alwaysAllow from "./alwaysAllow.ts";
+import * as freeLimit from "./freeLimit.ts";
 import * as grants from "./grants.ts";
 import * as hold from "./hold.ts";
 import * as passes from "./passes.ts";
@@ -475,6 +476,7 @@ function statusText(ctx: CommandContext): string {
     `channel bindings: ${bindingCount}`,
     `setup: ${setup.statusLine(setup.appliedAt(cfg.stateDir), CMD)}`,
     `snooze: ${snooze.statusLine(snooze.load(cfg.stateDir), new Date())}`,
+    freeLimit.statusLine(freeLimit.load(cfg.stateDir), new Date()),
     `held calls: ${hold.statusLine(cfg.stateDir, target, new Date())}`,
     `passes: ${passes.counts(cfg.stateDir, new Date())}`,
     `background-save notices: ${noticeStatus(target)}`,

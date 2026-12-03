@@ -25,6 +25,7 @@ from ..jev.secondary import ChatCompletionsClient, SecondaryConfig
 from ..oracle.client import HttpOracle, NullOracle, OracleClient
 from ..scan import ALL_PROBES, Scanner, ScannerConfig, steps_from_csv
 from .config import ConfigError, ServeConfig
+from .free_limit import FreeModelLimit
 from .metrics import init_jev_calls, record_jev_call
 from .rate_limit import MemoryTokenBucketLimiter
 
@@ -40,6 +41,8 @@ class ServeRuntime:
     scanner: Scanner
     jev_health: JevHealth
     limiter: MemoryTokenBucketLimiter = field(default_factory=MemoryTokenBucketLimiter)
+    #: The free daily limit on AI-model scans per signed-in user; None when `free_model_scans_per_day` is 0.
+    free_limit: FreeModelLimit | None = None
 
     @classmethod
     def build(
@@ -155,7 +158,12 @@ class ServeRuntime:
                 context_limits=config.context_limits,
             )
         )
-        return cls(config=config, scanner=scanner, jev_health=jev_health)
+        free_limit = (
+            FreeModelLimit(config.free_model_scans_per_day, config.state_key)
+            if config.free_model_scans_per_day > 0
+            else None
+        )
+        return cls(config=config, scanner=scanner, jev_health=jev_health, free_limit=free_limit)
 
     def health_payload(self) -> dict:
         cfg = self.config
@@ -192,6 +200,7 @@ class ServeRuntime:
                     else {}
                 ),
             },
+            "free_limit": {"model_scans_per_day": cfg.free_model_scans_per_day or None},
             "oracle": self.scanner.config.oracle.name if self.scanner.config.oracle else "null",
             "convergence": self.scanner.config.params.name,
             "probes_enabled": list(self.scanner.config.probes_enabled),
