@@ -16,7 +16,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 DEFAULT_SCAN_URL = "https://sentrook.firstdataunion.org"
@@ -240,6 +240,67 @@ def mail_domain_pattern(pattern: str) -> str:
     ):
         return "*" + pat
     return pattern
+
+
+#: Schemes whose URL names a host as a call's does: a grant written as such a URL is stored as its host.
+WEB_SCHEMES = frozenset({"http", "https", "ws", "wss"})
+_URL = re.compile(r"([a-z][a-z0-9+.-]*)://(.*)", re.IGNORECASE | re.DOTALL | re.ASCII)
+#: A host written out (no wildcard) and an optional port.
+_HOST_PORT = re.compile(
+    r"([a-z0-9_-]+(?:\.[a-z0-9_-]+)*)(?::([0-9]{1,5}))?", re.IGNORECASE | re.ASCII
+)
+_AFTER_HOST = re.compile(r"[/?#]")
+
+
+class HostForm(NamedTuple):
+    """A destination or provider pattern as Sentrook can match it (`host_form`)."""
+
+    #: The pattern to store and send: the one written, or its host without the scheme or port.
+    pattern: str
+    #: Why the grant command refuses it, "" when it takes it: `destination_path`, `destination_scheme`,
+    #: `provider_path` or `provider_url`.
+    refusal: str = ""
+    #: For a path refused, the pattern to write instead.
+    write: str = ""
+
+
+def host_form(kind: str, pattern: str) -> HostForm:
+    """A destination or provider pattern written as a URL or a host and port, as Sentrook can match it. Sentrook reads
+    a call's host without its scheme or port and matches a destination pattern as written, so
+    `homeassistant.home.arpa:8123` would cover nothing: it is stored as `homeassistant.home.arpa`, and
+    `https://mcp.example.com` as a provider as `remote:mcp.example.com`. A scheme is dropped only for `WEB_SCHEMES`. A
+    path or query after the host is refused, since the host alone covers more than was written; so is a destination URL
+    with another scheme (`s3://bucket`), and a URL whose host is not written out (a user name, a wildcard, an IPv6
+    address). A wildcard host, and without a scheme a name with no dot other
+    than `localhost` (`telegram:-100123`, a chat platform and an id), are kept as written, as is any other pattern."""
+    pat = pattern.strip()
+    if kind == "provider":
+        body = pat[7:] if pat[:7].lower() == "remote:" else pat
+        url = _URL.fullmatch(body)
+        if not url or url.group(1).lower() not in WEB_SCHEMES:
+            return HostForm(pattern)
+        rest = url.group(2)
+    elif kind == "destination":
+        url = _URL.fullmatch(pat)
+        if url and url.group(1).lower() not in WEB_SCHEMES:
+            return HostForm(pattern, "destination_scheme")
+        rest = url.group(2) if url else pat
+    else:
+        return HostForm(pattern)
+    cut = _AFTER_HOST.search(rest)
+    authority, tail = (rest[: cut.start()], rest[cut.start() :]) if cut else (rest, "")
+    hp = _HOST_PORT.fullmatch(authority)
+    if hp is None:
+        if not url:
+            return HostForm(pattern)
+        return HostForm(pattern, "destination_scheme" if kind == "destination" else "provider_url")
+    host, port = hp.group(1), hp.group(2)
+    if not url and (port is None or ("." not in host and host.lower() != "localhost")):
+        return HostForm(pattern)
+    stored = "remote:" + host if kind == "provider" else host
+    if tail not in ("", "/"):
+        return HostForm(pattern, f"{kind}_path", stored)
+    return HostForm(stored)
 
 
 def destination_ok(pattern: str) -> bool:
@@ -507,9 +568,12 @@ def parse_grants(raw: Any) -> list[dict[str, Any]]:
     for g in raw if isinstance(raw, list) else []:
         if not isinstance(g, dict) or not _str(g.get("kind")) or not _str(g.get("pattern")):
             continue
+        kind, pattern = g["kind"].strip(), g["pattern"].strip()
+        form = host_form(kind, pattern)
         grant: dict[str, Any] = {
-            "kind": g["kind"].strip(),
-            "pattern": g["pattern"].strip(),
+            # as the grant command would store it: the host alone (one it refuses is sent as written)
+            "kind": kind,
+            "pattern": pattern if form.refusal else form.pattern,
             "scope": _scope(g.get("scope")),
         }
         if isinstance(g.get("allows"), list):

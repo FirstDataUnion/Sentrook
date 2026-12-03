@@ -54,6 +54,7 @@ from .config import (
     credential_pattern_ok,
     destination_ok,
     grant_too_broad,
+    host_form,
     mail_domain_pattern,
     parse_grants,
     provider_ok,
@@ -74,6 +75,37 @@ PROVIDER_TOO_BROAD = (
     "one registrable domain (`remote:*.example.com`), never a suffix many owners share, such as `remote:*.com` "
     "or `remote:*.co.uk`."
 )
+#: What the grant command adds when it stores a destination or provider written as a URL or with a port as its host
+#: (`config.host_form`); `{stored}` is the pattern stored.
+HOST_FORM_NOTES = {
+    "destination": (
+        "Stored as `{stored}`, the host without its scheme or port: a destination grant covers a host on every port."
+    ),
+    "provider": (
+        "Stored as `{stored}`, the server's host without its scheme or port: a provider grant names a remote MCP "
+        "server as `remote:` and its host."
+    ),
+}
+#: Why the grant command refuses a pattern `config.host_form` refuses; `{typed}` is the pattern as typed and
+#: `{write}` the one to write instead.
+HOST_FORM_REFUSALS = {
+    "destination_path": (
+        "`{typed}` names more than a host: a destination grant covers every path on a host, so write the host "
+        "alone, `{write}`."
+    ),
+    "destination_scheme": (
+        "`{typed}` is not a destination Sentrook can match: a destination grant names a host such as "
+        "`api.example.com`, a mail address or a chat channel."
+    ),
+    "provider_path": (
+        "`{typed}` names more than a host: a provider grant names a remote MCP server by its host alone and covers "
+        "every server on it, so write `{write}`."
+    ),
+    "provider_url": (
+        "`{typed}` is not a remote MCP server Sentrook can match: write `remote:` and the server's host, such as "
+        "`remote:mcp.example.com`."
+    ),
+}
 #: Why the grant command refuses a credential grant on a shared cloud domain (`config.cloud_apex`); `{pattern}` is the
 #: pattern as typed and `{apex}` the domain.
 CLOUD_APEX = (
@@ -342,8 +374,9 @@ def _no_session(cmd: Cmd) -> str:
     )
 
 
-def parse_grant(rest: str, cmd: Cmd) -> dict[str, Any] | str:
-    """The grant typed after `grant`, or the reason it is refused ("" for a plain usage error)."""
+def parse_grant(rest: str, cmd: Cmd, notes: list[str] | None = None) -> dict[str, Any] | str:
+    """The grant typed after `grant`, or the reason it is refused ("" for a plain usage error). When it stores a
+    pattern other than the one typed for a reason the owner should hear (`HOST_FORM_NOTES`), says so in `notes`."""
     tokens = rest.split()
     pos: list[str] = []
     opts: dict[str, str] = {}
@@ -391,6 +424,18 @@ def parse_grant(rest: str, cmd: Cmd) -> dict[str, Any] | str:
         return TOO_BROAD.replace("`{pattern}`", code(pattern, 80))
     if kind == "provider" and not provider_ok(pattern):
         return PROVIDER_TOO_BROAD.replace("`{pattern}`", code(pattern, 80))
+    if kind in ("destination", "provider"):
+        form = host_form(kind, pattern)
+        if form.refusal:
+            return (
+                HOST_FORM_REFUSALS[form.refusal]
+                .replace("`{typed}`", code(pattern, 80))
+                .replace("`{write}`", code(form.write, 80))
+            )
+        if form.pattern != pattern:
+            if notes is not None:
+                notes.append(HOST_FORM_NOTES[kind].replace("`{stored}`", code(form.pattern)))
+            pattern = form.pattern
     if kind == "destination":
         pattern = mail_domain_pattern(pattern)  # `@example.com`: any address at that domain
     if "follow" in opts:
@@ -503,7 +548,8 @@ def add_grant(
     home: str | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
     """`grant ...` from the session `ref` (None: no current session)."""
-    parsed = parse_grant(rest, cmd)
+    notes: list[str] = []
+    parsed = parse_grant(rest, cmd, notes)
     if isinstance(parsed, str):
         usage = grant_usage(cmd)
         return (f"{parsed}\n{usage}" if parsed else usage), None
@@ -557,6 +603,8 @@ def add_grant(
             )
         if entry["scope"] == "session":
             reply += " Cron jobs, subagents and other chats need a --persistent grant (add --expires to end it)."
+        for note in notes:
+            reply += " " + note
         return reply, {"op": "grant", "entry": entry}
 
     reply, record = _change(state_dir, now, fn)

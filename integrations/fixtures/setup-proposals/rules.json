@@ -1,5 +1,5 @@
 {
-  "_comment": "What the agent's setup proposal tool takes, shared by both plugins. `items`: each item as the agent sent it, and either what is stored in the proposals file (`stored`) or the error the agent gets back for it (`error`). A grant must be one `grant <kind> <pattern> --persistent [--allows ...] [--expires ...]` would accept, a binding one `bind add` would add that could ever apply, and either one the setup screen can show; session grants, settings and attended platforms are refused, and a destination may use a wildcard only as `*.` and one registrable domain. `calls`: the tool's whole answer to a call's arguments (with {setup} replaced by /sentrook setup on Hermes and /sentrook-setup on OpenClaw) and how many items it stores; items sent as JSON text read as the list it holds. `store`: the proposals file before and after a proposal is stored at `now` from `session_ref`, with ids drawn in the order `ids` gives: at most three open, a new one replacing the oldest, expired ones dropped. `unchecked_warning`: the line the setup screen shows on each item of a proposal made while the chat had read content no scan had seen yet. A trusted chat (`trusted_chat`, optional `owner_only`) or trusted user (`trusted_sender`) is one `trust-chat add` / `trust-user add` would accept: `<platform>:<id>` on a chat platform, the platform in lower case.",
+  "_comment": "What the agent's setup proposal tool takes, shared by both plugins. `items`: each item as the agent sent it, and either what is stored in the proposals file (`stored`) or the error the agent gets back for it (`error`). A grant must be one `grant <kind> <pattern> --persistent [--allows ...] [--expires ...]` would accept, a binding one `bind add` would add that could ever apply, and either one the setup screen can show; session grants, settings and attended platforms are refused, and a destination may use a wildcard only as `*.` and one registrable domain. `calls`: the tool's whole answer to a call's arguments (an item stored as other than it was sent, such as a host without its port, is named with why) (with {setup} replaced by /sentrook setup on Hermes and /sentrook-setup on OpenClaw) and how many items it stores; items sent as JSON text read as the list it holds. `store`: the proposals file before and after a proposal is stored at `now` from `session_ref`, with ids drawn in the order `ids` gives: at most three open, a new one replacing the oldest, expired ones dropped. `unchecked_warning`: the line the setup screen shows on each item of a proposal made while the chat had read content no scan had seen yet. A trusted chat (`trusted_chat`, optional `owner_only`) or trusted user (`trusted_sender`) is one `trust-chat add` / `trust-user add` would accept: `<platform>:<id>` on a chat platform, the platform in lower case. A `file` item that names a file agents follow as instructions (AGENTS.md, CLAUDE.md, GEMINI.md, copilot-instructions.md, .cursorrules, .windsurfrules or .clinerules, case ignored) is added, and the answer adds one hint per such file saying a folder item is what keeps reading it from counting as outside content.",
   "refusal": "Setup needs the owner in a direct chat.",
   "items": [
     {
@@ -494,12 +494,32 @@
       "item": {
         "kind": "destination",
         "pattern": "https://api.example.com/v1",
-        "reason": "No wildcard"
+        "reason": "A path after the host"
+      },
+      "error": "`https://api.example.com/v1` names more than a host: a destination grant covers every path on a host, so write the host alone, `api.example.com`."
+    },
+    {
+      "item": {
+        "kind": "destination",
+        "pattern": "http://homeassistant.home.arpa:8123",
+        "reason": "A URL with a port"
       },
       "stored": {
         "kind": "destination",
-        "pattern": "https://api.example.com/v1",
-        "reason": "No wildcard"
+        "pattern": "homeassistant.home.arpa",
+        "reason": "A URL with a port"
+      }
+    },
+    {
+      "item": {
+        "kind": "provider",
+        "pattern": "https://mcp.example.com/",
+        "reason": "A remote MCP server's URL"
+      },
+      "stored": {
+        "kind": "provider",
+        "pattern": "remote:mcp.example.com",
+        "reason": "A remote MCP server's URL"
       }
     },
     {
@@ -697,6 +717,25 @@
       },
       "reply": "Added 2 items to Sentrook's setup list. Ask the owner to send {setup} to review them.\n3 items not added:\n- Item 2: Session grants are not proposed: setup is for lasting grants; give expires (such as 7d) to end one sooner.\n- Item 3: Settings are not proposed: the owner changes them with their own commands; explain the setting to them instead.\n- Item 5: The reason must be at most 200 characters.",
       "stored": 2
+    },
+    {
+      "name": "a host with its port, and a URL with a path",
+      "args": {
+        "items": [
+          {
+            "kind": "destination",
+            "pattern": "homeassistant.home.arpa:8123",
+            "reason": "Home Assistant on the LAN"
+          },
+          {
+            "kind": "destination",
+            "pattern": "https://api.example.com/v1",
+            "reason": "The service's API"
+          }
+        ]
+      },
+      "reply": "Added 1 item to Sentrook's setup list. Ask the owner to send {setup} to review it.\n- Item 1: Stored as `homeassistant.home.arpa`, the host without its scheme or port: a destination grant covers a host on every port.\n1 item not added:\n- Item 2: `https://api.example.com/v1` names more than a host: a destination grant covers every path on a host, so write the host alone, `api.example.com`.",
+      "stored": 1
     },
     {
       "name": "all refused",
@@ -961,7 +1000,10 @@
       },
       "reply": "Added 20 items to Sentrook's setup list. Ask the owner to send {setup} to review them.",
       "stored": 20
-    }
+    },
+    {"name": "a file grant on an instruction file gets a hint to propose its folder", "args": {"items": [{"kind": "file", "pattern": "~/analytics/AGENTS.md", "allows": ["read"], "reason": "The job's instructions"}]}, "reply": "Added 1 item to Sentrook's setup list. Ask the owner to send {setup} to review it.\nAGENTS.md is an instruction file: a file grant on it does not stop Sentrook counting what you read there as outside content. If the owner writes and maintains the folder it is in, propose that folder as a folder item instead, so reading their instructions doesn't count as outside content; the owner decides.", "stored": 1},
+    {"name": "a file grant on an export folder gets no hint", "args": {"items": [{"kind": "file", "pattern": "~/analytics/exports/*", "allows": ["read"], "reason": "The job's exports"}]}, "reply": "Added 1 item to Sentrook's setup list. Ask the owner to send {setup} to review it.", "stored": 1},
+    {"name": "one hint per instruction file, whatever its case, and none for another kind or name", "args": {"items": [{"kind": "file", "pattern": "~/analytics/AGENTS.md", "allows": ["read"], "reason": "The job's instructions"}, {"kind": "file", "pattern": "~/reports/agents.md", "allows": ["read", "write"], "reason": "Report notes"}, {"kind": "file", "pattern": "~/site/CLAUDE.md", "allows": ["read"], "reason": "Site instructions"}, {"kind": "destination", "pattern": "AGENTS.md", "reason": "Not a file"}, {"kind": "file", "pattern": "~/analytics/AGENTS.md.bak", "allows": ["read"], "reason": "A copy"}]}, "reply": "Added 5 items to Sentrook's setup list. Ask the owner to send {setup} to review them.\nAGENTS.md is an instruction file: a file grant on it does not stop Sentrook counting what you read there as outside content. If the owner writes and maintains the folder it is in, propose that folder as a folder item instead, so reading their instructions doesn't count as outside content; the owner decides.\nCLAUDE.md is an instruction file: a file grant on it does not stop Sentrook counting what you read there as outside content. If the owner writes and maintains the folder it is in, propose that folder as a folder item instead, so reading their instructions doesn't count as outside content; the owner decides.", "stored": 5}
   ],
   "store": [
     {

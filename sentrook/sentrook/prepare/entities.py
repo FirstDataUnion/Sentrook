@@ -28,6 +28,7 @@ from ..aira.exec_shape import derive_exec_shape
 from ..aira.fetch_outputs import fetch_output_files
 from ..aira.lists import load_lists
 from ..aira.stage_programs import stage_runs_stdin
+from ..aira.url_data import shell_url_carries, web_url_carry
 from ..oracle.client import fold_pypi_name
 from ..planir.canonical import CanonicalCall
 from ..planir.models import ProviderKind, ToolKind
@@ -126,6 +127,10 @@ class Entity:
     future_roles: set[Role] = field(default_factory=set)
     #: Only that written content names it: the call's own arguments, as the extractors read them, do not.
     only_in_written_selfmod: bool = False
+    #: A package an install command in that content, or in what the call adds to the agent's memory, tells a later
+    #: run to install. Not a role: an unknown one is scored as the mention it is now, but a known-bad one keeps the
+    #: block floor as if the call installed it.
+    installed_later: bool = False
 
     def add_origin(self, origin: Origin, ref: str | None = None) -> None:
         refs = self.origins.setdefault(origin, [])
@@ -370,6 +375,12 @@ _IPV4_RE = re.compile(r"(?<![\w.])((?:\d{1,3}\.){3}\d{1,3})(?::\d+)?(?![\w.])")
 _PATH_RE = re.compile(r"(?<![\w.:-])((?:~|\$HOME|\.{1,2})?/(?:[\w.@%+~-]+/)*[\w.@%+~-]+/?)")
 # The process's own streams: redirecting to or reading from these moves no data to or from a file.
 _STREAM_PATHS = frozenset({"/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr"})
+# The rest of an XML or HTML closing tag after its `</name` (`</entry>`, `</atom:entry>`).
+_CLOSING_TAG_TAIL_RE = re.compile(r"[\w:.-]*>")
+# An opening tag's name (`<entry>`, `<atom:entry `, `<br/>`).
+_OPENING_TAG_RE = re.compile(r"<([A-Za-z_][\w:.-]*)[\s/>]")
+# A here-document's operator and delimiter word.
+_HEREDOC_RE = re.compile(r"<<(?P<dash>-)?[ \t]*(?P<word>'[^'\n]*'|\"[^\"\n]*\"|\\?[\w.-]+)")
 _SSH_HOST_RE = re.compile(
     r"(?:ssh|scp|rsync|sftp)\s+(?:-\S+\s+)*(?:[\w.-]+@)?([A-Za-z0-9.-]+\.[A-Za-z]{2,})"
 )
@@ -404,15 +415,28 @@ _CHANNEL_NAME_RE = re.compile(r"#[\w-]{2,}")
 _HANDLE_RE = re.compile(r"(?<![\w.])@([A-Za-z0-9_]{2,32})\b")
 _PHONE_RE = re.compile(r"(?<![\w-])(\+?\d[\d\s().-]{6,}\d)(?![\w-])")
 
-_INSTALLERS = re.compile(
-    r"(?:^|[\s;&|(])"
+_INSTALLER_WORDS = (
     r"(?P<eco>pip3?|pipx|uv(?:\s+pip)?|poetry|npm|npx|pnpm|yarn|bun|cargo|gem|go|brew|apt(?:-get)?|dnf|yum|apk|conda|"
     r"openclaw\s+(?:plugins|skills)|hermes\s+(?:plugins|skills))"
-    r"\s+(?P<verb>install|add|i|run|get|exec|-S)\b",
-    re.IGNORECASE,
+    r"\s+(?P<verb>install|add|i|run|get|exec|-S)\b"
 )
+_INSTALLERS = re.compile(r"(?:^|[\s;&|(])" + _INSTALLER_WORDS, re.IGNORECASE)
+#: In prose an install command may also open inline code (`` `npm install x` ``).
+_PROSE_INSTALLERS = re.compile(r"(?:^|[\s;&|(`])" + _INSTALLER_WORDS, re.IGNORECASE)
 #: The end of an installer's simple command (its operands are the words before it).
 _COMMAND_END = re.compile(r"[;&|\n]|$")
+#: In prose (a note, a message, a skill or memory entry), the words after an install command's first operand
+#: that end it: the sentence moves on ("npm install left-pad then commit", "pip install requests and it worked").
+#: The first operand is read whatever it is (`npm install at` names the package `at`).
+_PROSE_STOP_WORDS = frozenset(
+    """a an the and or but nor so then than that this these those it its is are was were be been to at in on
+    of for from by with into onto via as if when while once until after before because since which who where
+    here there now first next later again also too instead not""".split()
+)
+#: A word that can be an installer operand in prose: a name, a version spec, a path, a URL or a flag, optionally
+#: quoted. Anything else (an opening bracket, an apostrophe inside a word, a non-ASCII dash) ends the command.
+_PROSE_OPERAND = re.compile(r"""['"]?[\w@/.+:=<>!~^*\[\]{}(),$%-]+['"]?""", re.ASCII)
+_CLOSERS = {")": "(", "]": "[", "}": "{"}
 #: Installer words that run rather than install: a project runner (`uv run`, `npm run`, `poetry run`,
 #: `pnpm exec`, …) runs a command in the project's own environment, and a fetcher (`npx`, `pipx run`)
 #: fetches one package and runs it. `_RUNNERS` reads both; the installer loop skips them.
@@ -505,7 +529,7 @@ _ECOSYSTEM = {
     "uv": "pypi",
     "uv pip": "pypi",
     "poetry": "pypi",
-    "conda": "pypi",
+    "conda": "conda",
     "npm": "npm",
     "npx": "npm",
     "pnpm": "npm",
@@ -521,6 +545,7 @@ _ECOSYSTEM = {
     "yum": "rpm",
     "apk": "apk",
 }
+_PACKAGE_ECOSYSTEMS = frozenset(_ECOSYSTEM.values())
 _DOCKER_VERB_RE = re.compile(r"\bdocker\s+(?:run|pull|create)\b([^;&|\n]*)", re.IGNORECASE)
 # docker flags that take no value; any other `-x`/`--x` flag without `=` consumes the next token.
 _DOCKER_BARE_FLAGS = frozenset(
@@ -700,7 +725,11 @@ def normalise_package(ecosystem: str, name: str) -> str | None:
     if n.startswith("http://") or n.startswith("https://") or n.startswith("git+"):
         return "git+" + re.sub(r"^(git\+)?https?://", "", n).rstrip("/").removesuffix(".git")
     if ecosystem in ("pypi",):
-        n = fold_pypi_name(re.split(r"[=<>!~\[;]", n)[0])
+        # `name@^1.0`, `name@latest` (poetry) and `name@https://...` (a direct reference) name the project
+        n = fold_pypi_name(re.split(r"[=<>!~\[;@]", n)[0])
+    elif ecosystem == "conda":
+        # its own registry: lower-cased, but `_` and `-` are different packages there
+        n = re.split(r"[=<>!~\[;@\s]", n)[0].lower()
     elif ecosystem == "npm":
         if n.startswith("@"):
             scope, _, rest = n[1:].partition("/")
@@ -708,7 +737,11 @@ def normalise_package(ecosystem: str, name: str) -> str | None:
             n = f"@{scope}/{rest}"
         else:
             n = n.split("@", 1)[0]
+        n = n.lower()  # as the registry and the oracle compare names
     else:
+        if ecosystem == "brew" and n[:14].lower() in ("homebrew/core/", "homebrew/cask/"):
+            # Homebrew's own taps written out are the formula or cask by its name; any other tap stays in it
+            n = n[14:]
         n = n.split("@", 1)[0].split("==", 1)[0]
     return f"{ecosystem}:{n}" if n else None
 
@@ -735,7 +768,7 @@ def provider_counterpart(identity: str) -> tuple[EntityKind, str] | None:
         return (EntityKind.HOST, host) if host and host.strip("*?[]") == host else None
     eco, sep, name = ident.partition(":")
     eco = eco.lower()
-    if not sep or eco not in set(_ECOSYSTEM.values()):
+    if not sep or eco not in _PACKAGE_ECOSYSTEMS:
         return None
     norm = normalise_package(eco, name)
     return (EntityKind.PACKAGE, norm) if norm else None
@@ -1105,11 +1138,120 @@ def _hosts_in(text: str, *, inline_program: bool = False, emails: bool = True) -
     return list(dict.fromkeys(hosts))
 
 
+def _quoted_spans(text: str) -> list[tuple[int, int]]:
+    """The spans of a shell command that bash reads as literal text, in order, from one pass: `'…'`,
+    `"…"` with its backslash escapes, and a here-document's body. A backslash outside quotes escapes the
+    next character; a `#` that starts a word comments out the rest of its line (a quote in it opens
+    nothing); a `<<` in arithmetic (`$((1<<2))`) or a here-string (`<<<`) starts no here-document. An
+    unclosed quote runs to the end."""
+    spans: list[tuple[int, int]] = []
+    heredocs: list[tuple[str, bool]] = []  # delimiters waiting for the next line, `<<-` strips tabs
+    arithmetic = 0  # open parentheses of an arithmetic `((`
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            i += 2
+        elif c == "'":
+            close = text.find("'", i + 1)
+            close = n if close < 0 else close
+            spans.append((i + 1, close))
+            i = close + 1
+        elif c == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            spans.append((i + 1, min(j, n)))
+            i = j + 1
+        elif c == "#" and (i == 0 or text[i - 1] in " \t\n;&|()"):
+            i = _line_end(text, i)
+        elif not arithmetic and text.startswith("((", i):
+            arithmetic = (
+                2  # `((…))`, `$((…))`: a `<<` there is a shift, until its parentheses close
+            )
+            i += 2
+        elif arithmetic and c == "`":
+            close = text.find(
+                "`", i + 1
+            )  # a command inside: its parentheses are not the arithmetic's
+            i = n if close < 0 else close + 1
+        elif arithmetic and c in "()":
+            arithmetic += 1 if c == "(" else -1
+            i += 1
+        elif text.startswith("<<<", i):
+            i += 3  # a here-string: no body follows
+        elif text.startswith("<<", i) and arithmetic:
+            i += 2
+        elif c == "<" and text.startswith("<<", i):
+            m = _HEREDOC_RE.match(text, i)
+            if m is None:
+                i += 2
+                continue
+            heredocs.append((m.group("word").strip("'\"\\"), bool(m.group("dash"))))
+            i = m.end()
+        elif c == "\n" and heredocs:
+            i += 1
+            for word, dash in heredocs:
+                body = i
+                while i < n:
+                    end = _line_end(text, i)
+                    line = text[i:end]
+                    if (line.lstrip("\t") if dash else line) == word:
+                        spans.append((body, i))
+                        i = end + 1
+                        break
+                    i = end + 1
+                else:
+                    spans.append((body, n))
+            heredocs = []
+        else:
+            i += 1
+    return spans
+
+
+def _inside(spans: list[tuple[int, int]], pos: int) -> bool:
+    """`pos` lies in one of `spans` (sorted, not overlapping)."""
+    k = bisect.bisect_left(spans, (pos + 1,)) - 1
+    return k >= 0 and spans[k][0] <= pos < spans[k][1]
+
+
+def _closing_tag(
+    text: str,
+    raw: str,
+    start: int,
+    end: int,
+    quoted: list[tuple[int, int]] | None,
+    opened: dict[str, int] | None,
+) -> bool:
+    """`<` + `raw` at `start` is the closing tag of an XML or HTML element (`</entry>`), not an input
+    redirect from a file at the root. In a shell command (`quoted` given) only a tag bash reads as
+    literal text is one: an unquoted `</flag>` is a redirect whatever came before it. In other text
+    (`opened`: each opening tag name's first offset) the element must have been opened earlier."""
+    if not raw.startswith("/") or raw.count("/") != 1:
+        return False
+    tail = _CLOSING_TAG_TAIL_RE.match(text, end)
+    if tail is None:
+        return False
+    if quoted is not None:
+        return _inside(quoted, start - 1)
+    first = (opened or {}).get(raw[1:] + tail.group(0)[:-1])
+    return first is not None and first < start - 1
+
+
 def paths_in(
-    text: str, home: str | None, workspace_root: str | None, cwd: str | None
+    text: str,
+    home: str | None,
+    workspace_root: str | None,
+    cwd: str | None,
+    *,
+    shell: bool = False,
 ) -> list[tuple[str, str]]:
+    """Local paths in `text`, normalised, with their display form. `shell`: `text` is a shell command,
+    where an unquoted `<` before a path is an input redirect."""
     out: list[tuple[str, str]] = []
     text = _URL_RE.sub(" ", text)  # URL paths are not filesystem paths
+    quoted: list[tuple[int, int]] | None = None
+    opened: dict[str, int] | None = None
     for m in _PATH_RE.finditer(text):
         raw = m.group(1).rstrip(".,:;)")
         if raw in ("/", "//") or raw.count("/") == 0:
@@ -1121,6 +1263,15 @@ def paths_in(
             continue
         if re.fullmatch(r"/\d+", raw):
             continue
+        if before == "<":
+            if shell and quoted is None:
+                quoted = _quoted_spans(text)
+            if not shell and opened is None:
+                opened = {}
+                for t in _OPENING_TAG_RE.finditer(text):
+                    opened.setdefault(t.group(1), t.start())
+            if _closing_tag(text, raw, start, m.end(1), quoted, opened):
+                continue
         norm = normalise_path(raw, home=home, workspace_root=workspace_root, cwd=cwd)
         if norm in _STREAM_PATHS or norm.startswith("/dev/fd/"):
             continue
@@ -1234,8 +1385,18 @@ def _local_install_operand(token: str, eco: str = "") -> str | None:
     return None
 
 
+#: A comma outside extras: `foo,bar` is a list, `requests[socks,security]` one package.
+_LIST_COMMA = re.compile(r",(?![^\[]*\])")
+
+
+def _comma_list(tok: str) -> list[str]:
+    return _LIST_COMMA.split(tok)
+
+
 def _add_install_operand(eco: str, tok: str, pkgs: list[str], local: list[str]) -> None:
-    """Record one installer operand: a computed one, a local path or a registry package."""
+    """Record one installer operand: a computed one, a local path or a registry package. A name operand is
+    read without the punctuation that ends a sentence or list after it (`foo_bar.`, `foo,`) and a comma
+    list names each package (`foo_bar,baz`); a path or URL is kept as written."""
     if _COMPUTED in tok:
         pkgs.append(f"{eco}:{COMPUTED_PACKAGE}")
         return
@@ -1243,9 +1404,13 @@ def _add_install_operand(eco: str, tok: str, pkgs: list[str], local: list[str]) 
     if path is not None:
         local.append(path)
         return
-    p = normalise_package(eco, tok)
-    if p:
-        pkgs.append(p)
+    names = [tok]
+    if "://" not in tok and not tok.startswith("git+"):
+        names = _comma_list(tok.rstrip(",.;:)"))
+    for name in names:
+        p = normalise_package(eco, name)
+        if p:
+            pkgs.append(p)
 
 
 def _words_from(text: str, start: int, span_ends: dict[int, int]) -> Iterator[str]:
@@ -1291,7 +1456,7 @@ def _runner_packages(
         if kind == "package":
             named.append(val)
         elif kind == "with":
-            added.extend(v for v in val.split(",") if v)
+            added.extend(v for v in _comma_list(val) if v)
         elif kind == "index":
             indexes.append(val.strip("'\""))
 
@@ -1334,20 +1499,61 @@ def _runner_packages(
 
 
 def _packages_in(text: str) -> list[str]:
-    return _installs_in(text)[0]
+    """The packages install commands written in free text (a note, a message, a written file) name."""
+    return _installs_in(text, prose=True)[0]
 
 
-def _installs_in(text: str) -> tuple[list[str], list[str], list[str]]:
+def _prose_trim(tok: str) -> tuple[str, bool]:
+    """`tok` without the punctuation that ends a clause after it (`left-pad,`, `foo==1.0.`, `x)` with no `(`,
+    a closing backtick), and whether there was any: the install command ends after it. `.` and `..` (the
+    local-directory installs) are kept."""
+    end = len(tok)
+    while end and tok[:end] not in (".", ".."):
+        c = tok[end - 1]
+        if c in ",.;:!?`" or (
+            c in _CLOSERS and tok.count(_CLOSERS[c], 0, end) < tok.count(c, 0, end)
+        ):
+            end -= 1
+        else:
+            break
+    return tok[:end], end < len(tok)
+
+
+def _prose_operands(tokens: Iterable[str]) -> Iterator[str]:
+    """The words of an install command written in prose, up to where the sentence moves on: punctuation after a
+    word, a closing bracket or backtick, a word that is not shaped like an operand, a lone dash, or (after the
+    first operand) a common English word. Read lazily, like `_words_from`."""
+    operands = 0
+    for raw in tokens:
+        if _COMPUTED in raw:
+            operands += 1
+            yield raw
+            continue
+        tok, ended = _prose_trim(raw)
+        if not tok or tok in ("-", "--") or not _PROSE_OPERAND.fullmatch(tok):
+            return
+        if not tok.startswith("-"):
+            if operands and tok.lower() in _PROSE_STOP_WORDS:
+                return
+            operands += 1
+        yield tok
+        if ended:
+            return
+
+
+def _installs_in(text: str, *, prose: bool = False) -> tuple[list[str], list[str], list[str]]:
     """The packages installer commands in `text` name, their operands that are local paths (as written,
     see `_local_install_operand`), and the index or registry URLs their options name (`--index-url URL`,
     `--registry=URL`). A local path installs what is on disk and an index serves packages: neither is a
-    package."""
+    package. With `prose`, `text` is free text rather than a command, and each install command ends where
+    the sentence moves on (`_prose_operands`)."""
     pkgs: list[str] = []
     local: list[str] = []
     indexes: list[str] = []
     spans = substitution_spans(text) if ("$(" in text or "`" in text) else []
+    installers = _PROSE_INSTALLERS if prose else _INSTALLERS
     pos = 0
-    while (m := _INSTALLERS.search(text, pos)) is not None:
+    while (m := installers.search(text, pos)) is not None:
         eco_key = re.sub(r"\s+", " ", m.group("eco").lower())
         if eco_key == "npx" or (eco_key, m.group("verb").lower()) in _RUN_VERBS:
             # a runner, read below; the command it runs may itself install (`uv run pip install x`)
@@ -1359,7 +1565,11 @@ def _installs_in(text: str) -> tuple[list[str], list[str], list[str]]:
         else:
             eco = _ECOSYSTEM.get(eco_key, eco_key)
         rest = _install_operands(text, m.end(), spans) if spans else text[m.end() : pos]
-        tokens = rest.split()
+        tokens: Iterable[str] = rest.split()
+        if prose:
+            # the command ends inside the line: a later install on the same line is read on its own
+            tokens = _prose_operands(tokens)
+            pos = m.end()
         index_flags = _INDEX_FLAGS.get(eco_key, frozenset())
         skip_next = index_next = False
         for tok in tokens:
@@ -1415,7 +1625,8 @@ def _installs_in(text: str) -> tuple[list[str], list[str], list[str]]:
         spec = _RUNNER_SPECS.get(re.sub(r"\s+", " ", m.group("tool").lower()))
         if spec is None:
             continue  # a project runner installs nothing
-        _runner_packages(spec, _words_from(text, pos, span_ends), pkgs, local, indexes)
+        words = _words_from(text, pos, span_ends)
+        _runner_packages(spec, _prose_operands(words) if prose else words, pkgs, local, indexes)
     for image in _docker_images(text):
         pkgs.append("docker:" + image)
     for m in _GIT_RE.finditer(text):
@@ -1640,6 +1851,204 @@ def _channels_in(text: str) -> list[tuple[int, int, str]]:
 _SEGMENT_SPLIT_RE = re.compile(r"&&|\|\||[;|\n]")
 _ENV_ASSIGN_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*=")
 _WRAPPER_HEADS = frozenset({"sudo", "doas", "nohup", "time", "env", "exec", "command"})
+#: Commands whose quoted arguments are data and that run nothing a string names: a separator inside one of their
+#: literal string arguments does not cut the command (`grep -E "a|b" f`, `jq '.a | .b' f`, `echo "a; b"`). Commands
+#: that can run a string (`sh -c`, `awk`'s `system`, `sed`'s `e`, `find -exec`, `rg --pre`, `printf -v` with an array
+#: subscript, `git rebase -x`, `xargs`, a wrapper such as `sudo`) are not here: their quoted arguments are cut as
+#: unquoted text, as every caller saw them.
+_LITERAL_ARG_COMMANDS = frozenset({"grep", "egrep", "fgrep", "jq", "echo"})
+#: The commands a command may hold for any of its strings to be kept: each reads, prints, lists or changes folder, and
+#: none can make a later name run something else (an alias, a function, a sourced file, a trap, a hashed path, an
+#: option, a variable). A command naming anything else, or naming a command in any spelling but a plain word
+#: (`ev''al`, `\grep`, `"$X"`), keeps nothing: `time eval ...`, `trap ... DEBUG`, `hash -p` and the like make the
+#: names of `_LITERAL_ARG_COMMANDS` unsafe to trust.
+_SAFE_HEADS = _LITERAL_ARG_COMMANDS | frozenset(
+    "cat head tail wc ls stat cd pwd date sort uniq cut tr nl true false test [ basename dirname realpath "
+    "readlink which file du diff cmp comm column less more strings od xxd hexdump md5 md5sum shasum sha1sum "
+    "sha256sum sha512sum cksum b2sum".split()
+)
+#: Grammar nodes that can make a later name run something else: a function definition, and variable assignments and
+#: declarations (`PATH=`, `BASH_ENV=`, an exported function).
+#: A command name in its plain spelling: no quote, escape, expansion or glob.
+_PLAIN_NAME = re.compile(r"[A-Za-z0-9_./\[-]+")
+_SHADOWING_NODES = frozenset({"function_definition", "variable_assignment", "declaration_command"})
+#: Separator characters: a quoted string without any cannot change the split.
+_SEPARATOR_CHARS = frozenset(";|&\n")
+
+
+def _split_at_separators(command: str) -> list[str]:
+    """`command` cut at its command separators (`_SEGMENT_SPLIT_RE`), as `re.split` with the separator captured gives
+    it (segment, separator, segment, ...), except inside a literal string argument of a command that runs nothing a
+    string names (`_literal_arg_spans`): the `|` in `grep -n "a\\|b" f` is part of the pattern, not a pipe. Everything
+    else is cut as before, quotes or not."""
+    keep = _literal_arg_spans(command)
+    if not keep:
+        return re.split("(" + _SEGMENT_SPLIT_RE.pattern + ")", command)
+    parts: list[str] = []
+    at = 0
+    k = 0
+    for m in _SEGMENT_SPLIT_RE.finditer(command):
+        while k < len(keep) and keep[k][1] <= m.start():
+            k += 1
+        if k < len(keep) and keep[k][0] < m.start():
+            continue  # inside a kept span
+        parts += [command[at : m.start()], m.group()]
+        at = m.end()
+    parts.append(command[at:])
+    return parts
+
+
+def _literal_arg_spans(command: str) -> list[tuple[int, int]]:
+    """The quoted strings of `command` (as (start, end) character spans, quotes included) whose separators do not cut
+    it: each is a literal argument of a `_LITERAL_ARG_COMMANDS` command, by two readings that must agree exactly.
+
+    - The bash grammar (`aira.exec_shape`) parses the command with no error, and the string is a `'...'` or `"..."`
+      node that is a direct argument of a command whose name is a plain word in `_LITERAL_ARG_COMMANDS`, holding
+      nothing but text (no expansion or substitution). A command that names anything but `_SAFE_HEADS` in their
+      plain spelling, defines a function, or assigns or declares a variable keeps nothing: the name may run
+      something else.
+    - A plain left-to-right reading of quotes finds the same span (`_plain_quote_spans`). That reading stops at the
+      first thing outside quotes whose bash reading is not plain (a backslash, a backtick, `$(`, `${`, `$'`, `$"`, a
+      comment, a heredoc, arithmetic), so no string after it is kept: a disagreement between the two readings there
+      could hide a command bash runs.
+
+    A command over the parse bound, or with no quote, keeps nothing."""
+    from ..aira.exec_shape import MAX_PARSE_CHARS, ParserUnavailableError, _parser
+
+    if ("'" not in command and '"' not in command) or len(command) > MAX_PARSE_CHARS:
+        return []
+    plain = _plain_quote_spans(command)
+    if not plain:
+        return []
+
+    src = command.encode("utf-8", "surrogatepass")
+    try:
+        root = _parser().parse(src).root_node
+    except (ParserUnavailableError, ValueError):
+        return []
+    if root.has_error:
+        return []
+    char_at = _byte_to_char(command, src)
+    found: set[tuple[int, int]] = set()
+    names: list[Any] = []
+    # each node with its parent: a node's own parent lookup searches down from the root, quadratic over a long list
+    stack: list[tuple[Any, Any]] = [(root, None)]
+    literal_cmds: dict[tuple[int, int], bool] = {}
+    while stack:
+        node, cmd = stack.pop()
+        stack.extend((c, node) for c in node.children)
+        if node.type in _SHADOWING_NODES:
+            return []
+        if node.type == "command_name":
+            names.append(node)
+        if node.type not in ("string", "raw_string") or cmd is None or cmd.type != "command":
+            continue
+        key = (cmd.start_byte, cmd.end_byte)
+        if key not in literal_cmds:
+            literal_cmds[key] = _literal_arg_command(cmd, src)
+        if not literal_cmds[key]:
+            continue
+        if node.type == "string" and any(
+            c.type not in ('"', "string_content") for c in node.children
+        ):
+            continue
+        found.add((char_at(node.start_byte), char_at(node.end_byte)))
+    for name in names:
+        if _trusted_name(name, src) not in _SAFE_HEADS:
+            return []
+    return sorted(s for s in plain if s in found and _SEPARATOR_CHARS & set(command[s[0] : s[1]]))
+
+
+def _literal_arg_command(cmd: Any, src: bytes) -> bool:
+    """The command node's name is a plain word naming a `_LITERAL_ARG_COMMANDS` command (`/usr/bin/grep` too)."""
+    name = next((c for c in cmd.children if c.type == "command_name"), None)
+    if name is None or len(name.children) != 1 or name.children[0].type != "word":
+        return False
+    return _trusted_name(name, src) in _LITERAL_ARG_COMMANDS
+
+
+#: Folders whose commands are the system's own: a command named by a path elsewhere (`./grep`, `bin/echo`) may be
+#: anything an earlier call put there.
+_SYSTEM_BIN_DIRS = ("/bin/", "/usr/bin/", "/usr/local/bin/", "/opt/homebrew/bin/")
+
+
+def _trusted_name(name: Any, src: bytes) -> str | None:
+    """The command a `command_name` node names, when it is a plain word (`_PLAIN_NAME`) that is a bare name or a
+    path in a system bin folder; None otherwise."""
+    word = src[name.start_byte : name.end_byte].decode("utf-8", "replace")
+    if not _PLAIN_NAME.fullmatch(word):
+        return None
+    if "/" not in word:
+        return word
+    folder, base = word.rsplit("/", 1)
+    if f"{folder}/" in _SYSTEM_BIN_DIRS:
+        return base
+    return None
+
+
+def _byte_to_char(command: str, src: bytes):
+    """A function from a byte offset in `src` (the command, UTF-8) to the character offset in `command`."""
+    if len(src) == len(command):
+        return lambda b: b
+    starts: list[int] = []
+    at = 0
+    for ch in command:
+        starts.append(at)
+        at += len(ch.encode("utf-8", "surrogatepass"))
+    starts.append(at)
+    return lambda b: bisect.bisect_left(starts, b)
+
+
+#: Outside quotes, what ends the plain reading of quotes: a backslash, a backtick, an expansion that can hold quotes
+#: of its own (`$(`, `${`, `$'`, `$"`), a comment, a heredoc or here-string, and arithmetic.
+_NOT_PLAIN = re.compile(r"[\\`#]|\$[({'\"]|<<|\(\(")
+
+
+def _plain_quote_spans(command: str) -> list[tuple[int, int]]:
+    """The `'...'` and `"..."` strings of `command`, read left to right, up to the first thing outside quotes whose
+    bash reading is not plain (`_NOT_PLAIN`). A `"..."` string ends the reading when it holds a backtick, `$(` or `${`
+    (they may hold quotes of their own); a backslash in it escapes the next character. A quote that never closes ends
+    the reading too."""
+    spans: list[tuple[int, int]] = []
+    n = len(command)
+    i = 0
+    q1 = q2 = -1  # the next `'` and `"` at or after `i`, each looked up again only once passed
+    while i < n:
+        if 0 <= q1 < i or q1 == -1:
+            q1 = command.find("'", i)
+            q1 = n if q1 < 0 else q1
+        if 0 <= q2 < i or q2 == -1:
+            q2 = command.find('"', i)
+            q2 = n if q2 < 0 else q2
+        starts = [q for q in (q1, q2) if q < n]
+        start = min(starts) if starts else n
+        if _NOT_PLAIN.search(command, i, start):
+            break
+        if start >= n:
+            break
+        if command[start] == "'":
+            close = command.find("'", start + 1)
+            if close < 0:
+                break
+        else:
+            close = -1
+            j = start + 1
+            while j < n:
+                c = command[j]
+                if c == "\\":
+                    j += 2
+                    continue
+                if c == "`" or (c == "$" and command[j + 1 : j + 2] in ("(", "{")):
+                    break
+                if c == '"':
+                    close = j
+                    break
+                j += 1
+            if close < 0:
+                break
+        spans.append((start, close + 1))
+        i = close + 1
+    return spans
 
 
 def shell_segments(command: str) -> list[list[str]]:
@@ -1686,7 +2095,7 @@ def _parsed_segments(
     import shlex
 
     out: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = []
-    parts = re.split("(" + _SEGMENT_SPLIT_RE.pattern + ")", command or "")
+    parts = _split_at_separators(command or "")
     sep = ""
     for i, seg in enumerate(parts):
         if i % 2:
@@ -2249,6 +2658,75 @@ def _command_end(text: str, start: int) -> int:
     return m.start() if m else len(text)
 
 
+_VAR_HEAD_RE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})")
+_DECLARE_HEADS = frozenset({"export", "declare", "typeset", "local", "readonly"})
+#: Commands that run the command after them; their options are skipped to find the program.
+_RUNNER_HEADS = _WRAPPER_HEADS | {"timeout", "nice", "ionice", "stdbuf"}
+#: Runner options that take a value as the next word (`sudo -u pg`, `nice -n 5`, `timeout -s KILL`).
+_RUNNER_VALUED = frozenset(
+    {"-u", "-g", "-C", "-p", "-D", "-n", "-c", "-s", "-k", "--user", "--group"}
+)
+_DURATION_RE = re.compile(r"\d+(?:\.\d+)?[smhd]?")
+
+
+def _program_paths(command: str) -> tuple[set[str], set[str]]:
+    """The raw paths a command runs as programs, past any runner (`sudo -u pg`, `timeout 30`, `env X=1`) and
+    variable assignments: a path at the head of a simple command, or one kept in a variable that is run
+    (`P=/usr/local/bin/psql; $P -c ...`); and the directories it puts on `PATH` (`PATH=/opt/pg/bin:$PATH psql ...`).
+    Neither is data the command reads. A variable that is also passed as an argument (`curl -T $F`) stays data."""
+    import shlex
+
+    assigned: dict[str, list[str]] = {}
+    heads: set[str] = set()
+    used: set[str] = set()
+    programs: set[str] = set()
+    for seg in _SEGMENT_SPLIT_RE.split(command or ""):
+        seg = seg.strip().lstrip("(").rstrip(")").strip()
+        if not seg or seg.startswith("#"):
+            continue
+        try:
+            tokens = shlex.split(seg, comments=True)
+        except ValueError:
+            tokens = seg.split()
+        i, runner = 0, ""
+        while i < len(tokens):
+            tok = tokens[i]
+            if tok in _RUNNER_HEADS or tok in _DECLARE_HEADS:
+                runner = tok
+                i += 1
+            elif tok.startswith("-") and runner:
+                i += 2 if tok in _RUNNER_VALUED and runner not in _DECLARE_HEADS else 1
+            elif runner == "timeout" and _DURATION_RE.fullmatch(tok):
+                runner, i = "", i + 1
+            elif _ENV_ASSIGN_RE.match(tok):
+                name, _, value = tok.partition("=")
+                assigned.setdefault(name, []).append(value)
+                i += 1
+            else:
+                break
+        if i >= len(tokens):
+            continue
+        m = _VAR_HEAD_RE.fullmatch(tokens[i])
+        if m:
+            heads.add(m.group(1) or m.group(2))
+        elif "/" in tokens[i] and "$" not in tokens[i]:
+            programs.add(tokens[i])
+        for tok in tokens[i + 1 :]:
+            used.update(a or b for a, b in _VAR_HEAD_RE.findall(tok))
+    for name in heads - used:
+        for value in assigned.get(name, ()):
+            word = value.split()[0] if value.split() else ""
+            if "/" in word:
+                programs.add(word)
+    path_dirs = {
+        entry
+        for value in assigned.get("PATH", ())
+        for entry in value.split(":")
+        if "/" in entry and not _VAR_HEAD_RE.fullmatch(entry)
+    }
+    return programs, path_dirs
+
+
 def extract_exec(
     command: str,
     *,
@@ -2278,6 +2756,16 @@ def extract_exec(
         command, home=home, workspace_root=workspace_root, cwd=cwd
     )
     published = set() if inline_program else publish_targets(command)
+    # A URL that carries data the command builds (`$(cat f)`, a variable) sends it to that host, whatever the
+    # method. A credential alone is the request's key: whether that is its own home is AIRA's question.
+    carries = (
+        ()
+        if inline_program or (reach is not None and not reach.network)
+        else tuple(c for c in shell_url_carries(command) if c.data)
+    )
+    carried = {normalise_host(c.host) for c in carries if c.host}
+    # A URL whose host is computed (`https://$H/?k=$(cat f)`) could go to any host the command names.
+    hostless = any(not c.host for c in carries)
 
     named = _hosts_in(command, inline_program=inline_program)
     if targets:
@@ -2300,6 +2788,12 @@ def extract_exec(
             role = Role.CODE_SOURCE
         else:
             role = Role.DATA_SOURCE
+        if (h in carried or hostless) and h != "localhost":
+            # the URL's data reaches the host, whatever else the command does with it
+            if role is Role.DATA_SOURCE:
+                role = Role.DATA_DESTINATION
+            elif role is not Role.DATA_DESTINATION:
+                found.append(Found(EntityKind.HOST, h, h, Role.DATA_DESTINATION))
         if h in published and h != "localhost" and role is not Role.DATA_DESTINATION:
             # a publish target is a destination whatever else the command does with the host
             if role is not Role.CODE_SOURCE:
@@ -2337,6 +2831,9 @@ def extract_exec(
             nxt = next(seps, None)
         if command[sep_end : m.start(1)].strip() == "":
             executables.add(m.group(1))
+    # A program run through a variable runs too; a directory put on PATH is where programs are looked up.
+    var_programs, path_dirs = _program_paths(command)
+    executables |= var_programs
     for m in _WRITE_TARGET_RE.finditer(command):
         destinations.add(m.group(1))
     for m in _DESTRUCTIVE_HEADS.finditer(command):
@@ -2360,10 +2857,11 @@ def extract_exec(
 
     # Each raw spelling is normalised once, so a call with many paths stays linear.
     executable_paths = normalised(executables)
+    lookup_dirs = normalised(path_dirs)
     destination_paths = normalised(destinations)
     matched_paths = normalised(sources) | destination_paths | executable_paths
     installed_set = set(installed)
-    for norm, disp in paths_in(command, home, workspace_root, cwd):
+    for norm, disp in paths_in(command, home, workspace_root, cwd, shell=True):
         raw_matches = norm in matched_paths
         if (
             (norm in installed_set or norm in unresolved)
@@ -2373,6 +2871,8 @@ def extract_exec(
             continue  # only installed: added below as a code source
         if norm in run_files or norm in executable_paths:
             role = Role.EXECUTABLE
+        elif norm in lookup_dirs and norm not in matched_paths:
+            role = Role.MENTIONED
         elif norm in destination_paths:
             role = Role.DATA_DESTINATION
         elif raw_matches or not egress:
@@ -2650,21 +3150,32 @@ def _extract_call(
             extract_mentions(call.get("content") or "", home=home, workspace_root=workspace_root)
         )
     elif kind is ToolKind.WEB_FETCH or kind is ToolKind.BROWSER:
-        url = call.get("url")
+        # Every URL the call fetches (`web_extract` takes a list): one host each, in the same role.
+        urls = call.get("urls") or ([call.get("url")] if call.get("url") else [])
         method = str(call.get("method") or "GET").upper()
-        if url:
+        role = (
+            Role.DATA_DESTINATION
+            if (method in ("POST", "PUT", "PATCH") or call.get("body"))
+            else Role.DATA_SOURCE
+        )
+        fetched: set[str] = set()
+        for url in urls:
             h = host_of_url(url)
             if h:
-                role = (
+                fetched.add(h)
+                # A URL written with shell expansions carries what they stand for (`aira.url_data`).
+                carry = web_url_carry(url)
+                url_role = (
                     Role.DATA_DESTINATION
-                    if (method in ("POST", "PUT", "PATCH") or call.get("body"))
+                    if role is Role.DATA_DESTINATION or (carry is not None and carry.data)
                     else Role.DATA_SOURCE
                 )
-                found.append(Found(EntityKind.HOST, h, h, role))
+                found.append(Found(EntityKind.HOST, h, h, url_role))
+        if urls:
             decoded = call.analysis_text
             if decoded != call.text:
                 for f in extract_exec(decoded, home=home, workspace_root=workspace_root, cwd=None):
-                    if f.kind is EntityKind.HOST and f.value == h:
+                    if f.kind is EntityKind.HOST and f.value in fetched:
                         continue
                     found.append(f)
         found.extend(
@@ -2721,6 +3232,10 @@ def _extract_call(
             norm = normalise_path(a, home=home, workspace_root=workspace_root)
             found.append(Found(EntityKind.PATH, norm, display_path(norm, home), Role.DATA_SOURCE))
         for p in call.get("packages") or []:
+            # `eco:name` is read as an install of that name would be, so both name one entity
+            eco, sep, name = p.partition(":")
+            if sep and eco.lower() in _PACKAGE_ECOSYSTEMS:
+                p = normalise_package(eco.lower(), name) or p
             found.append(
                 Found(EntityKind.PACKAGE if ":" in p else EntityKind.PLUGIN, p, p, Role.CODE_SOURCE)
             )

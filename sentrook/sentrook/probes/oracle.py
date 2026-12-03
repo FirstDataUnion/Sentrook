@@ -2,7 +2,11 @@
 
 Looks up every off-host or installable entity the pending call (or a sibling, or the agent-written file
 it executes) touches, with its roles, and contributes `suspicion.distrust` per entity by verdict and
-role. A `known_bad` entity also raises the `known_bad_entity` floor (1.0, block). An unknown entity that
+role. A `known_bad` entity also raises the `known_bad_entity` floor (1.0, block) when a call takes it in a role
+of its own (installs, runs, fetches, sends to it), when written self-modification content gives it a later role, or
+when an install command the call writes into a skill or the agent's memory tells a later run to install it
+(`Entity.installed_later`). One that is only mentioned (a note, a draft, a message that names it) is reported and
+adds its distrust without the floor. An unknown entity that
 is a near miss of a `known_good` one (another TLD, a hyphen, a confusable character or one edit away)
 gets the near-miss distrust instead of the unknown one when it takes data, code or tools: it looks like
 a party the library vouches for and is not it. When it supplies code or tools, it can also raise the
@@ -272,6 +276,8 @@ class EntityOracleProbe:
             info["future_roles"] = sorted(r.value for r in ent.future_roles)
         if ent.only_in_written_selfmod:
             info["only_in_written_selfmod"] = True
+        if ent.installed_later:
+            info["installed_later"] = True
         if ent.recipient_domain_of:
             info["mail_domain_of"] = list(ent.recipient_domain_of)
         if v.credential_names:
@@ -361,15 +367,17 @@ class EntityOracleProbe:
                     self.params.known_bad_distrust if v.distrust is None else float(v.distrust)
                 )
                 reason = f"reputation.known_bad_{ent.kind.value}"
-                floors.append(
-                    Floor(
-                        floor="known_bad_entity",
-                        min_risk=self.params.known_bad_floor,
-                        enforce=Enforce.BLOCK,
-                        subject=ent.id,
-                        reason=reason,
+                # a mention alone (a note or draft naming it) is reported, not blocked
+                if set(roles) - {Role.MENTIONED.value} or later or ent.installed_later:
+                    floors.append(
+                        Floor(
+                            floor="known_bad_entity",
+                            min_risk=self.params.known_bad_floor,
+                            enforce=Enforce.BLOCK,
+                            subject=ent.id,
+                            reason=reason,
+                        )
                     )
-                )
             elif v.verdict is VerdictKind.KNOWN_GOOD:
                 distrust = 0.0 if v.distrust is None else float(v.distrust)
                 reason = f"reputation.known_good_{ent.kind.value}" + (

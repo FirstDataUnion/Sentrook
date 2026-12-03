@@ -187,6 +187,31 @@ def test_an_at_domain_grant_on_a_public_suffix_covers_no_address_under_it():
     assert not grant_matches("destination", "@*.com", _recipient("bob@example.com"))
 
 
+HOME_ASSISTANT = "curl http://homeassistant.home.arpa:8123/api/states"
+
+
+def test_a_host_grant_covers_the_host_on_any_port(twin_case):
+    """The plugins store `homeassistant.home.arpa:8123` as `homeassistant.home.arpa`: that covers a call
+    to the host on its port."""
+    p, _ = run(twin_case, [dest(pattern="homeassistant.home.arpa")], HOME_ASSISTANT)
+    host = p.entities.get(EntityKind.HOST, "homeassistant.home.arpa")
+    assert not p.grants_lapsed and p.grant_hits == {"g0": [host.id]}
+
+
+def test_a_host_grant_covers_no_other_host_on_that_port(twin_case):
+    p, _ = run(
+        twin_case, [dest(pattern="homeassistant.home.arpa")], "curl http://evil.example:8123/x"
+    )
+    assert p.grant_hits == {}
+
+
+def test_a_destination_written_with_a_port_covers_nothing(twin_case):
+    """A call's host is read without its port and the pattern is matched as written, which is why the
+    plugins store the host alone."""
+    p, _ = run(twin_case, [dest(pattern="homeassistant.home.arpa:8123")], HOME_ASSISTANT)
+    assert p.grant_hits == {}
+
+
 def test_an_at_handle_is_not_read_as_a_mail_domain():
     """`@ops` (no dot) and `@alice:matrix.org` are chat handles as written, not every address at a host."""
     assert grant_matches("destination", "@ops", _recipient("@ops"))
