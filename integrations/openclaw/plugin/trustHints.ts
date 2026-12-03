@@ -40,8 +40,9 @@ export const NAMES: ReadonlySet<string> = new Set(
 /** How long a noted folder is shown, and how many are shown at most. */
 export const DAYS = 14;
 export const MAX_LINES = 3;
-/** How many folders are kept. */
+/** How many folders are kept, and how many sessions each remembers (for `why <hold id>` and the run count). */
 const KEEP = 10;
+const SESSIONS = 50;
 export const LINE =
   "instruction file read as outside content: {file} ({runs}, last {date}); if {folder} is yours, trust it: {grant} folder {folder}";
 const FILE = "trust-hints.json";
@@ -51,7 +52,7 @@ export const REASON = "exposure.instructions";
 const SPLIT = /[\s;&|()<>]+/;
 const GLOB = /[*?[\]{}]/;
 
-type Entry = { file?: string; runs?: number; last?: string; session?: string };
+type Entry = { file?: string; runs?: number; last?: string; sessions?: string[] };
 
 const isName = (p: string) => NAMES.has(path.posix.basename(p).toLowerCase());
 
@@ -136,18 +137,34 @@ export function note(stateDir: string, file: string, session: string, now: Date)
   const folder = path.posix.dirname(file);
   const entries = load(stateDir);
   const e: Entry = { ...(entries[folder] ?? { runs: 0 }) };
-  if (e.session !== session) e.runs = Number(e.runs ?? 0) + 1;
-  Object.assign(e, { file, last: iso(now), session });
+  const seen = Array.isArray(e.sessions) ? e.sessions.filter((x): x is string => typeof x === "string") : [];
+  if (!seen.includes(session)) {
+    e.runs = Number(e.runs ?? 0) + 1;
+    seen.push(session);
+  }
+  Object.assign(e, { file, last: iso(now), sessions: seen.slice(-SESSIONS) });
   entries[folder] = e;
   save(stateDir, Object.fromEntries(Object.entries(entries).sort(newestFirst).slice(0, KEEP)));
 }
 
-/** The instruction files among the sent inputs (`_instruction_read`) when the scan found instructions in them. */
-export function notedReads(items: ReadonlyArray<{ _instruction_read?: unknown }>, resp: unknown): string[] {
+/**
+ * The instruction files among the buffered inputs (`_instruction_read`) when the scan found instructions in what it was
+ * sent. With `sent` (the request's `new_inputs`), only the inputs the request carried: one left out of it (an older one
+ * outside the history window) was not judged.
+ */
+export function notedReads(
+  items: ReadonlyArray<{ _instruction_read?: unknown; input_seq?: unknown }>,
+  resp: unknown,
+  sent?: unknown,
+): string[] {
   const reasons = resp && typeof resp === "object" ? (resp as any).reasons : null;
   const codes = new Set(Array.isArray(reasons) ? reasons.map((r: any) => r?.code) : []);
   if (!codes.has(REASON)) return [];
-  return items.map((i) => i._instruction_read).filter((p): p is string => typeof p === "string");
+  const seqs = Array.isArray(sent) ? new Set(sent.map((i: any) => i?.input_seq)) : null;
+  return items
+    .filter((i) => seqs === null || seqs.has(i.input_seq))
+    .map((i) => i._instruction_read)
+    .filter((p): p is string => typeof p === "string");
 }
 
 // ---- what the owner sees ----------------------------------------------------------------------------------------
@@ -211,7 +228,9 @@ export function statusLines(stateDir: string, live: string[], home: string, gran
 /** The hint for one session (`why <hold id>`), or null. */
 export function sessionLine(stateDir: string, session: string, live: string[], home: string, grant: string): string | null {
   for (const [folder, e] of Object.entries(load(stateDir))) {
-    if (e.session === session && open(folder, live, home, stateDir)) return line(e, home, grant);
+    if (Array.isArray(e.sessions) && e.sessions.includes(session) && open(folder, live, home, stateDir)) {
+      return line(e, home, grant);
+    }
   }
   return null;
 }

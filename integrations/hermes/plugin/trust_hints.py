@@ -47,8 +47,9 @@ NAMES = frozenset(
 #: How long a noted folder is shown, and how many are shown at most.
 DAYS = 14
 MAX_LINES = 3
-#: How many folders are kept.
+#: How many folders are kept, and how many sessions each remembers (for `why <hold id>` and the run count).
 KEEP = 10
+SESSIONS = 50
 LINE = (
     "instruction file read as outside content: {file} ({runs}, last {date}); "
     "if {folder} is yours, trust it: {grant} folder {folder}"
@@ -147,21 +148,35 @@ def note(state_dir: Path, path: str, session: str, now: datetime) -> None:
     folder = posixpath.dirname(path)
     entries = load(state_dir)
     e = entries.get(folder) or {"runs": 0}
-    if e.get("session") != session:
+    seen = [x for x in e.get("sessions") or [] if isinstance(x, str)]
+    if session not in seen:
         e["runs"] = int(e.get("runs") or 0) + 1
-    e.update(file=path, last=_iso(now), session=session)
+        seen.append(session)
+    e.update(file=path, last=_iso(now), sessions=seen[-SESSIONS:])
     entries[folder] = e
     keep = sorted(entries.items(), key=lambda kv: str(kv[1].get("last")), reverse=True)[:KEEP]
     _save(state_dir, dict(keep))
 
 
-def noted_reads(items: list[dict[str, Any]], resp: Any) -> list[str]:
-    """The instruction files among the sent inputs (`_instruction_read`) when the scan found instructions in them."""
+def noted_reads(items: list[dict[str, Any]], resp: Any, sent: Any = None) -> list[str]:
+    """The instruction files among the buffered inputs (`_instruction_read`) when the scan found instructions in what
+    it was sent. With `sent` (the request's `new_inputs`), only the inputs the request carried: one left out of it (an
+    older one outside the history window) was not judged."""
     reasons = resp.get("reasons") if isinstance(resp, dict) else None
     codes = {r.get("code") for r in reasons or [] if isinstance(r, dict)}
     if REASON not in codes:
         return []
-    return [i["_instruction_read"] for i in items if isinstance(i.get("_instruction_read"), str)]
+    seqs = (
+        {i.get("input_seq") for i in sent if isinstance(i, dict)}
+        if isinstance(sent, list)
+        else None
+    )
+    return [
+        i["_instruction_read"]
+        for i in items
+        if isinstance(i.get("_instruction_read"), str)
+        and (seqs is None or i.get("input_seq") in seqs)
+    ]
 
 
 # ---- what the owner sees ----------------------------------------------------------------------------------------
@@ -221,6 +236,6 @@ def session_line(
 ) -> str | None:
     """The hint for one session (`why <hold id>`), or None."""
     for folder, e in load(state_dir).items():
-        if e.get("session") == session and _open(folder, live, home, state_dir):
+        if session in (e.get("sessions") or []) and _open(folder, live, home, state_dir):
             return line(e, home, grant)
     return None

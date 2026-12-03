@@ -2593,7 +2593,11 @@ def _read_shown(tool: str, args: Any, result: str) -> tuple[str, dict[str, Any]]
             return None
         return path, {"seen": seen}
     if tool in SHELL_TOOLS:
-        if args.get("background") or body.get("error") is not None or body.get("status"):
+        # Only a plain finished command: any other field (a status, a note the host added) is text the scanner would
+        # receive with the output, and it is not the file's.
+        if args.get("background") or set(body) - {"output", "exit_code", "error"}:
+            return None
+        if body.get("error") is not None:
             return None
         code, output = body.get("exit_code"), body.get("output")
         if code != 0 or isinstance(code, bool) or not isinstance(output, str):
@@ -2643,7 +2647,7 @@ def _note_trust_hints(
 ) -> None:
     """Note each instruction file the scan found instructions in (`trust_hints.note`); `status` and `why` show it."""
     try:
-        paths = trust_hints.noted_reads(sent, resp)
+        paths = trust_hints.noted_reads(sent, resp, planir.get("new_inputs"))
         if not paths:
             return
         sref = str((planir.get("session") or {}).get("session_ref") or "")
@@ -2717,7 +2721,7 @@ def on_post_tool_call(tool_name: str = "", args: Any = None, result: Any = "", *
                 )
                 hint = (
                     _instruction_read(entry["tool"], args if args else entry.get("arguments"))
-                    if status == "ok" and not trusted
+                    if not trusted
                     else None
                 )
                 s["buffer"].append(

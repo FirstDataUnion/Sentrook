@@ -865,7 +865,7 @@ t("an instruction file read as outside content is named once per session", async
   await hintSession(w, openclawDir, "S2", [read], ["exposure.instructions"]);
   assert.deepEqual(hints(), [want.replace("1 run", "2 runs")]);
   const entry = Object.values(trustHints.load(state))[0];
-  assert.equal(trustHints.sessionLine(state, String(entry.session), [], w.home, GRANT), want.replace("1 run", "2 runs"));
+  assert.equal(trustHints.sessionLine(state, String(entry.sessions?.at(-1)), [], w.home, GRANT), want.replace("1 run", "2 runs"));
   assert.equal(trustHints.sessionLine(state, "s_other", [], w.home, GRANT), null);
 });
 
@@ -951,4 +951,59 @@ test("why <hold id> ends with the trust hint for the held call's own session onl
     lines[lines.length - 1],
     `instruction file read as outside content: ~/analytics/AGENTS.md (1 run, last ${now.toISOString().slice(0, 10)}); if ~/analytics is yours, trust it: /sentrook-grant folder ~/analytics`,
   );
+});
+
+test("sessions that alternate count once each and each keeps its why line", () => {
+  const w = world();
+  const d = path.join(w.home, "analytics");
+  mkdirSync(d);
+  const file = path.join(d, "AGENTS.md");
+  for (const sref of ["s_1", "s_2", "s_1", "s_2"]) trustHints.note(w.state, file, sref, NOW);
+  const [entry] = Object.values(trustHints.load(w.state));
+  assert.equal(entry.runs, 2);
+  for (const sref of ["s_1", "s_2"]) assert.notEqual(trustHints.sessionLine(w.state, sref, [], w.home, GRANT), null);
+  assert.equal(trustHints.sessionLine(w.state, "s_3", [], w.home, GRANT), null);
+});
+
+test("only inputs the request carried are noted", () => {
+  const items = [
+    { input_seq: 1, _instruction_read: "/a/AGENTS.md" },
+    { input_seq: 2, _instruction_read: "/b/AGENTS.md" },
+  ];
+  const resp = { reasons: [{ code: "exposure.instructions" }] };
+  assert.deepEqual(trustHints.notedReads(items, resp, [{ input_seq: 2 }]), ["/b/AGENTS.md"]);
+  assert.deepEqual(trustHints.notedReads(items, { reasons: [] }, [{ input_seq: 2 }]), []);
+});
+
+t("a background, yielding or failed exec is not attested", async () => {
+  const w = world();
+  const job = path.join(w.repo, "jobs", "month-end.md");
+  const openclawDir = path.join(w.root, "openclaw");
+  mkdirSync(openclawDir);
+  process.env.HOME = w.home;
+  const h = hooks(openclawDir);
+  trust({ ...w, state: path.join(openclawDir, "sentrook") }, w.repo);
+  await h.fire("before_prompt_build", { runId: "r1", currentUserMessage: "Run the job.", prompt: "p" });
+  await h.fire("before_agent_run", { runId: "r1", senderIsOwner: true });
+  const calls: Array<[string, any, any]> = [
+    ["bg", { command: `cat ${job}`, background: true }, {}],
+    ["yield", { command: `cat ${job}`, yieldMs: 1000 }, {}],
+    ["error", { command: `cat ${job}` }, { error: "spawn failed" }],
+  ];
+  for (const [id, params, extra] of calls) {
+    await h.fire("before_tool_call", { toolName: "exec", toolCallId: id, runId: "r1", params });
+    await h.fire("after_tool_call", { toolName: "exec", toolCallId: id, runId: "r1", params, result: execText(ORDERS), ...extra });
+  }
+  await h.fire("before_tool_call", { toolName: "exec", toolCallId: "last", runId: "r1", params: { command: "ls" } });
+  const sent = h.scans.flatMap((s) => s.new_inputs);
+  assert.equal(sent.length, 3);
+  assert.ok(!sent.some((i: any) => "trusted_by" in i));
+});
+
+t("a failed command that read an instruction file is still noted", async () => {
+  const { w, openclawDir, notes, hints } = hintWorld();
+  const agents = path.join(notes, "AGENTS.md");
+  const failing = execText(`${readFileSync(agents, "utf8")}\n\n(Command exited with code 1)`);
+  await hintSession(w, openclawDir, "S1", [["exec", { command: `cat ${agents} && npm test` }, failing]], ["exposure.instructions"]);
+  assert.equal(hints().length, 1);
 });

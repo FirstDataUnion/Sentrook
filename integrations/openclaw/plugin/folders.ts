@@ -665,6 +665,8 @@ function shellTokens(command: string): Word[] | null {
       i += word.length;
     }
     if (!endsWord(i)) return null;
+    // the shell expands these (`a=~/x`, zsh's `=cmd`): the word is not the path it spells
+    if (word.startsWith("=") || word.includes("=~") || word.includes(":~")) return null;
     out.push([word, false]);
   }
   return out;

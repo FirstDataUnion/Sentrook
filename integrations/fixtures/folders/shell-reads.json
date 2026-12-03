@@ -62,6 +62,9 @@
     { "command": "cd ~/analytics && cd .. && cat AGENTS.md", "path": null },
     { "command": "cd ~/analytics || cat AGENTS.md", "path": null },
     { "command": "cd && cat AGENTS.md", "path": null },
+    { "command": "cd /home/me/analytics && cat a=~/AGENTS.md", "path": null },
+    { "command": "cd /home/me/analytics && cat x:~/AGENTS.md", "path": null },
+    { "command": "cat =AGENTS.md", "path": null },
     { "command": "cat", "path": null },
     { "command": "", "path": null }
   ],

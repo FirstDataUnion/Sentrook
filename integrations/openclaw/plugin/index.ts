@@ -209,10 +209,16 @@ function instructionArg(tool: string, params: unknown): unknown {
 }
 
 /** Note each instruction file the scan found instructions in (`trustHints.note`); `status` and `why` show it. */
-function noteTrustHints(stateDir: string, sent: ReadonlyArray<{ _instruction_read?: unknown }>, resp: unknown, sessionRef: string): void {
+function noteTrustHints(
+  stateDir: string,
+  buffered: ReadonlyArray<{ _instruction_read?: unknown; input_seq?: unknown }>,
+  resp: unknown,
+  planir: Record<string, any>,
+): void {
   try {
     const now = new Date();
-    for (const p of new Set(trustHints.notedReads(sent, resp))) trustHints.note(stateDir, p, String(sessionRef ?? ""), now);
+    const sref = String(planir?.session?.session_ref ?? "");
+    for (const p of new Set(trustHints.notedReads(buffered, resp, planir.new_inputs))) trustHints.note(stateDir, p, sref, now);
   } catch {
     // a hint is never worth failing a scan
   }
@@ -923,7 +929,7 @@ const plugin = {
                 ? trustedFolder(cfg, sid, entry.tool, event?.params ?? entry.arguments, readShown(event?.result, text))
                 : null;
             const hint =
-              !failed && !trusted
+              !trusted
                 ? trustHints.instructionRead(
                     FOLDER_READ_TOOLS.has(entry.tool) ? "read" : SHELL_READ_TOOLS.has(entry.tool) ? "shell" : "",
                     instructionArg(entry.tool, event?.params ?? entry.arguments),
@@ -1258,7 +1264,7 @@ const plugin = {
           strong = asked === "strong";
         }
         sess.token = resp.state ?? null;
-        noteTrustHints(cfg.stateDir, sess.buffer, resp, built.planir.session.session_ref);
+        noteTrustHints(cfg.stateDir, sess.buffer, resp, built.planir);
         sess.buffer = [];
         entry.action_fingerprint = resp.action_fingerprint ?? null;
         entry.risk = resp.risk;

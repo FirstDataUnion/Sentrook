@@ -331,11 +331,11 @@ checked, nothing a file says lowers a floor, and a chat that had already read un
   only with this command or from `/sentrook setup` (where the agent may suggest one): a folder grant in the plugin
   settings is never sent, and Sentrook never suggests one on a review. `/sentrook grants` shows what each folder grant
   is pinned to.
-- **When Sentrook suggests one.** When a scan finds orders in an instruction file the agent read (`AGENTS.md`,
-  `CLAUDE.md`, `.cursorrules` and the like) and no folder grant covers it, `/sentrook status` names that file's folder
-  and the command to trust it, for two weeks, and `/sentrook why <held call id>` does too for a call held in that
-  chat. It is a suggestion only: nothing is set until you run the command, and a folder the grant would refuse is
-  never named.
+- **When Sentrook suggests one.** When a scan finds orders in what the agent read and that included an instruction
+  file (`AGENTS.md`, `CLAUDE.md`, `.cursorrules` and the like) and no folder grant covers it, `/sentrook status` names
+  that file's folder and the command to trust it, for two weeks, and `/sentrook why <held call id>` does too for a
+  call held in that chat. It is a suggestion only: nothing is set until you run the command, and a folder the grant
+  would refuse is never named.
 
 ### Or keep them in config
 

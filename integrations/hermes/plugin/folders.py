@@ -553,6 +553,8 @@ def _tokens(command: str) -> list[tuple[str, bool]] | None:
             word, i = m.group(0), m.end()
         if i < len(s) and s[i] not in " \t;&":
             return None
+        if word.startswith("=") or "=~" in word or ":~" in word:
+            return None  # the shell expands these (`a=~/x`, zsh's `=cmd`): the word is not the path it spells
         out.append((word, False))
     return out
 
