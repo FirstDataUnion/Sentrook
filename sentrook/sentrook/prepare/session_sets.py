@@ -35,6 +35,7 @@ from .entities import (
     _WRITEISH_TOOL,
     EntityKind,
     Role,
+    _drop_wrappers,
     extract_call,
     is_under,
     normalise_path,
@@ -422,6 +423,237 @@ def _exec_acts(call: CanonicalCall, applies_to) -> bool:
             continue
         return True
     return False
+
+
+#: `find` primaries that act on what is found, or write a file of their own.
+_FIND_ACTIONS = frozenset(
+    "-delete -exec -execdir -ok -okdir -fprint -fprint0 -fprintf -fls".split()
+)
+#: `sed` options that only change how it reads or prints (`-n`, `-E`); any other may edit in place or
+#: read a script from a file.
+_SED_PRINT_OPTIONS = frozenset({"-n", "-E", "-r", "-z", "-s", "-u", "--quiet", "--silent"})
+#: One `sed` command that only prints: an optional address or range, then `p`, `q`, `d`, `=`, or an `s`
+#: whose flags neither write a file (`w`) nor run the pattern space (`e`).
+_SED_PRINT_COMMAND = re.compile(
+    r"(?:(?:\d+|\$|/[^/]*/)(?:,(?:\d+|\$|/[^/]*/))?)?!?"
+    r"(?:[pqd=]?|s(?P<d>[^\w\s\\])(?:(?!(?P=d)).)*(?P=d)(?:(?!(?P=d)).)*(?P=d)[gpiI0-9]*)",
+    re.DOTALL,
+)
+#: Words in an `awk` program that run a command, pipe to one, write a file or load code (`@load`).
+_AWK_ACTING = re.compile(r"system|getline|\||>|fflush|close|@")
+#: `awk` options that only set a separator or a variable; any other (gawk `-f`, `-i`, `-l`, `-o`, `-E`)
+#: may load code or write a file.
+_AWK_PRINT_OPTION = re.compile(r"\A(?:-F.*|-v|--field-separator(?:=.*)?|--assign(?:=.*)?|--)\Z")
+#: Variables that change what a reading program does (`LESSOPEN`, `GIT_EXTERNAL_DIFF`, `PATH`, a preload):
+#: set alone in a segment, they reach the later reads when already exported.
+_BEHAVIOUR_VARS = re.compile(
+    r"\A(?:PATH|LD_\w*|DYLD_\w*|LESS\w*|GIT_\w*|RIPGREP\w*|PAGER|MANPAGER|BASH_ENV|ENV|IFS|PS4"
+    r"|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|GREP_\w*|JQ_\w*|AWK\w*|POSIXLY_CORRECT|PYTHON\w*|NODE_\w*"
+    r"|HOME|XDG_\w*|\w*CONFIG\w*|\w*PROGRAM\w*|TMPDIR|SHELL)\Z"
+)
+_ASSIGNMENT = re.compile(r"\A([A-Za-z_][A-Za-z0-9_]*)\+?=")
+#: A redirect word (`<f`, `3<f`, `9>f`, `&>f`): before a command's head, it hides the head.
+_LEADING_REDIRECT = re.compile(r"\A(?:[0-9]*[<>]|&>)")
+#: Bash's network streams.
+_DEVICE_STREAM = re.compile(r"/dev/(?:tcp|udp)/")
+#: Folders a reading program run by its path is trusted from; a head by any other path may be a file of
+#: the agent's own named like a reader (`./cat`).
+_SYSTEM_BINS = (
+    "/bin/",
+    "/usr/bin/",
+    "/usr/local/bin/",
+    "/opt/homebrew/bin/",
+    "/usr/sbin/",
+    "/sbin/",
+)
+
+
+def _system_head(word: str) -> bool:
+    """A command's head is a bare name, or a program in a system folder."""
+    return "/" not in word or (word.startswith(_SYSTEM_BINS) and ".." not in word)
+
+
+#: `git` subcommands that only read the repository.
+_GIT_READS = frozenset(
+    {"log", "show", "status", "diff", "ls-files", "rev-parse", "blame", "shortlog"}
+)
+#: `git` options before the subcommand that only say where the repository is (`-C`, `--git-dir`); any
+#: other (`-c`, `--exec-path`) may set a command to run.
+_GIT_WHERE = re.compile(r"\A(?:--no-pager|-P|--git-dir=.*|--work-tree=.*|--no-optional-locks)\Z")
+
+
+def _operands(seg: list[str]) -> list[str]:
+    """The words that are not options; `-` (standard input or output) is an operand."""
+    return [w for w in seg[1:] if w == "-" or not w.startswith("-")]
+
+
+def _sed_prints(seg: list[str]) -> bool:
+    """A `sed` that only prints what it reads: print options only, and every command of its program (the
+    first operand, or each `-e` value) prints (`_SED_PRINT_COMMAND`)."""
+    words, programs, i = seg[1:], [], 0
+    while i < len(words):
+        w = words[i]
+        if w in ("-e", "--expression"):
+            if i + 1 >= len(words):
+                return False
+            programs.append(words[i + 1])
+            i += 2
+            continue
+        if w.startswith("-") and w != "-":
+            if (
+                not all(f"-{c}" in _SED_PRINT_OPTIONS for c in w[1:])
+                and w not in _SED_PRINT_OPTIONS
+            ):
+                return False
+        elif not programs:
+            programs.append(w)
+        i += 1
+    return bool(programs) and all(
+        _SED_PRINT_COMMAND.fullmatch(cmd.strip())
+        for program in programs
+        for cmd in re.split(r"[;\n]", program)
+    )
+
+
+def _git_reads(seg: list[str]) -> bool:
+    """A `git` that only reads: options that only say where the repository is, then a reading subcommand
+    with no option that writes a file or runs a diff program."""
+    words, i = seg[1:], 0
+    while i < len(words) and words[i].startswith("-"):
+        if words[i] == "-C" and i + 1 < len(words):
+            i += 2
+            continue
+        if not _GIT_WHERE.match(words[i]):
+            return False
+        i += 1
+    if i >= len(words) or words[i] not in _GIT_READS:
+        return False
+    if words[i] == "diff" and "--no-ext-diff" not in words:
+        return False  # `git diff` runs a configured external diff program
+    return not any(
+        w.startswith(("--output", "--ext-diff", "--textconv", "-O")) for w in words[i + 1 :]
+    )
+
+
+def _read_only_segment(seg: list[str]) -> bool:
+    """A simple command that only reads or prints what it reads: a reading head (`READ_HEADS`) with no
+    flag or program that writes a file or runs a command, `git` that reads, or `crontab -l`."""
+    head = PurePosixPath(seg[0]).name
+    if head in ("less", "more"):
+        return False  # an input preprocessor (`LESSOPEN`) may run a command on the file
+    if head == "git":
+        return _git_reads(seg)
+    if head == "crontab":
+        return seg[1:] in (["-l"],) or (len(seg) == 4 and seg[1] == "-u" and seg[3] == "-l")
+    if head == "printenv":
+        return True
+    if head not in READ_HEADS or _acting_flag(head, seg):
+        return False
+    words = seg[1:]
+    if head == "find":
+        return not _FIND_ACTIONS.intersection(words)
+    if head == "sed":
+        return _sed_prints(seg)
+    if head in ("awk", "gawk"):
+        return not any(_AWK_ACTING.search(w) for w in words) and all(
+            _AWK_PRINT_OPTION.match(w) for w in words if w.startswith("-") and w != "-"
+        )
+    if head == "sort":
+        return not any(
+            w.startswith(("--output", "--compress"))
+            or (w.startswith("-") and not w.startswith("--") and "o" in w)
+            for w in words
+        )
+    if head in ("uniq", "xxd"):
+        return len(_operands(seg)) <= 1  # a second operand is the output file
+    if head == "yq":
+        return not any(w.startswith(("-i", "--inplace", "-s", "--split")) for w in words)
+    if head == "rg":
+        return not any(w.startswith("--pre") for w in words)
+    if head == "file":
+        return "-C" not in words
+    return True
+
+
+def _unquoted_segments(command: str) -> list[str] | None:
+    """`command` split into simple commands at the `;`, `|`, `&` and newlines outside quotes (a `&` in a
+    redirect, `2>&1`, `&>f`, is not one). None where the split cannot be trusted: an unclosed quote, a
+    here-document (its body is not commands), or a parenthesis outside quotes (a subshell, a substitution,
+    a function; `find`'s escaped `\\(` is a word)."""
+    out: list[str] = []
+    start, i, n, quote = 0, 0, len(command), ""
+    while i < n:
+        c = command[i]
+        if quote:
+            if c == "\\" and quote == '"':
+                i += 2
+                continue
+            if c == quote:
+                quote = ""
+        elif c == "\\":
+            i += 2
+            continue
+        elif c == "$" and command.startswith("$'", i):
+            return None  # ANSI-C quoting: its escapes are not read here
+        elif c == "#" and (i == 0 or command[i - 1] in " \t\n;&|"):
+            return None  # a comment: a quote in it opens nothing
+        elif c in "'\"":
+            quote = c
+        elif c == "<" and command.startswith("<<", i) and not command.startswith("<<<", i):
+            return None
+        elif c in "()":
+            return None  # a subshell, a substitution or a function
+        elif c in ";|\n" or (
+            c == "&" and command[i - 1 : i] not in (">", "<") and command[i + 1 : i + 2] != ">"
+        ):
+            out.append(command[start:i])
+            start = i + 1
+        i += 1
+    if quote:
+        return None
+    out.append(command[start:])
+    return [seg.strip() for seg in out if seg.strip()]
+
+
+def reads_only(command: str) -> bool:
+    """Every simple command of `command` only reads, prints or tests: it changes folder, prints or tests
+    (`_quiet`), or reads (`_read_only_segment`), and writes no file (a stream dropped or merged,
+    `2>/dev/null`, `2>&1`, is no file) and runs no command inside it. A pipe into anything else (`| sh`,
+    `| xargs rm`, `| tee f`) is not a read. Split at the separators outside quotes, so a quoted pattern
+    (`grep -E "a|b"`) stays one word."""
+    import shlex
+
+    segments = _unquoted_segments(command)
+    if not segments:
+        return False
+    for text in segments:
+        try:
+            words = shlex.split(text)
+        except ValueError:
+            return False
+        if _substitutes(words) or not words:
+            return False
+        seg = _drop_wrappers(words)
+        wrappers = tuple(words[: len(words) - len(seg)])
+        if any(_LEADING_REDIRECT.match(w) for w in (*wrappers, *seg[:1])):
+            return False  # a redirect before the command: the head is the next word
+        if any(_DEVICE_STREAM.search(w) for w in words):
+            return False  # a network stream (`</dev/tcp/host/80`)
+        assigned = [m.group(1) for w in wrappers if (m := _ASSIGNMENT.match(w))]
+        if assigned and (seg or any(_BEHAVIOUR_VARS.match(name) for name in assigned)):
+            return False  # a variable set for the command, or one that changes how later reads run
+        if not seg:
+            continue  # an assignment alone, or `env` printing the environment
+        if not _system_head(seg[0]):
+            return False
+        head = PurePosixPath(seg[0]).name
+        if head in ("cd", "pushd", "popd"):
+            continue
+        if _quiet(seg, wrappers):
+            continue
+        if _writes_a_file(seg) or not _read_only_segment(seg):
+            return False
+    return True
 
 
 def acts(

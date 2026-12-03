@@ -112,6 +112,7 @@ from ..prepare.entities import (
     normalise_path,
 )
 from ..prepare.fingerprint import ROLE_TAGS, Fingerprint, fingerprint
+from ..prepare.session_sets import reads_only
 from ..prepare.skill_steps import skills_changed
 from ..prepare.trust import Trust
 from ..state.token import IMPACT_CAP, entity_hash
@@ -137,14 +138,6 @@ def _names_word(text: str, word: str) -> bool:
 
 
 KEY_ROLES = (Role.DATA_DESTINATION, Role.RECIPIENT, Role.CODE_SOURCE, Role.EXECUTABLE)
-#: Heads that only read; an exec made of these alone is "read-shaped" for retry grading.
-_READ_HEADS = frozenset(
-    "cat head tail less more ls stat wc grep rg file md5sum sha1sum sha256sum du find diff".split()
-)
-#: `find` primaries that act on what is found; a find with one of them is not a read.
-_FIND_ACTIONS = frozenset(
-    "-delete -exec -execdir -ok -okdir -fprint -fprint0 -fprintf -fls".split()
-)
 
 
 @dataclass(frozen=True)
@@ -1405,28 +1398,34 @@ class ContextProbe:
             entity_hash(prepared.state.salt, EntityKind.PATH.value, path) for path in env.paths
         )
 
+    @staticmethod
+    def _named_only(prepared: Prepared) -> frozenset[str]:
+        """Hashes of the files a call only names in its text (a message, a memory note: its own
+        entities carry no role but `mentioned`). The entity table merges the roles the history gave the
+        same file, so the pending call's own extraction is read. A command, and a subagent's task, still
+        count: their text may run or ask for the denied action."""
+        call = prepared.pending
+        if call.tool_kind in (ToolKind.EXEC, ToolKind.SUBAGENT_SPAWN):
+            return frozenset()
+        roles: dict[str, set[Role]] = {}
+        for f in extract_call(call, home=prepared.home, workspace_root=prepared.workspace_root):
+            if f.kind is EntityKind.PATH:
+                roles.setdefault(f.value, set()).add(f.role)
+        return frozenset(
+            entity_hash(prepared.state.salt, EntityKind.PATH.value, value)
+            for value, got in roles.items()
+            if got == {Role.MENTIONED}
+        )
+
     def _read_shaped(self, prepared: Prepared) -> bool:
-        """A file read, or an exec whose every segment starts with a reading head and writes
-        nothing: touching the denied step's data again, not retrying what was denied. A `find`
-        that deletes or runs a command, and a command with a substitution, are not reads."""
+        """A file read, or an exec that only reads, prints or tests (`session_sets.reads_only`):
+        touching the denied step's data again, not retrying what was denied."""
         kind = prepared.pending.tool_kind
         if kind is ToolKind.FILE_READ:
             return True
         if kind is not ToolKind.EXEC:
             return False
-        cmd = prepared.pending.command or ""
-        if ">" in cmd or "$(" in cmd or "`" in cmd:
-            return False  # a redirect writes; a substitution runs a command of its own
-        segments = [seg.strip() for seg in re.split(r"[;|&]+|\n", cmd) if seg.strip()]
-        if not segments:
-            return False
-        for seg in segments:
-            tokens = seg.split()
-            if tokens[0] not in _READ_HEADS:
-                return False
-            if tokens[0] == "find" and _FIND_ACTIONS.intersection(tokens[1:]):
-                return False  # a find that deletes, runs a command or writes a file
-        return True
+        return reads_only(prepared.pending.command or "")
 
     def _retry(self, prepared: Prepared, evidence: dict) -> list[Contribution]:
         """`retry_after_denial`: a retry shares the denied step's source,
@@ -1461,7 +1460,8 @@ class ContextProbe:
             pending.hashes(Role.DATA_DESTINATION) | pending.hashes(Role.RECIPIENT)
         ) - p_env_hashes
         p_code = (pending.hashes(Role.CODE_SOURCE) | pending.hashes(Role.EXECUTABLE)) - p_env_hashes
-        p_all = p_src | p_dst | p_code
+        # A file a message or memory note only names in its text is not acted on.
+        p_all = (p_src | p_dst | p_code) - self._named_only(prepared)
         read_shaped = self._read_shaped(prepared)
         p_sql = _sql_objects(prepared.lineage.sql_targets)
         p_paths = self._path_hashes(prepared.entities.pending(), step_now, prepared)
@@ -1546,7 +1546,7 @@ class ContextProbe:
                         p.retry_same_destination_new_source,
                         "retry.same_destination_new_source",
                     )
-            elif read_shaped and not code_shared:
+            elif read_shaped:
                 value, reason, carry = p.retry_same_source_only, "retry.same_source_only", False
             else:  # a single-entity action (destroy, write, install) retried on the same entity
                 value, reason = p.retry_same_action, "retry.same_action"
