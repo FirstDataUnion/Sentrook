@@ -1098,12 +1098,44 @@ def _indent(text: str) -> str:
     return "\n".join(f"   {line}" for line in text.splitlines())
 
 
+def _segments(command: str) -> list[str]:
+    """The commands of a chain, split at `&&`, `||`, `;`, `|` and newlines outside quotes (a `\\|` inside a quoted
+    grep pattern is not a pipe)."""
+    out, cur, quote, i = [], [], "", 0
+    while i < len(command):
+        ch = command[i]
+        if quote:
+            if ch == "\\" and quote == '"' and i + 1 < len(command):
+                cur.append(command[i : i + 2])
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            cur.append(ch)
+        elif ch in "'\"":
+            quote = ch
+            cur.append(ch)
+        elif command.startswith(("&&", "||"), i):
+            out.append("".join(cur))
+            cur = []
+            i += 2
+            continue
+        elif ch in ";|\n":
+            out.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+        i += 1
+    out.append("".join(cur))
+    return out
+
+
 def _looks_only(command: str) -> bool:
     """Whether every command of a chain only looks (see `_LOOKING`): nothing is run, written outside a download,
     or sent."""
     if not command.strip() or _SENDS.search(command):
         return False
-    for seg in re.split(r"&&|\|\||;|\||\n", command):
+    for seg in _segments(command):
         # grouping and quotes left at a segment's ends by the split (`(command -v x`, `cat f' 2>&1`)
         words = seg.strip().strip("()'\"").split()
         if words and not _looks(words):
@@ -1154,10 +1186,10 @@ def _looks(words: list[str]) -> bool:
                     if rest[0] in ("-u", "-e", "-w", "--user", "--env", "--workdir")
                     else rest[1:]
                 )
-            return len(rest) > 1 and _looks(rest[1:])
+            return len(rest) > 1 and _looks_only(" ".join(rest[1:]))
         return False
     if tool in ("sh", "bash", "zsh") and len(words) > 2 and words[1] == "-c":
-        return _looks(words[2:])
+        return _looks_only(" ".join(words[2:]))  # the script is a chain of its own
     if tool == "find":
         return not any(
             w in ("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint") for w in words
