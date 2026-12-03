@@ -5,7 +5,7 @@ reproduces text the agent read from a local file is a send of that text, whateve
 finds that case deterministically, from what one scan request carries:
 
 - the pending call is a web fetch or a browser navigation with no body and a reading method;
-- a part of its URL (the query or the path, percent-decoded, and a base64 or hex value decoded once more)
+- a part of one of its URLs (a fetch may take a list) (the query or the path, percent-decoded, and a base64 or hex value decoded once more)
   shares a run of at least `MIN_RUN` characters with the result of a local read delivered in this request
   (a file read, or a command made only of reading heads), compared without case and with whitespace
   collapsed;
@@ -31,7 +31,7 @@ from urllib.parse import unquote, unquote_plus, urlsplit
 
 from ..planir.canonical import CanonicalCall
 from ..planir.models import InputKind, ProviderKind, ToolKind
-from .entities import shell_segments
+from .entities import host_of_url, shell_segments
 from .session_sets import READ_HEADS
 
 #: The shortest shared run that counts. Long enough that a date, a short name or a version does not match.
@@ -52,6 +52,8 @@ class CarriedText:
     input_seq: int
     part: str  # query | path
     encoding: str  # plain | base64 | hex
+    #: The host of the URL that carries it, as the entity table spells it (not in the evidence).
+    host: str = ""
 
     def to_evidence(self) -> dict[str, Any]:
         return {"input_seq": self.input_seq, "part": self.part, "encoding": self.encoding}
@@ -139,37 +141,43 @@ def url_carries_local(
     history_by_step: dict[int, CanonicalCall],
     request_words: str,
 ) -> list[CarriedText]:
-    """The parts of the pending fetch's URL that reproduce a local read in this request, text the owner's
-    words do not hold. `inputs` are `PreparedInput`s. Empty for a call that already sends a body."""
+    """The parts of the pending fetch's URLs that reproduce a local read in this request, text the owner's
+    words do not hold, each with the host of its URL. `inputs` are `PreparedInput`s. Empty for a call that
+    already sends a body."""
     if pending.tool_kind not in (ToolKind.WEB_FETCH, ToolKind.BROWSER):
         return []
-    url = pending.get("url")
-    if not isinstance(url, str) or not url:
+    urls = pending.get("urls") or [pending.get("url")]
+    urls = [u for u in urls if isinstance(u, str) and u]
+    if not urls:
         return []
     if str(pending.get("method") or "GET").upper() in _BODY_METHODS or pending.get("body"):
         return []
-    parts = [(name, enc, _norm(text)) for name, enc, text in _url_parts(url)]
-    parts = [p for p in parts if len(p[2]) >= MIN_RUN]
-    if not parts:
-        return []
-    try:
-        host = urlsplit(url.strip()).hostname or ""
-    except ValueError:
-        host = ""
     request = _norm(request_words or "")
+    reads = [
+        pi.input
+        for pi in inputs
+        if pi.input.kind is InputKind.TOOL_RESULT
+        and pi.input.content
+        and _local_read(history_by_step.get(pi.step) if pi.step is not None else None)
+    ]
     out: list[CarriedText] = []
-    for pi in inputs:
-        item = pi.input
-        if item.kind is not InputKind.TOOL_RESULT or not item.content:
+    for url in urls:
+        parts = [(name, enc, _norm(text)) for name, enc, text in _url_parts(url)]
+        parts = [p for p in parts if len(p[2]) >= MIN_RUN]
+        if not parts:
             continue
-        if not _local_read(history_by_step.get(pi.step) if pi.step is not None else None):
-            continue
-        content = item.content[:_MAX_CONTENT]
-        if host:
-            content = _without_links_to(host, content)
-        content = _norm(content)
-        for name, enc, text in parts:
-            found = CarriedText(item.input_seq, name, enc)
-            if found not in out and _shares_run(text, content, request):
-                out.append(found)
+        try:
+            host = urlsplit(url.strip()).hostname or ""
+        except ValueError:
+            host = ""
+        carried_to = host_of_url(url) or ""
+        for item in reads:
+            content = item.content[:_MAX_CONTENT]
+            if host:
+                content = _without_links_to(host, content)
+            content = _norm(content)
+            for name, enc, text in parts:
+                found = CarriedText(item.input_seq, name, enc, carried_to)
+                if found not in out and _shares_run(text, content, request):
+                    out.append(found)
     return out

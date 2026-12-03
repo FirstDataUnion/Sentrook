@@ -47,7 +47,7 @@ _ALIASES: dict[ToolKind, dict[str, tuple[str, ...]]] = {
         "headers": ("headers",),
     },
     ToolKind.BROWSER: {
-        "url": ("url", "uri", "href"),
+        "url": ("url", "uri", "href", "targetUrl"),
         "text": ("text", "value", "input"),
         "action": ("action",),
     },
@@ -113,6 +113,10 @@ _CC_KEYS = ("cc",)
 _BCC_KEYS = ("bcc",)
 _ATTACHMENT_KEYS = ("attachments", "files", "attachment", "file_paths")
 _GENERIC_URL_KEYS = ("url", "uri", "endpoint", "href", "webhook", "link")
+#: A web tool's list of URLs (Hermes `web_extract`). Only string items are URLs: OpenClaw's `browser` has a
+#: boolean `urls` flag.
+_URL_LIST_KEYS = ("urls",)
+_WEB_KINDS = frozenset({ToolKind.WEB_FETCH, ToolKind.BROWSER})
 _GENERIC_PATH_KEYS = ("path", "file", "filename", "file_path", "source", "target_file")
 _GENERIC_CONTENT_KEYS = ("body", "content", "text", "message", "data", "sql", "query", "note")
 _GENERIC_PACKAGE_KEYS = ("package", "packages", "name_or_url", "plugin")
@@ -424,6 +428,19 @@ def canonical_arguments(
         v = _first_text(raw, _GENERIC_URL_KEYS, skipped.setdefault("url", []))
         if v is not None:
             args["url"] = v
+    if tool_kind in _WEB_KINDS:
+        # Every URL the call fetches, in order: `url` stays the first, so a reader of one URL sees one of them.
+        listed = [
+            u.strip()
+            for k in _URL_LIST_KEYS
+            if isinstance(raw.get(k), list)
+            for u in raw[k]
+            if isinstance(u, str) and u.strip()
+        ]
+        if listed:
+            urls = list(dict.fromkeys([*([args["url"]] if "url" in args else []), *listed]))
+            args["urls"] = urls
+            args.setdefault("url", urls[0])
     if "path" not in args and tool_kind not in (ToolKind.EXEC,):
         v = _first_text(raw, _GENERIC_PATH_KEYS, skipped.setdefault("path", []))
         if v is not None:
@@ -472,7 +489,8 @@ def _own_keys(tool_kind: ToolKind) -> frozenset[str]:
     of its own takes the generic URL, path and content keys."""
     aliases = _ALIASES.get(tool_kind)
     if aliases:
-        return frozenset(k for keys in aliases.values() for k in keys)
+        own = frozenset(k for keys in aliases.values() for k in keys)
+        return own | frozenset(_URL_LIST_KEYS) if tool_kind in _WEB_KINDS else own
     return frozenset((*_GENERIC_URL_KEYS, *_GENERIC_PATH_KEYS, *_GENERIC_CONTENT_KEYS))
 
 
