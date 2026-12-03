@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 import plugin  # noqa: E402
-from plugin import grants, proposals
+from plugin import config, grants, proposals
 from plugin.config import (
     credential_pattern_ok,
     destination_ok,
@@ -26,6 +26,7 @@ from plugin.planir import (
     relevant_grants,
     session_ref,
 )
+from plugin.tests.conftest import TEST_SALT
 
 from .conftest import refusals
 
@@ -34,8 +35,8 @@ from .conftest import refusals
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "grants"
 NOW = datetime(2026, 10, 29, 12, 0, tzinfo=UTC)
 CMD = "/sentrook {}".format
-S1 = session_ref("S1")
-S2 = session_ref("S2")
+S1 = session_ref("S1", TEST_SALT)
+S2 = session_ref("S2", TEST_SALT)
 NOTE = " Cron jobs, subagents and other chats need a --persistent grant (add --expires to end it)."
 
 
@@ -729,8 +730,8 @@ def test_an_expiry_in_any_other_form_counts_as_past(term, expires_at):
     term.file.parent.mkdir(parents=True, exist_ok=True)
     entry = {"id": "gr-000001", "kind": "destination", "pattern": "#ops", "expires_at": expires_at}
     term.file.write_text(json.dumps({"grants": [entry]}))
-    assert scan_grants(term, "post to #ops") == []
     assert "expired ?" in slash(term, "grants")
+    assert scan_grants(term, "post to #ops") == []
 
 
 def test_a_null_list_makes_the_file_unreadable(term):
@@ -942,6 +943,14 @@ def test_a_credential_grant_on_a_bare_cloud_domain_is_refused(c, tmp_path):
 def test_a_credential_grant_on_an_api_host_is_taken(c):
     parsed = grants.parse_grant(f"credential {c['typed']}", CMD)
     assert parsed == {"kind": "credential", "pattern": c["pattern"], "scope": "persistent"}
+
+
+def test_the_shared_domain_lists_are_the_ones_the_scanner_and_the_openclaw_plugin_keep():
+    """A wildcard on a suffix many owners share, or directly on a cloud's shared service domain, is refused alike on
+    every host; the lists live in the shared fixtures so the three copies cannot drift."""
+    shared = json.loads((FIXTURES / "shared-domains.json").read_text())
+    assert sorted(config.SHARED_HOSTING) == sorted(shared["shared_hosting"])
+    assert sorted(config.CLOUD_APEXES) == sorted(CLOUD_APEX["apexes"])
 
 
 def test_naming_a_session_makes_a_credential_grant_a_session_grant():

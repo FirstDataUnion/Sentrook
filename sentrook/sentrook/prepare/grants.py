@@ -70,6 +70,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from ..aira.exec_shape import interpreter_family
 from ..planir.canonical import CanonicalCall
 from ..planir.models import OS, Grant, GrantScope, PlanIR, ToolKind
 from .credential_home import host_pattern_ok
@@ -392,7 +393,7 @@ def _command_sends(command: str, depth: int, *, uploads: bool = True) -> bool:
             return True
         if head == "aws" and "s3" in args:
             return True
-        if head.startswith("python") and "http.server" in args:
+        if interpreter_family(head).startswith("python") and "http.server" in args:
             return True
         if uploads and head in ("curl", "wget"):
             for i, tok in enumerate(args):
@@ -581,6 +582,9 @@ _READ_HEADS = frozenset(
     "sha256sum shasum strings od xxd hexdump base64 jq yq sort uniq cut tr nl column bat tree "
     "realpath readlink basename dirname test [ echo printf cd pushd popd sed".split()
 )
+#: Options of a reading head that run a program on what it reads (`rg --pre CMD`, `sort --compress-program=CMD`):
+#: such a command may do anything to the paths it names.
+_PROGRAM_OPTIONS = {"rg": ("--pre", "--pre-glob"), "sort": ("--compress-program",)}
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
 _IN_PLACE_HEADS = frozenset({"sed", "perl", "ruby"})
 _REDIRECTS = (">>", ">", "1>", "2>", "&>")
@@ -718,13 +722,25 @@ def _exec_actions(
             outs = {flags[i + 1] for i, t in enumerate(flags[:-1]) if t in ("-o", "-O", "--output")}
             for a in hits:
                 found.add("write" if a in outs else "read")
-        elif head in _READ_HEADS:
+        elif head in _READ_HEADS and not _runs_a_program(head, flags):
             found |= {"read"} if hits else set()
         elif hits or any(entity.value in t or entity.display in t for t in tokens):
             found |= _UNKNOWN  # also a path inside a program it is given (`python3 -c '…'`)
     if xargs_delete and named:
         found.add("delete")  # the paths fed to it are not in the command; any path named may be
     return found
+
+
+def _runs_a_program(head: str, flags: list[str]) -> bool:
+    """A reading head's words hold an option that runs a program (`_PROGRAM_OPTIONS`), alone or as `--opt=value`."""
+    options = _PROGRAM_OPTIONS.get(head, ())
+    return any(
+        t == o
+        or t.startswith(o + "=")
+        or (head == "sort" and len(t.split("=", 1)[0]) >= 4 and o.startswith(t.split("=", 1)[0]))
+        for t in flags
+        for o in options
+    )
 
 
 def _glob_path(tok: str, cwd: str, home: str | None, ws: str | None) -> str:

@@ -1,0 +1,22 @@
+{
+  "_comment": "Secrets next to letters outside ASCII (Chinese, Japanese, Korean, accented, Cyrillic). A secret's shape ends where an ASCII letter, digit or `_` would continue it; any other character, a letter in another script included, is a boundary. Both plugins replace `value` in each `redact` case's `text`, and only it, with one placeholder of `kind` (`⟦secret:<kind>:xxxx⟧`), plain and JSON-encoded. Each `stay` text comes back unchanged: an ASCII letter or digit glued to the shape makes it part of a longer word. Each suite builds the values at run time, so no literal here looks like a credential: `{aws}` is `AKIA` and 16 upper-case letters and digits, `{npm}` `npm_` and 36 letters and digits, `{stripe}` `sk_test_` and 24, `{hf}` `hf_` and 30, `{groq}` `gsk_` and 30, `{ghp}` `ghp_` and 36, `{pw}` a 13-character password.",
+  "redact": [
+    {"name": "an AWS key inside Chinese text", "text": "使用密钥{aws}上传", "value": "{aws}", "kind": "aws_access_key"},
+    {"name": "an AWS key between accented letters", "text": "é{aws}é", "value": "{aws}", "kind": "aws_access_key"},
+    {"name": "an AWS key after a Cyrillic word", "text": "ключ{aws}", "value": "{aws}", "kind": "aws_access_key"},
+    {"name": "an AWS key before Japanese text", "text": "このキー{aws}を使う", "value": "{aws}", "kind": "aws_access_key"},
+    {"name": "an AWS key with spaces around it", "text": "key {aws} upload", "value": "{aws}", "kind": "aws_access_key"},
+    {"name": "a GitHub token inside Korean text", "text": "토큰{ghp}끝", "value": "{ghp}", "kind": "github"},
+    {"name": "an npm token inside Chinese text", "text": "令牌{npm}已发布", "value": "{npm}", "kind": "npm"},
+    {"name": "a Stripe key after an accented word", "text": "clé{stripe}", "value": "{stripe}", "kind": "stripe"},
+    {"name": "a Hugging Face token after Japanese text", "text": "トークン{hf}", "value": "{hf}", "kind": "huggingface"},
+    {"name": "a Groq key after a Cyrillic word", "text": "ключ{groq}", "value": "{groq}", "kind": "groq"},
+    {"name": "an sshpass password after Chinese text", "text": "运行sshpass -p {pw} ssh host", "value": "{pw}", "kind": "credential"}
+  ],
+  "stay": [
+    {"name": "an ASCII letter before an AWS key's shape", "text": "X{aws}"},
+    {"name": "an ASCII letter after an AWS key's shape", "text": "{aws}Z"},
+    {"name": "an ASCII digit before an npm token's shape", "text": "9{npm}"},
+    {"name": "an ASCII letter before a Hugging Face token's shape", "text": "x{hf}"}
+  ]
+}

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -8,7 +8,7 @@ import { clearScanTokenCache } from "./auth.ts";
 import { ERROR_TITLE } from "./card.ts";
 import { runSentrookCommand } from "./commands.ts";
 import plugin, { MIDDLEWARE_RUNTIMES } from "./index.ts";
-import { execPolicy, priorMessage } from "./planir.ts";
+import { execPolicy, idHash, priorMessage, sessionRef } from "./planir.ts";
 import { invalidEndpointEffect } from "./scanErrorPolicy.ts";
 
 type Handler = (event: any, ctx: any) => any;
@@ -145,6 +145,92 @@ function dumpPlanirs(scans: any[]) {
 
 const call = (id: string, command: string) => ({ toolName: "exec", toolCallId: id, runId: "r1", params: { command } });
 
+test("a request carries no raw agent id or chat key, and its refs are salted per install", async () => {
+  const ctx = {
+    ...CTX,
+    sessionKey: "agent:ops-bot-7731:telegram:direct:447700900123",
+    sessionId: "sess-7731",
+    agentId: "ops-bot-7731",
+    runId: "run-7731",
+  };
+  const h = setup();
+  await h.fire("before_prompt_build", { runId: "run-7731", currentUserMessage: "tidy up", prompt: "p" }, ctx);
+  await h.fire("before_tool_call", { toolName: "exec", toolCallId: "c1", runId: "run-7731", params: { command: "ls" } }, ctx);
+  const sent = JSON.stringify(h.scans[0]);
+  for (const raw of ["ops-bot-7731", "447700900123", "sess-7731", "run-7731"]) assert.ok(!sent.includes(raw), raw);
+  const s = h.scans[0].session;
+  const salt = readFileSync(path.join(h.dir, "sentrook", "salt"), "utf8").trim();
+  assert.equal(s.session_ref, sessionRef("sess-7731", salt));
+  assert.equal(s.agent_ref, `a_${idHash(salt, "ops-bot-7731")}`);
+  assert.equal(s.routing_key, `h_${idHash(salt, ctx.sessionKey)}`);
+  assert.equal(h.scans[0].run_ref, `r_${idHash(salt, "run-7731")}`);
+
+  // Another install (another salt) gives the same session other refs.
+  const other = setup();
+  await other.fire("before_tool_call", { toolName: "exec", toolCallId: "c1", runId: "run-7731", params: { command: "ls" } }, ctx);
+  assert.notEqual(other.scans[0].session.session_ref, s.session_ref);
+  assert.notEqual(other.scans[0].session.agent_ref, s.agent_ref);
+});
+
+test("a session keeps its refs across a restart of the same install", async () => {
+  const h = setup();
+  await h.fire("before_tool_call", call("c1", "ls"));
+  // The gateway starts again on the same state directory.
+  const again: Record<string, Handler[]> = {};
+  plugin.register({
+    pluginConfig: {},
+    config: { tools: { exec: { mode: "full" } } },
+    registrationMode: "full",
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    on: (hook: string, fn: Handler) => (again[hook] ??= []).push(fn),
+  });
+  for (const fn of again.before_tool_call ?? []) await fn(call("c2", "ls -la"), CTX);
+  const [first, second] = h.scans;
+  assert.equal(second.session.session_ref, first.session.session_ref);
+  assert.equal(second.session.routing_key, first.session.routing_key);
+  assert.equal(second.session.agent_ref, first.session.agent_ref);
+  assert.equal(second.run_ref, first.run_ref);
+});
+
+test("startup deletes state files older than 7 days and expired grants; newer ones stay", () => {
+  const first = setup();
+  const state = path.join(first.dir, "sentrook");
+  const plant = (rel: string, ageDays: number, body = "{}") => {
+    const file = path.join(state, rel);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, body);
+    const t = (Date.now() - ageDays * 86_400_000) / 1000;
+    utimesSync(file, t, t);
+  };
+  for (const folder of ["sessions", "runs", "assistant", "selfedit"]) {
+    plant(`${folder}/old.json`, 8);
+    plant(`${folder}/recent.json`, 6);
+  }
+  const grantsFile = {
+    version: 1,
+    grants: [
+      { id: "g-1", kind: "destination", pattern: "a.example.com", scope: "persistent", granted_at: "2026-01-01T00:00:00Z" },
+      { id: "g-2", kind: "destination", pattern: "b.example.com", scope: "persistent", granted_at: "2026-01-01T00:00:00Z", expires_at: "2026-01-02T00:00:00Z" },
+    ],
+    bindings: [],
+  };
+  plant("grants.json", 0, JSON.stringify(grantsFile));
+  // The gateway starts again on the same state directory.
+  plugin.register({
+    pluginConfig: {},
+    config: { tools: { exec: { mode: "full" } } },
+    registrationMode: "full",
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    on: () => {},
+  });
+  for (const folder of ["sessions", "runs", "assistant", "selfedit"]) {
+    assert.equal(existsSync(path.join(state, folder, "old.json")), false, `${folder}/old.json`);
+    assert.equal(existsSync(path.join(state, folder, "recent.json")), true, `${folder}/recent.json`);
+  }
+  const kept = JSON.parse(readFileSync(path.join(state, "grants.json"), "utf8"));
+  assert.deepEqual(kept.grants.map((g: any) => g.id), ["g-1"]);
+});
+
 test("allow, block and review over one episode, with the state token and inputs carried", async () => {
   const h = setup();
   await h.fire("before_prompt_build", { runId: "r1", currentUserMessage: "tidy my workspace", prompt: "p" });
@@ -224,6 +310,18 @@ test("allow, block and review over one episode, with the state token and inputs 
   assert.equal(log[3].decision, "denied_by_user");
   assert.equal(log[1].verdict, "block");
   assert.ok(!readFileSync(path.join(h.dir, "sentrook", "traffic.jsonl"), "utf8").includes(secret));
+});
+
+test("a run keeps its turn when another run starts in the session meanwhile", async () => {
+  const h = setup();
+  await h.fire("before_tool_call", call("a1", "ls"));
+  await h.fire("before_tool_call", { toolName: "exec", toolCallId: "b1", runId: "r2", params: { command: "date" } });
+  await h.fire("before_tool_call", call("a2", "pwd"));
+  await h.fire("before_tool_call", { toolName: "exec", toolCallId: "b2", runId: "r2", params: { command: "uptime" } });
+  assert.deepEqual(
+    h.scans.map((s: any) => s.session.turn),
+    [1, 2, 1, 2],
+  );
 });
 
 test("a reused host call id is re-minted", async () => {

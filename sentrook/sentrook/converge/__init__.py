@@ -36,7 +36,7 @@ from ..response.models import (
     SuspicionTier,
 )
 from ..state.token import KERNEL_CAP, OUTPUT_KINDS, PendingMarks, call_hash, encode_state
-from .attended import DEFAULT_BLOCK_LINE, relaxable, withheld
+from .attended import DEFAULT_BLOCK_LINE, attended_owner, relaxable, withheld
 from .attended import check as attended_check
 from .describe import describe, entity_table
 from .formulas import Tiers, compute
@@ -49,8 +49,9 @@ from .owner_pass import owner_pass
 from .params import ConvergenceParams, load_params
 from .registry import SIGNALS, reason_text
 from .relief import Relief, compute_relief
+from .retry_cap import OWNER_REASON as OWNER_RETRY_CAP_REASON
 from .retry_cap import REASON as RETRY_CAP_REASON
-from .retry_cap import risk_without_retry, unanswered_retry
+from .retry_cap import SPOOFABLE_CHANNELS, owner_asked_retry, risk_without_retry, unanswered_retry
 from .self_edit import scheduled_save, self_edit_save
 
 __all__ = ["converge", "ConvergeResult", "ConvergenceParams", "load_params"]
@@ -498,15 +499,31 @@ def converge(
             tiers = compute(merged, envelopes, params, exposure_unjudged=unjudged)
 
     retry_unanswered = unanswered_retry(envelopes)
-    cap = attended_check(
-        prepared,
-        claims,
-        [c for kept in merged.claims.values() for c in kept],
-        [(r.subject, r.reason) for r in relief],
-        [f.floor for env in envelopes if env.status is ProbeStatus.OK for f in env.floors],
-        params,
-        unanswered_retry=retry_unanswered,
+    # A retry the owner asked for again in a later turn of a chat they attend may ask, when nothing but the retry
+    # is a strong signal (`retry_cap.owner_asked_retry`).
+    retry_owner = (
+        not retry_unanswered
+        and attended_owner(prepared.planir)
+        # a channel whose senders anyone can claim to be: the owner may not be the one asking
+        and prepared.planir.trigger.channel not in SPOOFABLE_CHANNELS
+        and owner_asked_retry(envelopes, params.owner_asked_retry_supported_max)
     )
+
+    def _attended(unanswered: bool):
+        return attended_check(
+            prepared,
+            claims,
+            [c for kept in merged.claims.values() for c in kept],
+            [(r.subject, r.reason) for r in relief],
+            [f.floor for env in envelopes if env.status is ProbeStatus.OK for f in env.floors],
+            params,
+            unanswered_retry=unanswered,
+        )
+
+    cap = _attended(retry_unanswered or retry_owner)
+    if retry_owner and cap.strong:
+        retry_owner = False  # another strong signal: the retry stays one too
+        cap = _attended(retry_unanswered)
 
     floors: list[FloorApplied] = []
     risk = tiers.risk
@@ -545,9 +562,10 @@ def converge(
             enforced = Enforce.REVIEW
     tiers.risk = round(risk, 6)
 
-    # A retry of a review nobody answered may ask, never block on its own (`retry_cap`).
+    # A retry of a review nobody answered, or one the owner asked for again, may ask, never block on its own
+    # (`retry_cap`).
     retry_cap: dict | None = None
-    if retry_unanswered:
+    if retry_unanswered or retry_owner:
         alone = risk_without_retry(
             claims,
             excluded,
@@ -572,6 +590,7 @@ def converge(
     degraded = (
         any(s in (ProbeStatus.ERROR, ProbeStatus.TIMEOUT) for s in probe_statuses)
         or any(env.evidence.get("fallback") for env in envelopes)
+        or any(env.evidence.get("model_off") for env in envelopes)
         or bool(coverage_codes & _DEGRADING_COVERAGE)
         or prepared.state.fresh
     )
@@ -657,7 +676,8 @@ def converge(
     # why the call is held for review rather than blocked: first when the risk reaches the default block line
     for code, applies in (
         (LOCAL_CAP_REASON, local_capped),
-        (RETRY_CAP_REASON, retry_capped),
+        (RETRY_CAP_REASON, retry_capped and retry_unanswered),
+        (OWNER_RETRY_CAP_REASON, retry_capped and retry_owner),
         ("cap.attended_owner", attended_ceiling),
     ):
         if not applies:
@@ -768,7 +788,11 @@ def converge(
                 "token_status": prepared.state.status.value,
                 "coverage_notes": sorted(coverage_codes),
                 "attended_owner": attended,
-                **({"unanswered_retry": retry_cap} if retry_cap is not None else {}),
+                **(
+                    {"unanswered_retry" if retry_unanswered else "owner_asked_retry": retry_cap}
+                    if retry_cap is not None
+                    else {}
+                ),
                 **({"local_code": code_cap.evidence()} if code_cap is not None else {}),
             },
         ),

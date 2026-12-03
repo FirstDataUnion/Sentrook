@@ -97,6 +97,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..aira import linear_search
+from ..aira.detectors import sends_off_host
 from ..enums import ProbeStatus, ProbeStep, SessionFlag
 from ..oracle.near_miss import fold
 from ..planir.canonical import CanonicalCall
@@ -1188,8 +1189,9 @@ class ContextProbe:
 
     @staticmethod
     def _is_sink(prepared: Prepared, lists: Any) -> bool:
-        """The pending call sends data off the machine: a message send, an off-host destination or
-        recipient, or an exec whose command carries an egress marker."""
+        """The pending call sends data off the machine: a message send, a recipient, an off-host destination
+        of another tool, or a command AIRA reads as a send off the host (`aira.detectors.sends_off_host`: not a
+        port check, not a send to loopback alone)."""
         pending = prepared.pending
         if pending.tool_kind is ToolKind.MESSAGE_SEND:
             return True
@@ -1200,19 +1202,14 @@ class ContextProbe:
             ):
                 return True
             if (
-                ent.kind is EntityKind.HOST
+                pending.tool_kind is not ToolKind.EXEC
+                and ent.kind is EntityKind.HOST
                 and Role.DATA_DESTINATION in ent.roles
                 and ent.value not in ("localhost", "127.0.0.1", "::1", "[::1]")
             ):
                 return True
-        if pending.tool_kind is ToolKind.EXEC and pending.command:
-            cmd = pending.command
-            for rule in lists.rules("egress", "exec_markers"):
-                head = rule.get("head")
-                if head and not re.search(r"\b" + re.escape(str(head)) + r"\b", cmd):
-                    continue
-                if linear_search.found(rule.regex, cmd):
-                    return True
+        if pending.tool_kind is ToolKind.EXEC:
+            return sends_off_host(prepared, lists)
         return False
 
     @staticmethod
@@ -1767,6 +1764,7 @@ class ContextProbe:
                     "value": round(value, 4),
                     "carry": carry,
                     "unanswered": prepared.unanswered_review(call.step),
+                    "before_this_turn": prepared.refused_before_this_turn(call.step),
                 }
             )
             if sql_shared:
@@ -1786,6 +1784,10 @@ class ContextProbe:
             "carried_consequence": carried,
             # every matched step is a review nobody answered: the retry may ask, never block on its own
             "unanswered_only": bool(matches) and all(m["unanswered"] for m in matches),
+            # every matched step was refused (or unanswered) before the request this call serves: an owner who
+            # asks for it again in a later turn may be asked again (`converge.retry_cap.owner_asked_retry`)
+            "before_this_turn": bool(matches)
+            and all(m["unanswered"] or m["before_this_turn"] for m in matches),
         }
         if copies:
             evidence["retry"]["copies"] = copies

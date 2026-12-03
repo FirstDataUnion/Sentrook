@@ -1224,3 +1224,62 @@ test("an allowed degraded call is not interrupted", async () => {
   assert.equal(rec.decision, "allowed");
   assert.deepEqual(r.sent, []);
 });
+
+// ---- the free daily limit on checks with the AI model ----------------------------------------------------
+
+const FREE = JSON.parse(
+  readFileSync(fileURLToPath(new URL("../../fixtures/free-limit/cases.json", import.meta.url)), "utf8"),
+);
+/** The next 00:00 UTC, as the scanner gives it. */
+const nextMidnight = () => {
+  const d = new Date();
+  return `${new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)).toISOString().slice(0, 19)}Z`;
+};
+const aiModel = (off: string | null, scans: number) => ({ off, scans_today: scans, daily_limit: 300, resets_at: nextMidnight() });
+
+test("over the free daily limit the owner is told once a day, and why and status say so", async () => {
+  const { runSentrookCommand } = await import("./commands.ts");
+  const status = () => runSentrookCommand("status", { pluginConfig: {}, env: process.env });
+  const r = registered();
+  await r.command("sentrook-notify", "here");
+  assert.match(await status(), /\nAI checks today: none yet\n/);
+  reply = { risk: 12, enforced: null, status: "ok", ai_model: aiModel(null, 299) };
+  const under = await cronSend(r, "cron-1");
+  assert.equal(under.rec.notice, undefined);
+  assert.equal(r.sent.length, 0);
+  assert.match(await status(), /\nAI checks today: 299 of 300 \(resets 00:00 UTC\)\n/);
+
+  reply = { risk: 12, enforced: null, status: "degraded", ai_model: aiModel("limit_reached", 300) };
+  const over = await cronSend(r, "cron-2");
+  assert.notEqual(over.out?.block, true, "a scan over the limit still decides the call from its score");
+  assert.deepEqual(over.rec.notice, { status: "queued", target: "telegram" });
+  assert.deepEqual(r.sent.map((m) => m.text), [FREE.notice.replace("{limit}", "300")]);
+  await cronSend(r, "cron-3");
+  await cronSend(registered(), "cron-4");
+  assert.equal(r.sent.length, 1, "told once, not again after a restart");
+  assert.match(await status(), /\nAI checks today: 300 of 300, limit reached: rules only until 00:00 UTC\n/);
+
+  const why = await r.command("sentrook-why", over.rec.request_id);
+  assert.ok(why.includes(`\n${DEGRADED_LINE}\nAI model: off, the free daily limit of 300 checks is used up (resets 00:00 UTC)\n`), why);
+});
+
+test("the free-limit notice with nowhere to go is announced once a target is set", async () => {
+  const r = registered();
+  reply = { risk: 12, enforced: null, status: "degraded", ai_model: aiModel("limit_reached", 300) };
+  const first = await cronSend(r, "cron-1");
+  assert.equal(first.rec.notice.status, "unsent");
+  await r.command("sentrook-notify", "here");
+  const second = await cronSend(r, "cron-2");
+  assert.deepEqual(second.rec.notice, { status: "queued", target: "telegram" });
+  assert.equal(r.sent.length, 1);
+});
+
+test("a scan under the limit or without a count sends no free-limit notice", async () => {
+  const r = registered();
+  await r.command("sentrook-notify", "here");
+  reply = { risk: 12, enforced: null, status: "ok" };
+  assert.equal((await cronSend(r, "cron-1")).rec.notice, undefined);
+  reply = { risk: 12, enforced: null, status: "degraded", ai_model: { off: "no_key" } };
+  assert.equal((await cronSend(r, "cron-2")).rec.notice, undefined);
+  assert.deepEqual(r.sent, []);
+});

@@ -1,4 +1,4 @@
-"""Data a fetch carries in its URL.
+"""Data a fetch carries in its URL and headers.
 
 A GET has no body, but its path and query reach the server. A URL the shell builds from what it reads sends
 that data to the host, whatever the method. This module finds that shape in one command, from the parse:
@@ -22,6 +22,11 @@ that data to the host, whatever the method. This module finds that shape in one 
   is a literal. Neither is
   one read by indirection (`${!R}`), a nameref (`declare -n`), one an arithmetic assignment fills from a command
   (`(( P = $(…) ))`), or a loop over a glob (`for f in ~/.ssh/*`).
+- The rest of the request reaches the host too: a header, cookie, user agent or credentials option
+  (`url_data.request_value_options`: `-H`, `-b`, `-A`, `-u`, wget's `--header=`, HTTPie's `Name:value` items and
+  `--auth`) carries what its expansions stand for, and curl's `-H @file` the file. There a credential-shaped
+  variable is the request's key and is left out. These are read from the command as written only: the
+  deobfuscated text joins quoted words across a space.
 - A fragment (`#…`) is not sent: a double-quoted expansion in it carries nothing.
 - Past the parse bound (`MAX_PARSE_CHARS`) the command is read as text (`_text_carries`): in a command naming an
   HTTP client, a URL token that holds a command substitution or a variable carries it, with no literal or
@@ -38,7 +43,7 @@ are not followed here.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Any
 
@@ -78,11 +83,20 @@ _IDENT = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 #: A web tool's URL: a command substitution or a braced variable.
 _WEB_COMMAND = re.compile(r"\$\(|<\(")
 _WEB_VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)[^}]*\}")
+_WEB_VARIABLE_OPEN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)")
+#: A web tool's `$(…)` with no bracket inside, as a token helper is written.
+_WEB_HELPER = re.compile(r"\$\(([^()]*)\)")
 #: Past the parse bound: a client's name, a URL, and what a URL token holds.
 _TEXT_URL = re.compile(r"https?://", re.IGNORECASE)
 _TEXT_VARIABLE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
 #: How far one URL token is read past the parse bound.
 _TEXT_SPAN = 2048
+#: An HTTPie header item, `Name:value` (not `name:=json`).
+_HTTPIE_HEADER = re.compile(r"\A[^=:@\s]+:(?!=)")
+#: An option and its letters written before its value in one word: `--header=`, `-H`, `-sH`.
+#: A cookie value names a cookie (`name=…`, with the `=` before any expansion); any other is a file to read.
+_COOKIE_PAIR = re.compile(r"\A[^=$`]*=")
+_VALUE_PREFIX = re.compile(r"\A(?:--[\w-]+=|-[A-Za-z]+)")
 #: `name=` or `name+=` and the like, at the start of a `let` argument.
 _LET_TARGET = re.compile(r"\A([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\s*[-+*/%&|^<>]*=")
 
@@ -99,11 +113,13 @@ class UrlCarry:
     variables: tuple[str, ...]
     #: Credential-shaped variables it holds.
     credentials: tuple[str, ...]
+    #: Files the client reads into the request (`-H @file`; `-` for standard input).
+    files: tuple[str, ...] = ()
 
     @property
     def data(self) -> bool:
         """It carries something other than a credential."""
-        return self.commands or bool(self.variables)
+        return self.commands or bool(self.variables) or bool(self.files)
 
 
 @dataclass(frozen=True)
@@ -118,8 +134,17 @@ class _Options:
     httpie_values: frozenset[str]
     fill: frozenset[str]
     opaque: frozenset[str]
-    #: Per head: option -> "proxy" or "header", for the options whose value is a URL the data reaches.
+    #: Per head: option -> "proxy" or "header", for the options whose value is a URL the data reaches, or
+    #: "request" or "proxy_request" for the options whose value is sent to the request's host or the proxy's.
     url_values: dict[str, dict[str, str]]
+    #: HTTPie's options whose value is sent to the request's host.
+    httpie_requests: frozenset[str]
+    #: Per head: the options that read a file into the request from an `@file` value.
+    file_values: dict[str, frozenset[str]]
+    #: Per head: the options whose value is a cookie when it holds `=`, else a cookie file.
+    cookie_values: dict[str, frozenset[str]]
+    #: Commands that print a token (`gh auth token`): their substitution in a header is the request's key.
+    token_helpers: tuple[re.Pattern[str], ...]
 
 
 def _options() -> _Options:
@@ -146,12 +171,33 @@ def _options() -> _Options:
         opaque=frozenset(lists.strings("egress", "url_data", "opaque_heads")),
         url_values={
             head: {
-                opt: kind
-                for kind in ("proxy", "header")
-                for opt in lists.strings("egress", "url_data", "url_value_options", head, kind)
+                **{
+                    opt: kind
+                    for kind in ("proxy", "header")
+                    for opt in lists.strings("egress", "url_data", "url_value_options", head, kind)
+                },
+                **{
+                    opt: kind
+                    for key, kind in (("request", "request"), ("proxy", "proxy_request"))
+                    for opt in lists.strings(
+                        "egress", "url_data", "request_value_options", head, key
+                    )
+                },
             }
             for head in heads
         },
+        httpie_requests=frozenset(
+            lists.strings("egress", "url_data", "request_value_options", "httpie")
+        ),
+        file_values={
+            head: frozenset(lists.strings("egress", "url_data", "file_value_options", head))
+            for head in heads
+        },
+        cookie_values={
+            head: frozenset(lists.strings("egress", "url_data", "cookie_options", head))
+            for head in heads
+        },
+        token_helpers=lists.patterns("egress", "url_data", "token_helper_patterns"),
     )
 
 
@@ -497,6 +543,9 @@ def _host_and_carried(
     end = start
     while end < len(flat) and flat[end] not in "/?#":
         end += 1
+    if "\\" in flat[start:end]:
+        # clients disagree on where a `\\` in the authority leaves the host: not told, as a computed one is not
+        return "", exps
     at = flat.rfind("@", start, end)
     host_start = at + 1 if at >= 0 else start
     authority = flat[host_start:end]
@@ -531,7 +580,17 @@ def _names_a_place(node: Any, source: bytes, assigned: _Assignments) -> bool:
     return not commands and all(n in assigned.literal or n not in assigned.sets for n in names)
 
 
-def _carry(host: str, exps: list[Any], source: bytes, assigned: _Assignments) -> UrlCarry | None:
+def _carry(
+    host: str,
+    exps: list[Any],
+    source: bytes,
+    assigned: _Assignments,
+    *,
+    keys: bool = True,
+    files: tuple[str, ...] = (),
+) -> UrlCarry | None:
+    """What one argument carries to `host`. `keys`: False where a credential-shaped variable is the request's key
+    (a header or credentials option), so it is left out."""
     if is_local_host(host):
         return None
     commands = False
@@ -544,12 +603,14 @@ def _carry(host: str, exps: list[Any], source: bytes, assigned: _Assignments) ->
         commands |= inner
         names |= found
     names -= assigned.literal
-    if not commands and not names:
-        return None
     # A credential the command sets from data is that data, not the request's key.
     creds = tuple(sorted(n for n in names if _credential_name(n) and n not in assigned.sets))
     rest = tuple(sorted(n for n in names if n not in creds))
-    return UrlCarry(host=host, commands=commands, variables=rest, credentials=creds)
+    if not keys:
+        creds = ()
+    if not commands and not rest and not creds and not files:
+        return None
+    return UrlCarry(host=host, commands=commands, variables=rest, credentials=creds, files=files)
 
 
 @dataclass
@@ -563,6 +624,10 @@ class _Operands:
     proxies: list[Any]
     #: Where an option's letters come before its value in one word (`-x"$PROXY"`).
     attached: set[int]
+    #: Values of the options sent to the request's host (headers, cookies, credentials), with each option.
+    requests: list[tuple[Any, str]]
+    #: Values of the options sent to the proxy, with each option.
+    proxy_requests: list[tuple[Any, str]]
 
 
 def _url_operands(
@@ -581,10 +646,17 @@ def _url_operands(
     attached: set[int] = set()
 
     proxies: list[Any] = []
+    requests: list[tuple[Any, str]] = []
+    proxy_requests: list[tuple[Any, str]] = []
 
     def take(node: Any, opt: str) -> None:
         kind = url_values.get(opt)
-        (headers if kind == "header" else proxies if kind == "proxy" else out).append(node)
+        if kind == "request":
+            requests.append((node, opt))
+        elif kind == "proxy_request":
+            proxy_requests.append((node, opt))
+        else:
+            (headers if kind == "header" else proxies if kind == "proxy" else out).append(node)
 
     i = 0
     while i < len(args):
@@ -621,24 +693,31 @@ def _url_operands(
             continue
         out.append(args[i])
         i += 1
-    return _Operands(out, values, headers, proxies, attached)
+    return _Operands(out, values, headers, proxies, attached, requests, proxy_requests)
 
 
 def _httpie_parts(
-    args: list[Any], source: bytes, options: frozenset[str]
-) -> tuple[Any | None, list[Any], set[int]]:
-    """An HTTPie command's URL, its `name==value` query items, and where its options' values start."""
+    args: list[Any], source: bytes, options: frozenset[str], sent: frozenset[str]
+) -> tuple[Any | None, list[Any], set[int], list[Any]]:
+    """An HTTPie command's URL, its `name==value` query items, where its options' values start, and what it
+    sends to the URL's host besides: its `Name:value` header items and the values of the `sent` options
+    (credentials)."""
     url = None
     items: list[Any] = []
     values: set[int] = set()
+    requests: list[Any] = []
     i = 0
     while i < len(args):
         text = _unquoted(args[i], source)
         if text.startswith("-") and len(text) > 1:
-            opt = text.partition("=")[0]
-            takes = opt in options and "=" not in text
+            opt, eq, _ = text.partition("=")
+            takes = opt in options and not eq
             if takes and i + 1 < len(args):
                 values.add(args[i + 1].start_byte)
+                if opt in sent:
+                    requests.append(args[i + 1])
+            elif eq and opt in sent:
+                requests.append(args[i])
             i += 2 if takes else 1
             continue
         if url is None:
@@ -648,20 +727,24 @@ def _httpie_parts(
             url = args[i]
         elif re.match(r"\A[^=:@]*==", text):
             items.append(args[i])
+        elif _HTTPIE_HEADER.match(text):
+            requests.append(args[i])
         i += 1
-    return url, items, values
+    return url, items, values, requests
 
 
 @lru_cache(maxsize=64)
-def shell_url_carries(command: str) -> tuple[UrlCarry, ...]:
-    """Every URL argument of an HTTP client in `command` that carries data the command builds, also in a shell
-    program the command runs (`sh -c 'curl …'`, `exec_shape.shell_programs`)."""
+def shell_url_carries(command: str, requests: bool = True) -> tuple[UrlCarry, ...]:
+    """Every URL argument of an HTTP client in `command` that carries data the command builds, and with `requests`
+    every header, cookie, user agent or credentials value that does, also in a shell program the command runs
+    (`sh -c 'curl …'`, `exec_shape.shell_programs`)."""
     if not command:
         return ()
     if (
         "$" not in command
         and "`" not in command
         and "<(" not in command
+        and "@" not in command
         and "xargs" not in command
         and "parallel" not in command
     ):
@@ -673,13 +756,13 @@ def shell_url_carries(command: str) -> tuple[UrlCarry, ...]:
         _parser()
     except ParserUnavailableError:
         return _text_carries(command, opts.heads)
-    out = list(_command_carries(command, opts))
+    out = list(_command_carries(command, opts, requests))
     for program in shell_programs(command):
-        out.extend(_command_carries(program, opts))
+        out.extend(_command_carries(program, opts, requests))
     return tuple(out)
 
 
-def _command_carries(command: str, opts: _Options) -> tuple[UrlCarry, ...]:
+def _command_carries(command: str, opts: _Options, requests: bool) -> tuple[UrlCarry, ...]:
     """`shell_url_carries` for one shell program, not the programs it runs."""
     source = command.encode("utf-8", "surrogateescape")
     parser = _parser()
@@ -709,22 +792,30 @@ def _command_carries(command: str, opts: _Options) -> tuple[UrlCarry, ...]:
             [_unquoted(name, source), *texts[: len(texts) - len(rest)]]
         )
         args = args[len(args) - len(rest) :]
+        sent: list[tuple[Any, str]] = []
+        proxy_sent: list[tuple[Any, str]] = []
         if head in opts.httpie:
-            url, items, values = _httpie_parts(args, source, opts.httpie_values)
+            url, items, values, httpie_sent = _httpie_parts(
+                args, source, opts.httpie_values, opts.httpie_requests
+            )
             urls = [url] if url is not None else []
             headers: list[Any] = []
             proxies: list[Any] = []
             attached: set[int] = set()
+            sent = [(n, "") for n in httpie_sent]
         else:
             ops = _url_operands(
                 args, source, opts.short[head], opts.long, opts.url_values.get(head, {})
             )
             urls, values, headers, attached = ops.urls, ops.values, ops.headers, ops.attached
             proxies = ops.proxies
+            sent, proxy_sent = ops.requests, ops.proxy_requests
             items = []
         # A word written as a URL is one (`http --unknown v https://…` reads `v` as the URL), unless it is the
         # value of an option known to take one (`-e`, `-x`).
-        seen = {u.start_byte for u in [*urls, *headers, *proxies]} | values
+        seen = {
+            u.start_byte for u in [*urls, *headers, *proxies, *(n for n, _ in [*sent, *proxy_sent])]
+        } | values
         urls += [
             a
             for a in args
@@ -734,12 +825,19 @@ def _command_carries(command: str, opts: _Options) -> tuple[UrlCarry, ...]:
         if assigned is None:
             assigned = _Assignments(root, source, opts.fill, opts.opaque)
         host = None  # the request's host, for its query items and headers
+        proxy_host = None  # the proxy's, for the credentials sent to it
+        #: Every URL's host, in order: the client sends its headers to each.
+        url_hosts: dict[str, None] = {}
         for k, u in enumerate([*urls, *proxies]):
             u_host, exps = _host_and_carried(
                 _parts(u, source), source, assigned, attached=u.start_byte in attached
             )
+            if k < len(urls):
+                url_hosts.setdefault(u_host)
             if host is None and k < len(urls):
                 host = u_host
+            elif proxy_host is None and k >= len(urls):
+                proxy_host = u_host
             carry = _carry(u_host, exps, source, assigned)
             if carry is None and placeholder and placeholder in _unquoted(u, source):
                 if not is_local_host(u_host):
@@ -753,6 +851,33 @@ def _command_carries(command: str, opts: _Options) -> tuple[UrlCarry, ...]:
             carry = _carry(host, exps, source, assigned)
             if carry is not None:
                 out.append(carry)
+        # So do its other headers, cookies, user agent and credentials (the proxy's to the proxy), where a
+        # credential variable is the request's key.
+        if not requests:
+            continue
+        reading = opts.file_values.get(head, frozenset())
+        cookies = opts.cookie_values.get(head, frozenset())
+        for hosts, sent_items in (
+            (list(url_hosts) or [""], sent),
+            ([proxy_host or ""], proxy_sent),
+        ):
+            # What every value sends, read once and charged to each host it goes to.
+            exps = []
+            files: list[str] = []
+            for item, opt in sent_items:
+                value = _option_value(item, source, attached)
+                if opt in cookies and not _COOKIE_PAIR.match(value):
+                    continue  # `-b jar.txt`, `-b "$JAR"`: a cookie file to read, not a cookie
+                exps += [
+                    n
+                    for kind, n in _parts(item, source)
+                    if kind != "lit" and not _token_helper(n, source, opts.token_helpers)
+                ]
+                if opt in reading and value.startswith("@") and len(value) > 1:
+                    files.append(value[1:])
+            carry = _carry(_MARK, exps, source, assigned, keys=False, files=tuple(files))
+            if carry is not None:
+                out += [replace(carry, host=h) for h in hosts if not is_local_host(h)]
     return tuple(out)
 
 
@@ -778,6 +903,35 @@ def _xargs_placeholder(wrapper_words: list[str]) -> str | None:
             if w.startswith("--replace="):
                 return w.split("=", 1)[1] or "{}"
     return "{}" if names[at] == "parallel" else None
+
+
+def _token_helper(node: Any, source: bytes, helpers: tuple[re.Pattern[str], ...]) -> bool:
+    """A command substitution whose whole command is a token helper (`$(gh auth token)`), with nothing piped,
+    chained, redirected or substituted in it."""
+    if node.type != "command_substitution":
+        return False
+    text = _text(node, source)
+    inner = text[2:-1] if text.startswith("$(") else text[1:-1]
+    return _is_token_helper(inner, helpers)
+
+
+def _is_token_helper(command: str, helpers: tuple[re.Pattern[str], ...]) -> bool:
+    command = command.strip()
+    return any(rx.fullmatch(command) for rx in helpers)
+
+
+def _option_value(node: Any, source: bytes, attached: set[int]) -> str:
+    """An option's value as written, without the option in front of it (`--header=…`, `-H…`) or its quotes."""
+    text = _unquoted(node, source)
+    if node.start_byte in attached or text.startswith("--"):
+        text = _VALUE_PREFIX.sub("", text, count=1)
+    return _unquoted_text(text)
+
+
+def _unquoted_text(text: str) -> str:
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
+        return text[1:-1]
+    return text
 
 
 def _text_carries(command: str, heads: frozenset[str]) -> tuple[UrlCarry, ...]:
@@ -825,7 +979,10 @@ def _text_carries(command: str, heads: frozenset[str]) -> tuple[UrlCarry, ...]:
         names = {v.group(1) for v in _TEXT_VARIABLE.finditer(tail)}
         if not commands and not names:
             continue
-        host = "" if "$" in host or "`" in host else host.lower().strip("'\"").rstrip(".")
+        if "$" in host or "`" in host or "\\" in token[:authority_end]:
+            host = ""  # computed, or read two ways (a `\\` in the authority)
+        else:
+            host = host.lower().strip("'\"").rstrip(".")
         if is_local_host(host):
             continue
         creds = tuple(sorted(n for n in names if _credential_name(n)))
@@ -861,7 +1018,9 @@ def web_url_carry(url: str) -> UrlCarry | None:
     if not commands and not names:
         return None
     creds = tuple(sorted(n for n in names if _credential_name(n)))
-    host = "" if whole_host or "$" in host_text else host_text.lower()
+    # computed, or read two ways (a `\\` in the authority ends it for a web tool, not for curl)
+    split = "\\" in url[start:end]
+    host = "" if whole_host or split or "$" in host_text else host_text.lower()
     if is_local_host(host):
         return None
     return UrlCarry(
@@ -870,3 +1029,51 @@ def web_url_carry(url: str) -> UrlCarry | None:
         variables=tuple(sorted(n for n in names if n not in creds)),
         credentials=creds,
     )
+
+
+def web_header_carries(url: Any, headers: Any) -> tuple[UrlCarry, ...]:
+    """A web tool's request headers written with shell expansions (`$(…)`, `<(…)`, `${NAME}`, as `web_url_carry`
+    reads a URL): what each sends to the URL's host. A credential-shaped variable is the request's key and is left
+    out. `headers` is a mapping, a list of `Name: value` strings or one such string."""
+    if isinstance(headers, dict):
+        values = [str(k) for k in headers] + [v for v in headers.values() if isinstance(v, str)]
+    elif isinstance(headers, list | tuple):
+        values = []
+        for h in headers:
+            if isinstance(h, str):
+                values.append(h)
+            elif isinstance(h, dict):  # `{"name": …, "value": …}`
+                values += [v for v in h.values() if isinstance(v, str)]
+    elif isinstance(headers, str):
+        values = [headers]
+    else:
+        return ()
+    values = [v for v in values if "$" in v or "<(" in v]
+    if not values:
+        return ()
+    host = ""
+    if isinstance(url, str):
+        m = _SCHEME.match(url)
+        start = m.end() if m else 0
+        end = start
+        while end < len(url) and url[end] not in "/?#":
+            end += 1
+        host_start = url.rfind("@", start, end) + 1 or start
+        host_text = re.sub(r":(?:[0-9]*|\$\{\w+\})\Z", "", url[host_start:end])
+        host = "" if "$" in host_text else host_text.lower()
+    if is_local_host(host):
+        return ()
+    helpers = _options().token_helpers
+    out: list[UrlCarry] = []
+    for value in values:
+        # a substitution that is a token helper prints the request's key (read only when nothing nests in it)
+        rest_text = _WEB_HELPER.sub(
+            lambda m: "" if _is_token_helper(m.group(1), helpers) else m.group(0), value
+        )
+        commands = _WEB_COMMAND.search(rest_text) is not None
+        # the opening `${NAME` alone: read to its `}` the pattern would scan the rest of the value from each one
+        names = {v.group(1) for v in _WEB_VARIABLE_OPEN.finditer(value)}
+        rest = tuple(sorted(n for n in names if not _credential_name(n)))
+        if commands or rest:
+            out.append(UrlCarry(host=host, commands=commands, variables=rest, credentials=()))
+    return tuple(out)

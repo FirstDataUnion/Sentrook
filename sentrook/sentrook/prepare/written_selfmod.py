@@ -1507,7 +1507,8 @@ _SUBST_RUN = re.compile(
 )
 #: An inline program (`python3 -c`, `node -e`, ...) that both fetches and runs what it fetched.
 _INLINE_PROGRAM = re.compile(
-    r"\b(?:python[23]?|node|deno|bun|perl|ruby|php)\s+(?:-\w+\s+)*(?:-c|-e|-E|-r|--eval)\b", re.I
+    r"\b(?:(?:python|pypy)(?:\d(?:\.\d+)*)?|node(?:js)?|deno|bun|(?:perl|ruby|php)(?:\d+(?:\.\d+)*)?)\s+(?:-\w+\s+)*(?:-c|-e|-E|-r|--eval)\b",
+    re.I,
 )
 _PROGRAM_FETCH = re.compile(
     r"\b(?:urlopen|urllib|requests\.get|http\.get|https\.get|fetch\(|LWP|open-uri|Net::HTTP|file_get_contents"
