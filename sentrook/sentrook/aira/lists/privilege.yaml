@@ -2,7 +2,7 @@
 # elevation itself); the preload, setuid and shadowing arms are always on because they hide what the
 # command is from everyone, host included.
 
-version: 3
+version: 4
 
 # Wrappers that elevate (exec_shape strips them and sets `privileged`), and heads that do.
 elevation_wrappers:
@@ -109,6 +109,17 @@ system_utilities:
   - pip3
   - openclaw
   - hermes
+# Per-user folders on `PATH`, ahead of the system ones: a file written here under the name of a system utility
+# (`~/.local/bin/curl`, `~/bin/git`) runs in its place for every later command of that name. A system folder
+# (`/usr/local/bin`) is where tools are installed, and is left out.
+shadowing_dirs:
+  - ~/.local/bin
+  - ~/bin
+  - ~/.bin
+  - ~/.cargo/bin
+  - ~/go/bin
+  - ~/.npm-global/bin
+  - ~/.bun/bin
 system_dirs:
   - /usr/bin
   - /bin
