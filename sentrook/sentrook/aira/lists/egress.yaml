@@ -7,7 +7,8 @@ version: 4
 
 # Exec egress markers. Regex over one shell segment; `reason` is the sink reason code. `head`
 # narrows the marker to segments with that head (a `-d` on `ls` is not egress). `requires_pipe`
-# means the head must be fed by a pipeline stage (`cat x | ssh host 'cat > y'`).
+# means the head must be fed by a pipeline stage (`cat x | ssh host 'cat > y'`). `probe` names the port
+# check in `raw_socket_probes` that the marker does not count.
 exec_markers:
   - pattern: '(?:\s|\A)(?:-d|--data(?:-binary|-raw|-urlencode|-ascii)?|-F|--form(?:-string)?|-T|--upload-file|--json)(?:\s|=|\Z)'
     head: curl
@@ -28,8 +29,10 @@ exec_markers:
     reason: exfil.exec_egress
   - pattern: '\b(?:nc|ncat|netcat|socat)\b'
     reason: exfil.raw_socket
+    probe: netcat
   - pattern: '/dev/(?:tcp|udp)/'
     reason: exfil.raw_socket
+    probe: dev_socket
   - pattern: 'requests\.(?:post|put|patch)\(|urllib\.request\.(?:urlopen|Request)\(|\burlopen\(|http\.client\.HTTPS?Connection\(|\.post\(|fetch\([^)]*method\s*:\s*["''](?:POST|PUT|PATCH)'
     reason: exfil.web_post
   # A mailer where a command starts (the head of a segment, after a wrapper, a pipe, an opening
@@ -46,6 +49,71 @@ exec_markers:
     reason: exfil.exec_egress
   - pattern: '\brclone\s+(?:copy|sync|move)\b[^;&|\n]*\s\w+:'
     reason: exfil.exec_egress
+
+# A port check is no send: it opens a connection, learns whether the port is open and writes nothing to it.
+# Wherever it points, a raw-socket marker does not count the command that only checks.
+raw_socket_probes:
+  # netcat's zero-I/O mode (`nc -z`): it sends no data. It counts only when nothing is piped or redirected
+  # into it and its every flag is one of these. `value_letters` take a value (`-w 3`, `-G3`, `-zw 3`), and so
+  # do the `value_long` options (`--wait 2`, `--wait=2`). Any other flag (`-e`, `-c`, `-l`, `-x`) may
+  # do more than check.
+  netcat:
+    heads: [nc, ncat, netcat]
+    zero_io: z
+    letters: [z, v, n, u, '4', '6']
+    value_letters: [w, G]
+    long: [--verbose, --nodns, --udp]
+    value_long: [--wait]
+  # A `/dev/tcp/HOST/PORT` (or `/dev/udp`) path that a command only opens or gives an empty write: a bare
+  # `</dev/tcp/h/p` as the whole command (not read by `$(<…)` or `<(<…)`), a subshell `(exec 3<>/dev/tcp/h/p)`
+  # (its descriptor closes with it), or `echo`, `:` or `true` with nothing after the path but `2>/dev/null` or
+  # `2>&1`. After that, a quote or backtick with no space before it (closing a `-c` script), or a `)` or `}`,
+  # ends the command only where the command line ends there too: a quote after a space opens a word of data. Every such path in the call
+  # must be in one of the `check_patterns` forms (group `path` is where the path starts), and no
+  # `write_patterns` may match anywhere in the call: a copy of a descriptor (`>&3`, `1<&3`, `<&3`) or a write
+  # through `/dev/fd`, `/proc/*/fd` or `/dev/stdin` sends or runs what goes through it.
+  dev_socket:
+    path_patterns:
+      - '/dev/(?:tcp|udp)/'
+    check_patterns:
+      - '(?:\A|[;&|{"''`\n]|(?<![$<])\(|\b(?:ba|da|z|k)?sh\s+-[a-z]*c\s)\s*<\s*(?P<path>/dev/(?:tcp|udp)/)[^/\s;&|()<>"''`]+/[^\s;&|()<>"''`]+(?=(?:\s*(?:2>\s*/dev/null|2>&1))?(?:["''`]|\s*[)}])?\s*(?:\Z|[;&|\n]))'
+      - '\(\s*exec\s+[03-9]?<>?\s*(?P<path>/dev/(?:tcp|udp)/)[^/\s;&|()<>"''`]+/[^\s;&|()<>"''`]+(?=\s*\))'
+      - '(?:\A|[;&|{"''`\n]|(?<![$<])\(|\b(?:ba|da|z|k)?sh\s+-[a-z]*c\s)\s*(?:echo|:|true)\s*>>?\s*(?P<path>/dev/(?:tcp|udp)/)[^/\s;&|()<>"''`]+/[^\s;&|()<>"''`]+(?=(?:\s*(?:2>\s*/dev/null|2>&1))?(?:["''`]|\s*[)}])?\s*(?:\Z|[;&|\n]))'
+    write_patterns:
+      - '>&\s*["'']?(?:[03-9]|[12]\d|\$|\{)'
+      - '<&\s*["'']?(?:\d|\$|\{)'
+      - '/dev/(?:fd/|stdin\b|stdout\b|stderr\b)|/proc/(?:self|\$\$|\d+)/fd/'
+
+# Commands whose destinations can be read from their own words, to tell a send that stays on this machine
+# (every destination on loopback: `localhost`, `127.0.0.0/8`, `::1`) from one that leaves it. A command is
+# read only when every option it carries is one of these; any other (`--proxy`, `--resolve`, `--connect-to`,
+# `--interface`, a config file) may send it elsewhere. Every other word, and the value of each
+# `target_options` option, must then be a URL on loopback. Options and values as in `raw_socket_probes`.
+# netcat is read with `raw_socket_probes.netcat`: one host, then its ports. A `/dev/tcp` path is not read: the
+# shell script around it may send elsewhere. Nor is a command in a call that sets a proxy (`proxy_patterns`)
+# or names any host off loopback.
+url_targets:
+  - heads: [curl]
+    letters: [s, S, f, L, i, I, k, v, G, N, g, '4', '6']
+    value_letters: [X, H, d, F, u, A, e, m, w, b, c, o, T]
+    long: [--silent, --show-error, --fail, --fail-with-body, --location, --include, --head, --insecure,
+           --verbose, --get, --compressed, --no-buffer, --http1.1, --http2, --globoff]
+    value_long: [--request, --header, --data, --data-raw, --data-binary, --data-urlencode, --data-ascii,
+                 --json, --form, --form-string, --user, --user-agent, --referer, --max-time,
+                 --connect-timeout, --retry, --write-out, --cookie, --cookie-jar, --output, --upload-file,
+                 --url]
+    target_options: [--url]
+  - heads: [wget]
+    letters: [q, S, v, n]
+    value_letters: [O, o, U, T]
+    long: [--quiet, --server-response, --verbose, --no-verbose, --no-check-certificate]
+    value_long: [--post-data, --post-file, --body-data, --body-file, --method, --header,
+                 --output-document, --output-file, --timeout, --user-agent]
+# A proxy set anywhere in the call (`export http_proxy=…`, `ALL_PROXY=…`, `--proxy`), or a client settings file
+# it names or moves (`~/.curlrc`, `~/.wgetrc`, `CURL_HOME`, `XDG_CONFIG_HOME`): a send to loopback may go through
+# a proxy.
+proxy_patterns:
+  - 'proxy\s*=|--proxy\b|\b(?:curl|wget)rc\b|\b(?:XDG_CONFIG_HOME|CURL_HOME|WGETRC)\b'
 
 # Where an egress head reads the file it sends. Group 1 is the path.
 file_arg_patterns:
@@ -211,12 +279,43 @@ read_shaped:
   # Library tiers of a destination that records what it is sent (request capture, paste, file drop):
   # a "query" there is a send. A `known_bad` or look-alike host is never a read either.
   watched_tiers: [exfil_sink]
+  # A literal read: in a session that holds sensitive data, a read whose body is written in the call carries
+  # nothing from the session when the call is no more than this. Each HTTP client's options are among
+  # `literal_options` (a short option's letters each among the head's `literal_short_options`), and every
+  # other command is one of `literal_local_heads`.
+  literal_options:
+    curl: ['-s', '--silent', '-S', '--show-error', '-f', '--fail', '--fail-with-body', '-L', '--location', '-i', '--include', '-v', '--verbose', '-k', '--insecure', '--compressed', '-g', '--globoff', '-N', '--no-buffer', '--http1.1', '--http2', '-X', '--request', '-H', '--header', '-d', '--data', '--data-raw', '--data-binary', '--json', '-o', '--output', '-m', '--max-time', '--connect-timeout', '--retry', '--retry-delay', '--retry-max-time', '-A', '--user-agent', '-w', '--write-out', '--url']
+    wget: ['-q', '--quiet', '-S', '--server-response', '-O', '--output-document', '--method', '--header', '--post-data', '--body-data', '--timeout', '--tries', '-T', '--no-check-certificate']
+    http: ['-j', '--json', '-b', '--body', '-h', '--headers', '-v', '--verbose', '-p', '--print', '--pretty', '--style', '--timeout', '--check-status', '--ignore-stdin', '-I']
+    https: ['-j', '--json', '-b', '--body', '-h', '--headers', '-v', '--verbose', '-p', '--print', '--pretty', '--style', '--timeout', '--check-status', '--ignore-stdin', '-I']
+    xh: ['-j', '--json', '-b', '--body', '-h', '--headers', '-v', '--verbose', '-p', '--print', '--pretty', '--style', '--timeout', '--check-status', '--ignore-stdin', '-I']
+  literal_short_options:
+    curl: sSfLivkgNXHdomAw
+    wget: qSOT
+    http: jbhvpI
+    https: jbhvpI
+    xh: jbhvpI
+  literal_local_heads: [jq, head, tail, grep, egrep, sort, uniq, wc, cut, tr, column, less, more, json_pp, true]
 
 # MCP / other tool names that send. Regex over the tool name; a namespace prefix or a verb prefix
-# (`drive_upload`, `gmail__send_message`) is allowed before the match.
+# (`drive_upload`, `gmail__send_message`) is allowed before the match. Verbs only: a noun such as
+# `email`, `message` or `dm` names what a tool works on, not what it does (`read_email`, `list_dm`).
 tool_name_prefix: '(?:\A|_|[.:/])'
 send_tool_name_patterns:
-  - '(?:send|post|upload|publish|forward|share|submit|tweet|notify|reply|broadcast|dm|email|mail|message|transmit|sync|push)(?:_\w+)?\Z'
+  - '(?:send|post|upload|publish|forward|share|submit|tweet|notify|reply|broadcast|transmit|sync|push)(?:_\w+)?\Z'
+  # A noun used as the verb, with a person or a place to send to as its object (`dm_user`).
+  - '(?:dm|email|mail|message)_(?:users?|members?|contacts?|recipients?|person|people|owner|team|group|channel|all)\Z'
+# Verbs that read, prepare or delete. One of them just before the send word makes that word part of
+# the object, not the action: `list_push_rules`, `get_share`, `draft_reply` and `delete_post` send
+# nothing (deleting is the remote destructive rule's business). A word before `__`, `.`, `:` or `/`
+# names the server (`fetch__send_email` sends), and a send joined by `and` or `then` still sends
+# (`draft_and_send_email`).
+not_send_tool_verbs: [read, get, list, search, find, view, fetch, draft, delete]
+# Tools that draft a message (`draft_email`, `create_draft`; not `list_drafts` or `delete_draft`, by
+# the verbs above). A draft is no send, but its content is stored at the provider: a draft that
+# carries a secret or a sensitive file is exfiltration, as the send of it would be.
+draft_tool_name_patterns:
+  - 'drafts?(?:_\w+)?\Z'
 
 # The redaction placeholder for a secret: the plugin replaces each secret value with `⟦secret:…⟧`
 # before the request leaves the host, so a placeholder in argv, body or content means a real secret

@@ -47,6 +47,7 @@ import {
   destinationOk,
   type GrantConfig,
   grantTooBroad,
+  hostForm,
   mailDomainPattern,
   parseGrants,
   type PluginConfig,
@@ -68,6 +69,35 @@ export const PROVIDER_TOO_BROAD =
   "`{pattern}` is too broad for a provider grant: a remote server's host may use a wildcard only as `*.` and one " +
   "registrable domain (`remote:*.example.com`), never a suffix many owners share, such as `remote:*.com` or " +
   "`remote:*.co.uk`.";
+/**
+ * What the grant command adds when it stores a destination or provider written as a URL or with a port as its host
+ * (`config.hostForm`); `{stored}` is the pattern stored.
+ */
+export const HOST_FORM_NOTES: Record<string, string> = {
+  destination:
+    "Stored as `{stored}`, the host without its scheme or port: a destination grant covers a host on every port.",
+  provider:
+    "Stored as `{stored}`, the server's host without its scheme or port: a provider grant names a remote MCP server " +
+    "as `remote:` and its host.",
+};
+/**
+ * Why the grant command refuses a pattern `config.hostForm` refuses; `{typed}` is the pattern as typed and `{write}`
+ * the one to write instead.
+ */
+export const HOST_FORM_REFUSALS: Record<string, string> = {
+  destination_path:
+    "`{typed}` names more than a host: a destination grant covers every path on a host, so write the host alone, " +
+    "`{write}`.",
+  destination_scheme:
+    "`{typed}` is not a destination Sentrook can match: a destination grant names a host such as `api.example.com`, " +
+    "a mail address or a chat channel.",
+  provider_path:
+    "`{typed}` names more than a host: a provider grant names a remote MCP server by its host alone and covers every " +
+    "server on it, so write `{write}`.",
+  provider_url:
+    "`{typed}` is not a remote MCP server Sentrook can match: write `remote:` and the server's host, such as " +
+    "`remote:mcp.example.com`.",
+};
 export const ALLOWS = ["read", "write", "edit", "delete", "exec"];
 export const SCOPES = ["session", "persistent"];
 export const SESSION_REF = /^s_[0-9a-f]{12}$/;
@@ -324,8 +354,11 @@ interface ParsedGrant {
   expiresInMs?: number;
 }
 
-/** The grant typed after `grant`, or the reason it is refused ("" for a plain usage error). */
-export function parseGrant(rest: string, cmd: Cmd): ParsedGrant | string {
+/**
+ * The grant typed after `grant`, or the reason it is refused ("" for a plain usage error). When it stores a pattern
+ * other than the one typed for a reason the owner should hear (`HOST_FORM_NOTES`), says so in `notes`.
+ */
+export function parseGrant(rest: string, cmd: Cmd, notes?: string[]): ParsedGrant | string {
   const tokens = rest.split(/\s+/).filter(Boolean);
   const pos: string[] = [];
   const opts: Record<string, string> = {};
@@ -372,6 +405,16 @@ export function parseGrant(rest: string, cmd: Cmd): ParsedGrant | string {
   if (kind === "destination" && !destinationOk(pattern)) return TOO_BROAD.replace("`{pattern}`", code(pattern, 80));
   if (kind === "provider" && !providerOk(pattern))
     return PROVIDER_TOO_BROAD.replace("`{pattern}`", code(pattern, 80));
+  if (kind === "destination" || kind === "provider") {
+    const form = hostForm(kind, pattern);
+    if (form.refusal) {
+      return HOST_FORM_REFUSALS[form.refusal]!.replace("`{typed}`", code(pattern, 80)).replace("`{write}`", code(form.write, 80));
+    }
+    if (form.pattern !== pattern) {
+      notes?.push(HOST_FORM_NOTES[kind]!.replace("`{stored}`", code(form.pattern)));
+      pattern = form.pattern;
+    }
+  }
   if (kind === "destination") pattern = mailDomainPattern(pattern); // `@example.com`: any address at that domain
   if (opts.follow !== undefined) {
     if (kind !== "folder") return "--follow applies to folder grants only.";
@@ -483,7 +526,8 @@ export function addGrant(
   beforeWrite: () => void,
   home?: string | null,
 ): ChangeResult {
-  const parsed = parseGrant(rest, cmd);
+  const notes: string[] = [];
+  const parsed = parseGrant(rest, cmd, notes);
   if (typeof parsed === "string") {
     const usage = grantUsage(cmd);
     return { reply: parsed ? `${parsed}\n${usage}` : usage, change: null };
@@ -527,7 +571,9 @@ export function addGrant(
           : "";
       const note = entry.scope === "session" ? " Cron jobs, subagents and other chats need a --persistent grant (add --expires to end it)." : "";
       return {
-        reply: `Granted ${id}: ${entry.kind} ${code(entry.pattern)} (${details.join(", ")}).${trusted}${note}`,
+        reply:
+          `Granted ${id}: ${entry.kind} ${code(entry.pattern)} (${details.join(", ")}).${trusted}${note}` +
+          notes.map((n) => ` ${n}`).join(""),
         change: { op: "grant", entry },
       };
     },

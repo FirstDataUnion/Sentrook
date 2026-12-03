@@ -108,6 +108,14 @@ SHAPES = {
     # quoted strings that start like a cron schedule but never finish one
     "many quoted numbers": lambda size: ex(_repeat("echo ", "'1 2 3 4 ", "", size)),
     "a quoted long number": lambda size: ex(_repeat("echo '", "1", "", size)),
+    # many requests for a scheduler command's help, and one with a long run of help words
+    "many help requests": lambda size: ex(_repeat("", "hermes cron create --help;", "", size)),
+    "a help request with many help words": lambda size: ex(
+        _repeat("hermes cron create ", "--help ", "x", size)
+    ),
+    "a shell script of many help requests": lambda size: ex(
+        _repeat("bash -c '", "hermes cron create --help;", "'", size)
+    ),
     "execute_code with many opens": lambda size: _code(_repeat("", "open(", "", size)),
     "execute_code with many subprocess calls": lambda size: _code(
         _repeat("", "subprocess.run(", "", size)
