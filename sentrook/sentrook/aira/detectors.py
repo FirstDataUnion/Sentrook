@@ -760,21 +760,28 @@ _EXPANSION = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))?")
 #: `https://a\\@b/` goes to `a`), userinfo before the host, or white space.
 #: A word that sets a variable, and where one simple command ends.
 _SETTER = re.compile(
-    r"\b(?:export|setenv|declare|typeset|readonly|local|read|putenv|printf|mapfile|readarray|getopts|let)\b"
+    r"\b(?:export|setenv|declare|typeset|readonly|local|read|putenv|printf|mapfile|readarray|getopts|let|set|for"
+    r"|select)\b"
 )
 _SEGMENT_SPLIT = re.compile(r"[;&|\n]")
 #: What the shell removes from a word before it is a name: quotes, a backslash, a line continuation.
 _UNQUOTED = re.compile(r"\\\n|[\"'\\]")
-#: A command that loads variables the check cannot name: `source f`, `. f` where a command starts, `eval`,
-#: `set -a` / `set -o allexport`, `BASH_ENV` or `ENV` (a file every new shell reads).
-_LOADS_VARIABLES = re.compile(
-    r"(?:\A|[;&|({\n]|\b(?:then|do|else)\b)\s*(?:source|\.)\s+\S|\beval\b"
-    r"|\bset\s+(?:-[A-Za-z]*a\b|-o\s+allexport\b)|\bBASH_ENV\b|(?<![\w$])ENV\s*="
-)
-#: A shell startup file.
-_STARTUP_FILE = re.compile(
-    r"\.(?:bashrc|bash_profile|bash_login|profile|zshrc|zshenv|zprofile|zlogin|kshrc|envrc|pam_environment)\b"
+#: An earlier step that can change what a later command does, whatever it names (read on its text with quotes
+#: removed): a command that loads variables or functions (`source f`, `. f` where a command starts, `eval`,
+#: `set -a` / `set -o allexport`, `BASH_ENV`, `ENV`); a function or an alias; a change of `PATH` or `hash -p`; a
+#: shell startup file; an HTTP client's config file (`.curlrc`, `CURL_HOME`, `.wgetrc`, `WGETRC`, `.netrc`,
+#: HTTPie's config); a file named like a command a literal read runs. The delimiter before `source` is a
+#: lookbehind and the gap after it a run of spaces, so a run of line breaks is read once.
+_CHANGES_COMMANDS = re.compile(
+    r"(?:(?<=[;&|({\n])|\A|\b(?:then|do|else)\b)[ \t]*(?:source|\.)[ \t]+\S|\beval\b"
+    r"|\bset[ \t]+(?:-[A-Za-z]*a\b|-o[ \t]+allexport\b)|\bBASH_ENV\b|(?<![\w$])ENV[ \t]*="
+    r"|\balias\b|\bfunction[ \t]+[\w.-]+|(?<![\w$.-])[\w.-]+[ \t]*\([ \t]*\)[ \t]*[{(]"
+    r"|(?<![\w$])PATH\b[ \t]*[+:]?=|\bhash[ \t]+-p\b"
+    r"|\.(?:bashrc|bash_profile|bash_login|profile|zshrc|zshenv|zprofile|zlogin|kshrc|envrc|pam_environment)\b"
     r"|/etc/(?:environment|profile|bash\.bashrc|zsh/)"
+    r"|[._](?:curlrc|wgetrc|netrc)\b|\b(?:CURL_HOME|WGETRC|NETRC|HTTPIE_CONFIG_DIR|XDG_CONFIG_HOME)\b"
+    r"|\bhttpie/config\b"
+    r"|/(?:curl|wget|http|https|xh|jq|head|tail|grep|egrep|sort|uniq|wc|cut|tr|column|less|more|json_pp|true)(?![\w.-])",
 )
 _AMBIGUOUS_URL = re.compile(r"\\|\s|\A[a-z][a-z0-9+.-]*://[^/?#]*@", re.IGNORECASE)
 
@@ -865,7 +872,21 @@ def _literal_read(a: CallAnalysis, sink: Sink, ctx: Context, home_files: list[st
         if name is None or not all(_credential_goes_home(name, d, ctx) for d in sink.destinations):
             return False
         names.add(name)
+    if _session_changed_commands(ctx):
+        return False
     return not names or not _set_in_session(names, ctx)
+
+
+def _earlier_texts(ctx: Context) -> Iterator[str]:
+    """Each earlier call of the session and each sibling in the batch, as its argument text with quotes,
+    backslashes and line continuations removed (a name the shell joins from pieces is seen whole)."""
+    for c in (*ctx.prepared.siblings, *ctx.prepared.history):
+        yield _UNQUOTED.sub("", joined_text(c.raw))
+
+
+def _session_changed_commands(ctx: Context) -> bool:
+    """An earlier step may have changed what the pending command does (`_CHANGES_COMMANDS`)."""
+    return any(_CHANGES_COMMANDS.search(t) for t in _earlier_texts(ctx))
 
 
 def _set_in_session(names: set[str], ctx: Context) -> bool:
@@ -875,15 +896,15 @@ def _set_in_session(names: set[str], ctx: Context) -> bool:
     from pieces (`GITHUB_""TOKEN`, `GITHUB_\\TOKEN`) is seen whole. It sets one when:
     - the name is assigned (`X=`, `X+=`, `X:=`, `os.environ['X'] =`), or a setter word and the name are in one
       simple command (`export`, `declare`, `read`, `printf -v`, `mapfile`, `getopts`, `putenv`, …);
-    - a command loads variables from elsewhere (`source`, `.`, `eval`, `set -a`, `BASH_ENV`), or a setter word
-      sits beside an expansion that can build the name (`declare "${p}TOKEN=…"`);
-    - the call names a shell startup file (`.bashrc`, `.profile`, `.zshenv`, …)."""
+    - a setter word sits beside an expansion that can build the name (`declare "${p}TOKEN=…"`).
+    Loading variables from elsewhere (`source`, `eval`, `set -a`, a startup file) is `_session_changed_commands`."""
     alternatives = "|".join(re.escape(n) for n in sorted(names))
     named = re.compile(rf"(?<![\w$])(?:{alternatives})\b")
-    assigned = re.compile(rf"(?<![\w$])(?:{alternatives})\b\]*\s*[+:]?=(?!=)")
-    for c in (*ctx.prepared.siblings, *ctx.prepared.history):
-        text = _UNQUOTED.sub("", joined_text(c.raw))
-        if assigned.search(text) or _LOADS_VARIABLES.search(text) or _STARTUP_FILE.search(text):
+    assigned = re.compile(
+        rf"(?<![\w$])(?:{alternatives})\b(?:\[[^\]\n]{{0,200}}\])?[ \t]*[+:]*=(?!=)"
+    )
+    for text in _earlier_texts(ctx):
+        if assigned.search(text):
             return True
         for seg in _SEGMENT_SPLIT.split(text):
             if _SETTER.search(seg) and (named.search(seg) or "$" in seg):
