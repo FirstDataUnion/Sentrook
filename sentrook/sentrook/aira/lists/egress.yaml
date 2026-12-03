@@ -327,6 +327,10 @@ url_data:
   # standard input): the file's contents are sent.
   file_value_options:
     curl: ['-H', '--header', '--proxy-header']
+  # Of those, the options whose value is a cookie only when it has a `=` before any expansion (`-b "s=$(…)"`); curl
+  # reads any other (`-b jar.txt`, `-b "$JAR"`) as a cookie file, which sends only cookies it holds.
+  cookie_options:
+    curl: ['-b', '--cookie']
   # Heads that run text as shell: with one in the command, no variable set before it is a literal.
   opaque_heads: [eval, source, '.']
   value_options:

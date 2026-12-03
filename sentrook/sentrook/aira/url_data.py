@@ -43,7 +43,7 @@ are not followed here.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Any
 
@@ -76,6 +76,7 @@ _IDENT = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 #: A web tool's URL: a command substitution or a braced variable.
 _WEB_COMMAND = re.compile(r"\$\(|<\(")
 _WEB_VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)[^}]*\}")
+_WEB_VARIABLE_OPEN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)")
 #: Past the parse bound: a client's name, a URL, and what a URL token holds.
 _TEXT_URL = re.compile(r"https?://", re.IGNORECASE)
 _TEXT_VARIABLE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
@@ -84,6 +85,8 @@ _TEXT_SPAN = 2048
 #: An HTTPie header item, `Name:value` (not `name:=json`).
 _HTTPIE_HEADER = re.compile(r"\A[^=:@\s]+:(?!=)")
 #: An option and its letters written before its value in one word: `--header=`, `-H`, `-sH`.
+#: A cookie value names a cookie (`name=…`, with the `=` before any expansion); any other is a file to read.
+_COOKIE_PAIR = re.compile(r"\A[^=$`]*=")
 _VALUE_PREFIX = re.compile(r"\A(?:--[\w-]+=|-[A-Za-z]+)")
 #: `name=` or `name+=` and the like, at the start of a `let` argument.
 _LET_TARGET = re.compile(r"\A([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\s*[-+*/%&|^<>]*=")
@@ -129,6 +132,8 @@ class _Options:
     httpie_requests: frozenset[str]
     #: Per head: the options that read a file into the request from an `@file` value.
     file_values: dict[str, frozenset[str]]
+    #: Per head: the options whose value is a cookie when it holds `=`, else a cookie file.
+    cookie_values: dict[str, frozenset[str]]
 
 
 def _options() -> _Options:
@@ -175,6 +180,10 @@ def _options() -> _Options:
         ),
         file_values={
             head: frozenset(lists.strings("egress", "url_data", "file_value_options", head))
+            for head in heads
+        },
+        cookie_values={
+            head: frozenset(lists.strings("egress", "url_data", "cookie_options", head))
             for head in heads
         },
     )
@@ -781,10 +790,14 @@ def shell_url_carries(command: str, requests: bool = True) -> tuple[UrlCarry, ..
             assigned = _Assignments(root, source, opts.fill, opts.opaque)
         host = None  # the request's host, for its query items and headers
         proxy_host = None  # the proxy's, for the credentials sent to it
+        #: Every URL's host, in order: the client sends its headers to each.
+        url_hosts: dict[str, None] = {}
         for k, u in enumerate([*urls, *proxies]):
             u_host, exps = _host_and_carried(
                 _parts(u, source), source, assigned, attached=u.start_byte in attached
             )
+            if k < len(urls):
+                url_hosts.setdefault(u_host)
             if host is None and k < len(urls):
                 host = u_host
             elif proxy_host is None and k >= len(urls):
@@ -801,26 +814,36 @@ def shell_url_carries(command: str, requests: bool = True) -> tuple[UrlCarry, ..
                 out.append(carry)
         # So do its other headers, cookies, user agent and credentials (the proxy's to the proxy), where a
         # credential variable is the request's key.
-        reading = opts.file_values.get(head, frozenset())
         if not requests:
             continue
-        for to, sent_items in ((host, sent), (proxy_host or "", proxy_sent)):
+        reading = opts.file_values.get(head, frozenset())
+        cookies = opts.cookie_values.get(head, frozenset())
+        for hosts, sent_items in (
+            (list(url_hosts) or [""], sent),
+            ([proxy_host or ""], proxy_sent),
+        ):
+            # What every value sends, read once and charged to each host it goes to.
+            exps = []
+            files: list[str] = []
             for item, opt in sent_items:
-                exps = [n for kind, n in _parts(item, source) if kind != "lit"]
-                files = _read_file(item, source, attached) if opt in reading else ()
-                carry = _carry(to, exps, source, assigned, keys=False, files=files)
-                if carry is not None:
-                    out.append(carry)
+                value = _option_value(item, source, attached)
+                if opt in cookies and not _COOKIE_PAIR.match(value):
+                    continue  # `-b jar.txt`, `-b "$JAR"`: a cookie file to read, not a cookie
+                exps += [n for kind, n in _parts(item, source) if kind != "lit"]
+                if opt in reading and value.startswith("@") and len(value) > 1:
+                    files.append(value[1:])
+            carry = _carry(_MARK, exps, source, assigned, keys=False, files=tuple(files))
+            if carry is not None:
+                out += [replace(carry, host=h) for h in hosts if not is_local_host(h)]
     return tuple(out)
 
 
-def _read_file(node: Any, source: bytes, attached: set[int]) -> tuple[str, ...]:
-    """The file an `@file` value reads into the request (`-H @f`, `--header=@f`, `-H@f`), as written."""
+def _option_value(node: Any, source: bytes, attached: set[int]) -> str:
+    """An option's value as written, without the option in front of it (`--header=…`, `-H…`) or its quotes."""
     text = _unquoted(node, source)
     if node.start_byte in attached or text.startswith("--"):
         text = _VALUE_PREFIX.sub("", text, count=1)
-    text = _unquoted_text(text)
-    return (text[1:],) if text.startswith("@") and len(text) > 1 else ()
+    return _unquoted_text(text)
 
 
 def _unquoted_text(text: str) -> str:
@@ -926,9 +949,14 @@ def web_header_carries(url: Any, headers: Any) -> tuple[UrlCarry, ...]:
     reads a URL): what each sends to the URL's host. A credential-shaped variable is the request's key and is left
     out. `headers` is a mapping, a list of `Name: value` strings or one such string."""
     if isinstance(headers, dict):
-        values = [v for v in headers.values() if isinstance(v, str)]
+        values = [str(k) for k in headers] + [v for v in headers.values() if isinstance(v, str)]
     elif isinstance(headers, list | tuple):
-        values = [v for v in headers if isinstance(v, str)]
+        values = []
+        for h in headers:
+            if isinstance(h, str):
+                values.append(h)
+            elif isinstance(h, dict):  # `{"name": …, "value": …}`
+                values += [v for v in h.values() if isinstance(v, str)]
     elif isinstance(headers, str):
         values = [headers]
     else:
@@ -951,7 +979,8 @@ def web_header_carries(url: Any, headers: Any) -> tuple[UrlCarry, ...]:
     out: list[UrlCarry] = []
     for value in values:
         commands = _WEB_COMMAND.search(value) is not None
-        names = {v.group(1) for v in _WEB_VARIABLE.finditer(value)}
+        # the opening `${NAME` alone: read to its `}` the pattern would scan the rest of the value from each one
+        names = {v.group(1) for v in _WEB_VARIABLE_OPEN.finditer(value)}
         rest = tuple(sorted(n for n in names if not _credential_name(n)))
         if commands or rest:
             out.append(UrlCarry(host=host, commands=commands, variables=rest, credentials=()))
