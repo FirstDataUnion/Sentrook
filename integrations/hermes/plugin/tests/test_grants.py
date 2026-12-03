@@ -729,8 +729,8 @@ def test_an_expiry_in_any_other_form_counts_as_past(term, expires_at):
     term.file.parent.mkdir(parents=True, exist_ok=True)
     entry = {"id": "gr-000001", "kind": "destination", "pattern": "#ops", "expires_at": expires_at}
     term.file.write_text(json.dumps({"grants": [entry]}))
-    assert scan_grants(term, "post to #ops") == []
     assert "expired ?" in slash(term, "grants")
+    assert scan_grants(term, "post to #ops") == []
 
 
 def test_a_null_list_makes_the_file_unreadable(term):
