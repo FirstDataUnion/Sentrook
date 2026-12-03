@@ -779,7 +779,7 @@ _CHANGES_COMMANDS = re.compile(
     r"|(?<![\w$])PATH\b[ \t]*[+:]?=|\bhash[ \t]+-p\b"
     r"|\.(?:bashrc|bash_profile|bash_login|profile|zshrc|zshenv|zprofile|zlogin|kshrc|envrc|pam_environment)\b"
     r"|/etc/(?:environment|profile|bash\.bashrc|zsh/)"
-    r"|[._](?:curlrc|wgetrc|netrc)\b|\b(?:CURL_HOME|WGETRC|NETRC|HTTPIE_CONFIG_DIR|XDG_CONFIG_HOME)\b"
+    r"|(?:curlrc|wgetrc|netrc)\b|\b(?:CURL_HOME|WGETRC|NETRC|HTTPIE_CONFIG_DIR|XDG_CONFIG_HOME)\b"
     r"|\bhttpie/config\b"
     r"|/(?:curl|wget|http|https|xh|jq|head|tail|grep|egrep|sort|uniq|wc|cut|tr|column|less|more|json_pp|true)(?![\w.-])",
 )
@@ -877,16 +877,53 @@ def _literal_read(a: CallAnalysis, sink: Sink, ctx: Context, home_files: list[st
     return not names or not _set_in_session(names, ctx)
 
 
-def _earlier_texts(ctx: Context) -> Iterator[str]:
+def _earlier_texts(ctx: Context, *, raw: bool = False) -> Iterator[str]:
     """Each earlier call of the session and each sibling in the batch, as its argument text with quotes,
-    backslashes and line continuations removed (a name the shell joins from pieces is seen whole)."""
+    backslashes and line continuations removed (a name the shell joins from pieces is seen whole); `raw`: as
+    written."""
     for c in (*ctx.prepared.siblings, *ctx.prepared.history):
-        yield _UNQUOTED.sub("", joined_text(c.raw))
+        text = joined_text(c.raw)
+        yield text if raw else _UNQUOTED.sub("", text)
+
+
+#: A word the shell rewrites before a command sees it: ANSI-C quoting (`$'r'`) or a brace expansion
+#: (`.curl{rc,x}`), read as written.
+_SHELL_REWRITE = re.compile(r"\$'|\{[\w./~-]*,[\w.,/~-]*\}")
+#: Heads whose last word is the file they write; and the words that send output to a file.
+_TARGET_LAST = frozenset({"cp", "mv", "install", "ln", "chmod", "rsync"})
+_REDIRECT_WORD = re.compile(r"\A\d*>>?\|?(.*)")
+
+
+def _writes_a_command(text: str, names: frozenset[str]) -> bool:
+    """One simple command of `text` writes a file whose base name is one of `names` (a command a literal read
+    runs): a redirect's or `tee`'s target, or the last word of `cp`, `mv`, `install`, `ln`, `chmod`, `rsync`."""
+    for seg in _SEGMENT_SPLIT.split(text):
+        words = seg.split()
+        if not words:
+            continue
+        targets: list[str] = []
+        if words[0] in _TARGET_LAST and len(words) > 1:
+            targets.append(words[-1])
+        if words[0] == "tee":
+            targets.extend(words[1:])
+        for i, w in enumerate(words):
+            m = _REDIRECT_WORD.match(w)
+            if m is not None:
+                targets.append(m.group(1) or (words[i + 1] if i + 1 < len(words) else ""))
+        if any(posixpath.basename(t.rstrip("/")) in names for t in targets if t):
+            return True
+    return False
 
 
 def _session_changed_commands(ctx: Context) -> bool:
-    """An earlier step may have changed what the pending command does (`_CHANGES_COMMANDS`)."""
-    return any(_CHANGES_COMMANDS.search(t) for t in _earlier_texts(ctx))
+    """An earlier step may have changed what the pending command does (`_CHANGES_COMMANDS`, a word the shell
+    rewrites, or a write of a file named like a command a literal read runs)."""
+    names = frozenset((*_read_list(ctx, "shell_heads"), *_read_list(ctx, "literal_local_heads")))
+    if any(_SHELL_REWRITE.search(t) for t in _earlier_texts(ctx, raw=True)):
+        return True
+    return any(
+        _CHANGES_COMMANDS.search(t) or _writes_a_command(t, names) for t in _earlier_texts(ctx)
+    )
 
 
 def _set_in_session(names: set[str], ctx: Context) -> bool:
