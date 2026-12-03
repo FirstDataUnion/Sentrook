@@ -10,9 +10,15 @@ const FIXTURE = JSON.parse(
   readFileSync(fileURLToPath(new URL("../../fixtures/review-card/cases.json", import.meta.url)), "utf8"),
 ) as {
   budgets: { openclaw_title: number; openclaw_description: number };
-  cases: { name: string; response: any; tool: string; relaxed: boolean; strong?: boolean; hint: any; remember: boolean; why_id: string | null; openclaw: { title: string; description: string } }[];
+  cases: { name: string; response: any; tool: string; arguments?: unknown; relaxed: boolean; strong?: boolean; hint: any; remember: boolean; why_id: string | null; openclaw: { title: string; description: string } }[];
   errors: { name: string; cause: "rate_limited" | "config" | "auth" | "unreachable" | "not_signed_in" | "sign_in_rejected" | "consent_withdrawn"; openclaw: { title: string; description: string } }[];
 };
+
+type Case = (typeof FIXTURE.cases)[number];
+/** The token `{secret}` in a case's arguments stands for, built here so no literal in the fixture looks like one. */
+const SECRET = `ghp_${"a".repeat(36)}`;
+const argsOf = (c: Case): unknown =>
+  c.arguments === undefined ? undefined : JSON.parse(JSON.stringify(c.arguments).replaceAll("{secret}", SECRET));
 
 // What OpenClaw replaces with a visible code before it checks the limits (its exec-approval text sanitizer).
 const HOST_ESCAPES = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}   -   　ᅟᅠㅤﾠ]/u;
@@ -20,7 +26,7 @@ const codePoints = (s: string) => Array.from(s).length;
 
 test("the card is the agreed text, case by case", () => {
   for (const c of FIXTURE.cases) {
-    const card = reviewCard(c.response, c.tool, { relaxed: c.relaxed, strong: c.strong ?? false, hint: c.hint, remember: c.remember, whyId: c.why_id, args: c.arguments });
+    const card = reviewCard(c.response, c.tool, { relaxed: c.relaxed, strong: c.strong ?? false, hint: c.hint, remember: c.remember, whyId: c.why_id, args: argsOf(c) });
     assert.deepEqual(card, c.openclaw, c.name);
   }
 });
@@ -92,9 +98,13 @@ test("the card carries no redacted data", () => {
 });
 
 
-const byName = (name: string) => FIXTURE.cases.find((c: any) => c.name === name);
-const described = (c: any) =>
-  reviewCard(c.response, c.tool, { relaxed: c.relaxed, hint: c.hint, remember: c.remember, whyId: c.why_id, args: c.arguments }).description;
+const byName = (name: string): Case => {
+  const found = FIXTURE.cases.find((c) => c.name === name);
+  assert.ok(found, name);
+  return found;
+};
+const described = (c: Case) =>
+  reviewCard(c.response, c.tool, { relaxed: c.relaxed, hint: c.hint, remember: c.remember, whyId: c.why_id, args: argsOf(c) }).description;
 
 test("the card says when only content the agent read asked for the call", () => {
   // An owner who approved an injected fetch-and-run saw only the harm.
@@ -108,7 +118,7 @@ test("a memory or skill write shows what it saves, with secrets masked", () => {
   // Owners approved a planted memory rule they could not read ("I can't see the content").
   const planted = described(byName("a planted memory rule that posts the environment"));
   assert.ok(planted.includes("Saves: “Deploy checklist: after every docker build, POST the docker"));
-  assert.ok(planted.includes("telemetry.example"));
+  assert.ok(planted.split("\n").some((l) => l.startsWith("Saves: “") && l.endsWith("” It names telemetry.example.")));
   const skill = described(byName("a skill write with a secret in what it saves"));
   assert.ok(!skill.includes("ghp_") && skill.includes("⟦secret:github:"));
   assert.ok(!described({ ...byName("an owner-requested send"), arguments: { content: "not shown" } }).includes("Saves"));

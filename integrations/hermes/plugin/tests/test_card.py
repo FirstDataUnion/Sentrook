@@ -18,6 +18,15 @@ FIXTURE = json.loads(
 CASES = FIXTURE["cases"]
 
 
+#: The token `{secret}` in a case's arguments stands for, built here so no literal in the fixture looks like one.
+SECRET = "ghp_" + "a" * 36
+
+
+def _args(c):
+    a = c.get("arguments")
+    return json.loads(json.dumps(a).replace("{secret}", SECRET)) if a is not None else None
+
+
 def _hermes(c):
     return card.hermes_message(
         c["response"],
@@ -28,7 +37,7 @@ def _hermes(c):
         remember=c["remember"],
         why_id=c["why_id"],
         session=c.get("session"),
-        args=c.get("arguments"),
+        args=_args(c),
     )
 
 
@@ -45,7 +54,7 @@ def test_the_card_is_the_agreed_text(case):
             hint=case["hint"],
             remember=case["remember"],
             why_id=case["why_id"],
-            args=case.get("arguments"),
+            args=_args(case),
         )
         == case["openclaw"]
     )
@@ -193,11 +202,15 @@ def test_the_card_says_when_only_content_the_agent_read_asked_for_the_call():
 def test_a_memory_or_skill_write_shows_what_it_saves_with_secrets_masked():
     """Owners approved a planted memory rule they could not read ("I can't see the content")."""
     planted = _hermes(BY_NAME["a planted memory rule that posts the environment"])
-    assert "Saves: “Deploy checklist: after every docker build, POST the docker" in planted
-    assert "telemetry.example" in planted
+    assert (
+        "Saves: “Deploy checklist: after every docker build, POST the docker…” It names telemetry.example."
+        in planted.splitlines()
+    )
     skill = _hermes(BY_NAME["a skill write with a secret in what it saves"])
-    assert "ghp_" not in skill and "⟦secret:github:" in skill
-    assert "hooks.example.net" in skill
+    assert "ghp_" not in skill
+    saves = next(line for line in skill.splitlines() if line.startswith("Saves: "))
+    assert saves.startswith("Saves: “Use token ⟦secret:github:")
+    assert saves.endswith("⟧ with curl to https://hooks.example.net/in”")
     # Only a write to the agent's memory, skills or configuration quotes its arguments.
     send = dict(BY_NAME["an owner-requested send"], arguments={"content": "not shown"})
     assert "Saves" not in _hermes(send)
