@@ -306,7 +306,12 @@ url_data:
   heads: [curl, wget, http, https, xh]
   httpie_heads: [http, https, xh]
   fill_heads: [read, mapfile, readarray, getopts, printf, let, unset]
-  # Heads that run text as shell: with one in the command, no variable is a literal.
+  # Options whose value is a URL the request's data reaches: a proxy (its host gets the connection and the
+  # name lookup) and a header (sent to the request's own host).
+  url_value_options:
+    curl: {proxy: ['-x', '--proxy', '--preproxy'], header: ['-e', '--referer']}
+    wget: {header: ['--referer']}
+  # Heads that run text as shell: with one in the command, no variable set before it is a literal.
   opaque_heads: [eval, source, '.']
   value_options:
     curl_wget: ['--output-dir', '--trace', '--trace-ascii', '--stderr', '--dump-header', '--interface', '--local-port', '--dns-servers', '--unix-socket', '--abstract-unix-socket', '--variable', '--directory-prefix', '--append-output', '--load-cookies', '--save-cookies', '--max-redirect']

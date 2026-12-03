@@ -53,6 +53,10 @@ _ARITHMETIC_NODES = frozenset({"arithmetic_expansion"})
 _EXPANSION_NODES = _COMMAND_NODES | _VARIABLE_NODES | _ARITHMETIC_NODES
 #: Value nodes that are text as written.
 _LITERAL_NODES = frozenset({"word", "number", "raw_string", "ansi_c_string", "brace_expression"})
+#: Nodes whose body may run again, or later than it is written: loops and function definitions.
+_REPEATING = frozenset(
+    {"for_statement", "c_style_for_statement", "while_statement", "function_definition"}
+)
 #: Arithmetic operators that set a variable.
 _ARITH_ASSIGN = frozenset({"=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "^=", "|="})
 #: A glob in a loop's word list.
@@ -61,6 +65,8 @@ _GLOB = re.compile(r"[*?\[]")
 _MARK = "\x00"
 _SCHEME = re.compile(r"\A[A-Za-z][A-Za-z0-9+.-]*://")
 _SCHEME_HTTP = re.compile(r"\Ahttps?://", re.IGNORECASE)
+#: An option written in front of its value: `--url=`, `--proxy=`, or short letters before a scheme (`-sxhttp://`).
+_OPTION_PREFIX = re.compile(r"\A(?:--[\w-]+=|-[A-Za-z]+(?=[A-Za-z][A-Za-z0-9+.-]*://))")
 _IDENT = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 #: A web tool's URL: a command substitution or a braced variable.
 _WEB_COMMAND = re.compile(r"\$\(|<\(")
@@ -105,6 +111,8 @@ class _Options:
     httpie_values: frozenset[str]
     fill: frozenset[str]
     opaque: frozenset[str]
+    #: Per head: option -> "proxy" or "header", for the options whose value is a URL the data reaches.
+    url_values: dict[str, dict[str, str]]
 
 
 def _options() -> _Options:
@@ -129,6 +137,14 @@ def _options() -> _Options:
         httpie_values=frozenset(lists.strings("egress", "url_data", "value_options", "httpie")),
         fill=frozenset(lists.strings("egress", "url_data", "fill_heads")),
         opaque=frozenset(lists.strings("egress", "url_data", "opaque_heads")),
+        url_values={
+            head: {
+                opt: kind
+                for kind in ("proxy", "header")
+                for opt in lists.strings("egress", "url_data", "url_value_options", head, kind)
+            }
+            for head in heads
+        },
     )
 
 
@@ -163,19 +179,14 @@ def _variables_in(node: Any, source: bytes, arith: bool = False) -> tuple[set[st
     down the walk, so the walk is linear in the node."""
     names: set[str] = set()
     commands = False
-    stack = [(node, arith)]
+    stack = [(node, arith, False)]
     while stack:
-        n, inside = stack.pop()
+        n, inside, indirect = stack.pop()
         t = n.type
         if t in _COMMAND_NODES or t == "ERROR":
             commands = True
             continue
         if t in ("variable_name", "special_variable_name"):
-            indirect = (
-                n.parent is not None
-                and n.parent.type == "expansion"
-                and any(c.type == "!" for c in n.parent.children)
-            )
             # `${!R}` reads the variable R names: never a literal
             names.add(("!" if indirect else "") + _text(n, source))
         elif t == "word" and inside and _IDENT.match(_text(n, source)):
@@ -184,7 +195,8 @@ def _variables_in(node: Any, source: bytes, arith: bool = False) -> tuple[set[st
             inside = True
         elif t in ("string", "concatenation", "command"):
             inside = False
-        stack.extend((c, inside) for c in n.children)
+        pointed = t == "expansion" and any(c.type == "!" for c in n.children)
+        stack.extend((c, inside, pointed) for c in n.children)
     return names, commands
 
 
@@ -216,12 +228,16 @@ class _Assignments:
         #: set before it may have been set again from anything.
         self.opaque_end = -1
         # One walk, with whether the node is inside arithmetic carried down (not looked up).
-        stack = [(root, False)]
+        #: The whole command's end: text run as shell inside a loop or function may run after anything.
+        self._end = len(source)
+        # One walk, with the parent's type, whether the node is inside arithmetic and whether inside a loop or
+        # function body carried down (`.parent` costs the node's depth).
+        stack: list[tuple[Any, bool, str, bool]] = [(root, False, "", False)]
         while stack:
-            n, arith = stack.pop()
+            n, arith, parent, repeats = stack.pop()
             t = n.type
             if t == "variable_assignment":
-                if n.parent is None or n.parent.type != "command":
+                if parent != "command":
                     self._assignment(n, source)  # `X=1 curl …$X` sets curl's environment, not `$X`
             elif t == "expansion" and any(c.type in ("=", ":=") for c in n.children):
                 for c in n.children:
@@ -236,7 +252,7 @@ class _Assignments:
             elif t == "declaration_command":
                 self._declaration(n, source)
             elif t == "command":
-                self._command(n, source, fill_heads, opaque_heads)
+                self._command(n, source, fill_heads, opaque_heads, repeats)
             if not arith:
                 for part in _arithmetic_roots(n):
                     self._arithmetic(part, source)
@@ -247,7 +263,8 @@ class _Assignments:
             )
             if t in ("command_substitution", "command", "do_group"):
                 inside = False
-            stack.extend((c, inside) for c in n.children)
+            again = repeats or t in _REPEATING
+            stack.extend((c, inside, t, again) for c in n.children)
         self.literal = self._resolve()
 
     def _add(self, name: str, literal: bool, reads: set[str], node: Any) -> None:
@@ -296,9 +313,12 @@ class _Assignments:
                 if target is not None:
                     targets.append((_text(target, source), n))
             stack.extend(children)
+        # The targets read one name standing for the whole expression, so a long list of them stays linear.
+        whole = f"(({root.start_byte}"
+        self._add(whole, not commands, set() if commands else names, root)
         for name, n in targets:
             if _IDENT.match(name):
-                self._add(name, not commands, set() if commands else names - {name}, n)
+                self._add(name, not commands, set() if commands else {whole}, n)
 
     def _for(self, node: Any, source: bytes) -> None:
         var = node.child_by_field_name("variable")
@@ -349,7 +369,12 @@ class _Assignments:
             self.opaque_end = max(self.opaque_end, node.end_byte)
 
     def _command(
-        self, node: Any, source: bytes, fill_heads: frozenset[str], opaque_heads: frozenset[str]
+        self,
+        node: Any,
+        source: bytes,
+        fill_heads: frozenset[str],
+        opaque_heads: frozenset[str],
+        repeats: bool,
     ) -> None:
         name = node.child_by_field_name("name")
         if name is None:
@@ -361,7 +386,8 @@ class _Assignments:
         while head in ("command", "builtin") and rest:  # `command eval …`, `builtin source …`
             head, rest = rest[0].rsplit("/", 1)[-1], rest[1:]
         if head in opaque_heads:
-            self.opaque_end = max(self.opaque_end, node.end_byte)
+            # in a loop or function it may run after any line of the command
+            self.opaque_end = max(self.opaque_end, self._end if repeats else node.end_byte)
         if head not in fill_heads:
             return
         for word in rest:
@@ -419,14 +445,15 @@ class _Assignments:
 
 
 def _parts(node: Any, source: bytes) -> list[tuple[str, Any]]:
-    """The argument as literal text and expansions, in order: ("lit", text) or ("exp", node)."""
+    """The argument as literal text and expansions, in order: ("lit", text), ("exp", node), or ("qexp", node)
+    for an expansion inside double quotes."""
     out: list[tuple[str, Any]] = []
     if node.type in _EXPANSION_NODES:
         return [("exp", node)]
     if node.type == "string":
         for c in node.children:
             if c.type in _EXPANSION_NODES:
-                out.append(("exp", c))
+                out.append(("qexp", c))
             elif c.type != '"':
                 out.append(("lit", _text(c, source)))
         return out
@@ -442,10 +469,13 @@ def _host_and_carried(
 ) -> tuple[str, list[Any]]:
     """The URL's host (empty when computed) and the expansions it carries: all but a variable that makes up
     the whole host or the port, when the command did not set it from data (`_names_a_place`)."""
-    if parts and parts[0][0] == "lit" and parts[0][1].startswith("--url="):
-        parts = [("lit", parts[0][1][len("--url=") :]), *parts[1:]]
+    if parts and parts[0][0] == "lit":
+        # `--url=…`, `--proxy=…`, `-xhttp://…`: the value only
+        lead = _OPTION_PREFIX.sub("", parts[0][1], count=1)
+        parts = [("lit", lead), *parts[1:]]
     flat = "".join(text if kind == "lit" else _MARK for kind, text in parts)
-    exps = [n for kind, n in parts if kind == "exp"]
+    exps = [n for kind, n in parts if kind != "lit"]
+    quoted = [kind == "qexp" for kind, _ in parts if kind != "lit"]
     m = _SCHEME.match(flat)
     start = m.end() if m else 0
     end = start
@@ -468,7 +498,7 @@ def _host_and_carried(
     keep = [
         e
         for i, e in enumerate(exps)
-        if (i < sent or e.parent is None or e.parent.type != "string")
+        if (i < sent or not quoted[i])
         and (i not in place or not _names_a_place(e, source, assigned))
     ]
     if _MARK in host:
@@ -507,12 +537,24 @@ def _carry(host: str, exps: list[Any], source: bytes, assigned: _Assignments) ->
 
 
 def _url_operands(
-    head: str, args: list[Any], source: bytes, short: frozenset[str], value_long: frozenset[str]
-) -> tuple[list[Any], set[int]]:
-    """The arguments of a curl or wget command that are URLs (its operands and `--url`), and where the values
-    of its other options start."""
+    args: list[Any],
+    source: bytes,
+    short: frozenset[str],
+    value_long: frozenset[str],
+    url_values: dict[str, str],
+) -> tuple[list[Any], set[int], set[int]]:
+    """The arguments of a curl or wget command that are URLs (its operands, `--url`, and the values of the
+    options in `url_values`: a proxy, a referer), where the values of its other options start, and which URLs
+    are a header's (the data reaches the request's own host)."""
     out: list[Any] = []
     values: set[int] = set()
+    headers: set[int] = set()
+
+    def take(node: Any, opt: str) -> None:
+        out.append(node)
+        if url_values.get(opt) == "header":
+            headers.add(node.start_byte)
+
     i = 0
     while i < len(args):
         text = _unquoted(args[i], source)
@@ -521,28 +563,30 @@ def _url_operands(
             break
         if text.startswith("--"):
             opt, eq, _ = text.partition("=")
-            if opt == "--url":
+            if opt == "--url" or opt in url_values:
                 if eq:
-                    out.append(args[i])
+                    take(args[i], opt)
                 elif i + 1 < len(args):
-                    out.append(args[i + 1])
-            if not eq and opt in value_long and opt != "--url" and i + 1 < len(args):
+                    take(args[i + 1], opt)
+            elif not eq and opt in value_long and i + 1 < len(args):
                 values.add(args[i + 1].start_byte)
             i += 1 if eq or opt not in value_long else 2
             continue
         if text.startswith("-") and len(text) > 1:
-            step = 1
+            step, letter = 1, ""
             for j, ch in enumerate(text[1:]):
                 if ch in short:
-                    step = 1 if text[j + 2 :] else 2
+                    step, letter = (1 if text[j + 2 :] else 2), ch
                     break
-            if step == 2 and i + 1 < len(args):
+            if letter and f"-{letter}" in url_values:
+                take(args[i] if step == 1 else args[min(i + 1, len(args) - 1)], f"-{letter}")
+            elif step == 2 and i + 1 < len(args):
                 values.add(args[i + 1].start_byte)
             i += step
             continue
         out.append(args[i])
         i += 1
-    return out, values
+    return out, values, headers
 
 
 def _httpie_parts(
@@ -612,9 +656,12 @@ def shell_url_carries(command: str) -> tuple[UrlCarry, ...]:
         args = args[len(args) - len(rest) :]
         if head in opts.httpie:
             url, items, values = _httpie_parts(args, source, opts.httpie_values)
+            headers = set()
             urls = [url] if url is not None else []
         else:
-            urls, values = _url_operands(head, args, source, opts.short[head], opts.long)
+            urls, values, headers = _url_operands(
+                args, source, opts.short[head], opts.long, opts.url_values.get(head, {})
+            )
             items = []
         # A word written as a URL is one (`http --unknown v https://…` reads `v` as the URL), unless it is the
         # value of an option known to take one (`-e`, `-x`).
@@ -630,11 +677,13 @@ def shell_url_carries(command: str) -> tuple[UrlCarry, ...]:
         host = ""
         for u in urls:
             host, exps = _host_and_carried(_parts(u, source), source, assigned)
+            if u.start_byte in headers:
+                host = ""  # a referer's data goes to the request's own host
             carry = _carry(host, exps, source, assigned)
             if carry is not None:
                 out.append(carry)
         for item in items:
-            exps = [n for kind, n in _parts(item, source) if kind == "exp"]
+            exps = [n for kind, n in _parts(item, source) if kind != "lit"]
             carry = _carry(host, exps, source, assigned)
             if carry is not None:
                 out.append(carry)
