@@ -1090,7 +1090,7 @@ _LOOKING = set(
 #: A fetch that carries data out (a form, an upload, a request body, a query string, a substitution) is not only
 #: looking.
 _SENDS = re.compile(
-    r"\s(-d|--data\S*|-F|--form\S*|-T|--upload-file|-X\s*(POST|PUT|PATCH))\b|\$\(|`|\bsed\s+-i|\?\S*="
+    r"\s(-d|--data(?:-\w+)?|-F|--form(?:-string)?|-T|--upload-file|-X\s*(POST|PUT|PATCH))\b|\$\(|`|\bsed\s+-i|\?\S*="
 )
 
 
@@ -1133,6 +1133,10 @@ def _looks(words: list[str]) -> bool:
     words = [w for w in words if w]
     if not words:
         return True
+    if words[0] in ("do", "then", "else", "elif", "while", "until", "if", "!"):
+        return _looks(words[1:])  # a loop or branch body is judged by its command
+    if words[0] in ("for", "done", "fi", "esac", "case"):
+        return True  # loop and branch syntax runs nothing itself
     tool = os.path.basename(words[0])
     if tool in _LOOKING:
         return True
