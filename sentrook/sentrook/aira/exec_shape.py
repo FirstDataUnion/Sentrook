@@ -94,7 +94,13 @@ WRAPPER_VALUE_FLAGS: dict[str, frozenset[str]] = {
     "timeout": frozenset({"-s", "--signal", "-k", "--kill-after"}),
     "nice": frozenset({"-n", "--adjustment"}),
     "stdbuf": frozenset({"-i", "-o", "-e"}),
-    "xargs": frozenset({"-n", "-P", "-I", "-d", "-s", "-a", "-E", "-L"}),
+    "xargs": frozenset(
+        {
+            *("-n", "-P", "-I", "-d", "-s", "-a", "-E", "-L"),
+            *("--arg-file", "--delimiter", "--max-args", "--max-lines", "--max-procs"),
+            *("--max-chars", "--process-slot-var"),
+        }
+    ),
     # GNU parallel runs its command once per input (`... | parallel curl "https://h/{}"`).
     "parallel": frozenset(
         {
@@ -260,6 +266,8 @@ class ExecSegment:
     redirects: list[str] = field(default_factory=list)
     #: Wrappers stripped from this segment and whether one of them elevates.
     wrappers: list[str] = field(default_factory=list)
+    #: The words of those wrappers as written, options included (`xargs -a f` for `xargs -a f sh -c`).
+    wrapper_args: list[str] = field(default_factory=list)
     env_assignments: list[str] = field(default_factory=list)
     #: What the segment reads on stdin from a redirect: files (`< path`) and heredoc bodies (`<<EOF`).
     #: A shell or interpreter that takes its program from stdin runs these.
@@ -632,6 +640,7 @@ def _structure(command: str, depth: int, budget: list[int]) -> _Structure | None
                 positional=positional,
                 redirects=list(raw.redirects),
                 wrappers=list(stripped),
+                wrapper_args=_wrapper_words(raw.head, raw.argv, argv) if stripped else [],
                 env_assignments=[*raw.assignments, *wrapped_assignments],
                 stdin_files=list(raw.stdin_files),
                 heredocs=list(raw.heredocs),
@@ -1138,6 +1147,15 @@ def _peel(
         unknown,
         [w for _, w in items] if words is not None else [],
     )
+
+
+def _wrapper_words(head: str, raw_argv: list[str], argv: list[str]) -> list[str]:
+    """The wrapper words in front of a peeled command (`xargs -a f` for `xargs -a f sh -c`): the
+    written words before it, when its arguments are the last written words. A wrapper that splits a
+    string into the command (`env -S '…'`, `flock -c`) leaves none."""
+    words = [head, *raw_argv]
+    cut = len(words) - len(argv) - 1
+    return words[:cut] if cut >= 0 and words[cut + 1 :] == argv else []
 
 
 def _split_words(value: str) -> list[str]:
