@@ -406,7 +406,8 @@ If Sentrook blocks your own setup work, snooze for the duration: while a snooze 
 asks you instead of stopping. This is beta behaviour, and there are two kinds of prompt:
 
 - A block the scanner marks as having no clear attack signal (you asked in the chat, nothing came from content the
-  agent read, no known-bad or look-alike entity, no retry of a call you denied, no credential leaving for a
+  agent read, no known-bad or look-alike entity, no retry of a call you denied (unless you asked for it again in a
+  later message), no credential leaving for a
   destination you have not named or granted, no floor, and the scan was complete) becomes an approval prompt that
   says "Would be blocked, but a snooze is on." If you answer **Session** or **Always**, the same action (same tool,
   source and destination) goes through without asking until that snooze ends; a new snooze asks again.
@@ -572,6 +573,14 @@ instead of blocking it, and a snooze never skips that review.
 
 A snooze can turn a block on your own setup work into a question; see the snooze paragraph under
 [Commands](#commands).
+
+If you say no to a call, or Sentrook blocks it, and then in a later message of your own in a chat you attend you ask
+for it again (for example "that was a mis-tap, set it up again"), Sentrook asks you about the retry instead of
+blocking it, so you can approve it. This needs the scanner to read the call as following from what you asked, and
+nothing else about the call to be a strong warning sign (content the agent read, a known-bad or look-alike address,
+sensitive data leaving, a floor); a call that would be blocked anyway stays blocked. A retry in the same turn as the
+refusal, one the agent or content it read asks for, or one asked for on email, SMS, IRC or ntfy (where anyone can send
+as you) is still blocked.
 
 When a call is blocked the agent is told it was a security block, given a broad category (for example "it reads or
 sends sensitive data"), and asked not to retry it or work around it unless you tell it to, and to check with you. It

