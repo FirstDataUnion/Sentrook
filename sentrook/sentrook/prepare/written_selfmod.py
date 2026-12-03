@@ -680,14 +680,9 @@ def _tool_texts(call: CanonicalCall, lists: Lists) -> list[WrittenText]:
 #: Host persistence commands whose input is a cron table or a unit (read as shell).
 _HOST_JOB_CLI = re.compile(r"\b(?:crontab|systemctl|launchctl|at|batch)\b")
 #: A cron table read from standard input (`... | crontab -`, `crontab - <<EOF`, `crontab <<EOF`, `crontab <<< '…'`).
-_CRONTAB_STDIN = re.compile(
-    r"\|\s*(?:sudo\s+)?crontab\b|\bcrontab\s+-(?=\s|$|[;&|)])"
-    r"|\bcrontab(?:\s+-u\s*[^\s;&|<>]+)?\s*<<<"
-)
-#: `crontab` (with `-u USER`, `-` or neither) right before a heredoc's `<<`: the heredoc is the table it installs.
-_CRONTAB_BEFORE_HEREDOC = re.compile(r"\bcrontab(?:\s+-u\s*[^\s;&|<>]+)?(?:\s+--?)?\s*\Z")
-#: How far before a heredoc `_CRONTAB_BEFORE_HEREDOC` looks.
-_CRONTAB_LOOKBACK = 200
+_CRONTAB_STDIN = re.compile(r"\|\s*(?:sudo\s+)?crontab\b|\bcrontab\s+-(?=\s|$|[;&|)])")
+#: A `crontab` fed a heredoc or here-string, worth asking the parse about (`exec_shape.crontab_reads_input`).
+_CRONTAB_FED_HINT = re.compile(r"\bcrontab\b[^\n]*<<")
 #: The host's own job commands, whose quoted text is the job's prompt or message (read as instructions).
 _AGENT_JOB_CLI = re.compile(
     r"\b(?:openclaw|hermes)\s+(?:cron|automations?|schedules?|jobs?|heartbeats?|hooks?)\s+"
@@ -1221,6 +1216,17 @@ def _exec_texts(
     return routes + _exec_written(command, home=home, workspace_root=workspace_root, lists=lists)
 
 
+def _crontab_fed(command: str) -> bool:
+    """The command runs `crontab` with a heredoc or here-string as the table it installs (`crontab <<EOF`,
+    `crontab - <<< '…'`), by the parse: `crontab` the command, not a word of another (`grep crontab <<EOF`)."""
+    if not _CRONTAB_FED_HINT.search(command):
+        return False
+    from ..aira.exec_shape import crontab_reads_input, derive_exec_shape
+
+    shape = derive_exec_shape(command, load_lists().path_groups)
+    return any(crontab_reads_input(s) for s in shape.segments)
+
+
 def _exec_written(
     command: str, *, home: str | None, workspace_root: str | None, lists: Lists
 ) -> list[WrittenText]:
@@ -1234,10 +1240,7 @@ def _exec_written(
     elif (
         ("selfmod.scheduler" in cli and _HOST_JOB_CLI.search(rest))
         or _CRONTAB_STDIN.search(rest)
-        or any(
-            _CRONTAB_BEFORE_HEREDOC.search(command, max(0, start - _CRONTAB_LOOKBACK), start)
-            for start, _, _ in _heredocs(command)
-        )
+        or _crontab_fed(command)
     ):
         form = Form.SHELL
     host_run = True

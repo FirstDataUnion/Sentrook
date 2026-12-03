@@ -928,16 +928,19 @@ def _collect_commands(
             _collect_commands(
                 body, source, out, top=top and body.type in ("command", "list", "pipeline")
             )
-            if body.type == "command" and len(out) > before:
-                # tree-sitter drops a last `-` operand before a redirect (`crontab - <<EOF`, `cat - 2>/dev/null`).
+            last = body if body.type == "command" else _list_last(body)
+            if last is not None and last.type == "command" and len(out) > before:
+                # tree-sitter drops a last `-` operand before a redirect (`crontab - <<EOF`, `cat - 2>/dev/null`,
+                # `cd /tmp && crontab - <<EOF`).
                 first = next((c for c in node.children if c.type.endswith("_redirect")), None)
-                if first is not None and first.start_byte > body.end_byte:
+                owner = next((r for r in out[before:] if r.start == last.start_byte), None)
+                if owner is not None and first is not None and first.start_byte > last.end_byte:
                     gap = (
-                        source[body.end_byte : first.start_byte].decode("utf-8", "replace").split()
+                        source[last.end_byte : first.start_byte].decode("utf-8", "replace").split()
                     )
                     if gap and all(_DROPPED_OPERAND.fullmatch(w) for w in gap):
-                        out[before].argv.extend(gap)
-                        out[before].words.extend(gap)
+                        owner.argv.extend(gap)
+                        owner.words.extend(gap)
             if targets and len(out) > before:
                 out[-1].redirects.extend(targets)
             if glued_fd and len(out) > before and out[-1].argv[-1:] == ["0"]:
@@ -1472,6 +1475,25 @@ def _changes_shell_state(root: Any) -> bool:
     return False
 
 
+def crontab_reads_input(seg: ExecSegment) -> bool:
+    """`crontab` fed a heredoc, here-string or file on standard input, with no operand but `-` and no option but
+    `-u USER`: it installs the table it reads."""
+    if seg.head != "crontab" or not seg.stdin:
+        return False
+    words = list(seg.argv)
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if w == "-u":
+            i += 2
+            continue
+        if w.startswith("-u") or w in ("-", "--"):
+            i += 1
+            continue
+        return False
+    return True
+
+
 def _derive_pipelines(node: Any, source: bytes, index_by_start: dict[int, int]) -> list[list[int]]:
     """Each pipeline as the segment indices of its stages, in order.
 
@@ -1490,11 +1512,14 @@ def _derive_pipelines(node: Any, source: bytes, index_by_start: dict[int, int]) 
                 found = [f for f in found if f.start in index_by_start]
                 if not found:
                     continue
-                if _list_stage(stage) and len(found) > 1:
+                last = _list_last(stage)
+                if last is not None and len(found) > 1:
+                    # The last element's own command (not one in a substitution inside it, collected after it).
+                    tail = [f for f in found if f.start >= last.start_byte]
                     stages.append(index_by_start[found[0].start])
                     if len(stages) >= 2:
                         pipelines.append(stages)
-                    stages = [index_by_start[found[-1].start]]
+                    stages = [index_by_start[tail[0].start]] if tail else []
                     continue
                 stages.append(index_by_start[found[0].start])
             if len(stages) >= 2:
@@ -1506,14 +1531,19 @@ def _derive_pipelines(node: Any, source: bytes, index_by_start: dict[int, int]) 
     return pipelines
 
 
-def _list_stage(node: Any) -> bool:
-    """A pipeline stage that is a list of commands (`a && b`, `a; b`), bare or under a redirect."""
-    if node.type == "list":
-        return True
-    if node.type != "redirected_statement":
-        return False
-    bodies = [c for c in node.children if c.is_named and not c.type.endswith("_redirect")]
-    return len(bodies) == 1 and bodies[0].type == "list"
+def _list_last(node: Any) -> Any | None:
+    """For a list of commands (`a && b`, `a; b`), bare or under a redirect, its last element (descending into a
+    nested list); None for anything else."""
+    if node.type == "redirected_statement":
+        bodies = [c for c in node.children if c.is_named and not c.type.endswith("_redirect")]
+        if len(bodies) != 1:
+            return None
+        node = bodies[0]
+    if node.type != "list":
+        return None
+    while node.type == "list" and node.named_children:
+        node = node.named_children[-1]
+    return node
 
 
 def _first_head(node: Any, source: bytes) -> str:
