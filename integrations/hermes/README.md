@@ -486,7 +486,9 @@ The agent has a second tool, `sentrook_propose_setup`, which the setup skill use
 the agent (a service, a folder, a key name, a channel a job posts to, a group chat or person you know) to your `/sentrook setup` list, up to 20 items
 at a time, each with a short reason. It sets nothing: you read each item on the list in Sentrook's words and set it
 with the list's code. Each item must be one `/sentrook grant ... --persistent` or `/sentrook bind add` would accept;
-the agent is told which it did not add and why. It never takes settings, attended platforms or grants for one
+the agent is told which it did not add and why. A file item on a file agents follow as instructions (such as
+`AGENTS.md` or `CLAUDE.md`) is added, but the agent is told that a folder item for the folder that holds it is what
+keeps reading it from counting as outside content, so it can offer you that instead. It never takes settings, attended platforms or grants for one
 session, a destination's wildcard may only be `*.` and one registrable domain (such as `*.example.com`, never `*`
 or `*.com`), and a key is named, never its value (a name shaped like a key itself is refused). The agent hears only how many items were added and to ask you to open
 `/sentrook setup`: never the list, its warnings or its code. A proposal is kept in `proposals.json` in the plugin's

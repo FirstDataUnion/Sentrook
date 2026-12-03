@@ -6,6 +6,10 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- When your agent follows instructions from a file in a folder you write (an `AGENTS.md`, a job note), the setup skill
+  now has it propose a trusted folder for that folder rather than a file read grant on the file, which did not stop
+  reading it counting as outside content. If the agent still proposes a file grant on such a file, the proposal tool
+  adds it and tells the agent a folder item is what it wants; you decide.
 - A destination grant written with a port or as a URL, such as `homeassistant.home.arpa:8123` or
   `http://homeassistant.home.arpa:8123/`, covered nothing: Sentrook reads a call's host without its port. `/sentrook grant` and
   the agent's setup proposals now store the host alone (`homeassistant.home.arpa`, which covers it on every port) and
