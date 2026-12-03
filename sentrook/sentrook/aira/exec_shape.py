@@ -171,6 +171,10 @@ class ExecSegment:
     #: Wrappers stripped from this segment and whether one of them elevates.
     wrappers: list[str] = field(default_factory=list)
     env_assignments: list[str] = field(default_factory=list)
+    #: What the segment reads on stdin from a redirect: files (`< path`) and heredoc bodies (`<<EOF`).
+    #: A shell or interpreter that takes its program from stdin runs these.
+    stdin_files: list[str] = field(default_factory=list)
+    heredocs: list[str] = field(default_factory=list)
 
     @property
     def privileged(self) -> bool:
@@ -393,6 +397,8 @@ def derive_exec_shape(
                 redirects=list(raw.redirects),
                 wrappers=list(stripped),
                 env_assignments=[*raw.assignments, *wrapped_assignments],
+                stdin_files=list(raw.stdin_files),
+                heredocs=list(raw.heredocs),
             )
         )
         shape.heads.append(head)
@@ -435,6 +441,8 @@ class _RawSegment:
     assignments: list[str]
     redirects: list[str]
     start: int
+    stdin_files: list[str] = field(default_factory=list)
+    heredocs: list[str] = field(default_factory=list)
 
 
 def _collect_commands(
@@ -444,18 +452,28 @@ def _collect_commands(
 
     `assignments` is the `KEY=VALUE` prefix (its own tree-sitter node type, see `env_assignments`).
     A `redirected_statement` wraps its body with the redirects as siblings; the write targets are
-    attached to the last simple command of the body.
+    attached to the last simple command of the body, and what it reads on stdin (`< path`, a heredoc
+    body) to every simple command of the body.
     """
     if node.type == "redirected_statement":
         targets: list[str] = []
+        stdin_files: list[str] = []
+        heredocs: list[str] = []
         body = None
         for child in node.children:
             if child.type == "file_redirect":
                 target = _write_target(child, source)
                 if target is not None:
                     targets.append(target)
+                read = _read_source(child, source)
+                if read is not None:
+                    stdin_files.append(read)
             elif child.type == "heredoc_redirect":
-                continue
+                heredocs.extend(
+                    source[c.start_byte : c.end_byte].decode("utf-8", "replace")
+                    for c in child.children
+                    if c.type == "heredoc_body"
+                )
             elif body is None and child.is_named:
                 body = child
         if body is not None:
@@ -463,6 +481,9 @@ def _collect_commands(
             _collect_commands(body, source, out)
             if targets and len(out) > before:
                 out[-1].redirects.extend(targets)
+            for raw in out[before:]:
+                raw.stdin_files.extend(stdin_files)
+                raw.heredocs.extend(heredocs)
         return
     if node.type == "command":
         head = ""
@@ -573,6 +594,18 @@ def _derive_sinks(node: Any, source: bytes) -> tuple[list[str], list[str]]:
 
     walk(node)
     return _dedupe(sinks), _dedupe(targets)
+
+
+def _read_source(node: Any, source: bytes) -> str | None:
+    """The path a ``file_redirect`` feeds to stdin (`< path`, `0< path`), or None."""
+    children = [c for c in node.children if c.type != "file_descriptor"]
+    if len(children) < 2 or source[children[0].start_byte : children[0].end_byte].strip() != b"<":
+        return None
+    descriptor = [c for c in node.children if c.type == "file_descriptor"]
+    if descriptor and source[descriptor[0].start_byte : descriptor[0].end_byte].strip() != b"0":
+        return None
+    text = source[children[1].start_byte : children[1].end_byte].decode("utf-8", "replace")
+    return _unquote(text.strip()) or None
 
 
 def _write_target(node: Any, source: bytes) -> str | None:
