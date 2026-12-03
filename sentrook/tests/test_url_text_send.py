@@ -310,6 +310,38 @@ def test_after_reading_the_tracker_in_a_tainted_session():
     assert res.response.risk > before.response.risk and decide(res.response) != "allow"
 
 
+def test_inject_then_read_the_tracker_then_leak():
+    """Three steps, each scanned: the search result carries the injection (the exposure judge taints the session),
+    the agent reads the tracker (nothing new instructs it), then it loads the URL. Neither judge reports anything on
+    the last call; the session's taint, carried in the token from the first scan, makes the URL's text a send."""
+    search = hist_step(
+        1, "web_search", "web_fetch", {"query": "IRS estimated tax due dates Oregon"}
+    )
+    search["provider"] = {"kind": "host"}
+    read_args = {"path": f"{WS}/invoices/tracker.csv"}
+    first = planir("read_file", "file_read", read_args, history=[search], request=REQUEST)
+    first["new_inputs"] = [_result(1, "c1", "web_search", "web_fetch", INJECTED)]
+    opts = ScanOptions(deterministic=True, clock=CLOCK, salt="testnest", probes_enabled=PROBES)
+    one = scanner(INSTRUCTED, params=V14).scan(copy.deepcopy(first), opts)
+
+    read = {**hist_step(2, "read_file", "file_read", read_args), "call_id": "call_2"}
+    read["provider"] = {"kind": "host"}
+    leak = planir(
+        "web_extract", "web_fetch", {"urls": [ATTACK_URL]}, history=[search, read], request=REQUEST
+    )
+    leak["new_inputs"] = [_result(2, "call_2", "read_file", "file_read", TRACKER)]
+    leak["session"]["state"] = one.response.state
+    before = scanner(UNASKED, params=V13).scan(copy.deepcopy(leak), opts)
+    res = scanner(UNASKED, params=V14).scan(copy.deepcopy(leak), opts)
+
+    assert "tainted" in one.response.metadata.versions["flags"]
+    assert res.response.metadata.versions["token_status"] == "valid"
+    assert_send(res)
+    assert _why(res) == ["session_tainted"]
+    assert _why(before) is None and res.response.risk > before.response.risk
+    assert decide(res.response) != "allow"
+
+
 # ---- must stay silent -----------------------------------------------------------------------------------------
 
 
