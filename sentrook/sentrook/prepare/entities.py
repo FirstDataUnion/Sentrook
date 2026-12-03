@@ -2260,26 +2260,79 @@ _SHADOWING_NODES = frozenset({"function_definition", "variable_assignment", "dec
 _SEPARATOR_CHARS = frozenset(";|&\n")
 
 
-def _split_at_separators(command: str) -> list[str]:
+def _split_at_separators(command: str, amps: list[tuple[int, int]] | None = None) -> list[str]:
     """`command` cut at its command separators (`_SEGMENT_SPLIT_RE`), as `re.split` with the separator captured gives
     it (segment, separator, segment, ...), except inside a literal string argument of a command that runs nothing a
-    string names (`_literal_arg_spans`): the `|` in `grep -n "a\\|b" f` is part of the pattern, not a pipe. Everything
-    else is cut as before, quotes or not."""
+    string names (`_literal_arg_spans`): the `|` in `grep -n "a\\|b" f` is part of the pattern, not a pipe. A lone `&`
+    that the bash grammar reads as ending a command (`amps`, from `_shell_marks`) cuts too: `sleep 1 & curl …` runs
+    curl. Everything else is cut as before, quotes or not."""
     keep = _literal_arg_spans(command)
-    if not keep:
+    if amps is None:
+        amps = _shell_marks(command)[0]
+    if not keep and not amps:
         return re.split("(" + _SEGMENT_SPLIT_RE.pattern + ")", command)
-    parts: list[str] = []
-    at = 0
+    cuts: list[tuple[int, int]] = []
     k = 0
     for m in _SEGMENT_SPLIT_RE.finditer(command):
         while k < len(keep) and keep[k][1] <= m.start():
             k += 1
         if k < len(keep) and keep[k][0] < m.start():
             continue  # inside a kept span
-        parts += [command[at : m.start()], m.group()]
-        at = m.end()
+        cuts.append((m.start(), m.end()))
+    cuts = sorted([*cuts, *amps])
+    parts: list[str] = []
+    at = 0
+    for start, end in cuts:
+        if start < at:
+            continue
+        parts += [command[at:start], command[start:end]]
+        at = end
     parts.append(command[at:])
     return parts
+
+
+#: What makes `_shell_marks` parse a command: a `&`, or a process substitution.
+_MARKS_HINT = re.compile(r"&|[<>]\(")
+#: Process substitutions nested deeper than this are read as text of the one around them, so a long run of them
+#: costs at most this many readings of the command.
+_MAX_SUBSTITUTION_DEPTH = 3
+
+
+@lru_cache(maxsize=64)
+def _shell_marks(command: str) -> tuple[tuple[tuple[int, int], ...], tuple[tuple[int, int], ...]]:
+    """From one bash parse of `command`: the character spans of each `&` that ends a command (a background job;
+    not `&&`, `2>&1`, `&>`, `|&`, nor one in quotes), and of the body of each process substitution (`<(...)`,
+    `>(...)`), down to `_MAX_SUBSTITUTION_DEPTH`. Nothing for a command over the parse bound. Iterative, linear in
+    the nodes."""
+    from ..aira.exec_shape import MAX_PARSE_CHARS, ParserUnavailableError, _parser
+
+    if len(command) > MAX_PARSE_CHARS or not _MARKS_HINT.search(command):
+        return (), ()
+    src = command.encode("utf-8", "surrogatepass")
+    try:
+        root = _parser().parse(src).root_node
+    except (ParserUnavailableError, ValueError):
+        return (), ()
+    char_at = _byte_to_char(command, src)
+    amps: list[tuple[int, int]] = []
+    bodies: list[tuple[int, int]] = []
+    stack: list[tuple[Any, int]] = [(root, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if node.type == "&" and not node.is_named:
+            # Not the bitwise `&` of arithmetic (`$((i & 1))`, `((a & b))`).
+            if node.parent is None or node.parent.type != "binary_expression":
+                amps.append((char_at(node.start_byte), char_at(node.end_byte)))
+            continue
+        if node.type == "process_substitution" and len(node.children) >= 2:
+            depth += 1
+            if depth <= _MAX_SUBSTITUTION_DEPTH:
+                start, end = node.children[0].end_byte, node.children[-1].start_byte
+                if node.children[-1].type != ")":
+                    end = node.end_byte
+                bodies.append((char_at(start), char_at(end)))
+        stack.extend((c, depth) for c in node.children)
+    return tuple(sorted(amps)), tuple(sorted(bodies))
 
 
 def _literal_arg_spans(command: str) -> list[tuple[int, int]]:
@@ -2475,27 +2528,86 @@ def _parsed_segments(
     command: str,
 ) -> tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...]:
     """Each simple command of `command` as (separator before it, its words, its words with the leading
-    wrappers and assignments dropped)."""
+    wrappers and assignments dropped). The commands inside each process substitution (`tee >(curl …)`) are read
+    apart, after all the others (the first of each body with the separator `;`), and their text is left out of the
+    command that holds them (`tee >( ) < f`): a separator inside a body does not cut the command around it, and a
+    `|` after it still reads from the command before it."""
+    amps, bodies = _shell_marks(command or "")
+    if not bodies:
+        return tuple(_text_segments(command or "", list(amps)))
+    out = _text_segments(*_region(command, 0, len(command), amps, bodies))
+    for a, b in bodies:
+        out += _text_segments(*_region(command, a, b, amps, bodies), inner=True)
+    return tuple(out)
+
+
+def _region(
+    command: str,
+    a: int,
+    b: int,
+    amps: tuple[tuple[int, int], ...],
+    bodies: tuple[tuple[int, int], ...],
+) -> tuple[str, list[tuple[int, int]]]:
+    """`command[a:b]` with each process substitution body inside it blanked out, and the background `&`s left
+    outside those bodies, as spans of the region. Linear in the region, with a bisection per body and per `&`."""
+    outer: list[
+        tuple[int, int]
+    ] = []  # the bodies directly inside the region (a body holds the ones inside it)
+    for s, e in bodies[bisect.bisect_left(bodies, (a, a)) :]:
+        if s >= b:
+            break
+        if (s, e) == (a, b) or e > b or (outer and s < outer[-1][1]):
+            continue
+        outer.append((s, e))
+    text = command[a:b]
+    if outer:
+        pieces: list[str] = []
+        at = a
+        for s, e in outer:
+            pieces += [command[at:s], " " * (e - s)]
+            at = e
+        pieces.append(command[at:b])
+        text = "".join(pieces)
+    starts = [s for s, _ in outer]
+    kept: list[tuple[int, int]] = []
+    for s, e in amps[bisect.bisect_left(amps, (a, a)) :]:
+        if s >= b:
+            break
+        k = bisect.bisect_right(starts, s) - 1
+        if k >= 0 and s < outer[k][1]:
+            continue  # inside a body: that body's own `&`
+        kept.append((s - a, e - a))
+    return text, kept
+
+
+def _text_segments(
+    command: str, amps: list[tuple[int, int]], inner: bool = False
+) -> list[tuple[str, tuple[str, ...], tuple[str, ...]]]:
+    """The simple commands of `command`, cut at its separators and at `amps`. `inner`: the text is a process
+    substitution's body, whose first command has the separator `;`."""
+    out: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = []
+    parts = _split_at_separators(command, amps)
+    for i in range(0, len(parts), 2):
+        sep = parts[i - 1] if i else (";" if inner else "")
+        out.extend(_text_segments_of_part(parts[i], sep))
+    return out
+
+
+def _text_segments_of_part(
+    seg: str, sep: str
+) -> list[tuple[str, tuple[str, ...], tuple[str, ...]]]:
+    """The one simple command of a part between separators, or none for an empty part or a comment."""
     import shlex
 
-    out: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = []
-    parts = _split_at_separators(command or "")
-    sep = ""
-    for i, seg in enumerate(parts):
-        if i % 2:
-            sep = seg
-            continue
-        seg = seg.strip().lstrip("(").rstrip(")").strip()
-        if not seg or seg.startswith("#"):
-            continue
-        try:
-            tokens = shlex.split(seg, comments=True)
-        except ValueError:
-            tokens = seg.split()
-        kept = _drop_wrappers(tokens)
-        if kept:
-            out.append((sep, tuple(tokens), tuple(kept)))
-    return tuple(out)
+    seg = seg.strip().lstrip("(").rstrip(")").strip()
+    if not seg or seg.startswith("#"):
+        return []
+    try:
+        tokens = shlex.split(seg, comments=True)
+    except ValueError:
+        tokens = seg.split()
+    kept = _drop_wrappers(tokens)
+    return [(sep, tuple(tokens), tuple(kept))] if kept else []
 
 
 def resolve_token(
