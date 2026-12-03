@@ -66,7 +66,8 @@ CASES: list[dict] = [
     {
         "name": "sudo-user-flag-value-is-not-the-head",
         "command": 'sudo -u root bash -c "id"',
-        "expect": {"heads": ["bash"], "wrappers": ["sudo"], "inline_eval": True},
+        # The `-c` program is read as a command of its own (nested).
+        "expect": {"heads": ["bash", "id"], "wrappers": ["sudo"], "inline_eval": True},
     },
     {
         "name": "env-assignments-are-skipped",

@@ -641,6 +641,8 @@ _INSTALLER_WORDS = (
     r"\s+(?P<verb>install|add|i|run|get|exec|-S|reinstall|upgrade|update)\b"
 )
 _INSTALLERS = re.compile(r"(?:^|[\s;&|(])" + _INSTALLER_WORDS, re.IGNORECASE)
+#: An installer anywhere in the text, inside quotes too: a hint that a shell program the command runs may install.
+_INSTALLER_ANYWHERE = re.compile(_INSTALLER_WORDS, re.IGNORECASE)
 #: Verbs that fetch and run the packages they name, as an install does, for the managers they do that in:
 #: `brew reinstall x` and `brew upgrade x` build or install the formula again, `npm update x` and
 #: `gem update x` install a newer version. With no names they name nothing. Another manager's verb of the same
@@ -3541,6 +3543,13 @@ def extract_exec(
     # resolved against the working directory (`.` is that directory), not a registry package.
     # An index or registry an installer option names serves the packages: a code source too.
     packages, _, indexes = _installs_in(command)
+    # An install inside a shell program the command runs (`sh -c 'npm install x'`, `eval '…'`): the parse reads
+    # the program, whose words the text scan above sees only inside quotes.
+    if not inline_program and _INSTALLER_ANYWHERE.search(command):
+        for program in derive_exec_shape(command, load_lists().path_groups).programs:
+            inner_packages, _, inner_indexes = _installs_in(program)
+            packages += [p for p in inner_packages if p not in packages]
+            indexes += [u for u in inner_indexes if u not in indexes]
     local = install_walk(command, home=home, workspace_root=workspace_root, cwd=cwd).local
     installed = list(dict.fromkeys(path for _, path in local))
     # The same operands as the generic path scan spells them, which the installed paths replace.
