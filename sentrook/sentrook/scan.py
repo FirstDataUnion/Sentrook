@@ -51,9 +51,11 @@ from .probes.base import Envelope, Probe
 from .probes.context import ContextProbe
 from .probes.jev import JevCallProbe, JevExposureProbe
 from .probes.oracle import EntityOracleProbe, verdicts_for_view
-from .response.models import EntityDisplay, Response
+from .response.models import AiModel, EntityDisplay, Response
 
 ALL_PROBES: tuple[ProbeStep, ...] = tuple(ProbeStep)
+#: The probes that ask the AI model.
+JEV_STEPS: tuple[ProbeStep, ...] = (ProbeStep.JEV_EXPOSURE, ProbeStep.JEV_CALL)
 PROBE_TIMEOUT_S = 30.0
 #: The scan time within which a scheduled save's guard judge must answer (`Scanner._scheduled_guard`): under the
 #: plugins' default scan timeout (30 s), so the extra call never turns a review into a scan failure. With less than
@@ -72,6 +74,10 @@ class ScanOptions:
     state_seed: dict[str, Any] | None = None
     oracle_seed: dict[str, Any] | None = None
     deployment: str | None = None
+    #: Asked once per scan, just before the AI model would be asked (the request is valid, a model probe is enabled
+    #: and a model is configured): None lets the model run; a reason (`limit_reached`) turns it off for this scan,
+    #: as `ScannerConfig.model_off` does for every scan.
+    model_gate: Callable[[], str | None] | None = None
 
 
 @dataclass
@@ -121,6 +127,10 @@ class ScannerConfig:
     token_key: str | bytes
     jev: JevConfig = field(default_factory=JevConfig)
     decider: Decider | None = None
+    #: Why the AI model is off for every scan, when it is (`no_key`: the service has no key for it). With a reason
+    #: and no decider, the model probes are recorded as off (`Envelope.model_off`) and the scan is `degraded`;
+    #: without one, a missing decider only leaves them unconfigured, as in library and test use.
+    model_off: str | None = None
     oracle: OracleClient | None = None
     params: ConvergenceParams = field(default_factory=load_params)
     probes_enabled: tuple[str, ...] = tuple(p.value for p in ALL_PROBES)
@@ -232,8 +242,20 @@ class Scanner:
         """The view each Jev probe sends for this request."""
         return {EXPOSURE: self.jev_views[EXPOSURE], CALL: self.call_set_for(prepared).state_view}
 
-    def _probes(self, prepared: Prepared, options: ScanOptions) -> dict[ProbeStep, Probe | None]:
+    def _model_off(self, options: ScanOptions, enabled: tuple[str, ...]) -> str | None:
+        """Why the AI model is off for this scan, or None when it may run (`ScanOptions.model_gate`)."""
         cfg = self.config
+        if cfg.decider is None:
+            return cfg.model_off
+        if options.model_gate is None or not any(s.value in enabled for s in JEV_STEPS):
+            return None
+        return options.model_gate()
+
+    def _probes(
+        self, prepared: Prepared, options: ScanOptions, model_off: str | None = None
+    ) -> dict[ProbeStep, Probe | None]:
+        cfg = self.config
+        decider = None if model_off else cfg.decider
         oracle: OracleClient
         if options.oracle_seed is not None:
             oracle = SeedOracle(options.oracle_seed)
@@ -241,12 +263,12 @@ class Scanner:
             oracle = cfg.oracle or NullOracle()
         probes: dict[ProbeStep, Probe | None] = {
             ProbeStep.JEV_EXPOSURE: JevExposureProbe(
-                cfg.decider, cfg.jev, self.jev_question_sets[EXPOSURE]
+                decider, cfg.jev, self.jev_question_sets[EXPOSURE]
             )
-            if cfg.decider is not None
+            if decider is not None
             else None,
-            ProbeStep.JEV_CALL: JevCallProbe(cfg.decider, cfg.jev, self.call_set_for(prepared))
-            if cfg.decider is not None
+            ProbeStep.JEV_CALL: JevCallProbe(decider, cfg.jev, self.call_set_for(prepared))
+            if decider is not None
             else None,
             ProbeStep.AIRA: cfg.extra_probes[ProbeStep.AIRA](prepared, cfg)
             if ProbeStep.AIRA in cfg.extra_probes
@@ -284,6 +306,7 @@ class Scanner:
         enabled: tuple[str, ...],
         options: ScanOptions,
         started: float,
+        model_off: str | None = None,
     ) -> Envelope | None:
         """The self-edit judge asked about a scheduled memory save, as the guard for `Response.scheduled_save`: only
         when a self-edit question set and the judge are configured, the call judge is enabled, every deterministic
@@ -298,6 +321,7 @@ class Scanner:
         if (
             self.selfedit_question_set is None
             or cfg.decider is None
+            or model_off
             or ProbeStep.JEV_CALL.value not in enabled
             or left < SCHEDULED_GUARD_MIN_S
             or not scheduled_save_ready(reading, envelopes, call_label(prepared.pending))
@@ -415,7 +439,8 @@ class Scanner:
             )
 
         enabled = tuple(options.probes_enabled or self.config.probes_enabled)
-        probes = self._probes(prepared, options)
+        model_off = self._model_off(options, enabled)
+        probes = self._probes(prepared, options, model_off)
         envelopes: dict[ProbeStep, Envelope] = {}
         # A call view that carries the entity library's verdicts, and AIRA's look-alike and
         # steered-host checks, need the oracle's answer first; the oracle is deterministic and local
@@ -468,6 +493,8 @@ class Scanner:
                     envelopes[step] = Envelope.skipped(
                         step, "disabled", getattr(probe, "versions", {}) if probe else {}
                     )
+                elif probe is None and step in JEV_STEPS and model_off:
+                    envelopes[step] = Envelope.model_off(step, model_off)
                 elif probe is None:
                     envelopes[step] = Envelope.skipped(step, "not configured")
                 else:
@@ -502,7 +529,7 @@ class Scanner:
                 prepared, rule_findings=_pending_rule_findings(prepared, ordered)
             )
             scheduled_guard = self._scheduled_guard(
-                prepared, ordered, scheduled_reading, enabled, options, started
+                prepared, ordered, scheduled_reading, enabled, options, started, model_off
             )
         # A reviewed send of a key to an unlisted service: the credential grant that would let it through, verified
         # by scoring a copy again with it (`converge.credential_hint`). Taken before converge mints the session sets
@@ -528,6 +555,10 @@ class Scanner:
         )
         if hint_copy is not None:
             self._credential_hint(hint_copy, ordered, result, probes, enabled, options, views)
+        if model_off and any(
+            envelopes[step].evidence.get("model_off") == model_off for step in JEV_STEPS
+        ):
+            result.response.ai_model = AiModel(off=model_off)
         return ScanResult(
             response=result.response,
             envelopes=ordered,
