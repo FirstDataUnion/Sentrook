@@ -933,13 +933,81 @@ def _quoted_span(text: str, start: int) -> tuple[int, int]:
     return start, _WORD_RE.match(text, start).end()  # type: ignore[union-attr]
 
 
+#: A header option and where its value starts: curl's `-H` (`-H 'N: v'`, `-H'N: v'`, last of a run of short
+#: flags: `-sH`), `--header` and wget's `--header=`. Its word must hold `Name:` to be read as a header
+#: (`sudo -H curl …` is not one).
+_HEADER_OPTION_RE = re.compile(r"(?<!\S)(?:-[A-Za-z]*H|--header)(?:=|[ \t]+)?")
+#: A header's name and the colon after it, at the start of the option's value.
+_HEADER_NAME_RE = re.compile(r"[ \t]*([A-Za-z0-9!#$%&*+^_`|~.-]+)[ \t]*:")
+#: An HTTPie-style client, whose `Name:value` items are headers.
+_HTTPIE_HEAD_RE = re.compile(
+    r"(?:^|[;&|(`])[ \t]*(?:sudo[ \t]+)?(?:http|https|xh|xhs)(?=[ \t])", re.MULTILINE
+)
+#: An HTTPie header item: a name with no dot (a host with a port, `example.com:8080`, is the URL), then `:`
+#: not followed by `=` (`:=` is a JSON field).
+_HTTPIE_ITEM_RE = re.compile(r"([A-Za-z][A-Za-z0-9_-]*):(?!=)")
+#: Headers whose value names a host or a URL: those are read as any other text is.
+_HOST_HEADERS = frozenset({"host", "origin", "referer", "forwarded", "x-forwarded-host"})
+
+
+def _header_value_spans(text: str) -> list[range]:
+    """The value of each request header a command sets (`-H 'X-Amz-Target: Svc.Op'`, `--header=…`, an HTTPie
+    `Name:value` item): what the server reads, not where the request goes. A header that names a host or a
+    URL (`_HOST_HEADERS`) is left out, so its value is still read."""
+    spans: list[range] = []
+
+    def add(name: str, start: int, end: int) -> None:
+        if name.lower() not in _HOST_HEADERS and start < end:
+            spans.append(range(start, end))
+
+    def word_at(pos: int) -> tuple[int, int] | None:
+        """The shell word at `pos`, inside its quotes; None when a quote opened there never closes (the shell
+        would refuse the command, so nothing in it is skipped)."""
+        start, end = _quoted_span(text, pos)
+        if start > pos and text[end : end + 1] != text[pos]:
+            return None
+        return start, end
+
+    for m in _HEADER_OPTION_RE.finditer(text):
+        word = word_at(m.end())
+        name = _HEADER_NAME_RE.match(text, *word) if word else None
+        if word and name:
+            add(name.group(1), name.end(), word[1])
+    words = _Words(text)
+    for m in _HTTPIE_HEAD_RE.finditer(text):
+        for start, _, prefix in words.after(m.end(), 64):
+            if prefix in _SHELL_SEPARATORS:
+                break
+            word = word_at(start)
+            item = _HTTPIE_ITEM_RE.match(text, *word) if word else None
+            if word and item:
+                add(item.group(1), item.end(), word[1])
+    return spans
+
+
+class _Spans:
+    """Whether a span overlaps any of a list of ranges, in log time: the starts sorted, with the furthest
+    stop among the ranges that start at or before each one."""
+
+    def __init__(self, ranges: list[range]) -> None:
+        ranges = sorted(ranges, key=lambda r: r.start)
+        self.starts = [r.start for r in ranges]
+        self.stops = list(itertools.accumulate((r.stop for r in ranges), max))
+
+    def overlaps(self, start: int, end: int) -> bool:
+        i = bisect.bisect_left(self.starts, end) - 1
+        return i >= 0 and self.stops[i] > start
+
+
 def _non_host_spans(text: str, *, inline_program: bool) -> tuple[list[range], list[range]]:
     """Spans where a bare dotted token is not a host: (always skipped, inline program text). In
     program text a token is kept only when it is a whole quoted string literal. The object a SQL
-    statement defines, destroys or inserts into is always skipped."""
+    statement defines, destroys or inserts into is always skipped, and so is a request header's value
+    (`_header_value_spans`)."""
     skip = [range(*m.span(1)) for m in linear_search.option_run_finditer(_PY_MODULE_RE, text)]
     skip += _config_key_spans(text)
     skip += _search_pattern_spans(text)
+    skip += _header_value_spans(text)
     skip += [range(*m.span(1)) for m in _SQL_OBJECT_RE.finditer(text)]
     programs = [range(0, len(text))] if inline_program else []
     for m in linear_search.option_run_finditer(_INLINE_PROGRAM_RE, text):
@@ -1093,6 +1161,7 @@ def _hosts_in(text: str, *, inline_program: bool = False, emails: bool = True) -
 
     stripped = _URL_RE.sub(_blank, _EMAIL_RE.sub(_blank, text))
     skip, programs = _non_host_spans(stripped, inline_program=inline_program)
+    skipped = _Spans(skip)
     is_code_reference = _CodeReferences(stripped)
     candidates = list(_HOST_RE.finditer(stripped))
     commands = _host_command_spans(stripped)
@@ -1130,7 +1199,7 @@ def _hosts_in(text: str, *, inline_program: bool = False, emails: bool = True) -
                     continue
         if is_code_reference(start, end):
             continue
-        if any(start < r.stop and end > r.start for r in skip):
+        if skipped.overlaps(start, end):
             continue
         if any(start in r for r in programs) and not _is_quoted_literal(stripped, start, end):
             continue

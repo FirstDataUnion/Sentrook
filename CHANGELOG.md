@@ -1657,3 +1657,11 @@ One denied, blocked or timed-out call to a host made every later call to it the 
 - A denied step's consequence carries only to the same kind of action: a denied plain read (no URL query, variable or request data) never carries to a write or a send.
 - Left: a GET whose URL holds `$SECRET` is a read for retry purposes (the send rules judge it); an unqualified SQL function or `DO` block that writes cannot be seen from its name.
 - Tests: `test_retry_network_reads`.
+
+### Entities: a request header's value is not a host (2026-12-03)
+A dotted token in a header value (`-H 'X-Amz-Target: AWSInsightsIndexService.GetCostAndUsage'`, sent by every AWS JSON-protocol API) was read as a second destination, so a credential grant on the API host failed with `unlisted_host` and the call scored as sending the key away.
+- The bare-host scan skips the value of a header option: curl's `-H`/`--header` (quoted, attached or not, or last of a run of short flags: `-sH`), wget's `--header=`, and the `Name:value` items of an HTTPie-style client (`http`, `https`, `xh`, `xhs`), quoted ones too (`'X-Amz-Target: Svc.Op'`). The option's word must hold `Name:` to count, so `sudo -H curl …` skips nothing, and a quote that never closes skips nothing.
+- Headers whose value names a host or a URL are still read: `Host`, `Origin`, `Referer`, `Forwarded`, `X-Forwarded-Host`. A URL in any header is still a host, and the words after the header are read as before.
+- A web tool's `headers` field was never scanned for hosts; a test now holds that.
+- The skipped spans are checked by bisection instead of one by one, so many headers beside many hosts stay linear.
+- Tests: `test_header_values_not_hosts` (the AWS Cost Explorer and DynamoDB calls keep their grant; must fire: the host-naming headers; a growth test).
