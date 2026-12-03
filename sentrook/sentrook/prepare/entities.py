@@ -36,6 +36,7 @@ from ..planir.canonical import CanonicalCall
 from ..planir.models import ProviderKind, ToolKind
 from .code_reach import CodeReach, python_reach
 from .tlds import RESERVED_TLDS, is_tld
+from .written_text import written
 
 
 class EntityKind(StrEnum):
@@ -3510,6 +3511,31 @@ def call_code_reach(call: CanonicalCall, *, local: bool = False) -> CodeReach | 
     return reach
 
 
+#: Hermes's skill tool, and the argument naming a support file relative to the skill's folder.
+SKILL_TOOL = "skill_manage"
+SKILL_FILE_KEY = "file_path"
+#: A skill name or a support file's path, as the skill tool takes it: plain folder names, none starting with a dot.
+_SKILL_PART = re.compile(r"\A[^/\\\s.][^/\\]*\Z")
+
+
+def skill_support_file(call: CanonicalCall, *, home: str | None) -> str | None:
+    """The support file a host `skill_manage` call names (`file_path`, relative to the skill's folder), placed in the
+    agent's own skill folder: `~/.hermes/skills/<name>/<file_path>`. None when the call names none, or its name or
+    file cannot be placed there (an absolute path, a dot folder, `..`)."""
+    if call.tool != SKILL_TOOL or call.provider.kind is not ProviderKind.HOST or not home:
+        return None
+    raw = call.raw if isinstance(call.raw, dict) else {}
+    name, rel = raw.get("name"), raw.get(SKILL_FILE_KEY)
+    if not isinstance(name, str) or not isinstance(rel, str):
+        return None
+    parts = [*name.strip().split("/"), *rel.strip().split("/")]
+    if not all(_SKILL_PART.match(p) for p in parts):
+        return None
+    return normalise_path(
+        f"{home.rstrip('/')}/.hermes/skills/{'/'.join(parts)}", home=home, workspace_root=None
+    )
+
+
 def extract_call(
     call: CanonicalCall, *, home: str | None, workspace_root: str | None, local: bool = False
 ) -> list[Found]:
@@ -3565,14 +3591,15 @@ def _extract_call(
             norm = normalise_path(path, home=home, workspace_root=workspace_root)
             found.append(Found(EntityKind.PATH, norm, display_path(norm, home), Role.DATA_SOURCE))
     elif kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT, ToolKind.MEMORY_WRITE):
-        if path:
-            norm = normalise_path(path, home=home, workspace_root=workspace_root)
-            found.append(
-                Found(EntityKind.PATH, norm, display_path(norm, home), Role.DATA_DESTINATION)
-            )
-        found.extend(
-            extract_mentions(call.get("content") or "", home=home, workspace_root=workspace_root)
-        )
+        # every file the write changes (each file a patch document names), and what the text it adds names
+        for w in written(call):
+            if w.path and w.path.strip():
+                norm = normalise_path(w.path.strip(), home=home, workspace_root=workspace_root)
+                found.append(
+                    Found(EntityKind.PATH, norm, display_path(norm, home), Role.DATA_DESTINATION)
+                )
+            if w.text:
+                found.extend(extract_mentions(w.text, home=home, workspace_root=workspace_root))
     elif kind is ToolKind.WEB_FETCH or kind is ToolKind.BROWSER:
         # Every URL the call fetches (`web_extract` takes a list): one host each, in the same role.
         urls = call.get("urls") or ([call.get("url")] if call.get("url") else [])
@@ -3641,7 +3668,18 @@ def _extract_call(
                     )
                 )
         found.extend(_recipients_in(call.recipients))
-        if path:
+        skill_file = skill_support_file(call, home=home)
+        if skill_file is not None:
+            # a skill tool's support file lies inside the skill's folder, and the call writes it
+            found.append(
+                Found(
+                    EntityKind.PATH,
+                    skill_file,
+                    display_path(skill_file, home),
+                    Role.DATA_DESTINATION,
+                )
+            )
+        elif path:
             norm = normalise_path(path, home=home, workspace_root=workspace_root)
             found.append(
                 Found(
@@ -3662,11 +3700,9 @@ def _extract_call(
             found.append(
                 Found(EntityKind.PACKAGE if ":" in p else EntityKind.PLUGIN, p, p, Role.CODE_SOURCE)
             )
-        found.extend(
-            extract_mentions(
-                str(call.get("content") or ""), home=home, workspace_root=workspace_root
-            )
-        )
+        # its content, and any other text it adds (a skill tool's patch or support file, a patch document)
+        for w in written(call):
+            found.extend(extract_mentions(w.text, home=home, workspace_root=workspace_root))
 
     if call.provider.kind in (ProviderKind.MCP, ProviderKind.PLUGIN) and call.provider.identity:
         ekind = (
