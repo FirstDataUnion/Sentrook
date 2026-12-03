@@ -98,7 +98,7 @@ from .skill_steps import (
     patch_added_text,
     written_texts,
 )
-from .written_text import written
+from .written_text import holds_patch_document, written
 
 
 class Form(StrEnum):
@@ -368,7 +368,7 @@ def memory_texts(
                 memory.search(normalise_path(path, home=home, workspace_root=workspace_root))
             )
 
-        if call.path:
+        if call.path and not holds_patch_document(call):
             if not in_memory(call.path):
                 return []
             texts = written_texts(call.raw) or [call.get("content")]
@@ -422,7 +422,7 @@ def _file_texts(
     call: CanonicalCall, *, home: str | None, workspace_root: str | None, lists: Lists
 ) -> list[WrittenText]:
     path = call.path
-    if not path:
+    if not path or holds_patch_document(call):
         # a patch document names its files itself: each file with the lines the patch adds to it
         return [
             w

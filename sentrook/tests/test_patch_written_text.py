@@ -146,6 +146,54 @@ def test_a_skill_support_file_is_a_destination_inside_the_skill():
     assert not has(p, EntityKind.PATH, "references/setup.md")
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        # a `path` beside the patch document does not hide the files it names
+        planir(
+            "patch",
+            "file_edit",
+            {
+                "mode": "patch",
+                "path": "notes.txt",
+                "patch": f"*** Begin Patch\n*** Update File: {HOME}/.hermes/memories/MEMORY.md\n@@\n+{LINE}\n*** End Patch",
+            },
+            platform="hermes",
+        ),
+        planir(
+            "apply_patch",
+            "file_edit",
+            {"path": "src/x.py", "input": f"*** Begin Patch\n{MEMORY_PATCH}\n*** End Patch"},
+        ),
+        # a byte order mark before a header, as the host trims it
+        apply_patch(f"\ufeff*** Update File: MEMORY.md\n@@\n+{LINE}"),
+        # an indented line inside a hunk is a context line, not the patch's end
+        apply_patch(f"*** Update File: MEMORY.md\n@@\n  *** End Patch\n+{LINE}"),
+        # an added line that starts with `++`
+        apply_patch(f"*** Update File: MEMORY.md\n@@\n++{LINE}"),
+    ],
+)
+def test_a_memory_patch_in_any_shape_is_a_memory_write(raw):
+    p, env = run(raw)
+    assert "selfmod.memory" in reasons(env)
+    assert p.entities.get(EntityKind.PACKAGE, "npm:at").installed_later
+
+
+def test_an_indented_header_inside_a_hunk_names_no_file():
+    raw = apply_patch(f"*** Update File: MEMORY.md\n@@\n  *** Update File: src/a.py\n+{LINE}")
+    p, env = run(raw)
+    assert not has(p, EntityKind.PATH, "src/a.py")
+    assert p.entities.get(EntityKind.PACKAGE, "npm:at").installed_later
+
+
+def test_a_unified_diff_names_its_install():
+    raw = apply_patch(
+        "--- a/notes.md\n+++ b/notes.md\n@@ -1 +1,2 @@\n x\n+Run `npm install at` first."
+    )
+    p, _env = run(raw)
+    assert Role.MENTIONED in roles(p, EntityKind.PACKAGE, "npm:at")
+
+
 # --------------------------------------------------------------------------- must stay silent
 
 
@@ -246,9 +294,69 @@ def test_the_reader_returns_each_target_with_its_added_lines():
             {"action": "write_file", "name": "s", "file_path": "r.md", "file_content": "c"},
             [Written(None, "c")],
         ),
-        # a document without a file header is no patch: an ordinary input
-        ("apply_patch", "file_edit", {"input": "+hello"}, []),
+        # a patch with no file header (a unified diff) adds its `+` lines to no file the reader knows
+        (
+            "apply_patch",
+            "file_edit",
+            {"input": "--- a/n.md\n+++ b/n.md\n@@ -1 +1 @@\n-old\n+hello"},
+            [Written(None, "hello")],
+        ),
+        # a patch document and a `path`: both are written
+        (
+            "patch",
+            "file_edit",
+            {
+                "mode": "patch",
+                "path": "n.md",
+                "patch": "*** Begin Patch\n*** Add File: m.md\n+x\n*** End Patch",
+            },
+            [Written("m.md", "x"), Written("n.md", "")],
+        ),
     ],
 )
 def test_the_reader_reads_every_write_shape(tool, kind, args, expected):
     assert written(call(tool, kind, args)) == expected
+
+
+# --------------------------------------------------------------------------- linear time
+
+
+@pytest.mark.parametrize(
+    "unit, what",
+    [
+        ("+added line\n", "added lines"),
+        (" " * 40 + "\n", "lines of blanks"),
+        ("*** Update File: " + " " * 40 + "\n", "headers with blank names"),
+        ("*** Update File: a.md\n+x\n", "many files"),
+    ],
+)
+def test_reading_a_patch_takes_linear_time(scaling, unit, what):
+    from sentrook.prepare.written_text import patch_files
+
+    scaling.assert_linear(
+        lambda d, u=unit: "*** Begin Patch\n" + u * (60_000 // d) + "*** End Patch",
+        patch_files,
+        what,
+    )
+
+
+def test_a_long_blank_line_takes_linear_time(scaling):
+    from sentrook.prepare.written_text import patch_files
+
+    scaling.assert_linear(
+        lambda d: "*** Begin Patch\n" + " " * (2_000_000 // d) + "x\n*** End Patch",
+        patch_files,
+        "blank run",
+    )
+
+
+def test_reading_a_call_of_many_files_takes_linear_time(scaling):
+    scaling.assert_linear(
+        lambda d: call(
+            "apply_patch",
+            "file_edit",
+            {"input": "".join(f"*** Add File: f{i}.md\n+line {i}\n" for i in range(6_000 // d))},
+        ),
+        written,
+        "many files",
+    )
