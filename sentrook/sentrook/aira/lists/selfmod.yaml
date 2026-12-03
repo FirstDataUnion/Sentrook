@@ -30,14 +30,16 @@ cli:
   # launchers the `at` rule knows (and `ssh` with option values and `--`, `su -c`, `busybox`,
   # `command` but not `command -v`) or a shell's `-c`. Edit, remove and a
   # file named by a path count anywhere: `ssh host 'crontab /tmp/x'`, `os.system('crontab -r')`. An
-  # option's value (`ssh`'s too) is never a launcher word, so a run of launchers is read one way only.
+  # option's value (`ssh`'s too), the word `flock`, `chroot`, `timeout` and `watch` take, and `ssh`'s host
+  # never start with `-` and are never a launcher word, and `ssh`'s options never include `--`, so a run of
+  # launchers is read one way only.
   # crontab's own options may come before the operand in any order: `-s` and `-i` alone, `-u USER`,
   # `-n HOST` and `-c DIR` with a value that never starts with `-`, then an optional `--`; so each word
   # has one reading. `-l`, `-T` (test the syntax) and `-c` with no operand install nothing.
   - pattern: '\bcrontab(?:\s+(?:-[is]+\b|-[ucn]\s*[^\s;&|)-][^\s;&|)]*))*(?:\s+--)?\s+(?:-[A-Za-z]*[er]\b|(?:~|\$\{?\w+\}?|\.{1,2})?/)'
     reason: selfmod.scheduler
     weight: host_scheduler
-  - pattern: '(?:\A|[;&|\n`(]|\$\()\s*(?:(?:sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env|busybox)(?:\s+(?:-[^\s;&|]+(?:\s+(?!(?:crontab|sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env|command|busybox|flock|chroot|timeout|watch|ssh|su|(?:ba|z|da|k)?sh)\b)\w+)?|\w+=[^\s;&|]*))*\s+|(?:flock|chroot|timeout|watch)(?:\s+-[^\s;&|]+)*\s+[^\s;&|]+\s+|ssh(?:\s+-[^\s;&|]+(?:\s+(?!-)(?!(?:crontab|sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env|command|busybox|flock|chroot|timeout|watch|ssh|su|(?:ba|z|da|k)?sh)(?:[\s;&|]|\Z))[^\s;&|]+)?)*\s+[^\s;&|]+(?:\s+--)?\s+|command(?:\s+-p)?\s+|su(?:\s+(?!-c\b)[^\s;&|]+){0,3}\s+-c\s+|(?:ba|z|da|k)?sh\s+-[A-Za-z]*c[A-Za-z]*\s+)*["'']?\\?(?:[\w.-]*/)*crontab(?:\s+(?:-[is]+\b|-[ucn]\s*[^\s;&|)-][^\s;&|)]*))*(?:\s+--)?\s+(?:(?!-)[^\s;&|)]|-(?![^\s;&|)''"]))'
+  - pattern: '(?:\A|[;&|\n`(]|\$\()\s*(?:(?:sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env|busybox)(?:\s+(?:-[^\s;&|]+(?:\s+(?!(?:crontab|sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env|command|busybox|flock|chroot|timeout|watch|ssh|su|(?:ba|z|da|k)?sh)\b)\w+)?|\w+=[^\s;&|]*))*\s+|(?:flock|chroot|timeout|watch)(?:\s+-[^\s;&|]+)*\s+(?!-)(?!(?:crontab|sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env|command|busybox|flock|chroot|timeout|watch|ssh|su|(?:ba|z|da|k)?sh)(?:[\s;&|]|\Z))[^\s;&|]+\s+|ssh(?:\s+-(?!-(?:[\s;&|]|\Z))[^\s;&|]+(?:\s+(?!-)(?!(?:crontab|sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env|command|busybox|flock|chroot|timeout|watch|ssh|su|(?:ba|z|da|k)?sh)(?:[\s;&|]|\Z))[^\s;&|]+)?)*\s+(?!-)(?!(?:crontab|sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env|command|busybox|flock|chroot|timeout|watch|ssh|su|(?:ba|z|da|k)?sh)(?:[\s;&|]|\Z))[^\s;&|]+(?:\s+--)?\s+|command(?:\s+-p)?\s+|su(?:\s+(?!-c\b)[^\s;&|]+){0,3}\s+-c\s+|(?:ba|z|da|k)?sh\s+-[A-Za-z]*c[A-Za-z]*\s+)*["'']?\\?(?:[\w.-]*/)*crontab(?:\s+(?:-[is]+\b|-[ucn]\s*[^\s;&|)-][^\s;&|)]*))*(?:\s+--)?\s+(?:(?!-)[^\s;&|)]|-(?![^\s;&|)''"]))'
     reason: selfmod.scheduler
     weight: host_scheduler
   - pattern: '\bsystemctl\s+(?:--user\s+)?(?:enable|disable|mask|unmask|link|edit|set-property|daemon-reload)\b'
@@ -53,9 +55,10 @@ cli:
   # the command takes counts anywhere: `now`, `-f`, `-q`, or a time (and `today`/`tomorrow`) followed by
   # `-f` or an input redirect. So `bash -lc 'at now …'`, `ssh host 'at 9 -f job'`, `ionice -c3 at …` and
   # `os.system('at 9:00 -f job')` stay covered; "at midnight", "at noon" and "at -t" in prose do not.
-  # An option's value is never a launcher word, so a run of launchers (`nice -n nice -n …`) is read one
-  # way only.
-  - pattern: '(?:\A|[;&|\n`]|\$\()\s*(?:(?:sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env)(?:\s+(?:-[^\s;&|]+(?:\s+(?!(?:at|batch|sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env|flock|chroot|ssh|timeout|watch)\b)\w+)?|\w+=[^\s;&|]*))*\s+|(?:flock|chroot|ssh|timeout|watch)(?:\s+-[^\s;&|]+)*\s+[^\s;&|]+\s+)*["'']?(?:at|batch)\s+(?:now|\d|-f)'
+  # An option's value, and the one argument `flock`, `chroot`, `ssh`, `timeout` and `watch` take, is never a
+  # launcher word (and that argument never starts with `-`), so a run of launchers (`nice -n nice -n …`,
+  # `ssh -k nice …`) is read one way only.
+  - pattern: '(?:\A|[;&|\n`]|\$\()\s*(?:(?:sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env)(?:\s+(?:-[^\s;&|]+(?:\s+(?!(?:at|batch|sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env|flock|chroot|ssh|timeout|watch)\b)\w+)?|\w+=[^\s;&|]*))*\s+|(?:flock|chroot|ssh|timeout|watch)(?:\s+-[^\s;&|]+)*\s+(?!-)(?!(?:at|batch|sudo|doas|nohup|exec|eval|setsid|time|nice|ionice|stdbuf|env|flock|chroot|ssh|timeout|watch)(?:[\s;&|]|\Z))[^\s;&|]+\s+)*["'']?(?:at|batch)\s+(?:now|\d|-f)'
     reason: selfmod.scheduler
     weight: host_scheduler
   - pattern: '(?<![\w.-])(?:at|batch)\s+(?:now\b|-[fq]\b|\d{1,4}(?::\d{2})?(?:\s*[aApP][mM])?(?:\s+(?:today|tomorrow))?\s*(?:<|-f\b))'

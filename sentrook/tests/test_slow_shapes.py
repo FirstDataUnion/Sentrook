@@ -111,6 +111,15 @@ SHAPES = {
     "a run of ssh launchers whose option value is ssh": lambda size: ex(
         _repeat("", "ssh -n ssh -n ", "", size)
     ),
+    "a run of ssh launchers with an option and a bare launcher": lambda size: ex(
+        _repeat("", "ssh -k nice ", "", size)
+    ),
+    "a run of timeout launchers with an option and a bare launcher": lambda size: ex(
+        _repeat("", "timeout -k nice ", "", size)
+    ),
+    "a run of ssh launchers with an option and an end of options": lambda size: ex(
+        _repeat("", "ssh -n -- ", "", size)
+    ),
     # crontab with a long run of its own options, with and without an operand
     "crontab with many options": lambda size: ex(_repeat("crontab ", "-s -i ", "", size)),
     "crontab with many user options before stdin": lambda size: ex(
