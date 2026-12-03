@@ -34,6 +34,7 @@ from ..oracle.near_miss import edit_distance_le1, registrable
 from ..planir.canonical import CanonicalCall
 from ..planir.models import HostApproval, ProviderKind, ToolKind
 from ..prepare import Prepared
+from ..prepare.credential_home import accepts, host_covered, live_credential_grants
 from ..prepare.entities import (
     EntityKind,
     Origin,
@@ -750,6 +751,98 @@ def _web_read(a: CallAnalysis, method: str, ctx: Context) -> Read | None:
     return _read_target([url], text, ctx)
 
 
+#: What makes a command take local data the literal check cannot see: a command or process substitution, a
+#: backtick, an input redirect or a heredoc.
+_LOCAL_INPUT = re.compile(r"\$\(|`|<")
+#: A shell expansion: `$NAME` or `${NAME}` in group 1 or 2; anything else after a `$` is no plain name.
+_EXPANSION = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))?")
+
+
+def _literal_options_only(words: list[str], ctx: Context) -> bool:
+    """An HTTP client's command names no option a plain read does not use (`literal_options`): a cookie file,
+    a user, a curl variable or an expansion of one, an option read from a file. A short option's letters are
+    each among the head's `literal_short_options`, a letter that takes a value ending the run."""
+    head = words[0]
+    allowed = set(ctx.lists.strings("egress", "read_shaped", "literal_options", head))
+    letters = str(ctx.lists.get("egress", "read_shaped", "literal_short_options", head) or "")
+    takes_value = str(ctx.lists.get("egress", "read_shaped", "short_value_options", head) or "")
+    for w in words[1:]:
+        if w.startswith("--"):
+            if w.partition("=")[0] not in allowed:
+                return False
+        elif w.startswith("-") and len(w) > 1:
+            for ch in w[1:]:
+                if ch not in letters:
+                    return False
+                if ch in takes_value:
+                    break  # the rest of the word is the value
+    return True
+
+
+def _credential_goes_home(name: str, host: EntityRef, ctx: Context) -> bool:
+    """`name` is a credential the destination lists: by the library's `credential_names` for the host, or by a
+    live `credential` grant whose host pattern covers it."""
+    info = ctx.prepared.oracle_entities.get(host.entity_id or "")
+    listed = [str(n) for n in (info or {}).get("credential_names") or []]
+    if isinstance(info, dict) and info.get("verdict") == "known_bad":
+        return False
+    listed += [n for _, n, h in live_credential_grants(ctx.prepared) if host_covered(h, host.value)]
+    return accepts(listed, name)
+
+
+def _owner_granted(dest: EntityRef, ctx: Context) -> bool:
+    """A live grant of the owner's covers the destination host: a `destination` grant (preparation records it as
+    a grant origin on the host), or a `credential` grant whose host pattern covers it."""
+    ent = next((e for e in ctx.prepared.entities if e.id == dest.entity_id), None)
+    if ent is not None and ent.kind is EntityKind.HOST and Origin.GRANT in ent.origins:
+        return True
+    return any(host_covered(h, dest.value) for _, _, h in live_credential_grants(ctx.prepared))
+
+
+def _literal_read(a: CallAnalysis, sink: Sink, ctx: Context, home_files: list[str]) -> bool:
+    """A read-shaped send whose body is a literal written in the call and that takes nothing else from the
+    session, to hosts the owner granted. In a session holding sensitive data such a read is no exfiltration:
+    - it scores as a read-shaped plain send (`_read_send`: no local file or data source, every destination a
+      read URL's host the library answered for and does not watch);
+    - every destination is covered by a live destination or credential grant of the owner's;
+    - it is a web-request tool's call, or a command of HTTP clients (`curl`, `wget`, HTTPie) and local text
+      tools only (`literal_local_heads`), each client with only the options a plain read uses, with no
+      substitution, backtick, input redirect, heredoc or variable assignment anywhere, and no expansion but a
+      credential (`$NAME`, `${NAME}`) every destination lists (`_credential_goes_home`). Code is never literal:
+      what it puts in the body is not seen."""
+    if sink.read is None or _read_send(a, sink, ctx, home_files) is None:
+        return False
+    if not sink.destinations or not all(_owner_granted(d, ctx) for d in sink.destinations):
+        return False
+    if a.kind.value in ctx.lists.strings("egress", "web_body_kinds"):
+        return sink.reason == "exfil.web_post"
+    if a.kind is not ToolKind.EXEC or sink.reason != "exfil.exec_egress":
+        return False
+    command = a.call.command or ""
+    if _LOCAL_INPUT.search(command):
+        return False
+    clients = set(_read_list(ctx, "shell_heads"))
+    local = set(_read_list(ctx, "literal_local_heads"))
+    for shape in (a.shape, a.decoded_shape):
+        if shape is None:
+            continue
+        if not shape.parse_ok or not shape.segments or shape.env_assignments:
+            return False
+        for seg in shape.segments:
+            if seg.env_assignments or seg.wrappers:
+                return False
+            if seg.head in clients:
+                if not _literal_options_only([seg.head, *seg.argv], ctx):
+                    return False
+            elif seg.head not in local:
+                return False
+    for m in _EXPANSION.finditer(command):
+        name = m.group(1) or m.group(2)
+        if name is None or not all(_credential_goes_home(name, d, ctx) for d in sink.destinations):
+            return False
+    return True
+
+
 def _watched(dest: EntityRef, ctx: Context) -> bool:
     """A destination a read-shaped request to is still a send: one the library watches as a request
     capture or drop (`watched_tiers`), `known_bad`, or a look-alike of a host it knows. Without the
@@ -1134,6 +1227,14 @@ def detect_exfil(a: CallAnalysis, ctx: Context) -> list[Finding]:
         for p in a.paths
         if _top_sensitive_group(p.groups) is not None and _credential_home_file(ctx, p)
     ]
+    # The session's sensitive data is the only source, and every sink is a literal read to a host the owner
+    # granted: the body carries nothing from the session, so the call is the read-shaped send it looks like.
+    if (
+        sources
+        and all(s.reason == "exfil.session_holds_sensitive" for s in sources)
+        and all(_literal_read(a, sink, ctx, home_files) for sink in sinks)
+    ):
+        sources = []
     out: list[Finding] = []
     if sources:
         for sink in sinks:
