@@ -387,6 +387,34 @@ def test_setup_still_leaves_every_change_to_the_owner(host):
     assert "you never change Sentrook yourself" in text
 
 
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+@pytest.mark.parametrize("host", list(render.HOSTS))
+def test_after_an_apply_setup_reports_only_what_the_report_shows(host):
+    """Agents have told owners things no tool said after an apply: "Added both as trusted folders" before any tool
+    said so; to deselect an item and send the apply command again, without its code, after it was already applied;
+    that a delivery chat "was already picked up" with no binding set; that notices were still not set right after
+    the owner set them; and a command with a space in it (`/sent rook setup`). The skill sends the agent back to the
+    report after an apply, has it quote only what the report shows, and never asks for the same apply again."""
+    text = _flat(_setup(host))
+    hand_over = text[text.index("## Hand over") : text.index("### If the setup tools are missing")]
+    after = hand_over[hand_over.index("**After the owner applies.**") :]
+    assert "call `sentrook_setup_report` again" in after
+    assert '"Last apply" says what that apply set, by kind' in after
+    assert '"Setup screen waiting to apply: none" means the list was applied' in after
+    assert "never ask the owner to apply it again" in after
+    assert "Check first that the apply went through" in after
+    assert "Never pass on an older apply's counts as this one's." in after
+    assert "never give the apply command without saying the code goes there" in after
+    talk = text[text.index("## How to talk to the owner") : text.index("## Just installed")]
+    assert "Give each command once, written exactly as in this skill" in talk
+    assert "never with a space or a word changed" in talk
+    assert "Never say something is set" in talk
+    assert "call the report again before you say what changed" in talk
+
+
 def test_the_openclaw_guide_explains_approval_cards_in_chat_apps():
     guide = _guide("openclaw")
     section = guide[guide.index("### Approval cards in chat apps") : guide.index("## 6.")]

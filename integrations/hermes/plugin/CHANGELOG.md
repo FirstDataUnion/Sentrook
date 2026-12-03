@@ -6,6 +6,11 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- After you apply setup, the agent no longer has to guess what was set. The setup report now says what your last
+  `/sentrook setup apply` set, by kind ("set 3 (2 destinations, 1 folder); already set 1; not set 0"), and whether a
+  setup screen is still waiting to be applied, or its code was used. The setup skill has the agent read that report
+  after you apply, tell you only what it shows, never ask you to apply the same screen again, and give each command
+  once, exactly as written, with the code where one is needed.
 - When your agent follows instructions from a file in a folder you write (an `AGENTS.md`, a job note), the setup skill
   now has it propose a trusted folder for that folder rather than a file read grant on the file, which did not stop
   reading it counting as outside content. If the agent still proposes a file grant on such a file, the proposal tool

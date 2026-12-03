@@ -30,7 +30,12 @@ still needs doing and never start "Just installed" on your own: follow it only w
 
 - **Short messages.** One step per message: a sentence or two, then what the owner does next. Explain more only
   when asked.
-- **Commands on their own line**, in a code block, never inside a sentence, so the owner can copy them.
+- **Commands on their own line**, in a code block, never inside a sentence, so the owner can copy them. Give each
+  command once, written exactly as in this skill (`/sentrook-setup`, never with a space or a word changed), with every
+  part it needs, such as the code `/sentrook-setup apply` takes.
+- **Only what a tool told you.** Never say something is set (a grant, a trusted folder, a channel binding, a notice
+  target, a trusted chat) until `sentrook_setup_report` or `openclaw sentrook status` shows it, and never say it is missing when
+  they show it is set. When the owner says they sent a command, call the report again before you say what changed.
 - **Do the looking yourself.** Never ask the owner something you can find out from your own scheduled jobs, skills,
   MCP servers, the setup report or this conversation. Most owners would have to ask you anyway.
 
@@ -166,7 +171,25 @@ approved.
    `/sentrook-setup apply` and the code the list ends with. Never apply it yourself, even if you see its code. Ask the
    owner to check each item before they set it: a grant lets calls like it through without asking.
 3. **Offer to explain any item** in one plain sentence, if the owner wants.
-4. **Close with one line:** "If your regular work gets blocked later, ask me to help set up a grant for it."
+4. **After the owner applies.** The owner's `/sentrook-setup` replies go to them, not to you, so you do not know what
+   was set until you look. When the owner says they applied, call `sentrook_setup_report` again and read its
+   "Setup" lines:
+   - "Last apply" says what that apply set, by kind, and how many items were already set or could not be set. Tell
+     the owner just that, with its counts ("Set: 3 destinations and 1 trusted folder; 1 was already set"). If an item
+     you expected is not counted, say so plainly and do not guess why.
+   - "Grants in force", "channel bindings", "Trusted chats" and "Notices of held calls" say what is in force now.
+     Quote their counts when the owner asks what is set; never more than they show.
+   - Check first that the apply went through: "Last apply" must be from the owner's apply just now. If its time is
+     older, or "Setup screen waiting to apply" still lists items not applied yet, nothing was set this time: say so,
+     and ask the owner to read the reply they got to `/sentrook-setup apply` (a wrong or expired code sets nothing).
+     Never pass on an older apply's counts as this one's.
+   - "Setup screen waiting to apply: none" means the list was applied, or its code expired: never ask the owner to
+     apply it again. If something should still change, give the one command for that change (from "If the setup
+     tools are missing", or `/sentrook-revoke <id>` to take a grant back), or ask the owner to open `/sentrook-setup`
+     again and then send `/sentrook-setup apply` with the new code that list ends with and the item numbers they want,
+     such as `/sentrook-setup apply <code> 1,3`. You never see the code, so never give the apply command without
+     saying the code goes there.
+5. **Close with one line:** "If your regular work gets blocked later, ask me to help set up a grant for it."
 
 ### If the setup tools are missing
 

@@ -182,6 +182,10 @@ export interface ReportState {
   approval_routes?: ApprovalRoute[] | null;
   /** When the owner last set items from the setup screen (ISO time), or null: never. Undefined: not read. */
   setup_applied_at?: string | null;
+  /** What the last apply set (`setup.lastApply`), or null: not recorded. Undefined: not read. */
+  setup_last_apply?: setup.LastApply | null;
+  /** The setup screen waiting to be applied (`setup.screenWaiting`). Undefined or null: not read. */
+  setup_screen?: { items: number; open_until: string | null } | null;
 }
 
 export interface ApprovalRoute {
@@ -244,6 +248,34 @@ export function appliedText(at: string | null): string {
   return when
     ? `yes, the owner last set items from the setup screen ${when.toISOString().slice(0, 16).replace("T", " ")} UTC.`
     : "not yet; the owner has never set items from the setup screen.";
+}
+
+const utc = (d: Date) => `${d.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+/**
+ * What the owner's last apply from the setup screen set, by kind, so the agent reports only that; null when the owner
+ * never applied.
+ */
+export function lastApplyText(last: setup.LastApply | null | undefined, appliedAt: string | null | undefined): string | null {
+  const when = last ? readTime(last.at) : null;
+  if (!last || !when) {
+    if (!readTime(appliedAt ?? null)) return null;
+    return "not recorded (applied before this plugin version kept it); the grants, bindings and trust below are what is in force.";
+  }
+  const total = Object.values(last.set).reduce((a, b) => a + b, 0);
+  const kinds = setup.APPLY_LABELS.filter((k) => last.set[k]).map((k) => n(last.set[k], k)).join(", ");
+  return `${utc(when)}: set ${total}${kinds ? ` (${kinds})` : ""}; already set ${last.already}; not set ${last.not_set}. It set nothing else.`;
+}
+
+/** Whether a setup screen is waiting for the owner to apply it. */
+export function screenText(screen: { items: number; open_until: string | null }): string {
+  const until = readTime(screen.open_until);
+  if (until && screen.items) return `${n(screen.items, "item")}, not applied yet; its code works until ${utc(until)}.`;
+  const minutes = Math.floor(setup.CODE_TTL_MS / 60_000);
+  return (
+    `none. A screen's code works once and for ${minutes} minutes: to set anything more, the owner opens the ` +
+    "setup screen again for a new list and code."
+  );
 }
 
 export function gaps(state: ReportState): string[] {
@@ -326,6 +358,10 @@ export function render(
     "",
     "Setup:",
     ...(state.setup_applied_at !== undefined ? [`- Setup done: ${appliedText(state.setup_applied_at)}`] : []),
+    ...((text) => (text !== null ? [`- Last apply: ${text}`] : []))(
+      state.setup_last_apply !== undefined ? lastApplyText(state.setup_last_apply, state.setup_applied_at) : null,
+    ),
+    ...(state.setup_screen ? [`- Setup screen waiting to apply: ${screenText(state.setup_screen)}`] : []),
     `- Plugin ${inert(state.plugin_version, 40)}, mode ${state.mode}: reviews at risk ${state.review_at}, ` +
       `blocks at ${state.block_at}.`,
     "- Notices of held calls: " +
