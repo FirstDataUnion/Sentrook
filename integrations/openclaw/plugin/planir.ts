@@ -10,6 +10,7 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
 import { homedir, platform as osPlatform } from "node:os";
 
 import {
+  bucketOf,
   destinationOk,
   type GrantConfig,
   grantTooBroad,
@@ -709,6 +710,9 @@ function destinationForms(pattern: string, platform: string | null): Array<[stri
   if (bareId) {
     forms.push(...CHANNEL_PREFIXES.map((p): [string, boolean] => [p + bareId, true]), [JSON.stringify(bareId), true]);
   }
+  // A bucket's host: the call names the bucket (`s3://b/key`, `--bucket b`), not the host.
+  const bucket = bucketOf(pattern);
+  if (bucket) forms.push([bucket, false]);
   return forms;
 }
 

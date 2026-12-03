@@ -82,6 +82,10 @@ HOST_FORM_NOTES = {
     "destination": (
         "Stored as `{stored}`, the host without its scheme or port: a destination grant covers a host on every port."
     ),
+    "destination_bucket": (
+        "Stored as `{stored}`, the host the bucket is served on: the grant covers copies into that bucket, and no "
+        "other bucket."
+    ),
     "provider": (
         "Stored as `{stored}`, the server's host without its scheme or port: a provider grant names a remote MCP "
         "server as `remote:` and its host."
@@ -432,7 +436,9 @@ def parse_grant(rest: str, cmd: Cmd, notes: list[str] | None = None) -> dict[str
             )
         if form.pattern != pattern:
             if notes is not None:
-                notes.append(HOST_FORM_NOTES[kind].replace("`{stored}`", code(form.pattern)))
+                notes.append(
+                    HOST_FORM_NOTES[form.note or kind].replace("`{stored}`", code(form.pattern))
+                )
             pattern = form.pattern
     if kind == "destination":
         pattern = mail_domain_pattern(pattern)  # `@example.com`: any address at that domain

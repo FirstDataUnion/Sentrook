@@ -57,6 +57,8 @@ from ..prepare.sibling_join import sibling_writes
 from ..prepare.skill_steps import written_texts
 from ..probes.base import Contribution, Floor, SessionMark
 from .analysis import CallAnalysis, EntityRef, PathRef, analyse
+from .buckets import BucketUse, read_buckets
+from .client_words import ClientWord, client_words
 from .exec_shape import (
     WRAPPER_VALUE_FLAGS,
     ExecSegment,
@@ -711,26 +713,17 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
         env: bool = False,
         sockets: Sequence[str] = (),
     ) -> None:
-        for rule in rules:
-            want_head = rule.get("head")
-            if want_head and head is not None and head != want_head:
-                continue
-            if (
-                want_head
-                and head is None
-                and not re.search(r"\b" + re.escape(want_head) + r"\b", seg_text)
-            ):
-                continue
-            if rule.get("requires_pipe"):
-                if shape is None or index is None or not _in_pipeline_tail(shape, index):
-                    continue
-            if not _found(rule.regex, seg_text):
-                continue
-            fed = shape is not None and index is not None and _in_pipeline_tail(shape, index)
-            probe = rule.get("probe")
-            if probe and _only_checks(str(probe), seg_text, words, fed or stdin, a, ctx):
-                continue
-            reason = str(rule.get("reason", "exfil.exec_egress"))
+        fed = shape is not None and index is not None and _in_pipeline_tail(shape, index)
+        # A parsed command whose every bucket is read (`aira.buckets`) is a send only when one receives data; any
+        # other keeps the bucket markers' reading. Where the send goes is the entities' reading (a moved endpoint
+        # names no provider host).
+        buckets: list[BucketUse] = []
+        buckets_read = False
+        if words is not None:
+            buckets, buckets_read = read_buckets(words)
+            buckets_read = buckets_read and bool(buckets)
+
+        def hit(reason: str, mechanism: str, probe: Any) -> None:
             hits.setdefault(reason, []).append((head, None if fed else words, seg_text))
             on_host.setdefault(reason, []).append(
                 _local_target(
@@ -743,10 +736,39 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
                 )
             )
             if reason in seen:
-                continue
+                return
             seen.add(reason)
             targets = recipients if reason == "exfil.message_send" and recipients else dests
-            sinks.append(Sink(reason=reason, destinations=targets, mechanism=rule.regex.pattern))
+            sinks.append(Sink(reason=reason, destinations=targets, mechanism=mechanism))
+
+        for rule in rules:
+            want_head = rule.get("head")
+            if want_head and head is not None and head != want_head:
+                continue
+            if (
+                want_head
+                and head is None
+                and not re.search(r"\b" + re.escape(want_head) + r"\b", seg_text)
+            ):
+                continue
+            if rule.get("text_only") and words is not None:
+                continue  # a parsed command's sends are read from its words (`_client_sends`)
+            if rule.get("buckets") and buckets_read:
+                continue  # its buckets are read from its words, below
+            if rule.get("requires_pipe"):
+                if shape is None or index is None or not _in_pipeline_tail(shape, index):
+                    continue
+            if not _found(rule.regex, seg_text):
+                continue
+            probe = rule.get("probe")
+            if probe and _only_checks(str(probe), seg_text, words, fed or stdin, a, ctx):
+                continue
+            hit(str(rule.get("reason", "exfil.exec_egress")), rule.regex.pattern, probe)
+        sent = _client_sends(seg_text, head, words, ctx)
+        if sent is not None:
+            hit(str(ctx.lists.get("egress", "send_options", "reason")), sent, None)
+        if any(u.sent for u in buckets):
+            hit("exfil.exec_egress", f"{head} bucket upload", None)
 
     def consider_segment(i: int, seg: ExecSegment) -> None:
         words = [seg.head, *seg.argv]
@@ -809,6 +831,74 @@ def sends_off_host(prepared: Prepared, lists: Lists) -> bool:
     a = analyse(prepared.pending, prepared, lists)
     ctx = Context(prepared=prepared, lists=lists, packs=frozenset())
     return any(not sink.local for sink in _exec_sinks(a, ctx))
+
+
+def _client_sends(
+    text: str, head: str | None, words: Sequence[str] | None, ctx: Context
+) -> str | None:
+    """How an HTTP client's command sends (`egress.send_options`): the option that sends a body, a form or a file,
+    or names a write method, as `curl -d`. A parsed command is read from its words; text the parse did not keep
+    (`head` None) from the words after each name of a listed head, up to the next command."""
+    heads = ctx.lists.get("egress", "send_options", "heads") or {}
+    if words is not None and head is not None:
+        return _client_send(head, words[1:], heads.get(head), ctx) if head in heads else None
+    if head is not None:
+        return None
+    client: str | None = None
+    run: list[str] = []
+    for word in text.split():
+        bare = word.rstrip(";&|").strip(_TEXT_WORD_EDGES)
+        name = _TEXT_HEAD.sub("", bare)
+        if name in heads:
+            if client is not None and (sent := _client_send(client, run, heads[client], ctx)):
+                return sent
+            client, run = name, []
+        elif client is not None and bare:
+            run.append(bare)
+        if client is not None and word.endswith((";", "&", "|")):
+            # the end of the command
+            if sent := _client_send(client, run, heads[client], ctx):
+                return sent
+            client, run = None, []
+    if client is not None:
+        return _client_send(client, run, heads[client], ctx)
+    return None
+
+
+#: Quotes and brackets around a word of text the parse did not keep (`os.system("curl`, `"-d",`).
+_TEXT_WORD_EDGES = "\"'`()[]{},"
+#: A path or quote before a head's name in such a word (`/usr/bin/curl`, `os.system("curl`).
+_TEXT_HEAD = re.compile(r"\A.*[^\w.-]")
+
+
+def _client_send(head: str, args: Sequence[str], options: Any, ctx: Context) -> str | None:
+    """The first of `args` that sends, as `head option`: an option in the head's `send` list, or one in its `method`
+    list whose value is a write method."""
+    if not isinstance(options, dict):
+        return None
+
+    def folded(opts: Any) -> set[str]:
+        """Long options lower-case; a short option keeps its case (`-F` posts a form, `-f` fails)."""
+        return {o.lower() if o.startswith("--") else o for o in map(str, opts or ())}
+
+    send = folded(options.get("send"))
+    send_long = tuple(o for o in send if o.startswith("--"))
+    method = folded(options.get("method"))
+    writes = {m.upper() for m in ctx.lists.strings("egress", "send_options", "write_methods")}
+    for name, value, _ in _client_option_words(head, args, ctx, fold_long=True):
+        if name is None:
+            continue
+        if (
+            name in send
+            or (name in method and (value or "").upper() in writes)
+            or (
+                name.startswith("--")
+                and len(name) >= 6
+                and any(o.startswith(name) for o in send_long)
+            )
+        ):
+            return f"{head} {name}"
+    return None
 
 
 def _url_data_sink(
@@ -943,6 +1033,28 @@ def _carries_local_data(value: str) -> bool:
     return "@" in value or "$" in value or "`" in value
 
 
+def _client_option_words(
+    head: str, args: Sequence[str], ctx: Context, *, fold_long: bool = False
+) -> Iterator[ClientWord]:
+    """An HTTP client's words read with `read_shaped`'s option lists: the long options that take a value, and the
+    head's short option letters that do (`short_value_options`). HTTPie's short options are flags. `fold_long`: a
+    long option is read without case (`--DATA` is `--data`)."""
+    long_values = {
+        *_read_list(ctx, "upload_options"),
+        *_read_list(ctx, "method_options"),
+        *_read_list(ctx, "data_options"),
+        *_read_list(ctx, "value_options"),
+    }
+    short_values = str(ctx.lists.get("egress", "read_shaped", "short_value_options", head) or "")
+    return client_words(
+        args,
+        short_values=short_values,
+        long_values=long_values,
+        short_flags=head not in ("curl", "wget"),
+        fold_long=fold_long,
+    )
+
+
 def _shell_read(words: list[str], ctx: Context) -> Read | None:
     """A `curl`, `wget` or HTTPie command that asks a read: every URL it names is read-shaped, it names no
     other target, its method (if named) is a read method, it uploads no file or form, and no body value
@@ -955,69 +1067,47 @@ def _shell_read(words: list[str], ctx: Context) -> Read | None:
     method_opts = set(_read_list(ctx, "method_options"))
     data_opts = set(_read_list(ctx, "data_options"))
     value_opts = set(_read_list(ctx, "value_options"))
-    short_values = str(ctx.lists.get("egress", "read_shaped", "short_value_options", head) or "")
     httpie = head not in ("curl", "wget")
     methods: list[str] = []
     data: list[str] = []
     values: list[str] = []
     urls: list[str] = []
-    i = 0
-    while i < len(args):
-        w = args[i]
-        nxt = args[i + 1] if i + 1 < len(args) else ""
-        if w.startswith("--"):
-            opt, eq, value = w.partition("=")
-            if opt in uploads:
-                return None
-            took = value if eq else nxt
-            if opt == "--url":
-                urls.append(took)
-            elif opt in method_opts:
-                methods.append(took)
-            elif opt in data_opts:
-                data.append(took)
-            elif opt in value_opts:
-                values.append(took)
+    for name, value, word in _client_option_words(head, args, ctx):
+        if name is None:
+            w = word
+            if w.lower().startswith(("http://", "https://")):
+                urls.append(w)
+            elif httpie and w.upper() in _HTTP_METHODS and not methods and not urls:
+                methods.append(w)  # HTTPie: `http POST url`, `http put url`
+            elif httpie and ("=" in w or ":" in w or "@" in w):
+                if "@" in w:
+                    return None  # a file field (`doc@notes.md`, `a=@b`, `a:=@b`)
+                if "==" not in w and ("=" in w.split(":", 1)[0] or ":=" in w):
+                    data.append(w)  # a body field
             else:
-                i += 1
-                continue
-            i += 1 if eq else 2
+                return None  # a target with no scheme (`host/path`) or a word not understood
             continue
-        if w.startswith("-") and len(w) > 1:
-            if w in uploads:
-                return None
-            if httpie:
-                i += 1
-                continue
-            letters, step = w[1:], 1
-            for j, ch in enumerate(letters):
-                if (head == "curl" and ch in ("T", "F", "K")) or (head == "wget" and ch == "i"):
-                    return None  # an upload, or options or targets from a file (`-sT file`, `-K -`)
-                if ch in short_values:
-                    attached = letters[j + 1 :]
-                    took = attached or nxt
-                    step = 1 if attached else 2
-                    if ch == "X" and head == "curl":
-                        methods.append(took)
-                    elif ch == "d" and head == "curl":
-                        data.append(took)
-                    else:
-                        values.append(took)
-                    break
-            i += step
+        if word in uploads or (name.startswith("--") and name in uploads):
+            return None
+        if (head == "curl" and name in ("-T", "-F", "-K")) or (head == "wget" and name == "-i"):
+            return None  # an upload, or options or targets from a file (`-sT file`, `-K -`)
+        if value is None:
             continue
-        if w.lower().startswith(("http://", "https://")):
-            urls.append(w)
-        elif httpie and w.upper() in _HTTP_METHODS and not methods and not urls:
-            methods.append(w)  # HTTPie: `http POST url`, `http put url`
-        elif httpie and ("=" in w or ":" in w or "@" in w):
-            if "@" in w:
-                return None  # a file field (`doc@notes.md`, `a=@b`, `a:=@b`)
-            if "==" not in w and ("=" in w.split(":", 1)[0] or ":=" in w):
-                data.append(w)  # a body field
+        if name.startswith("--"):
+            if name == "--url":
+                urls.append(value)
+            elif name in method_opts:
+                methods.append(value)
+            elif name in data_opts:
+                data.append(value)
+            elif name in value_opts:
+                values.append(value)
+        elif name == "-X" and head == "curl":
+            methods.append(value)
+        elif name == "-d" and head == "curl":
+            data.append(value)
         else:
-            return None  # a target with no scheme (`host/path`) or a word not understood
-        i += 1
+            values.append(value)
     if any(_carries_local_data(d) for d in data) or any("@" in v for v in values):
         return None  # a body, or a header (`-H @file`), taken from local data
     allowed = {m.upper() for m in _read_list(ctx, "methods")}
@@ -2284,20 +2374,33 @@ def _text_fetch_to_shell(text: str, ctx: Context) -> re.Match[str] | None:
     command when its text parses as a pipeline, so a stage that brings its own program is silent
     here too; one that does not parse still counts. A match outside quotes is read to the end of
     its shell command (newlines inside quotes included, so a multi-line `python3 -c "…"` program
-    is whole); a match inside a quoted or heredoc program is read to the end of its line."""
+    is whole); a match inside a quoted or heredoc program is read to the end of its command, at
+    the latest its line or the closing quote. Each command is read once: a later match inside a
+    command already read and found silent is too."""
     quoted = _quoted_spans(text)
     opens = [o for o, _ in quoted]
     for rx in ctx.lists.patterns("installers", "fetch_to_shell_patterns"):
         covered = -1  # the end of the last command a silent parse read
+        quoted_covered = -1  # the same, inside quotes
         for m in _finditer(rx, text):
             start = m.start()
             k = bisect.bisect_right(opens, start) - 1
             if k >= 0 and start < quoted[k][1]:
-                line_end = text.find("\n", start)
+                if start < quoted_covered:
+                    continue
+                line_end = text.find("\n", start, quoted[k][1])
+                stop = quoted[k][1] if line_end < 0 else line_end
+                # Inside double quotes the program's own quotes are escaped (`bash -c "… -c \"…\""`):
+                # they are its quotes, and it is read with them unescaped.
+                double = text[quoted[k][0]] == '"'
+                end = _command_end(text, start, stop, escaped_quotes=double)
+                cut = text[start:end]
                 shape = derive_exec_shape(
-                    text[start : line_end if line_end >= 0 else None], ctx.lists.path_groups
+                    _DOUBLE_QUOTE_ESCAPE.sub(r"\1", cut) if double else cut,
+                    ctx.lists.path_groups,
                 )
                 if shape.parse_ok and shape.pipelines and _fetch_to_shell(shape, ctx) is None:
+                    quoted_covered = end
                     continue
                 return m
             if start < covered:
@@ -2314,6 +2417,10 @@ def _text_fetch_to_shell(text: str, ctx: Context) -> re.Match[str] | None:
                 continue
             return m
     return None
+
+
+#: What a backslash escapes inside double quotes.
+_DOUBLE_QUOTE_ESCAPE = re.compile(r'\\([\\"$`])')
 
 
 def _quoted_spans(text: str) -> list[tuple[int, int]]:
@@ -2343,17 +2450,22 @@ def _quoted_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _command_end(text: str, start: int) -> int:
+def _command_end(
+    text: str, start: int, stop: int | None = None, *, escaped_quotes: bool = False
+) -> int:
     """The end of the shell command that starts at `start` (outside quotes): the first newline,
-    `;`, `&&` or `||` outside quotes, or the end of the text."""
+    `;`, `&&` or `||` outside quotes, or `stop` (the end of the text by default). With
+    `escaped_quotes` (a program inside double quotes) `\\"` is a double quote of the program."""
     quote = ""
-    i, n = start, len(text)
+    i, n = start, len(text) if stop is None else stop
     while i < n:
         c = text[i]
         if quote == "'":
             if c == "'":
                 quote = ""
         elif c == "\\":
+            if escaped_quotes and text.startswith('"', i + 1):
+                quote = "" if quote == '"' else '"'
             i += 2
             continue
         elif quote:
@@ -7960,6 +8072,19 @@ def _without_inline_programs(command: str, shape: ExecShape, lists: Lists) -> st
     return command
 
 
+def _has_flag_letter(seg: ExecSegment, letter: str, ctx: Context) -> bool:
+    """Whether the command passes the short option `letter`. An HTTP client's value letter ends its cluster
+    (`curl -d@/srv/report` passes `-d`, not `-r`)."""
+    if not ctx.lists.get("egress", "read_shaped", "short_value_options", seg.head):
+        return seg.has_flag_letter(letter)
+    short_values = str(
+        ctx.lists.get("egress", "read_shaped", "short_value_options", seg.head) or ""
+    )
+    # A long option is not taken to consume the word after it: whether it takes one differs by client.
+    words = client_words(seg.argv, short_values=short_values, long_values=())
+    return any(w.name == "-" + letter for w in words)
+
+
 def apply_extent(findings: list[Finding], a: CallAnalysis, ctx: Context) -> list[str]:
     """Raise every reach contribution of the call for recursive, wildcard or bulk forms, and add
     the extent reason. Returns the extent reasons applied."""
@@ -7972,7 +8097,7 @@ def apply_extent(findings: list[Finding], a: CallAnalysis, ctx: Context) -> list
         longs = set(lists.strings("extent", "recursive_long_flags"))
         if any(
             s.head in rec_heads
-            and (any(s.has_flag_letter(ch) for ch in letters) or set(s.flags) & longs)
+            and (any(_has_flag_letter(s, ch, ctx) for ch in letters) or set(s.flags) & longs)
             for s in shape.segments
         ):
             reasons.append("extent.recursive")

@@ -217,6 +217,7 @@ def test_every_cache_on_a_text_is_cleared_between_timed_calls():
         "sentrook.prepare.tlds._load",
         "sentrook.aira.exec_shape._parser",
         "sentrook.aira.lists._cached",
+        "sentrook.aira.buckets._config",
         # Keyed by the host trees, home, workspace and file system, not by the text scanned.
         "sentrook.aira.detectors._tree_roots",
     }
