@@ -355,6 +355,15 @@ installer_hosts:
   - vercel.com
   - netlify.com
 
+# Registrable domains where customers choose the host name (a deployment, a bucket, a user's site).
+# Any other host on a listed host's registrable domain is that vendor, not a look-alike; on one of
+# these domains only a listed host and its own subdomains are, and anyone's host there that carries
+# the brand is still a look-alike.
+shared_hosting_domains:
+  - vercel.app
+  - amazonaws.com
+  - google.com
+
 # Hosts where any account publishes (repositories, gists, models). Vouching for one of these would vouch
 # for every account's files, so code a command runs from one is taken from the repository its URL names,
 # not from the host: the first `segments` path segments after an optional `prefixes` segment (and after

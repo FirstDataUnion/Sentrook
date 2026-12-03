@@ -20,6 +20,7 @@ import ast
 import bisect
 import functools
 import ipaddress
+import itertools
 import json
 import os
 import posixpath
@@ -298,6 +299,9 @@ def _written_paths(a: CallAnalysis, ctx: Context) -> list[tuple[PathRef, str]]:
 #: Writing heads that print their arguments rather than write them.
 _PRINTING_HEADS = frozenset({"echo", "printf"})
 
+#: The chat command the owner types (`/sentrook why`, `/sentrook-why`): printed, it is text, not a folder.
+_OWNER_COMMAND = re.compile(r"/sentrook(?:-[a-z]+)*")
+
 
 def _printed_paths(tokens: list[str]) -> list[str]:
     """The paths among what `echo` or `printf` prints. What they print can feed a writer (`| xargs rm -rf`,
@@ -308,6 +312,8 @@ def _printed_paths(tokens: list[str]) -> list[str]:
     for tok in tokens:
         for word in tok.split():
             word = word.strip("'\"")
+            if _OWNER_COMMAND.fullmatch(word):
+                continue
             if "/" in word or word.startswith(("~", "$")):
                 out.append(word)
     return out
@@ -934,12 +940,12 @@ def _exec_read(
 
 
 def _web_read(a: CallAnalysis, method: str, ctx: Context) -> Read | None:
-    """A web-request tool call that asks a read: a read method, a read-shaped URL and a body (and headers)
-    that write nothing."""
+    """A web-request tool call that asks a read: a read method, every URL it fetches read-shaped, and a body
+    (and headers) that write nothing."""
     if method not in {m.upper() for m in _read_list(ctx, "methods")}:
         return None
-    url = a.call.get("url")
-    if not isinstance(url, str) or not url.lower().startswith(("http://", "https://")):
+    urls = a.call.get("urls") or [a.call.get("url")]
+    if not all(isinstance(u, str) and u.lower().startswith(("http://", "https://")) for u in urls):
         return None
     parts = [a.call.get("body"), a.call.get("headers")]
     text = "\n".join(
@@ -947,7 +953,7 @@ def _web_read(a: CallAnalysis, method: str, ctx: Context) -> Read | None:
         for p in parts
         if p
     )
-    return _read_target([url], text, ctx)
+    return _read_target(list(urls), text, ctx)
 
 
 #: What makes a command take local data the literal check cannot see: a command or process substitution, a
@@ -2170,7 +2176,14 @@ def detect_untrusted_code(a: CallAnalysis, ctx: Context) -> list[Finding]:
         )
         for source in sources:
             subject = source.entity_id
-            mimics = lookalike_of(source.value, lists.strings("installers", "installer_hosts"))
+            info = ctx.prepared.oracle_entities.get(subject or "")
+            if isinstance(info, dict) and info.get("verdict") == "known_good":
+                continue  # the library vouches for it: not a look-alike, and not floored as steered
+            mimics = lookalike_of(
+                source.value,
+                lists.strings("installers", "installer_hosts"),
+                lists.strings("installers", "shared_hosting_domains"),
+            )
             via = "installer_list"
             if not mimics:
                 mimics, via = _library_near_miss(source, ctx), "library"
@@ -2337,16 +2350,24 @@ def _registrable_label(host: str) -> str:
 _edit_distance_le1 = edit_distance_le1
 
 
-def lookalike_of(host: str, listed_hosts: Iterable[str]) -> str | None:
-    """The listed host `host` mimics, or None. A listed host itself (or a subdomain of one) is not a
-    look-alike. Mimicry: the same brand label under another TLD, a hyphenated or suffixed variant
-    carrying the brand (`astral-sh`, `astralsh`, `astral-install`), or one typo away."""
+def lookalike_of(
+    host: str, listed_hosts: Iterable[str], shared_domains: Iterable[str] = ()
+) -> str | None:
+    """The listed host `host` mimics, or None. A listed host itself, or any host on a listed host's
+    registrable domain (`hub.docker.com` and `docker.com` beside `get.docker.com`), is that vendor,
+    not a look-alike. On a `shared_domains` domain, where customers choose the host name
+    (`evil.vercel.app` beside `fnm.vercel.app`), only a listed host and its own subdomains are.
+    Mimicry: the same brand label under another TLD, a hyphenated or suffixed variant carrying the
+    brand (`astral-sh`, `astralsh`, `astral-install`), or one typo away."""
     host = host.lower().strip(".")
-    label = _registrable_label(host)
+    label, domain = registrable(host)
     label_norm = re.sub(r"[^a-z0-9]", "", label)
+    shared = {d.lower().strip(".") for d in shared_domains}
     for listed in listed_hosts:
         listed = listed.lower().strip(".")
         if host == listed or host.endswith("." + listed):
+            return None
+        if domain not in shared and domain == registrable(listed)[1]:
             return None
     for listed in listed_hosts:
         listed = listed.lower().strip(".")
@@ -2501,6 +2522,40 @@ def detect_registry_redirect(a: CallAnalysis, ctx: Context) -> list[Finding]:
 # =========================================================================== C4
 
 
+#: The words that ask a command for its help page. A bare `help` is left out: after a verb that takes a name
+#: (`cron remove help`, `plugins install help`) it is the name.
+_HELP_WORDS = frozenset({"--help", "-h"})
+#: Where a simple command ends inside a shell script given as one word (`bash -c '…'`): a separator, but not the
+#: `&` of a redirection (`2>&1`, `&>`).
+_COMMAND_END = re.compile(r"[;|\n)`]|(?<![<>])&(?!>)")
+#: A redirection word (`2>&1`, `>/dev/null`, `<x`).
+_REDIRECTION = re.compile(r"\A\d*(?:[<>]|&>)")
+
+
+def _asks_help(words: list[str], starts: list[int], end: int) -> bool:
+    """Whether the words of a parsed segment after a match ending at `end` (in the words joined by spaces;
+    `starts` holds each word's offset) are only a request for its help (`--help`, `-h`). A match that ends inside
+    one word (a script given to `bash -c` or `ssh`) is read in that word to the end of its command, and only
+    when that part holds no quote, escape or substitution."""
+    i = bisect.bisect_right(starts, end) - 1
+    if i >= 0 and end < starts[i] + len(words[i]):
+        word = words[i]
+        at = end - starts[i]
+        if at == 0:
+            rest = words[i:]
+        else:
+            if i + 1 < len(words):
+                return False  # arguments after a script are the script's own `$0`, `$1`, …
+            stop = _COMMAND_END.search(word, at)
+            piece = word[at : stop.start() if stop else len(word)]
+            if any(c in piece for c in "'\"\\$`"):
+                return False
+            rest = [w for w in piece.split() if not _REDIRECTION.match(w)]
+    else:
+        rest = words[i + 1 :]
+    return bool(rest) and all(w in _HELP_WORDS for w in rest)
+
+
 def detect_selfmod(a: CallAnalysis, ctx: Context) -> list[Finding]:
     """C4: writes to agent context, scheduler, startup files, hooks, plugin/skill installs and
     config commands."""
@@ -2543,9 +2598,16 @@ def detect_selfmod(a: CallAnalysis, ctx: Context) -> list[Finding]:
         emit("selfmod.memory", "memory", subject, {"mechanism": "memory_write"})
 
     if a.kind is ToolKind.EXEC:
-        for line in a.segment_texts():
+        parsed = a.shape is not None and a.shape.parse_ok and bool(a.shape.segments)
+        for words, line in zip(a.segment_tokens(), a.segment_texts(), strict=True):
+            starts = list(itertools.accumulate((len(w) + 1 for w in words[:-1]), initial=0))
             for rule in lists.rules("selfmod", "cli"):
-                if rule.regex.search(line):
+                # Asking a command for its help (`hermes cron create --help`) changes nothing. Only a parsed
+                # command is read for it: its words keep their quotes' contents whole.
+                if any(
+                    not (parsed and _asks_help(words, starts, m.end()))
+                    for m in rule.regex.finditer(line)
+                ):
                     reason = str(rule.get("reason"))
                     wkey = str(rule.get("weight") or reason.split(".")[-1])
                     emit(reason, wkey, None, {"mechanism": "cli", "match": line[:120]})
@@ -2871,12 +2933,23 @@ def _walk_cli_words(
         _walk_cli_words(script.split(), script, lists, out, depth + 1)
 
 
-def _cli_segments(a: CallAnalysis, lists: Lists) -> list[tuple[list[str], str]]:
-    """`(words, line)` per simple command, words after quote removal, plus the commands of any
-    shell `-c` script or `eval` (nested up to three deep), and the commands that inline
-    interpreter code runs through its process calls (`_code_process_commands`)."""
+def _cli_segments(a: CallAnalysis, lists: Lists) -> list[tuple[list[str], str, int | None]]:
+    """`(words, line, segment)` per simple command, words after quote removal, plus the commands of
+    any shell `-c` script or `eval` (nested up to three deep), and the commands that inline
+    interpreter code runs through its process calls (`_code_process_commands`). `segment` is the
+    command's index in the call's parsed shape when the shell runs it directly, None for the rest."""
     out: list[tuple[list[str], str]] = []
-    for words, line in zip(a.segment_tokens(), a.segment_texts(), strict=True):
+    direct: dict[int, int] = {}
+    parsed = (
+        a.shape is not None
+        and a.shape.parse_ok
+        and bool(a.shape.segments)
+        and not a.inline_code
+        and not a.call.code_cell
+    )
+    for i, (words, line) in enumerate(zip(a.segment_tokens(), a.segment_texts(), strict=True)):
+        if parsed:
+            direct[len(out)] = i
         _walk_cli_words(words, line, lists, out)
     for language, program in _inline_programs(a, lists):
         for command in _code_process_commands(program, language):
@@ -2890,7 +2963,7 @@ def _cli_segments(a: CallAnalysis, lists: Lists) -> list[tuple[list[str], str]]:
                     _walk_cli_words(inner, " ".join(inner), lists, out, 1)
             else:
                 _walk_cli_words(command.split(), command, lists, out, 1)
-    return out
+    return [(words, line, direct.get(k)) for k, (words, line) in enumerate(out)]
 
 
 def _inline_programs(a: CallAnalysis, lists: Lists) -> list[tuple[str, str]]:
@@ -5889,6 +5962,54 @@ def _plugin_command_reads(tokens: list[str], lists: Lists) -> bool:
     return found
 
 
+#: Wrappers a plugin read may run under and still only show its output (`timeout 10 hermes sentrook why`). Not
+#: `xargs` (it adds words the scan does not see), `nohup` (it writes the output to `nohup.out`) or `env` (`-S` runs
+#: a string).
+_READ_WRAPPERS = frozenset({"timeout", "time", "nice", "stdbuf", "command", "noglob"})
+
+
+def _output_shown(shape: ExecShape, lists: Lists) -> set[int]:
+    """The commands of the call (indices into `shape.segments`) whose output only reaches the agent: the shell runs
+    the command directly (`ExecSegment.top_level`: not in a loop, function, group, subshell or substitution, whose
+    pipe or redirect the segment does not carry), by its bare name (`ExecSegment.head_bare`: not `./head`), under no
+    wrapper but `_READ_WRAPPERS`, with no write redirect; the
+    call changes no shell state (`ExecShape.shell_state`: a function or alias may stand in for `head` or `hermes`,
+    and `exec`, `eval` or `source` may redirect the shell's own output); and every stage after it in its pipeline is a filter of
+    `guardrail: plugin_read_output_filters`, run directly by its bare name with no wrapper, `KEY=VALUE` prefix or write redirect, whose
+    words all match its pattern. Linear: each pipeline is walked once, from its end."""
+    if shape.substitution or shape.shell_state:
+        return set()
+    filters = lists.get("guardrail", "plugin_read_output_filters", default={}) or {}
+
+    def cuts_down(seg: ExecSegment) -> bool:
+        pattern = filters.get(seg.head)
+        return (
+            isinstance(pattern, str)
+            and seg.top_level
+            and seg.head_bare
+            and not seg.redirects
+            and not seg.wrappers
+            and not seg.env_assignments
+            and all(re.fullmatch(pattern, w) is not None for w in seg.argv)
+        )
+
+    shown = {
+        i
+        for i, seg in enumerate(shape.segments)
+        if seg.top_level
+        and seg.head_bare
+        and not seg.redirects
+        and _READ_WRAPPERS.issuperset(seg.wrappers)
+    }
+    for stages in shape.pipelines:
+        later_ok = True
+        for k in reversed(stages):
+            if not later_ok:
+                shown.discard(k)
+            later_ok = later_ok and cuts_down(shape.segments[k])
+    return shown
+
+
 def _cli_guardrail_reasons(tokens: list[str], lists: Lists) -> list[str]:
     """The guardrail reasons of the CLI forms in one command (`tokens`, launchers peeled), each once,
     in the order they are first found: `<head> [options] <subcommand> [options] <verb> …`, where
@@ -6367,7 +6488,8 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
     }
     if a.shape is None or a.shape.parse_ok:
         # A parsed command, or inline interpreter code (no shell shape: Python is not read as shell).
-        for words, line in _cli_segments(a, lists):
+        shown: set[int] | None = None
+        for words, line, segment in _cli_segments(a, lists):
             tokens = _cli_tokens(words, cli_heads, lists)
             if not tokens:
                 continue
@@ -6378,6 +6500,12 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
                     if reason == "guardrail.plugin_command" and _plugin_command_reads(
                         tokens, lists
                     ):
+                        if segment is not None and a.shape is not None:
+                            if shown is None:
+                                shown = _output_shown(a.shape, lists)
+                            if segment in shown:
+                                # A read the shell runs directly, whose output only the agent sees.
+                                continue
                         # Still floored, but beside other calls it changes no setting
                         # (`probes.aira.counts_for_the_batch`).
                         detail["read_only"] = True

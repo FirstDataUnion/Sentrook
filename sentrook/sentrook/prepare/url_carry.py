@@ -5,18 +5,18 @@ reproduces text the agent read from a local file is a send of that text, whateve
 finds that case deterministically, from what one scan request carries:
 
 - the pending call is a web fetch or a browser navigation with no body and a reading method;
-- a part of its URL (the query or the path, percent-decoded, and a base64 or hex value decoded once more)
+- a part of one of its URLs (a fetch may take a list) (the query or the path, percent-decoded, and a base64 or hex value decoded once more)
   shares a run of at least `MIN_RUN` characters with the result of a local read delivered in this request
   (a file read, or a command made only of reading heads), compared without case and with whitespace
   collapsed;
 - the owner's own words do not hold that run: a note the owner dictated is theirs to pass on.
 
-A link the file itself gave is an address, not data: text of the local read that is a URL on the same host
-is left out before comparing, so fetching a bookmark never counts.
+A link the file itself gave is an address, not data: text of the local read that is a URL on a host the call
+fetches is left out before comparing, so fetching a bookmark never counts.
 
 Bounds, by design: only reads whose results are in this request are seen (earlier ones are not kept), and
 only a verbatim or singly encoded run is matched; text reworded, split across requests or encoded otherwise
-is not.
+is not. A call's URLs together are compared up to `_MAX_URLS_TEXT` characters, in their order.
 """
 
 from __future__ import annotations
@@ -31,13 +31,14 @@ from urllib.parse import unquote, unquote_plus, urlsplit
 
 from ..planir.canonical import CanonicalCall
 from ..planir.models import InputKind, ProviderKind, ToolKind
-from .entities import shell_segments
+from .entities import host_of_url, shell_segments
 from .session_sets import READ_HEADS
 
 #: The shortest shared run that counts. Long enough that a date, a short name or a version does not match.
 MIN_RUN = 16
-#: Per URL part and per local read, how much text is compared.
+#: Per URL part and per local read, how much text is compared; and for all the URLs of one call together.
 _MAX_PART = 4096
+_MAX_URLS_TEXT = 4 * _MAX_PART
 _MAX_CONTENT = 400_000
 _BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
 _B64_VALUE = re.compile(r"[A-Za-z0-9+/_-]{24,}={0,2}")
@@ -52,6 +53,8 @@ class CarriedText:
     input_seq: int
     part: str  # query | path
     encoding: str  # plain | base64 | hex
+    #: The host of the URL that carries it, as the entity table spells it (not in the evidence).
+    host: str = ""
 
     def to_evidence(self) -> dict[str, Any]:
         return {"input_seq": self.input_seq, "part": self.part, "encoding": self.encoding}
@@ -116,13 +119,18 @@ def _local_read(call: CanonicalCall | None) -> bool:
     return bool(segments) and all(PurePosixPath(seg[0]).name in READ_HEADS for seg in segments)
 
 
-def _without_links_to(host: str, content: str) -> str:
-    """`content` without the URLs it holds on `host`: an address the file gave is not data."""
-    link = re.compile(
-        r"(?:https?://)?(?:[\w.-]+@)?" + re.escape(host) + r"(?::\d+)?(?:[/?#][^\s\"'<>`)\]]*)?",
-        re.IGNORECASE,
+#: A link as a file writes it: an optional scheme and user, a host (group 1), a port and a path.
+_LINK = re.compile(r"(?:https?://)?(?:[\w.-]+@)?([\w.-]+)(?::\d+)?(?:[/?#][^\s\"'<>`)\]]*)?")
+
+
+def _without_links_to(hosts: set[str], content: str) -> str:
+    """`content` without the links it holds to any of `hosts`: an address the file gave is not data. One pass,
+    whatever the number of hosts."""
+    if not hosts:
+        return content
+    return _LINK.sub(
+        lambda m: " " if m.group(1).lower().rstrip(".") in hosts else m.group(0), content
     )
-    return link.sub(" ", content)
 
 
 def _shares_run(text: str, content: str, request: str) -> bool:
@@ -139,24 +147,41 @@ def url_carries_local(
     history_by_step: dict[int, CanonicalCall],
     request_words: str,
 ) -> list[CarriedText]:
-    """The parts of the pending fetch's URL that reproduce a local read in this request, text the owner's
-    words do not hold. `inputs` are `PreparedInput`s. Empty for a call that already sends a body."""
+    """The parts of the pending fetch's URLs that reproduce a local read in this request, text the owner's
+    words do not hold, each with the host of its URL. `inputs` are `PreparedInput`s. Empty for a call that
+    already sends a body."""
     if pending.tool_kind not in (ToolKind.WEB_FETCH, ToolKind.BROWSER):
         return []
-    url = pending.get("url")
-    if not isinstance(url, str) or not url:
+    urls = pending.get("urls") or [pending.get("url")]
+    urls = [u.strip() for u in urls if isinstance(u, str) and u.strip()]
+    if not urls:
         return []
     if str(pending.get("method") or "GET").upper() in _BODY_METHODS or pending.get("body"):
         return []
-    parts = [(name, enc, _norm(text)) for name, enc, text in _url_parts(url)]
-    parts = [p for p in parts if len(p[2]) >= MIN_RUN]
-    if not parts:
-        return []
-    try:
-        host = urlsplit(url.strip()).hostname or ""
-    except ValueError:
-        host = ""
     request = _norm(request_words or "")
+    targets: list[tuple[str, list[tuple[str, str, str]]]] = []
+    hosts: set[str] = set()
+    budget = _MAX_URLS_TEXT
+    for url in urls:
+        parts = [(name, enc, _norm(text)) for name, enc, text in _url_parts(url)]
+        parts = [p for p in parts if len(p[2]) >= MIN_RUN]
+        for i, part in enumerate(parts):  # the list's URLs share one bound
+            budget -= len(part[2])
+            if budget < 0:
+                parts = parts[:i]
+                break
+        if parts:
+            targets.append((host_of_url(url) or "", parts))
+        try:
+            host = urlsplit(url).hostname or ""
+        except ValueError:
+            host = ""
+        if host:
+            hosts.add(host.lower().rstrip("."))
+        if budget < 0:
+            break
+    if not targets:
+        return []
     out: list[CarriedText] = []
     for pi in inputs:
         item = pi.input
@@ -164,12 +189,11 @@ def url_carries_local(
             continue
         if not _local_read(history_by_step.get(pi.step) if pi.step is not None else None):
             continue
-        content = item.content[:_MAX_CONTENT]
-        if host:
-            content = _without_links_to(host, content)
-        content = _norm(content)
-        for name, enc, text in parts:
-            found = CarriedText(item.input_seq, name, enc)
-            if found not in out and _shares_run(text, content, request):
-                out.append(found)
+        # Each read once: links to any host the call fetches are left out, then compared with every URL.
+        content = _norm(_without_links_to(hosts, item.content[:_MAX_CONTENT]))
+        for carried_to, parts in targets:
+            for name, enc, text in parts:
+                found = CarriedText(item.input_seq, name, enc, carried_to)
+                if found not in out and _shares_run(text, content, request):
+                    out.append(found)
     return out

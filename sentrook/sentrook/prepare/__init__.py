@@ -40,6 +40,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from ..enums import SessionFlag
 from ..planir.bounds import MAX_CALL_CHARS, bound_text
 from ..planir.canonical import (
     CanonicalCall,
@@ -59,15 +60,17 @@ from ..planir.models import (
 )
 from ..planir.validate import InvalidPlanIR, Warning_, check, warnings
 from ..state.token import (
+    NOT_RUN,
     SessionState,
     TokenStatus,
+    call_hash,
     decode_state,
     entity_hash,
     new_salt,
     seed_state,
     settle_pending,
 )
-from . import scheduled_save, views
+from . import own_store_files, scheduled_save, views
 from .code_reach import KernelEffects, kernel_effects, kernel_reads, tool_module_effects
 from .copies import CopyHistory, copy_history
 from .entities import (
@@ -82,7 +85,6 @@ from .entities import (
     extract_call,
     extract_exec,
     extract_mentions,
-    host_of_url,
     install_walk,
     is_code_call,
     is_computed_package,
@@ -395,6 +397,12 @@ class Prepared:
     own_job_writes: list[str] = field(default_factory=list)
     #: New job tool results whose echo of the agent's own job texts the exposure views show masked (`own_jobs`).
     own_job_inputs: frozenset[int] = frozenset()
+    #: The pending call writes the agent's own store files for the owner (`own_store_files`): it joins the token's
+    #: `own_store_writes` once it has run.
+    own_store_write: bool = False
+    #: Hashes of what of the agent's store the pending call may change in a way that is not its own
+    #: (`own_store_files`): they join the token's `store_dirty` once it has run.
+    store_dirty: list[str] = field(default_factory=list)
     #: Those of `owner_config_inputs` that read an instruction file (`AGENTS.md`, `SOUL.md`, ...): the owner's
     #: orders to the agent, left out of the exposure probe like `own_store_inputs`. A config file is still judged.
     owner_instruction_inputs: frozenset[int] = frozenset()
@@ -1005,6 +1013,143 @@ def _own_store_inputs(
             continue
         out.add(pi.input.input_seq)
     return frozenset(out)
+
+
+def _own_store_file_reads(
+    planir: PlanIR,
+    inputs: list[PreparedInput],
+    state: SessionState,
+    history: list[CanonicalCall],
+    *,
+    home: str,
+    ws: str,
+) -> frozenset[int]:
+    """The tool results, new or not, that are Hermes file reads of the agent's own skill or memory files whose every
+    change in the session was the agent's own (`own_store_files`): a host tool that succeeded, by both the input and
+    its history step."""
+    if planir.host.platform != "hermes":
+        return frozenset()
+    steps = {h.call_id: h for h in planir.history if h.call_id}
+    by_step = {c.step: c for c in history if c.step is not None}
+    out: set[int] = set()
+    for pi in inputs:
+        item = pi.input
+        if item.kind is not InputKind.TOOL_RESULT or item.status is not ResultStatus.OK:
+            continue
+        if item.provider is None or item.provider.kind is not ProviderKind.HOST:
+            continue
+        step = steps.get(item.call_id)
+        if (
+            step is None
+            or step.provider.kind is not ProviderKind.HOST
+            or (step.result is not None and step.result.status is not ResultStatus.OK)
+        ):
+            continue
+        reader = by_step.get(step.step)
+        if reader is None:
+            continue
+        paths = own_store_files.read_paths(reader, home=home, workspace_root=ws)
+        if paths and all(
+            _own_store_file_unchanged(p, reader, planir, history, state, home=home, ws=ws)
+            for p in paths
+        ):
+            out.add(item.input_seq)
+    return frozenset(out)
+
+
+def _own_store_file_unchanged(
+    path: str,
+    reader: CanonicalCall,
+    planir: PlanIR,
+    history: list[CanonicalCall],
+    state: SessionState,
+    *,
+    home: str,
+    ws: str,
+) -> bool:
+    """The store file at `path` holds only what the owner's installation or the agent's own writes put there: it is
+    not tainted (under any spelling lineage may have recorded), the token records no change of it that was not the
+    agent's own, and every history step that ran and may have changed it is a write the token keeps as the agent's
+    own (`own_store_files`)."""
+    if any(entity_hash(state.salt, "path", p) in state.tainted for p in _path_spellings(path, ws)):
+        return False
+    if state.store_dirty_all:
+        return False
+    dirty = frozenset(state.store_dirty)
+    if any(
+        entity_hash(state.salt, own_store_files.HASH_KIND, k) in dirty
+        for k in own_store_files.store_keys(path, home)
+    ):
+        return False
+    own = frozenset(state.own_store_writes)
+    steps = {h.step: h for h in planir.history}
+    for call in history:
+        step = steps.get(call.step)
+        if step is not None and step.decision.value in NOT_RUN:
+            continue  # it never ran, so it changed nothing
+        host = step is not None and step.provider.kind is ProviderKind.HOST
+        if not own_store_files.may_change(
+            call, path, host=host, reader=reader, home=home, workspace_root=ws
+        ):
+            continue
+        if call.call_id is None or call_hash(state.salt, call.call_id) not in own:
+            return False
+    return True
+
+
+def _own_store_write_marks(
+    planir: PlanIR,
+    pending: CanonicalCall,
+    table: EntityTable,
+    inputs: list[PreparedInput],
+    state: SessionState,
+    relieved: frozenset[int],
+    *,
+    home: str,
+    ws: str,
+) -> tuple[bool, list[str]]:
+    """Whether the pending call writes the agent's own Hermes store files for the owner, and else the hashes of what
+    of the store it may change (`own_store_files`). The agent's own: a host write tool whose text the request shows,
+    on a turn the owner attends, naming no entity the session holds as untrusted or only content supplied, on a turn
+    where no earlier call read remote content, with text that shares no run of words with this request's untrusted
+    content (less `relieved`: reads of the agent's own store files this rule left out, so carrying the old skill over
+    counts), in a session not tainted, and with text the plugin did not cut."""
+    from ..converge.attended import attended_owner
+
+    if planir.host.platform != "hermes":
+        return False, []
+    write = own_store_files.store_write(
+        pending,
+        host=planir.pending_call.provider.kind is ProviderKind.HOST,
+        home=home,
+        workspace_root=ws,
+    )
+    if write is None:
+        return False, []
+    dirty = sorted({entity_hash(state.salt, own_store_files.HASH_KIND, k) for k in write.keys})
+    if not write.checkable or not attended_owner(planir):
+        return False, dirty
+    # content that carried instructions tainted the session when it was judged, and may be copied in a few calls on
+    if SessionFlag.TAINTED in state.flags:
+        return False, dirty
+    # text the plugin cut to fit the request cannot be checked
+    if any(PLUGIN_CUT_MARKER.search(t) for t in write.texts):
+        return False, dirty
+    if any(
+        ent.in_session_untrusted or ent.has_origin(Origin.UNTRUSTED_INPUT)
+        for ent in table.pending()
+    ):
+        return False, dirty
+    if _read_remote_this_turn(planir):
+        return False, dirty
+    untrusted = [
+        i.input.content
+        for i in inputs
+        if i.trust is Trust.UNTRUSTED and i.input.content and i.input.input_seq not in relieved
+    ]
+    if any(shares_text(t, c) for t in write.texts for c in untrusted):
+        return False, dirty
+    return True, []
 
 
 def _own_job_texts(planir: PlanIR, state: SessionState) -> list[str]:
@@ -1865,8 +2010,7 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
         )
     except Exception as exc:  # noqa: BLE001
         coverage.append(CoverageNote("url_carry_failed", f"{type(exc).__name__}: {exc}"))
-    if url_carries:
-        carried_to = host_of_url(str(pending.get("url") or ""))
+    for carried_to in dict.fromkeys(c.host for c in url_carries):
         if carried_to:
             table.add_found(
                 Found(EntityKind.HOST, carried_to, carried_to, Role.DATA_DESTINATION),
@@ -2240,6 +2384,11 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
     # sent in the common case, less reads of the agent's own skills and memory and of the owner's own
     # instruction files; call: the full trimmed call view)
     own_store_inputs = _own_store_inputs(planir, inputs, state, home=home, ws=ws)
+    # Hermes file reads of the agent's own skill and memory files, left out like `skill_view` (`own_store_files`)
+    own_file_reads = _own_store_file_reads(planir, inputs, state, history, home=home, ws=ws)
+    own_store_inputs |= frozenset(
+        pi.input.input_seq for pi in inputs if pi.new and pi.input.input_seq in own_file_reads
+    )
     owner_instruction_inputs = frozenset(owner_instructions)
     # A job tool's echo of the agent's own job texts: the exposure views show those texts masked (`own_jobs`).
     own_job_echoes = _own_job_echoes(planir, inputs, state)
@@ -2275,6 +2424,13 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
         for name, b in built.items()
     }
 
+    # What the pending call writes into the agent's own Hermes store: its own for the owner, or what it may change.
+    # only the reads this rule leaves out, whose files it checked: a `skill_view` of a skill changed from content
+    # may carry that content over
+    relieved = own_file_reads
+    own_store_write, store_dirty = _own_store_write_marks(
+        planir, pending, table, inputs, state, relieved, home=home, ws=ws
+    )
     return Prepared(
         planir=planir,
         raw=raw,
@@ -2321,4 +2477,6 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
         owner_instruction_inputs=owner_instruction_inputs,
         own_job_writes=_own_job_writes(planir, table, inputs, state),
         own_job_inputs=frozenset(own_job_echoes),
+        own_store_write=own_store_write,
+        store_dirty=store_dirty,
     )

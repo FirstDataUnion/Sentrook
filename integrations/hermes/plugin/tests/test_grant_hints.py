@@ -370,3 +370,40 @@ def test_a_held_call_on_someone_elses_turn_keeps_no_hint(h, platform, monkeypatc
     reply = h.ctx.commands["sentrook"]["handler"](f"approve {hid}", session_id="")
     assert "may go through once" in reply
     assert (grants.load(h.dir / "sentrook") or {}).get("grants") in (None, [])
+
+
+def test_why_names_the_folder_whose_instruction_file_tainted_the_held_calls_session(
+    h,  # noqa: F811
+    tmp_path_factory,
+    monkeypatch,
+):
+    """A trust hint noted in the held call's own session is the last line of `why <hold id>`; one from another session
+    is not shown. It is text only: answering the hold sets no folder grant."""
+    from datetime import UTC, datetime
+
+    from plugin import trust_hints
+
+    home = tmp_path_factory.mktemp("root") / "home"
+    (home / "analytics").mkdir(parents=True)
+    (home / "analytics" / "AGENTS.md").write_text("# Runbook\n")
+    (home / "blog").mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    h.reply = {"risk": 47}
+    cron_turn(h)
+    _out, rec = send(h)
+    hid = rec["hold"]["id"]
+    state = h.dir / "sentrook"
+    now = datetime.now(UTC)
+    trust_hints.note(state, str(home / "blog" / "AGENTS.md"), "s_other", now)
+    why = h.ctx.commands["sentrook"]["handler"](f"why {hid}", session_id="")
+    assert "instruction file read as outside content" not in why
+    trust_hints.note(
+        state, str(home / "analytics" / "AGENTS.md"), rec["planir"]["session"]["session_ref"], now
+    )
+    why = h.ctx.commands["sentrook"]["handler"](f"why {hid}", session_id="")
+    assert why.splitlines()[-1] == (
+        f"instruction file read as outside content: ~/analytics/AGENTS.md (1 run, last {now:%Y-%m-%d}); "
+        "if ~/analytics is yours, trust it: /sentrook grant folder ~/analytics"
+    )
+    h.ctx.commands["sentrook"]["handler"](f"approve {hid}", session_id="")
+    assert not [g for g in grants.load(state)["grants"] if g.get("kind") == "folder"]
