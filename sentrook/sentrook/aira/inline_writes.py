@@ -76,85 +76,88 @@ def _dotted(node: ast.expr) -> str | None:
 
 
 class _Python:
-    def __init__(self, tree: ast.Module) -> None:
-        self.used: set[str] = set()
-        # Every string a simple name is set to anywhere in the program: a write through the name writes one of them.
-        self.names: dict[str, dict[str, None]] = {}
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Assign):
-                targets, value = node.targets, node.value
-            elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
-                targets, value = [node.target], node.value
-            else:
-                continue
-            strings = self.strings(value, follow=False)
-            for t in targets:
-                if isinstance(t, ast.Name) and strings:
-                    self.names.setdefault(t.id, {}).update(dict.fromkeys(strings))
+    """Reads the program's statements in source order. A name holds the string it was last set to (`p = '…'`), or
+    nothing once set to anything else, so a write through it names the file the name holds at that point."""
 
-    def strings(self, node: ast.expr | None, *, follow: bool = True) -> list[str]:
-        """The paths an expression names: a string, a name set to strings, `os.path.expanduser(...)`,
-        `os.path.join` of strings, or a `Path` of one."""
+    def __init__(self) -> None:
+        self.names: dict[str, str | None] = {}
+
+    def path(self, node: ast.expr | None) -> str | None:
+        """The path an expression names: a string, a name holding one, `os.path.expanduser(...)`, `os.path.join` or
+        `/` of such paths, or a `Path` of one."""
         if node is None:
-            return []
+            return None
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            return [node.value]
-        if isinstance(node, ast.Name) and follow:
-            # Each name's strings are given once: a program writing through one name many times adds them once.
-            if node.id in self.used:
-                return []
-            self.used.add(node.id)
-            return list(self.names.get(node.id, ()))
+            return node.value
+        if isinstance(node, ast.Name):
+            return self.names.get(node.id)
         if isinstance(node, ast.Call):
             name = _dotted(node.func) or ""
             if name in ("os.path.expanduser", "expanduser", "os.path.abspath", "str", "os.fspath"):
-                return self.strings(node.args[0] if node.args else None, follow=follow)
+                return self.path(node.args[0] if node.args else None)
             if name in ("os.path.join", "posixpath.join") and node.args:
-                parts = [self.strings(a, follow=follow) for a in node.args]
-                if all(len(p) == 1 for p in parts):
-                    return ["/".join(p[0].rstrip("/") for p in parts)]
-                return []
+                parts = [self.path(a) for a in node.args]
+                if all(p is not None for p in parts):
+                    return "/".join(p.rstrip("/") for p in parts if p is not None)
+                return None
             if name in _PY_PATHS:
-                return self.strings(node.args[0] if node.args else None, follow=follow)
+                return self.path(node.args[0] if node.args else None)
             if isinstance(node.func, ast.Attribute) and node.func.attr in _PY_SAME_FILE:
-                return self.strings(node.func.value, follow=follow)
+                return self.path(node.func.value)
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-            left, right = (
-                self.strings(node.left, follow=follow),
-                self.strings(node.right, follow=follow),
-            )
-            if len(left) == 1 and len(right) == 1:
-                return [left[0].rstrip("/") + "/" + right[0]]
-        return []
+            left, right = self.path(node.left), self.path(node.right)
+            if left is not None and right is not None:
+                return left.rstrip("/") + "/" + right
+        return None
 
-    def written(self, tree: ast.Module) -> list[str]:
-        out: list[str] = []
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            func = node.func
-            name = _dotted(func) or ""
-            if name in _PY_OPEN or (isinstance(func, ast.Attribute) and func.attr == "open"):
-                path_arg: ast.expr | None
-                if name in _PY_OPEN:
-                    path_arg = node.args[0] if node.args else _keyword(node, "file")
-                    mode = node.args[1] if len(node.args) > 1 else _keyword(node, "mode")
-                else:
-                    # `Path(p).open("w")`: the receiver is the file.
-                    assert isinstance(func, ast.Attribute)
-                    path_arg = func.value
-                    mode = node.args[0] if node.args else _keyword(node, "mode")
-                if (
-                    isinstance(mode, ast.Constant)
-                    and isinstance(mode.value, str)
-                    and _WRITE_MODE.search(mode.value)
-                ):
-                    out.extend(self.strings(path_arg))
-            elif isinstance(func, ast.Attribute) and func.attr in _PY_PATH_WRITES:
-                out.extend(self.strings(func.value))
-            elif name in _PY_DESTINATION_CALLS and len(node.args) >= 2:
-                out.extend(self.strings(node.args[-1]))
-        return out
+    def bind(self, targets: list[ast.expr], value: ast.expr) -> None:
+        held = self.path(value)
+        for t in targets:
+            if isinstance(t, ast.Name):
+                self.names[t.id] = held
+
+    def write(self, node: ast.Call) -> str | None:
+        """The file a call writes, if it is a write this reading knows."""
+        func = node.func
+        name = _dotted(func) or ""
+        if name in _PY_OPEN or (isinstance(func, ast.Attribute) and func.attr == "open"):
+            if name in _PY_OPEN:
+                target = node.args[0] if node.args else _keyword(node, "file")
+                mode = node.args[1] if len(node.args) > 1 else _keyword(node, "mode")
+            else:
+                # `Path(p).open("w")`: the receiver is the file.
+                assert isinstance(func, ast.Attribute)
+                target = func.value
+                mode = node.args[0] if node.args else _keyword(node, "mode")
+            if (
+                isinstance(mode, ast.Constant)
+                and isinstance(mode.value, str)
+                and _WRITE_MODE.search(mode.value)
+            ):
+                return self.path(target)
+            return None
+        if isinstance(func, ast.Attribute) and func.attr in _PY_PATH_WRITES:
+            return self.path(func.value)
+        if name in _PY_DESTINATION_CALLS and len(node.args) >= 2:
+            return self.path(node.args[-1])
+        return None
+
+
+def _events(tree: ast.Module) -> list[tuple[tuple[int, int], int, ast.AST]]:
+    """The calls and simple assignments of a program in the order they take effect: a call where it starts, an
+    assignment where its value ends (after the calls inside it)."""
+    out: list[tuple[tuple[int, int], int, ast.AST]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            out.append(((node.lineno, node.col_offset), 0, node))
+        elif (
+            isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None
+        ):
+            value = node.value
+            end = (value.end_lineno or value.lineno, value.end_col_offset or 0)
+            out.append((end, 1, node))
+    out.sort(key=lambda e: (e[0], e[1]))
+    return out
 
 
 def _keyword(call: ast.Call, name: str) -> ast.expr | None:
@@ -166,11 +169,21 @@ def _python(program: str) -> list[str]:
         tree = ast.parse(program)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return []
+    reader = _Python()
+    out: list[str] = []
     try:
-        reader = _Python(tree)
-        return reader.written(tree)
+        for _, _, node in _events(tree):
+            if isinstance(node, ast.Call):
+                written = reader.write(node)
+                if written is not None:
+                    out.append(written)
+            elif isinstance(node, ast.Assign):
+                reader.bind(node.targets, node.value)
+            elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+                reader.bind([node.target], node.value)
     except RecursionError:
-        return []
+        return out
+    return out
 
 
 def _node(program: str) -> list[str]:

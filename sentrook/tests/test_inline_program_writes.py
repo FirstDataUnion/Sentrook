@@ -34,6 +34,10 @@ def _reasons(command: str) -> set[str]:
         f"python3 -c \"import os; os.replace('/tmp/j.json', '{JOBS}')\"",
         f'perl -e \'open(my $f, ">", "{JOBS}"); print $f "x"\'',
         f'ruby -e \'File.write("{JOBS}", "{{}}")\'',
+        (
+            "python3 -c \"import os; h=os.path.expanduser('~/.hermes'); "
+            "open(os.path.join(h,'log.txt'),'a'); open(os.path.join(h,'cron/jobs.json'),'w')\""
+        ),
         f"cp {JOBS} /tmp/jobs.bak && python3 -c \"import json; p='{JOBS}'; json.dump({{}}, open(p, 'w'))\"",
     ],
     ids=[
@@ -46,6 +50,7 @@ def _reasons(command: str) -> set[str]:
         "os-replace-onto",
         "perl-open",
         "ruby-file-write",
+        "join-after-a-log-write",
         "after-a-backup",
     ],
 )
@@ -64,6 +69,10 @@ def test_an_inline_program_writing_the_job_store_changes_the_scheduler(command):
         f"node -e \"console.log(require('fs').readFileSync('{JOBS}','utf8'))\"",
         f'perl -e \'open(my $f, "<", "{JOBS}"); print <$f>\'',
         f"ruby -e 'puts File.read(\"{JOBS}\")'",
+        (
+            f"python3 -c \"import json; p='{JOBS}'; d=json.load(open(p)); "
+            "p='/tmp/summary.txt'; open(p,'w').write(str(len(d)))\""
+        ),
     ],
     ids=[
         "python-read",
@@ -74,6 +83,7 @@ def test_an_inline_program_writing_the_job_store_changes_the_scheduler(command):
         "node-read",
         "perl-read",
         "ruby-read",
+        "read-then-reuse-the-name",
     ],
 )
 def test_reading_or_naming_the_job_store_changes_nothing(command):
@@ -90,6 +100,22 @@ def test_an_inline_program_writing_the_agent_config_changes_the_config():
     "head, program, want",
     [
         ("python3", "p = '/a'\nq = p\nopen(p, mode='w+')", ["/a"]),
+        # a name holds the file it was last set to
+        ("python3", "p = '/a'\nopen(p).read()\np = '/b'\nopen(p, 'w')", ["/b"]),
+        ("python3", "p = '/a'\np = compute()\nopen(p, 'w')", []),
+        ("python3", "p = '/a'\np = open(p, 'w')", ["/a"]),
+        (
+            "python3",
+            "import os\nh = os.path.expanduser('~/.h')\n"
+            "open(os.path.join(h, 'log.txt'), 'a')\nopen(os.path.join(h, 'cron/jobs.json'), 'w')",
+            ["~/.h/log.txt", "~/.h/cron/jobs.json"],
+        ),
+        (
+            "python3",
+            "from pathlib import Path\nh = Path('~/.h').expanduser()\n"
+            "(h / 'log.txt').write_text('x')\n(h / 'cron' / 'jobs.json').write_text('{}')",
+            ["~/.h/log.txt", "~/.h/cron/jobs.json"],
+        ),
         ("python3", "import os\nopen(os.path.join('/a', 'b'), 'wb')", ["/a/b"]),
         ("python3", "from pathlib import Path\n(Path('/a') / 'b').write_bytes(b'')", ["/a/b"]),
         ("python3", "from pathlib import Path\nPath('/a').open('w')", ["/a"]),
