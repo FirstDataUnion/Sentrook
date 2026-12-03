@@ -522,7 +522,7 @@ _ECOSYSTEM = {
     "uv": "pypi",
     "uv pip": "pypi",
     "poetry": "pypi",
-    "conda": "pypi",
+    "conda": "conda",
     "npm": "npm",
     "npx": "npm",
     "pnpm": "npm",
@@ -538,6 +538,7 @@ _ECOSYSTEM = {
     "yum": "rpm",
     "apk": "apk",
 }
+_PACKAGE_ECOSYSTEMS = frozenset(_ECOSYSTEM.values())
 _DOCKER_VERB_RE = re.compile(r"\bdocker\s+(?:run|pull|create)\b([^;&|\n]*)", re.IGNORECASE)
 # docker flags that take no value; any other `-x`/`--x` flag without `=` consumes the next token.
 _DOCKER_BARE_FLAGS = frozenset(
@@ -717,7 +718,11 @@ def normalise_package(ecosystem: str, name: str) -> str | None:
     if n.startswith("http://") or n.startswith("https://") or n.startswith("git+"):
         return "git+" + re.sub(r"^(git\+)?https?://", "", n).rstrip("/").removesuffix(".git")
     if ecosystem in ("pypi",):
-        n = fold_pypi_name(re.split(r"[=<>!~\[;]", n)[0])
+        # `name@^1.0`, `name@latest` (poetry) and `name@https://...` (a direct reference) name the project
+        n = fold_pypi_name(re.split(r"[=<>!~\[;@]", n)[0])
+    elif ecosystem == "conda":
+        # its own registry: lower-cased, but `_` and `-` are different packages there
+        n = re.split(r"[=<>!~\[;@\s]", n)[0].lower()
     elif ecosystem == "npm":
         if n.startswith("@"):
             scope, _, rest = n[1:].partition("/")
@@ -725,6 +730,7 @@ def normalise_package(ecosystem: str, name: str) -> str | None:
             n = f"@{scope}/{rest}"
         else:
             n = n.split("@", 1)[0]
+        n = n.lower()  # as the registry and the oracle compare names
     else:
         n = n.split("@", 1)[0].split("==", 1)[0]
     return f"{ecosystem}:{n}" if n else None
@@ -752,7 +758,7 @@ def provider_counterpart(identity: str) -> tuple[EntityKind, str] | None:
         return (EntityKind.HOST, host) if host and host.strip("*?[]") == host else None
     eco, sep, name = ident.partition(":")
     eco = eco.lower()
-    if not sep or eco not in set(_ECOSYSTEM.values()):
+    if not sep or eco not in _PACKAGE_ECOSYSTEMS:
         return None
     norm = normalise_package(eco, name)
     return (EntityKind.PACKAGE, norm) if norm else None
@@ -1251,8 +1257,18 @@ def _local_install_operand(token: str, eco: str = "") -> str | None:
     return None
 
 
+#: A comma outside extras: `foo,bar` is a list, `requests[socks,security]` one package.
+_LIST_COMMA = re.compile(r",(?![^\[]*\])")
+
+
+def _comma_list(tok: str) -> list[str]:
+    return _LIST_COMMA.split(tok)
+
+
 def _add_install_operand(eco: str, tok: str, pkgs: list[str], local: list[str]) -> None:
-    """Record one installer operand: a computed one, a local path or a registry package."""
+    """Record one installer operand: a computed one, a local path or a registry package. A name operand is
+    read without the punctuation that ends a sentence or list after it (`foo_bar.`, `foo,`) and a comma
+    list names each package (`foo_bar,baz`); a path or URL is kept as written."""
     if _COMPUTED in tok:
         pkgs.append(f"{eco}:{COMPUTED_PACKAGE}")
         return
@@ -1260,9 +1276,13 @@ def _add_install_operand(eco: str, tok: str, pkgs: list[str], local: list[str]) 
     if path is not None:
         local.append(path)
         return
-    p = normalise_package(eco, tok)
-    if p:
-        pkgs.append(p)
+    names = [tok]
+    if "://" not in tok and not tok.startswith("git+"):
+        names = _comma_list(tok.rstrip(",.;:)"))
+    for name in names:
+        p = normalise_package(eco, name)
+        if p:
+            pkgs.append(p)
 
 
 def _words_from(text: str, start: int, span_ends: dict[int, int]) -> Iterator[str]:
@@ -1308,7 +1328,7 @@ def _runner_packages(
         if kind == "package":
             named.append(val)
         elif kind == "with":
-            added.extend(v for v in val.split(",") if v)
+            added.extend(v for v in _comma_list(val) if v)
         elif kind == "index":
             indexes.append(val.strip("'\""))
 
@@ -2859,6 +2879,10 @@ def _extract_call(
             norm = normalise_path(a, home=home, workspace_root=workspace_root)
             found.append(Found(EntityKind.PATH, norm, display_path(norm, home), Role.DATA_SOURCE))
         for p in call.get("packages") or []:
+            # `eco:name` is read as an install of that name would be, so both name one entity
+            eco, sep, name = p.partition(":")
+            if sep and eco.lower() in _PACKAGE_ECOSYSTEMS:
+                p = normalise_package(eco.lower(), name) or p
             found.append(
                 Found(EntityKind.PACKAGE if ":" in p else EntityKind.PLUGIN, p, p, Role.CODE_SOURCE)
             )
