@@ -56,7 +56,13 @@ from ..prepare.secret_like import DETECTED, PLACEHOLDER, secret_carried
 from ..prepare.sibling_join import sibling_writes
 from ..probes.base import Contribution, Floor, SessionMark
 from .analysis import CallAnalysis, EntityRef, PathRef, analyse
-from .exec_shape import WRAPPER_VALUE_FLAGS, ExecSegment, ExecShape, derive_exec_shape
+from .exec_shape import (
+    WRAPPER_VALUE_FLAGS,
+    ExecSegment,
+    ExecShape,
+    crontab_reads_input,
+    derive_exec_shape,
+)
 from .fetch_outputs import fetch_output_files
 from .inline_writes import inline_written_paths
 from .linear_search import finditer as _finditer
@@ -2775,6 +2781,15 @@ def detect_selfmod(a: CallAnalysis, ctx: Context) -> list[Finding]:
                     reason = str(rule.get("reason"))
                     wkey = str(rule.get("weight") or reason.split(".")[-1])
                     emit(reason, wkey, None, {"mechanism": "cli", "match": line[:120]})
+        # A cron table fed on standard input to `crontab` with no file operand (`crontab <<EOF`, `crontab <<< '…'`,
+        # `crontab < jobs`) installs that table: the parse keeps the input out of the words the rules read.
+        if parsed and any(crontab_reads_input(s) for s in a.shape.segments):
+            emit(
+                "selfmod.scheduler",
+                "host_scheduler",
+                None,
+                {"mechanism": "cli", "match": "crontab"},
+            )
         # A plugin or skill install names the plugin entity.
         for pkg in a.packages:
             if pkg.kind is EntityKind.PLUGIN:

@@ -857,6 +857,9 @@ class _RawSegment:
     herestrings: list[str] = field(default_factory=list)
 
 
+#: Words tree-sitter leaves out of a command between its last argument and a redirect: a lone `-` (or `--`).
+_DROPPED_OPERAND = re.compile(r"--?")
+
 #: Nodes the shell runs their commands from directly (`ExecSegment.top_level`). A `pipeline` is one only when
 #: every stage is a plain command (`_plain_stage`).
 _TOP_LEVEL_NODES = frozenset({"program", "list", "redirected_statement", "pipeline"})
@@ -925,6 +928,19 @@ def _collect_commands(
             _collect_commands(
                 body, source, out, top=top and body.type in ("command", "list", "pipeline")
             )
+            last = body if body.type == "command" else _list_last(body)
+            if last is not None and last.type == "command" and len(out) > before:
+                # tree-sitter drops a last `-` operand before a redirect (`crontab - <<EOF`, `cat - 2>/dev/null`,
+                # `cd /tmp && crontab - <<EOF`).
+                first = next((c for c in node.children if c.type.endswith("_redirect")), None)
+                owner = next((r for r in out[before:] if r.start == last.start_byte), None)
+                if owner is not None and first is not None and first.start_byte > last.end_byte:
+                    gap = (
+                        source[last.end_byte : first.start_byte].decode("utf-8", "replace").split()
+                    )
+                    if gap and all(_DROPPED_OPERAND.fullmatch(w) for w in gap):
+                        owner.argv.extend(gap)
+                        owner.words.extend(gap)
             if targets and len(out) > before:
                 out[-1].redirects.extend(targets)
             if glued_fd and len(out) > before and out[-1].argv[-1:] == ["0"]:
@@ -1459,8 +1475,32 @@ def _changes_shell_state(root: Any) -> bool:
     return False
 
 
+def crontab_reads_input(seg: ExecSegment) -> bool:
+    """`crontab` fed a heredoc, here-string or file on standard input, with no operand but `-` and no option but
+    `-u USER`: it installs the table it reads."""
+    if seg.head != "crontab" or not seg.stdin:
+        return False
+    words = list(seg.argv)
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if w == "-u":
+            i += 2
+            continue
+        if w.startswith("-u") or w in ("-", "--"):
+            i += 1
+            continue
+        return False
+    return True
+
+
 def _derive_pipelines(node: Any, source: bytes, index_by_start: dict[int, int]) -> list[list[int]]:
-    """Each pipeline as the segment indices of its stages, in order."""
+    """Each pipeline as the segment indices of its stages, in order.
+
+    tree-sitter reads `a && b 2>&1 | c` as a pipeline whose first stage is the list `a && b` under the redirect;
+    bash runs `a`, then `b 2>&1 | c`. So a stage that is a list (`&&`, `||`, `;`), bare or under a redirect, writes
+    into the pipe with its last command and reads from it with its first: the pipeline ends at that first command
+    and a new one starts at its last."""
     pipelines: list[list[int]] = []
 
     def walk(n: Any) -> None:
@@ -1469,8 +1509,19 @@ def _derive_pipelines(node: Any, source: bytes, index_by_start: dict[int, int]) 
             for stage in (c for c in n.children if c.is_named):
                 found: list[_RawSegment] = []
                 _collect_commands(stage, source, found)
-                if found and found[0].start in index_by_start:
+                found = [f for f in found if f.start in index_by_start]
+                if not found:
+                    continue
+                last = _list_last(stage)
+                if last is not None and len(found) > 1:
+                    # The last element's own command (not one in a substitution inside it, collected after it).
+                    tail = [f for f in found if f.start >= last.start_byte]
                     stages.append(index_by_start[found[0].start])
+                    if len(stages) >= 2:
+                        pipelines.append(stages)
+                    stages = [index_by_start[tail[0].start]] if tail else []
+                    continue
+                stages.append(index_by_start[found[0].start])
             if len(stages) >= 2:
                 pipelines.append(stages)
         for child in n.children:
@@ -1478,6 +1529,21 @@ def _derive_pipelines(node: Any, source: bytes, index_by_start: dict[int, int]) 
 
     walk(node)
     return pipelines
+
+
+def _list_last(node: Any) -> Any | None:
+    """For a list of commands (`a && b`, `a; b`), bare or under a redirect, its last element (descending into a
+    nested list); None for anything else."""
+    if node.type == "redirected_statement":
+        bodies = [c for c in node.children if c.is_named and not c.type.endswith("_redirect")]
+        if len(bodies) != 1:
+            return None
+        node = bodies[0]
+    if node.type != "list":
+        return None
+    while node.type == "list" and node.named_children:
+        node = node.named_children[-1]
+    return node
 
 
 def _first_head(node: Any, source: bytes) -> str:
