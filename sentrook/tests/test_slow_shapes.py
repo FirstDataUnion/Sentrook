@@ -100,6 +100,11 @@ SHAPES = {
     "a fetch piped to launchers with many words": lambda size: ex(
         _repeat("curl |", "flock -a x env A=1 -b|", "", size)
     ),
+    # remote shells whose options take a value, with no command after them
+    "ssh with many option values": lambda size: ex(_repeat("ssh ", "-o a ", "h", size)),
+    "a fetch piped to ssh and su with options": lambda size: ex(
+        _repeat("curl |", "ssh -o a -p 2 h -- su x -c|", "", size)
+    ),
     "execute_code with many opens": lambda size: _code(_repeat("", "open(", "", size)),
     "execute_code with many subprocess calls": lambda size: _code(
         _repeat("", "subprocess.run(", "", size)
