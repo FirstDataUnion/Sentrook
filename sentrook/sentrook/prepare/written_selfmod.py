@@ -98,6 +98,7 @@ from .skill_steps import (
     patch_added_text,
     written_texts,
 )
+from .written_text import holds_patch_document, written
 
 
 class Form(StrEnum):
@@ -356,12 +357,28 @@ def memory_texts(
     kind = call.tool_kind
     if kind is ToolKind.MEMORY_WRITE:
         texts = [call.get("content")]
-    elif kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT) and call.path:
+    elif kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT):
         lists = lists or load_lists()
-        norm = normalise_path(call.path, home=home, workspace_root=workspace_root)
-        if "agent_memory" not in lists.path_groups or not lists.group("agent_memory").search(norm):
+        if "agent_memory" not in lists.path_groups:
             return []
-        texts = written_texts(call.raw) or [call.get("content")]
+        memory = lists.group("agent_memory")
+
+        def in_memory(path: str) -> bool:
+            return bool(
+                memory.search(normalise_path(path, home=home, workspace_root=workspace_root))
+            )
+
+        if call.path and not holds_patch_document(call):
+            if not in_memory(call.path):
+                return []
+            texts = written_texts(call.raw) or [call.get("content")]
+        else:
+            # a patch document: the lines it adds to each memory file it names
+            texts = [
+                f.text
+                for f in written(call)
+                if f.path and f.path.strip() and in_memory(f.path.strip())
+            ]
     else:
         return []
     return [WrittenText(t, Form.PROSE) for t in texts if isinstance(t, str) and t.strip()]
@@ -405,8 +422,21 @@ def _file_texts(
     call: CanonicalCall, *, home: str | None, workspace_root: str | None, lists: Lists
 ) -> list[WrittenText]:
     path = call.path
-    if not path:
-        return []
+    if not path or holds_patch_document(call):
+        # a patch document names its files itself: each file with the lines the patch adds to it
+        return [
+            w
+            for f in written(call)
+            if f.path and f.path.strip() and f.text.strip()
+            for w in _path_texts(
+                normalise_path(f.path.strip(), home=home, workspace_root=workspace_root),
+                f.text,
+                home=home,
+                workspace_root=workspace_root,
+                lists=lists,
+                raw=f.path.strip(),
+            )
+        ]
     norm = normalise_path(path, home=home, workspace_root=workspace_root)
     texts = written_texts(call.raw)
     if not texts and isinstance(call.get("content"), str):
