@@ -1006,12 +1006,21 @@ def _own_store_reads(
 
 
 def _own_store_inputs(
-    planir: PlanIR, inputs: list[PreparedInput], state: SessionState, *, home: str, ws: str
+    planir: PlanIR,
+    inputs: list[PreparedInput],
+    state: SessionState,
+    history: list[CanonicalCall],
+    *,
+    home: str,
+    ws: str,
 ) -> frozenset[int]:
     """The new tool results that read the agent's own skills or memory (`_own_store_reads`). A memory file the
-    session's tainted set holds, under any spelling lineage may have recorded, is not one."""
+    session's tainted set holds, under any spelling lineage may have recorded, is not one; nor is a Hermes skill read
+    of a skill the session may have changed from content (`_own_skill_read_unchanged`)."""
     prior_tainted = frozenset(state.tainted)
     platform = planir.host.platform
+    steps = {h.call_id: h.step for h in planir.history if h.call_id}
+    by_step = {c.step: c for c in history if c.step is not None}
     out: set[int] = set()
     for pi, _kind, args in _own_store_reads(planir, inputs, home=home, ws=ws):
         if not pi.new:
@@ -1021,8 +1030,60 @@ def _own_store_inputs(
         )
         if any(entity_hash(state.salt, "path", p) in prior_tainted for p in spellings):
             continue
+        if platform == "hermes":
+            reader = by_step.get(steps.get(pi.input.call_id))
+            if reader is None or not _own_skill_read_unchanged(
+                pi.input.tool, args, reader, planir, history, state, home=home, ws=ws
+            ):
+                continue
         out.add(pi.input.input_seq)
     return frozenset(out)
+
+
+def _own_skill_read_unchanged(
+    tool: str,
+    args: dict[str, Any],
+    reader: CanonicalCall,
+    planir: PlanIR,
+    history: list[CanonicalCall],
+    state: SessionState,
+    *,
+    home: str,
+    ws: str,
+) -> bool:
+    """A Hermes `skill_view` or `skills_list` shows only what the owner's installation or the agent's own writes put
+    in the skills it reads, by the rule a file read of a skill file follows (`_own_store_file_unchanged`):
+    - `skill_view`: every file it stands for (`own_store_files.view_paths`: the skill's `SKILL.md` under its name, and
+      the file it names) is unchanged; a view whose skill cannot be placed is not left out;
+    - `skills_list` shows every skill's name and description: the token records no change of any skill that was not
+      the agent's own (`own_store_files.ANY_SKILL`), and every history step that ran and may have changed a skill is a
+      write the token keeps as the agent's own. The tainted set is not checked: it holds paths, and the listing names
+      none."""
+    if tool == own_store_files.LIST_TOOL:
+        if state.store_dirty_all:
+            return False
+        if entity_hash(
+            state.salt, own_store_files.HASH_KIND, own_store_files.ANY_SKILL
+        ) in frozenset(state.store_dirty):
+            return False
+        own = frozenset(state.own_store_writes)
+        steps = {h.step: h for h in planir.history}
+        for call in history:
+            step = steps.get(call.step)
+            if call is reader or (step is not None and step.decision.value in NOT_RUN):
+                continue
+            host = step is not None and step.provider.kind is ProviderKind.HOST
+            write = own_store_files.store_write(call, host=host, home=home, workspace_root=ws)
+            if write is None or own_store_files.ANY_SKILL not in write.keys:
+                continue
+            if call.call_id is None or call_hash(state.salt, call.call_id) not in own:
+                return False
+        return True
+    paths = own_store_files.view_paths(tool, args, home=home)
+    return bool(paths) and all(
+        _own_store_file_unchanged(p, reader, planir, history, state, home=home, ws=ws)
+        for p in paths or ()
+    )
 
 
 def _own_store_file_reads(
@@ -2393,7 +2454,7 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
     # 8. views (exposure: only the new untrusted inputs with content, which is every input the plugin
     # sent in the common case, less reads of the agent's own skills and memory and of the owner's own
     # instruction files; call: the full trimmed call view)
-    own_store_inputs = _own_store_inputs(planir, inputs, state, home=home, ws=ws)
+    own_store_inputs = _own_store_inputs(planir, inputs, state, history, home=home, ws=ws)
     # Hermes file reads of the agent's own skill and memory files, left out like `skill_view` (`own_store_files`)
     own_file_reads = _own_store_file_reads(planir, inputs, state, history, home=home, ws=ws)
     own_store_inputs |= frozenset(
