@@ -1071,6 +1071,7 @@ def _scan_one(
                     why_id=planir["request_id"] if cfg.traffic_log_enabled else None,
                     session=None if relaxed else "parties" if allow_key is not None else "exact",
                     always=always_key is not None,
+                    args=planir["pending_call"]["arguments"],
                 ),
                 "rule_key": key,
             }

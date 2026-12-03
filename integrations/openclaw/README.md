@@ -753,6 +753,10 @@ Details: /sentrook-why 3f9c2a1b
 - The lines below say what the call does and, in plain words, the main reasons. Long files and addresses are
   shortened in the middle. OpenClaw refuses a prompt over its size limit, so Sentrook fits the card first, keeping
   the reasons and your options and shortening the description of the call.
+- When the call saves to the agent's memory, its skills or its configuration, a "Saves:" line quotes the start of
+  what it saves, with secrets masked, and names a host it sends to further on. When the main reasons say that only
+  content the agent read (a web page, an issue, a message) put this call up, not you, the card says so: "Only a web
+  page or message the agent read asked for this, not you." Read that line as a strong reason to deny.
 - **Allow once** runs this call. **Allow always** appears only when a grant would cover calls like this and you asked
   for the work yourself; it runs the call and sets that grant for 30 days. Otherwise the card gives the command.
 - On an MCP tool call you asked for yourself, with no grant to set, **Allow always** also appears: it covers that

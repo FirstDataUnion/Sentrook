@@ -672,6 +672,10 @@ Details: /sentrook why 3f9c2a1b
 - The next lines say what the call does and, in plain words, the main reasons. Long files and addresses are
   shortened in the middle; on small screens (a Discord message holds 300 characters) the reasons and your options
   are kept and the description of the call is shortened first.
+- When the call saves to the agent's memory, its skills or its configuration, a "Saves:" line quotes the start of
+  what it saves, with secrets masked, and names a host it sends to further on. When the main reasons say that only
+  content the agent read (a web page, an issue, a message) put this call up, not you, the card says so: "Only a web
+  page or message the agent read asked for this, not you." Read that line as a strong reason to deny.
 - **Once** runs this call. **Session** and **Always** also run the same action (same tool, files and addresses)
   without asking again: for this session, or from now on, in every later session too. A call that names no file,
   address or other target is covered only when it is repeated exactly.

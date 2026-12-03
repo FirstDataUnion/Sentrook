@@ -6,6 +6,10 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- The approval prompt now says when only a web page or message the agent read asked for the call, not you: "Only a
+  web page or message the agent read asked for this, not you." And a save to the agent's memory, skills or
+  configuration shows what it saves: a "Saves:" line quotes its start, with secrets masked, and names a host it sends
+  to further on.
 - A destination grant written with a port or as a URL, such as `homeassistant.home.arpa:8123` or
   `http://homeassistant.home.arpa:8123/`, covered nothing: Sentrook reads a call's host without its port. `/sentrook grant` and
   the agent's setup proposals now store the host alone (`homeassistant.home.arpa`, which covers it on every port) and

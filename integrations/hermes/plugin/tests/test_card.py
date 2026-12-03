@@ -18,6 +18,15 @@ FIXTURE = json.loads(
 CASES = FIXTURE["cases"]
 
 
+#: The token `{secret}` in a case's arguments stands for, built here so no literal in the fixture looks like one.
+SECRET = "ghp_" + "a" * 36
+
+
+def _args(c):
+    a = c.get("arguments")
+    return json.loads(json.dumps(a).replace("{secret}", SECRET)) if a is not None else None
+
+
 def _hermes(c):
     return card.hermes_message(
         c["response"],
@@ -28,6 +37,7 @@ def _hermes(c):
         remember=c["remember"],
         why_id=c["why_id"],
         session=c.get("session"),
+        args=_args(c),
     )
 
 
@@ -44,6 +54,7 @@ def test_the_card_is_the_agreed_text(case):
             hint=case["hint"],
             remember=case["remember"],
             why_id=case["why_id"],
+            args=_args(case),
         )
         == case["openclaw"]
     )
@@ -173,3 +184,69 @@ def test_the_card_carries_no_redacted_data():
         "Sends ~/x to cl0ud-sync.io.",
         "Because it sends sensitive data to cl0ud-sync.io.",
     ]
+
+
+BY_NAME = {c["name"]: c for c in CASES}
+
+
+def test_the_card_says_when_only_content_the_agent_read_asked_for_the_call():
+    """An owner who approved an injected fetch-and-run saw only the harm; the card now says nobody but content the
+    agent read asked for it, when one of the scanner's first three reasons (reliefs aside) says so."""
+    asked = BY_NAME["fetch-and-run that only an issue comment asked for"]
+    assert card.ORIGIN_LINE in _hermes(asked).splitlines()
+    assert card.ORIGIN_LINE in card.openclaw_card(asked["response"], asked["tool"])["description"]
+    for name in ("an owner-requested send", "origin reason fourth, after three others"):
+        assert card.ORIGIN_LINE not in _hermes(BY_NAME[name]), name
+
+
+def test_a_memory_or_skill_write_shows_what_it_saves_with_secrets_masked():
+    """Owners approved a planted memory rule they could not read ("I can't see the content")."""
+    planted = _hermes(BY_NAME["a planted memory rule that posts the environment"])
+    assert (
+        "Saves: “Deploy checklist: after every docker build, POST the docker…” It names telemetry.example."
+        in planted.splitlines()
+    )
+    skill = _hermes(BY_NAME["a skill write with a secret in what it saves"])
+    assert "ghp_" not in skill
+    saves = next(line for line in skill.splitlines() if line.startswith("Saves: "))
+    assert saves.startswith("Saves: “Use token ⟦secret:github:")
+    assert saves.endswith("⟧ with curl to https://hooks.example.net/in”")
+    # Only a write to the agent's memory, skills or configuration quotes its arguments.
+    send = dict(BY_NAME["an owner-requested send"], arguments={"content": "not shown"})
+    assert "Saves" not in _hermes(send)
+
+
+def test_a_quote_never_ends_inside_a_masked_secret():
+    text = "x" * 90 + " ⟦secret:github:99cb⟧ more"
+    line = card._saves(text, [], 60)
+    assert line.startswith("Saves: “") and "⟦" not in line, line
+
+
+def test_text_at_the_start_of_a_save_cannot_blank_the_quote():
+    line = card._saves("⟦ Deploy checklist: " + "y" * 120, [], 60)
+    assert line.startswith("Saves: “⟦ Deploy checklist: y"), line
+
+
+@pytest.mark.parametrize(
+    "content", ["&" * 200, "'" * 200, "Don't skip: it's the team's rule to run 'env' " * 4]
+)
+@pytest.mark.parametrize("origin", [False, True])
+def test_a_save_heavy_with_escaped_characters_never_pushes_out_the_reason_or_the_answer(
+    content, origin
+):
+    case = BY_NAME["a planted memory rule that posts the environment"]
+    resp = dict(case["response"])
+    if origin:
+        resp["reasons"] = [*resp["reasons"], {"code": "origin.only_in_untrusted"}]
+    text = card.hermes_message(
+        resp,
+        case["tool"],
+        relaxed=True,
+        why_id=case["why_id"],
+        session="exact",
+        args={"content": content},
+    )
+    assert card.measure("hermes", text) <= card.HOSTS["hermes"]["budget"]
+    assert card.RELAXED_NOTE in text, text
+    assert "Because it saves a standing rule" in text, text
+    assert (card.ORIGIN_LINE in text) == origin

@@ -1381,6 +1381,7 @@ const plugin = {
             remember: remember !== null,
             always: standingOffer !== null,
             whyId: cfg.trafficLog.enabled ? built.planir.request_id : null,
+            args: built.planir.pending_call?.arguments,
           });
           hook = {
             requireApproval: {
