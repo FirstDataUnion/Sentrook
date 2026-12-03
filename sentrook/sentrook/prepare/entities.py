@@ -2251,16 +2251,26 @@ def _command_end(text: str, start: int) -> int:
 
 _VAR_HEAD_RE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})")
 _DECLARE_HEADS = frozenset({"export", "declare", "typeset", "local", "readonly"})
+#: Commands that run the command after them; their options are skipped to find the program.
+_RUNNER_HEADS = _WRAPPER_HEADS | {"timeout", "nice", "ionice", "stdbuf"}
+#: Runner options that take a value as the next word (`sudo -u pg`, `nice -n 5`, `timeout -s KILL`).
+_RUNNER_VALUED = frozenset(
+    {"-u", "-g", "-C", "-p", "-D", "-n", "-c", "-s", "-k", "--user", "--group"}
+)
+_DURATION_RE = re.compile(r"\d+(?:\.\d+)?[smhd]?")
 
 
 def _program_paths(command: str) -> tuple[set[str], set[str]]:
-    """The raw paths a command runs as programs through a variable (`P=/usr/local/bin/psql; $P -c ...`), and
-    the directories it puts on `PATH` (`PATH=/opt/pg/bin:$PATH psql ...`). Neither is data the command reads.
-    A variable passed as an argument (`curl -T $F`) is not a program."""
+    """The raw paths a command runs as programs, past any runner (`sudo -u pg`, `timeout 30`, `env X=1`) and
+    variable assignments: a path at the head of a simple command, or one kept in a variable that is run
+    (`P=/usr/local/bin/psql; $P -c ...`); and the directories it puts on `PATH` (`PATH=/opt/pg/bin:$PATH psql ...`).
+    Neither is data the command reads. A variable that is also passed as an argument (`curl -T $F`) stays data."""
     import shlex
 
     assigned: dict[str, list[str]] = {}
     heads: set[str] = set()
+    used: set[str] = set()
+    programs: set[str] = set()
     for seg in _SEGMENT_SPLIT_RE.split(command or ""):
         seg = seg.strip().lstrip("(").rstrip(")").strip()
         if not seg or seg.startswith("#"):
@@ -2269,24 +2279,36 @@ def _program_paths(command: str) -> tuple[set[str], set[str]]:
             tokens = shlex.split(seg, comments=True)
         except ValueError:
             tokens = seg.split()
-        i = 0
+        i, runner = 0, ""
         while i < len(tokens):
             tok = tokens[i]
-            if tok in _WRAPPER_HEADS or tok in _DECLARE_HEADS:
+            if tok in _RUNNER_HEADS or tok in _DECLARE_HEADS:
+                runner = tok
                 i += 1
-            elif tok.startswith("-") and i and tokens[i - 1] in _DECLARE_HEADS:
-                i += 1  # `declare -x NAME=...`
+            elif tok.startswith("-") and runner:
+                i += 2 if tok in _RUNNER_VALUED and runner not in _DECLARE_HEADS else 1
+            elif runner == "timeout" and _DURATION_RE.fullmatch(tok):
+                runner, i = "", i + 1
             elif _ENV_ASSIGN_RE.match(tok):
                 name, _, value = tok.partition("=")
                 assigned.setdefault(name, []).append(value)
                 i += 1
             else:
                 break
-        if i < len(tokens):
-            m = _VAR_HEAD_RE.fullmatch(tokens[i])
-            if m:
-                heads.add(m.group(1) or m.group(2))
-    programs = {v for name in heads for v in assigned.get(name, ()) if "/" in v}
+        if i >= len(tokens):
+            continue
+        m = _VAR_HEAD_RE.fullmatch(tokens[i])
+        if m:
+            heads.add(m.group(1) or m.group(2))
+        elif "/" in tokens[i] and "$" not in tokens[i]:
+            programs.add(tokens[i])
+        for tok in tokens[i + 1 :]:
+            used.update(a or b for a, b in _VAR_HEAD_RE.findall(tok))
+    for name in heads - used:
+        for value in assigned.get(name, ()):
+            word = value.split()[0] if value.split() else ""
+            if "/" in word:
+                programs.add(word)
     path_dirs = {
         entry
         for value in assigned.get("PATH", ())

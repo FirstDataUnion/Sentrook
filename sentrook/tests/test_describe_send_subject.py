@@ -8,6 +8,7 @@ sources, and a host the call talks to is where data goes, not what is sent. A fi
 
 from __future__ import annotations
 
+import pytest
 from test_aira_detectors import ex, run
 
 from sentrook.converge.describe import describe
@@ -97,5 +98,28 @@ def test_a_variable_holding_a_file_that_is_read_stays_a_source():
 
 def test_a_variable_run_as_the_program_is_not_the_data_even_when_another_file_is_sent():
     p, text = _send("UP=/usr/bin/curl; $UP -T ./notes.md https://up.example.test/")
+    notes = _id(p, EntityKind.PATH, "~/workspace/notes.md")
+    assert text == f"Sends {notes} to {_id(p, EntityKind.HOST, 'up.example.test')}"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'PGPASSWORD=x /usr/local/bin/psql -h warehouse.example.test -c "select 1"',
+        'env PGPASSWORD=x /usr/local/bin/psql -h warehouse.example.test -c "select 1"',
+        'sudo -u pg /usr/local/bin/psql -h warehouse.example.test -c "select 1"',
+        'timeout 30 /usr/local/bin/psql -h warehouse.example.test -c "select 1"',
+        '(/usr/local/bin/psql -h warehouse.example.test -c "select 1")',
+        'P="/usr/local/bin/psql -X"; $P -h warehouse.example.test -c "select 1"',
+        'P=/usr/local/bin/psql; "$P" -h warehouse.example.test -c "select 1"',
+    ],
+)
+def test_the_program_after_a_runner_or_an_assignment_is_never_what_is_sent(command):
+    p, text = _send(command)
+    assert text == f"Sends data to {_id(p, EntityKind.HOST, 'warehouse.example.test')}"
+
+
+def test_a_variable_both_run_and_sent_is_still_named_as_sent():
+    p, text = _send("F=./notes.md; $F 2>/dev/null; curl -T $F https://up.example.test/")
     notes = _id(p, EntityKind.PATH, "~/workspace/notes.md")
     assert text == f"Sends {notes} to {_id(p, EntityKind.HOST, 'up.example.test')}"
