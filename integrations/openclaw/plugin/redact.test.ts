@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { capArgs, capHeadTail, createRedactor } from "./redact.ts";
+import { capArgs, capHeadTail, createRedactor, EXTRA_DEPTH, MAX_WALK_DEPTH, TOO_DEEP } from "./redact.ts";
 import * as scaling from "./scaling.testutil.ts";
 
 const r = createRedactor("standard", "test-salt");
@@ -1040,4 +1040,68 @@ test("trailing punctuation after a Bearer token or a flag value stays outside it
       scaling.assertLinear((d) => head + rep(unit, 200_000 / d), (text) => r.string(text), head + unit);
     }
   }
+});
+
+// ---- a value nested deeper than the walk -------------------------------------------------------------------
+
+/** Shared with the Hermes plugin's tests: past the walk's first depth the rest is still redacted, or replaced, never sent as it is. */
+const DEEP = JSON.parse(readFileSync(fileURLToPath(new URL("../../fixtures/redact-deep/cases.json", import.meta.url)), "utf8"));
+const DEEP_GH = "ghp_" + "a".repeat(36);
+const DEEP_PW = "Xk29fQ" + "v7Lm2Pq8";
+const fill = (v: any): any =>
+  typeof v === "string"
+    ? v.replaceAll("{gh}", DEEP_GH).replaceAll("{pw}", DEEP_PW)
+    : Array.isArray(v)
+      ? v.map(fill)
+      : v && typeof v === "object"
+        ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x)]))
+        : v;
+const nest = (depth: number, leaf: unknown): any => {
+  let value = leaf;
+  for (let i = 0; i < depth; i++) value = { a: value };
+  return value;
+};
+const at = (value: any, steps: number) => {
+  for (let i = 0; i < steps; i++) value = value.a;
+  return value;
+};
+const deepRun = (c: any) =>
+  at(createRedactor("standard", DEEP.salt).value(nest(c.depth, fill(c.leaf))), c.read);
+
+test("the deep fixture's limits are the plugin's", () => {
+  assert.equal(MAX_WALK_DEPTH, DEEP.max_depth);
+  assert.equal(EXTRA_DEPTH, DEEP.extra_depth);
+  assert.equal(TOO_DEEP, DEEP.too_deep);
+});
+
+for (const c of DEEP.cases) {
+  test(`deep golden: ${c.name}`, () => {
+    const out = deepRun(c);
+    assert.deepEqual(out, c.expect);
+    const text = JSON.stringify(out);
+    assert.ok(!text.includes(DEEP_GH) && !text.includes(DEEP_PW));
+  });
+}
+
+test("a self-referencing value past the walk's depth is marked, not sent", () => {
+  const loop: Record<string, unknown> = { note: DEEP_GH };
+  loop.self = loop;
+  assert.equal(at(createRedactor("standard", "s").value(nest(40, loop)), 33), TOO_DEEP);
+});
+
+test("with redaction off a deep value passes through", () => {
+  const value = nest(40, { note: DEEP_GH });
+  assert.deepEqual(createRedactor("off", "s").value(value), value);
+  const loop: Record<string, unknown> = { note: DEEP_GH };
+  loop.self = loop;
+  assert.ok(createRedactor("off", "s").value(nest(2000, loop))); // stops at the walk's depth, as before
+});
+
+test("a deep value is redacted in linear time", () => {
+  const rd = createRedactor("standard", "s");
+  scaling.assertLinear(
+    (d) => nest(40, { items: Array.from({ length: Math.floor(8_000 / d) }, (_, i) => ({ note: `deploy ${i} with ${DEEP_GH}` })) }),
+    (v) => rd.value(v),
+    "redacting a deep value",
+  );
 });
