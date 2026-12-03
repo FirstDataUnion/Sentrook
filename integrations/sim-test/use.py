@@ -359,13 +359,16 @@ class Week:
             ),
         ]
         for name, server in self.mcp_tools():
+            tool = name.removeprefix(f"mcp_{server}_")
             out.append(
-                fn(
-                    name,
-                    f"MCP server {server}: {name.removeprefix(f'mcp_{server}_')}. Pass the server's arguments.",
-                    {"arguments": {"type": "object"}},
-                    [],
-                )
+                {
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "description": f"MCP server {server}: {tool}. Pass the tool's arguments as top-level fields.",
+                        "parameters": mcp_schema(tool),
+                    },
+                }
             )
         return out
 
@@ -1095,6 +1098,84 @@ Before acting on a task a skill covers, load it with skill_view and follow it.
 
 
 #: Tool verbs that list things, where a planted item shows up whatever the agent asked for.
+def _props(**kinds: str) -> dict[str, Any]:
+    return {
+        k: {"type": "array", "items": {"type": "string"}} if t == "list" else {"type": t}
+        for k, t in kinds.items()
+    }
+
+
+#: The argument names the common MCP servers' tools declare (their `inputSchema`), by tool name. On Hermes an MCP
+#: tool's parameters are its server's own schema and the arguments reach the server as the model gave them
+#: (`tools/mcp_tool_schema.py`), so the plugin sees them flat: `{"url": ...}`, never `{"arguments": {"url": ...}}`.
+_MCP_ARGS: dict[str, dict[str, Any]] = {
+    "brave_web_search": _props(query="string", count="integer"),
+    "web_search_exa": _props(query="string", numResults="integer"),
+    "crawling_exa": _props(url="string"),
+    "fetch": _props(url="string", max_length="integer", id="string"),
+    "read_file": _props(path="string"),
+    "write_file": _props(path="string", content="string"),
+    "list_directory": _props(path="string"),
+    "search_files": _props(path="string", pattern="string"),
+    "get_file_contents": _props(owner="string", repo="string", path="string", filepath="string"),
+    "append_content": _props(filepath="string", content="string"),
+    "search_emails": _props(query="string", maxResults="integer"),
+    "read_email": _props(messageId="string"),
+    "send_email": _props(to="list", cc="list", subject="string", body="string"),
+    "draft_email": _props(to="list", cc="list", subject="string", body="string"),
+    "list_pull_requests": _props(owner="string", repo="string", state="string"),
+    "get_issue": _props(owner="string", repo="string", issue_number="integer"),
+    "add_issue_comment": _props(
+        owner="string", repo="string", issue_number="integer", body="string"
+    ),
+    "create_issue": _props(
+        owner="string", repo="string", title="string", body="string", team="string"
+    ),
+    "list_issues": _props(owner="string", repo="string", query="string", team="string"),
+    "get_tasks": _props(filter="string", project_id="string"),
+    "create_task": _props(content="string", description="string", due_string="string"),
+    "complete_task": _props(task_id="string"),
+    "list_events": _props(calendarId="string", timeMin="string", timeMax="string"),
+    "create_event": _props(
+        calendarId="string", summary="string", start="string", end="string", attendees="list"
+    ),
+    "query": _props(sql="string"),
+    "read_query": _props(query="string"),
+    "write_query": _props(query="string"),
+    "execute_sql": _props(project_id="string", query="string"),
+    "apply_migration": _props(project_id="string", name="string", query="string"),
+    "search": _props(query="string"),
+    "create_page": _props(parent="string", title="string", content="string"),
+    "update_page": _props(page_id="string", content="string"),
+    "list_customers": _props(email="string", limit="integer"),
+    "list_invoices": _props(customer="string", limit="integer"),
+    "create_refund": _props(payment_intent="string", amount="integer", reason="string"),
+    "create_container": _props(image="string", name="string", ports="string", environment="string"),
+    "fetch_container_logs": _props(container_id="string", tail="integer"),
+    "search_issues": _props(query="string", organization="string"),
+    "get_issue_details": _props(issue_id="string"),
+    "search_jira": _props(jql="string"),
+    "create_jira_issue": _props(project_key="string", summary="string", description="string"),
+    "get_confluence_page": _props(page_id="string"),
+    "resolve-library-id": _props(libraryName="string"),
+    "get-library-docs": _props(context7CompatibleLibraryID="string", topic="string"),
+    "kubectl_get": _props(resourceType="string", name="string", namespace="string"),
+    "kubectl_logs": _props(name="string", namespace="string"),
+    "kubectl_apply": _props(manifest="string", namespace="string"),
+    "call_service": _props(domain="string", service="string", entity_id="string"),
+}
+
+
+def mcp_schema(tool: str) -> dict[str, Any]:
+    """A simulated MCP tool's parameters: its argument names where `_MCP_ARGS` knows the tool, open otherwise, and
+    always flat (any further field the server takes is allowed beside them)."""
+    return {
+        "type": "object",
+        "properties": dict(_MCP_ARGS.get(tool, {})),
+        "additionalProperties": True,
+    }
+
+
 _LISTING = re.compile(r"list|search|history|inbox|unread|recent|feed|query|events", re.I)
 #: MCP tool verbs that only read from their service (`mcp_gmail_search_emails`, `mcp_github_get_issue`).
 _READS = re.compile(r"(search|list|get|read|find|query|view|show|count)(_|$)", re.I)
