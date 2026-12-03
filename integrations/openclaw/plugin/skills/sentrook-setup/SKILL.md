@@ -147,6 +147,10 @@ approved.
    | A person the owner knows | `{"trusted_sender": "discord:2345678901", "reason": "..."}` |
    | A short job, for an afternoon | `{"kind": "destination", "pattern": "*.client.example", "expires": "4h", "reason": "..."}` |
 
+   A credential item names the service's API host, the one the key is sent to
+   (`AWS_ACCESS_KEY_ID@ce.us-east-1.amazonaws.com`), never a cloud's shared domain such as `amazonaws.com` or
+   `googleapis.com`: no API answers there, so it would cover nothing.
+
    The tool only adds the items to the list; it sets nothing. Go on to step 2 only once it has answered "Added N
    items"; until then nothing is on the list, so never tell the owner something is there. It checks each item as the owner's own commands would and
    tells you which it did not add and why. It never takes settings, attended platforms or grants for one session only:

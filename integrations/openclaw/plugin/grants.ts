@@ -43,6 +43,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import {
+  cloudApex,
   credentialPatternOk,
   destinationOk,
   type GrantConfig,
@@ -68,6 +69,14 @@ export const PROVIDER_TOO_BROAD =
   "`{pattern}` is too broad for a provider grant: a remote server's host may use a wildcard only as `*.` and one " +
   "registrable domain (`remote:*.example.com`), never a suffix many owners share, such as `remote:*.com` or " +
   "`remote:*.co.uk`.";
+/**
+ * Why the grant command refuses a credential grant on a shared cloud domain (`config.cloudApex`); `{pattern}` is the
+ * pattern as typed and `{apex}` the domain.
+ */
+export const CLOUD_APEX =
+  "`{pattern}` names no API host: `{apex}` is shared by every service on that cloud, and a credential grant covers " +
+  "only the host it names. Name the service's API host instead, such as `ce.us-east-1.amazonaws.com` or " +
+  "`sheets.googleapis.com`, or a wildcard under your own name, such as `*.mybucket.s3.amazonaws.com`.";
 export const ALLOWS = ["read", "write", "edit", "delete", "exec"];
 export const SCOPES = ["session", "persistent"];
 export const SESSION_REF = /^s_[0-9a-f]{12}$/;
@@ -368,6 +377,8 @@ export function parseGrant(rest: string, cmd: Cmd): ParsedGrant | string {
         "host may be `*.example.com`)."
       );
     }
+    const apex = cloudApex(pattern);
+    if (apex) return CLOUD_APEX.replace("`{pattern}`", code(pos[1], 80)).replace("`{apex}`", code(apex));
   }
   if (kind === "destination" && !destinationOk(pattern)) return TOO_BROAD.replace("`{pattern}`", code(pattern, 80));
   if (kind === "provider" && !providerOk(pattern))

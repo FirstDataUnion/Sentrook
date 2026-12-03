@@ -292,6 +292,31 @@ export const SHARED_HOSTING = new Set([
  * `<id>.execute-api.us-east-1.amazonaws.com`, `<id>.lambda-url.us-east-1.on.aws`).
  */
 export const AWS_DOMAINS = ["amazonaws.com", "amazonaws.com.cn", "on.aws"];
+/**
+ * Domains a cloud shares among all its services, where no API answers at the domain itself: a credential grant matches
+ * its host exactly, so one on such a domain (`AWS_ACCESS_KEY_ID@amazonaws.com`) covers nothing, and the grant command
+ * refuses it (`cloudApex`).
+ */
+export const CLOUD_APEXES = new Set([
+  "amazonaws.com",
+  "amazonaws.com.cn",
+  "on.aws",
+  "googleapis.com",
+  "azure.com",
+  "azure.net",
+  "windows.net",
+]);
+
+/**
+ * The shared cloud domain (`CLOUD_APEXES`) a credential pattern `NAME@host` names as its whole host, as Sentrook reads
+ * it (lower case, no trailing dots); null for any other host.
+ */
+export function cloudApex(pattern: string): string | null {
+  const at = pattern.indexOf("@");
+  const host = trimDots(at < 0 ? "" : pattern.slice(at + 1).toLowerCase());
+  return CLOUD_APEXES.has(host) ? host : null;
+}
+
 /** An AWS region label (`us-east-1`, `eu-west-2`, `us-gov-west-1`). */
 const AWS_REGION = /^[a-z]{2}(?:-gov|-iso[a-z]?)?-[a-z]+-[0-9]+$/;
 /**

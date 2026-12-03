@@ -17,6 +17,7 @@ import {
   wildcardDomainOk,
 } from "./config.ts";
 import * as grants from "./grants.ts";
+import * as proposals from "./proposals.ts";
 import plugin from "./index.ts";
 import { refusal } from "./owner.ts";
 import { runVerify } from "./verify.ts";
@@ -952,6 +953,31 @@ for (const c of CREDENTIAL_PATTERNS.cases) {
     } else {
       assert.deepEqual(parsed, { kind: "credential", pattern: c.pattern, scope: "persistent" });
     }
+  });
+}
+
+const CLOUD_APEX = JSON.parse(readFileSync(path.join(FIXTURES, "credential-cloud-apex.json"), "utf8"));
+for (const c of CLOUD_APEX.refused) {
+  test(`a credential grant on a bare cloud domain is refused: ${c.typed}`, () => {
+    // A credential grant covers only the host it names, and no API answers at a shared cloud domain itself, so the
+    // grant command, the setup proposal tool and the setup screen refuse it with a hint to name the API host. One
+    // already set is left as it is.
+    const want = CLOUD_APEX.refusal.replace("{pattern}", `\`${c.typed}\``).replace("{apex}", `\`${c.apex}\``);
+    const rest = `credential ${c.typed}`;
+    assert.equal(grants.parseGrant(rest, CMD), want);
+    const { reply, change } = grants.addGrant(stateDir, rest, S1, {}, NOW, CMD, () => {});
+    assert.ok(reply.startsWith(`${want}\n`), reply);
+    assert.equal(change, null);
+    assert.equal(proposals.checkItem({ kind: "credential", pattern: c.typed, reason: "x" }), want);
+    assert.equal(grants.hintGrant({ kind: "credential", pattern: c.typed }), null);
+    const cfg = resolveConfig({ grants: [{ kind: "credential", pattern: c.typed }] }, {});
+    assert.deepEqual(cfg.unsentGrants, {});
+    assert.equal(cfg.grants[0]!.pattern, c.typed);
+  });
+}
+for (const c of CLOUD_APEX.taken) {
+  test(`a credential grant on an API host is taken: ${c.typed}`, () => {
+    assert.deepEqual(grants.parseGrant(`credential ${c.typed}`, CMD), { kind: "credential", pattern: c.pattern, scope: "persistent" });
   });
 }
 

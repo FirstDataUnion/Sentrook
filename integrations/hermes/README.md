@@ -252,7 +252,12 @@ An agent that reads an API key from its env file and sends it to the service it 
 thing. Sentrook already knows the keys of some common providers and the hosts they go to; for any other
 service, a `credential` grant says the same: `NAME@host`, the key's environment name and the service's API host.
 The name may end in `*` after three or more characters (`MY_SERVICE_*`), and the host may be `*.example.com` (that
-domain and every name under it, but not a shared suffix such as `*.co.uk`). With it, sending that key only to that host is not treated as sensitive data
+domain and every name under it, but not a shared suffix such as `*.co.uk`). The host must be one the key is sent to:
+a credential grant covers only the host it names, so `/sentrook grant` refuses a cloud's bare shared domain, where no API
+answers (`amazonaws.com`, `amazonaws.com.cn`, `on.aws`, `googleapis.com`, `azure.com`, `azure.net`, `windows.net`).
+Name the service's API host instead (`AWS_ACCESS_KEY_ID@ce.us-east-1.amazonaws.com`) or a wildcard under your own
+name (`AWS_*@*.mybucket.s3.amazonaws.com`). One already in the config or the grants file is left as it is. With it,
+sending that key only to that host is not treated as sensitive data
 leaving the machine, and the host is not treated as unfamiliar on that call. The key sent anywhere else, written to a
 file or printed, sent alongside another secret or file, or sent to a host that content the agent read named, is
 still reviewed. A credential grant lasts until you revoke it unless you give `--scope session` or `--expires`. When a

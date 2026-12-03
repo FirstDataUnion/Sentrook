@@ -50,6 +50,7 @@ from typing import Any
 from . import folders
 from .config import (
     PluginConfig,
+    cloud_apex,
     credential_pattern_ok,
     destination_ok,
     grant_too_broad,
@@ -72,6 +73,13 @@ PROVIDER_TOO_BROAD = (
     "`{pattern}` is too broad for a provider grant: a remote server's host may use a wildcard only as `*.` and "
     "one registrable domain (`remote:*.example.com`), never a suffix many owners share, such as `remote:*.com` "
     "or `remote:*.co.uk`."
+)
+#: Why the grant command refuses a credential grant on a shared cloud domain (`config.cloud_apex`); `{pattern}` is the
+#: pattern as typed and `{apex}` the domain.
+CLOUD_APEX = (
+    "`{pattern}` names no API host: `{apex}` is shared by every service on that cloud, and a credential grant covers "
+    "only the host it names. Name the service's API host instead, such as `ce.us-east-1.amazonaws.com` or "
+    "`sheets.googleapis.com`, or a wildcard under your own name, such as `*.mybucket.s3.amazonaws.com`."
 )
 ALLOWS = ("read", "write", "edit", "delete", "exec")
 SCOPES = ("session", "persistent")
@@ -374,6 +382,10 @@ def parse_grant(rest: str, cmd: Cmd) -> dict[str, Any] | str:
                 f"{code(pos[1], 80)} is not a credential pattern: use `NAME@host`, such as "
                 "`MY_SERVICE_TOKEN@api.myservice.example` (`NAME` may end in `*` after three or more "
                 "characters, host may be `*.example.com`)."
+            )
+        if apex := cloud_apex(pattern):
+            return CLOUD_APEX.replace("`{pattern}`", code(pos[1], 80)).replace(
+                "`{apex}`", code(apex)
             )
     if kind == "destination" and not destination_ok(pattern):
         return TOO_BROAD.replace("`{pattern}`", code(pattern, 80))
