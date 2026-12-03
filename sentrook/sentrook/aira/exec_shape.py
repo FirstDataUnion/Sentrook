@@ -460,6 +460,7 @@ def _collect_commands(
         stdin_files: list[str] = []
         heredocs: list[str] = []
         body = None
+        glued_fd = False
         for child in node.children:
             if child.type == "file_redirect":
                 target = _write_target(child, source)
@@ -468,6 +469,8 @@ def _collect_commands(
                 read = _read_source(child, source)
                 if read is not None:
                     stdin_files.append(read)
+                    # tree-sitter reads the `0` of `cmd 0< f` as the command's last argument.
+                    glued_fd = body is not None and child.start_byte == body.end_byte
             elif child.type == "heredoc_redirect":
                 heredocs.extend(
                     source[c.start_byte : c.end_byte].decode("utf-8", "replace")
@@ -481,6 +484,8 @@ def _collect_commands(
             _collect_commands(body, source, out)
             if targets and len(out) > before:
                 out[-1].redirects.extend(targets)
+            if glued_fd and len(out) > before and out[-1].argv[-1:] == ["0"]:
+                out[-1].argv.pop()
             for raw in out[before:]:
                 raw.stdin_files.extend(stdin_files)
                 raw.heredocs.extend(heredocs)
@@ -597,7 +602,8 @@ def _derive_sinks(node: Any, source: bytes) -> tuple[list[str], list[str]]:
 
 
 def _read_source(node: Any, source: bytes) -> str | None:
-    """The path a ``file_redirect`` feeds to stdin (`< path`, `0< path`), or None."""
+    """The path a ``file_redirect`` feeds to stdin (`< path`), or None. (tree-sitter-bash reads the
+    `0` of `0< path` as the command's last argument; the caller drops it.)"""
     children = [c for c in node.children if c.type != "file_descriptor"]
     if len(children) < 2 or source[children[0].start_byte : children[0].end_byte].strip() != b"<":
         return None

@@ -2,7 +2,7 @@
 # installs. Only the obfuscated decode-to-shell arm takes a floor here (`untrusted_code_execution`,
 # min_risk 0.9, block); the oracle-dependent floor cases are handled in convergence.
 
-version: 9
+version: 10
 
 fetch_heads:
   - curl
@@ -97,6 +97,9 @@ stage_programs:
     stdin_flags: [-s]
     value_flags: [-o, +o, -O, +O, --rcfile, --init-file]
     bundle_letters: abefhiklmnprtuvxBCEHPT
+# Python modules that run the file given as their argument (`python3 -m runpy f`, `-m pdb f`): a
+# fetched file handed to one of these runs. Any other module only reads it (`-m json.tool f`).
+file_modules: [runpy, pdb, ipdb, pudb, cProfile, profile, trace, coverage, pyinstrument, IPython]
 # An inline program that runs its own input as code (`python3 -c "exec(sys.stdin.read())"`,
 # `bash -c "$(cat)"`) still runs the fetched bytes. A plain match on the program text: any of these
 # anywhere in it counts.
