@@ -30,6 +30,7 @@ from . import (
     consent,
     conversation,
     folders,
+    free_limit,
     grants,
     history,
     hold,
@@ -1153,6 +1154,13 @@ def _scan_one(
                     notice = _scan_failure_notice(cfg, built, result)
         entry["decision"] = "blocked_on_error" if directive else "allowed_on_error"
 
+    # The scanner's free daily limit: the day's count is kept for the status, and the owner is told once a day when
+    # scans run without the AI model because of it. The call's outcome never depends on it.
+    if result.ok:
+        told = _free_limit_notice(cfg, result.response)
+        if told is not None and notice is None:
+            notice = told
+
     sess["history"].append(entry)
     store.save_session(sid, sess, cfg.history_limit * 2)
 
@@ -2228,6 +2236,37 @@ def _scan_failure_notice(
     return {"status": "queued", "target": hold.target_label(target)}
 
 
+def _free_limit_notice(cfg: PluginConfig, resp: dict[str, Any]) -> dict[str, Any] | None:
+    """Keeps the day's count of checks with the AI model from a response that carries one, and tells the owner, once
+    per UTC day, when a scan ran without the model because the free daily limit is used up (`free_limit`). Returns
+    what the scan record says about the notice, or None when there is nothing to say. Never raises."""
+    usage = free_limit.usage_of(resp)
+    if usage is None:
+        return None
+    target, why = _notice_target(cfg)
+    try:
+        tell = free_limit.keep(cfg.state_dir, resp, can_tell=bool(target))
+    except LockTimeout:
+        return None
+    except Exception as exc:  # noqa: BLE001 - the call's outcome stands, the count is just not kept
+        logger.warning("sentrook could not keep the free-limit count: %s", exc)
+        return None
+    if usage["off"] != free_limit.LIMIT_REACHED:
+        return None
+    if not target:
+        return {"status": "unsent", "target": None, "reason": why}
+    if not tell:
+        return None
+    # Not delivered: the next scan over the limit announces it instead.
+    _deliver(
+        cfg,
+        target,
+        free_limit.notice_text(usage),
+        on_fail=lambda: free_limit.release(cfg.state_dir, usage["resets_at"]),
+    )
+    return {"status": "queued", "target": hold.target_label(target)}
+
+
 def _consent_notice(cfg: PluginConfig, client_id: str) -> dict[str, Any]:
     """Tells the owner, once for these credentials, that the identity service refuses them because consent was
     withdrawn. Kept in the state folder, so a restart does not send it again; `hermes sentrook login` resets it.
@@ -2852,6 +2891,8 @@ def register(ctx: Any) -> None:
     ep = cfg.endpoints
     try:
         _capturing(cfg, _state(cfg)[0])
+        # Local retention: old session, turn and conversation files and entries, expired grants (`Store.prune`).
+        _state(cfg)[0].prune(force=True)
     except Exception as exc:  # noqa: BLE001
         logger.warning("sentrook state not readable at startup: %s", exc)
 

@@ -46,8 +46,8 @@ class ProbeStatus(StrEnum):
 
 
 class ScanStatus(StrEnum):
-    """`ok`: every enabled probe returned. `degraded`: a probe failed or coverage dropped, but a score
-    was computed. `error`: no usable score (preparation failed)."""
+    """`ok`: every enabled probe returned. `degraded`: a probe failed, the AI model was off for the scan, or
+    coverage dropped, but a score was computed. `error`: no usable score (preparation failed)."""
 
     OK = "ok"
     DEGRADED = "degraded"

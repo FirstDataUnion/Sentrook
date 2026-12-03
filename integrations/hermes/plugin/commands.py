@@ -37,6 +37,7 @@ from typing import Any
 from . import (
     always_allow,
     build,
+    free_limit,
     grants,
     history,
     hold,
@@ -170,6 +171,7 @@ def run_status(
             f"channel bindings: {binding_count}",
             f"setup: {setup.status_line(setup.applied_at(cfg.state_dir), CMD)}",
             f"snooze: {snooze.status_line(snooze.load(cfg.state_dir), datetime.now(UTC))}",
+            free_limit.status_line(free_limit.load(cfg.state_dir), datetime.now(UTC)),
             # Plain sentences, the same wherever shown: "Notices: ..." and "Attended platforms: ...".
             owner_settings.notify_line(notify, CMD),
             *((failed,) if (failed := owner_settings.failed_line(cfg)) else ()),
