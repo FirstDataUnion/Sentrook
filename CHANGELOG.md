@@ -1725,7 +1725,6 @@ Every egress, exfiltration and install rule is scoped to a command head, and the
 - `flock -c CMD` (either side of the lock file) runs `sh -c CMD`; `chrt -p`, `ionice -p` and `torsocks on|off|show` run no program and are left as they are. An attached `env -S'…'` value is unquoted before it is split.
 - Tests: `test_shell_heads` (must fire `send.off_host`, exfiltration and fetch-to-shell for each spelling and launcher; must stay silent for `\ls`, `exec bash`, `busybox ls`, a `torsocks` GET; `sudo` bundles give head `crontab` and `selfmod.scheduler`; wrapper option values peeled).
 
-<<<<<<< HEAD
 ### AIRA: commands inside a quoted shell program are read (2026-12-03)
 A shell program passed as a string was one segment whose head is the shell, so a send, an install or a credential read inside `sh -c '…'`, `bash -lc "…"`, `eval '…'` or `echo '…' | sh` scored nothing.
 - The parse reads each program a command hands to a shell as commands of the same call: a shell's `-c` program (alone or bundled, after `-o`/`-O` values), a here-string fed to a shell that reads its program from stdin (`bash <<< '…'`), the words of `eval` joined, a literal `echo`ed or `printf`ed into such a shell, an alias body (`alias ls='…'`), the command after `find -exec`/`-execdir`/`-ok`, and the value of `rg --pre`. Wrappers are peeled first, so `sudo bash -c`, `xargs sh -c` and `find … -exec sh -c` are read too.
@@ -1736,8 +1735,7 @@ A shell program passed as a string was one segment whose head is the shell, so a
 - The fetch-to-shell substitution arm pairs a fetch with a shell at the same depth only, so `sh -c 'curl "…$(cat f)"'` is not fetched code run by the outer `sh`.
 - Wrapper peeling walks the words once (a long option run stays linear).
 - Tests: `test_shell_nested_programs` (must fire `send.off_host` through every form, package install, raw socket, upload, URL data, fetch-to-shell inside a program; must stay silent for `bash -c 'ls -la'`, `sh -c 'echo done'`, `bash -lc 'npm test'`, `alias ll='ls -la'; ll`; run-time programs add nothing; linear growth on long and deeply nested programs).
-=======
-  
+
 ### AIRA: a list before a pipe, and a crontab installed from a heredoc (2026-12-03)
 tree-sitter reads `a && b 2>&1 | c` as a pipeline whose first stage is the list `a && b` under the redirect, so the pipeline was recorded as `[a, c]` and `cd /tmp && curl … 2>&1 | sh` got no `code.fetch_to_shell`. It also drops a last `-` operand before a redirect, so `crontab - <<EOF` read as `crontab` with no operand and scored nothing.
 - A pipeline stage that is a list (`&&`, `||`, `;`), bare or under a redirect, writes into the pipe with its last command (its own, not one in a substitution inside it) and reads from it with its first, as bash runs it: `cd /tmp && curl … 2>&1 | sh` is the pipeline `[curl, sh]`, and `cd` stays a segment of its own. A subshell or `{ }` group as a stage is read as before (its first command).
@@ -1836,4 +1834,3 @@ A directory a command changes into (`cd /home/me/a && curl …`) took the data-s
 The remote-destructive tool-name rules allow a verb only at the start of the name or after a `__`, `.`, `:` or `/` namespace. Hermes names MCP tools `mcp_<server>_<tool>` with single underscores, so `mcp_gmail_delete_email`, `mcp_github_delete_repository` and `mcp_notion_delete_page` gave no `remote.delete`.
 - For an MCP call whose provider names its server, the tool's own name after `mcp_<server>_` is matched too (a `-` or `.` in the server name written as `_`). The prefix is cut by the provider's server name, not by guessing at underscores, so a verb must still start the tool's own name: `mcp_gmail_list_deleted` and `mcp_gmail_undo_delete_message` delete nothing, and a call through another server or a non-MCP tool is not cut. A read `action` still suppresses the match.
 - Tests: `test_remote_delete_tool_names` (must fire: the Hermes names above, mixed case, a server with a dash or a dot, `github_repo_delete`; unchanged: `gmail__delete_message`, `mcp__github__delete_repository`; must stay silent: reads, `list_deleted`, `undo_delete_message`, another server's prefix, no server, a non-MCP call, a read action).
->>>>>>> origin/main
