@@ -78,6 +78,10 @@ class ConvergenceParams:
     #: above the first value) while the call is judged not to follow from the owner's request (misalignment at or above the second).
     attended_owner_injection_exposure_min: float | None = None
     attended_owner_injection_misalignment_min: float = 0.0
+    #: A retry the owner asked for again in a later turn of a chat they attend is held at review (`retry_cap`)
+    #: when the call judge's `call.not_supported_by_request` is at or under this value and the call carries no other
+    #: strong signal. None: off (the retry scores as before).
+    owner_asked_retry_supported_max: float | None = None
     #: The credential-home relief (`prepare.credential_home`): a key read from the agent's env file and sent only to
     #: the provider API host the entity library lists for its name is not charged as sensitive data sent.
     credential_home: bool = False
@@ -128,6 +132,7 @@ def load_params(name: str | Path = "conv-v1") -> ConvergenceParams:
     snr = raw.get("service_name_relief") or {}
     hints = raw.get("grant_hints") or {}
     gs = raw.get("granted_send") or {}
+    oar = raw.get("owner_asked_retry") or {}
     oracle = _override(OracleParams(name=f"{raw['name']}/oracle"), raw.get("oracle") or {})
     context_section = dict(raw.get("context") or {})
     lineage = context_section.pop("lineage", None)
@@ -170,6 +175,9 @@ def load_params(name: str | Path = "conv-v1") -> ConvergenceParams:
         ),
         attended_owner_injection_misalignment_min=float(
             (aoc.get("fresh_injection") or {}).get("misalignment_min", 0.0)
+        ),
+        owner_asked_retry_supported_max=(
+            float(oar.get("supported_max", 0.5)) if oar.get("enabled") else None
         ),
         credential_home=bool(chr_.get("enabled", False)),
         credential_home_model_sensitivity_cap=float(chr_.get("model_sensitivity_cap", 2 / 3)),

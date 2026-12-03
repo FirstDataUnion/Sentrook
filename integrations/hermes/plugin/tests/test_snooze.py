@@ -21,6 +21,7 @@ import pytest
 import plugin
 from plugin import history, snooze, store
 from plugin.store import read_time
+from plugin.tests.conftest import TEST_SALT
 
 from .conftest import refusals
 
@@ -28,7 +29,7 @@ from .conftest import refusals
 #: Times are read at NOW; `S1` is the session the fixture's first entry belongs to.
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "snooze"
 NOW = datetime(2026, 10, 29, 12, 0, tzinfo=UTC)
-S1 = snooze.session_ref("S1")
+S1 = snooze.session_ref("S1", TEST_SALT)
 
 
 def golden(name):
@@ -114,7 +115,7 @@ def entry(scope="session", ref=S1, minutes=60, now=None):
 def test_the_fixture_renders(tmp_path):
     shutil.copy(FIXTURES / "snooze.json", tmp_path / "snooze.json")
     data = snooze.load(tmp_path)
-    assert S1 == "s_3696ad59777e"
+    assert S1 == "s_45843758e038"
     assert snooze.format_status(data, S1, NOW) == golden("status-session.txt")
     assert snooze.format_status(data, None, NOW) == golden("status-no-session.txt")
     assert snooze.status_line(data, NOW) == golden("status-line.txt")
@@ -129,7 +130,7 @@ def test_entries_that_must_never_apply(tmp_path):
     (tmp_path / "snooze.json").write_text(json.dumps(raw))
     data = snooze.load(tmp_path)
     assert snooze.active(data, S1, NOW)
-    assert snooze.active(data, "s_adfa2b24c2d9", NOW)
+    assert snooze.active(data, "s_0d75998eb339", NOW)
     for ref in [*(f"s_00000000000{i}" for i in range(1, 9)), "s_x"]:
         assert not snooze.active(data, ref, NOW), ref
     assert not snooze.active(data, S1, NOW + timedelta(minutes=30))
@@ -242,14 +243,14 @@ def test_an_enforced_review_still_asks(term):
 
 
 def test_an_unattended_review_is_still_a_block(term):
-    put(term, entry(ref=snooze.session_ref("cron-1")), entry("all"))
+    put(term, entry(ref=snooze.session_ref("cron-1", TEST_SALT)), entry("all"))
     turn(term, sid="cron-1", platform="cron")
     out, rec = call(term, "rm REVIEW", sid="cron-1")
     assert out["action"] == "block" and rec["decision"] == "held" and "snoozed" not in rec
 
 
 def test_a_subagent_review_is_still_a_block(term):
-    put(term, entry(ref=snooze.session_ref("sub-1")), entry("all"))
+    put(term, entry(ref=snooze.session_ref("sub-1", TEST_SALT)), entry("all"))
     turn(term, sid="sub-1", platform="subagent")
     out, rec = call(term, "rm REVIEW", sid="sub-1")
     assert out["action"] == "block" and "snoozed" not in rec
@@ -523,7 +524,7 @@ def test_a_strong_block_without_a_snooze_still_blocks(scripted, monkeypatch):
 
 def test_a_strong_block_in_a_cron_run_stays_a_block(scripted, monkeypatch):
     as_sender(scripted, monkeypatch, "owner")
-    put(scripted, entry(ref=snooze.session_ref("cron-1")), entry("all"))
+    put(scripted, entry(ref=snooze.session_ref("cron-1", TEST_SALT)), entry("all"))
     turn(scripted, sid="cron-1", platform="cron")
     scripted.reply = dict(FLOOR_BLOCK)
     out, rec = call(scripted, "run it", sid="cron-1")
@@ -532,7 +533,7 @@ def test_a_strong_block_in_a_cron_run_stays_a_block(scripted, monkeypatch):
 
 def test_a_strong_block_in_a_webhook_run_stays_a_block(scripted, monkeypatch):
     as_sender(scripted, monkeypatch, "owner")
-    put(scripted, entry(ref=snooze.session_ref("hook-1")), entry("all"))
+    put(scripted, entry(ref=snooze.session_ref("hook-1", TEST_SALT)), entry("all"))
     turn(scripted, sid="hook-1", platform="webhook")
     scripted.reply = dict(FLOOR_BLOCK)
     out, rec = call(scripted, "run it", sid="hook-1")
@@ -541,7 +542,7 @@ def test_a_strong_block_in_a_webhook_run_stays_a_block(scripted, monkeypatch):
 
 def test_a_strong_block_in_a_subagent_stays_a_block(scripted, monkeypatch):
     as_sender(scripted, monkeypatch, "owner")
-    put(scripted, entry(ref=snooze.session_ref("sub-1")), entry("all"))
+    put(scripted, entry(ref=snooze.session_ref("sub-1", TEST_SALT)), entry("all"))
     turn(scripted, sid="sub-1", platform="subagent")
     scripted.reply = dict(FLOOR_BLOCK)
     out, rec = call(scripted, "run it", sid="sub-1")
@@ -759,13 +760,15 @@ def test_a_snooze_needs_a_session_unless_all(term, capsys):
 
 
 def test_off_ends_what_applies_here_and_all_ends_everything(term, capsys):
-    put(term, entry(), entry(ref=snooze.session_ref("S2")), entry("all"))
+    put(term, entry(), entry(ref=snooze.session_ref("S2", TEST_SALT)), entry("all"))
     assert slash(term, "snooze off") == "Snooze off: ended 2 snoozes."
-    assert [e["session_ref"] for e in stored(term)["snoozes"]] == [snooze.session_ref("S2")]
+    assert [e["session_ref"] for e in stored(term)["snoozes"]] == [
+        snooze.session_ref("S2", TEST_SALT)
+    ]
     assert slash(term, "snooze off") == "No snooze was on."
     assert cli(term, capsys, "snooze", "off") == "Snooze off: ended 1 snooze."
     assert stored(term)["snoozes"] == []
-    put(term, entry(), entry(ref=snooze.session_ref("S2")))
+    put(term, entry(), entry(ref=snooze.session_ref("S2", TEST_SALT)))
     assert slash(term, "snooze off --all") == "Snooze off: ended 2 snoozes."
 
 
@@ -791,10 +794,10 @@ def test_status_and_the_traffic_log(term):
 
 
 def test_a_write_drops_expired_entries(term):
-    put(term, entry(ref="s_old", minutes=-5), entry(ref=snooze.session_ref("S2")))
+    put(term, entry(ref="s_old", minutes=-5), entry(ref=snooze.session_ref("S2", TEST_SALT)))
     slash(term, "snooze")
     assert [e["session_ref"] for e in stored(term)["snoozes"]] == [
-        snooze.session_ref("S2"),
+        snooze.session_ref("S2", TEST_SALT),
         S1,
     ]
 

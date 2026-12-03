@@ -42,6 +42,9 @@
         "telegram",
         "slack",
         "email",
+        "sms",
+        "irc",
+        "ntfy",
         "webhook",
         "other"
       ],

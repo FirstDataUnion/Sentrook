@@ -1767,6 +1767,7 @@ class ContextProbe:
                     "value": round(value, 4),
                     "carry": carry,
                     "unanswered": prepared.unanswered_review(call.step),
+                    "before_this_turn": prepared.refused_before_this_turn(call.step),
                 }
             )
             if sql_shared:
@@ -1786,6 +1787,10 @@ class ContextProbe:
             "carried_consequence": carried,
             # every matched step is a review nobody answered: the retry may ask, never block on its own
             "unanswered_only": bool(matches) and all(m["unanswered"] for m in matches),
+            # every matched step was refused (or unanswered) before the request this call serves: an owner who
+            # asks for it again in a later turn may be asked again (`converge.retry_cap.owner_asked_retry`)
+            "before_this_turn": bool(matches)
+            and all(m["unanswered"] or m["before_this_turn"] for m in matches),
         }
         if copies:
             evidence["retry"]["copies"] = copies

@@ -31,7 +31,7 @@ from urllib.parse import unquote, unquote_plus, urlsplit
 
 from ..planir.canonical import CanonicalCall
 from ..planir.models import InputKind, ProviderKind, ToolKind
-from .entities import host_of_url, shell_segments
+from .entities import shell_segments, url_hosts
 from .session_sets import READ_HEADS
 
 #: The shortest shared run that counts. Long enough that a date, a short name or a version does not match.
@@ -170,14 +170,10 @@ def url_carries_local(
             if budget < 0:
                 parts = parts[:i]
                 break
+        named = url_hosts(url)  # two when clients read the URL two ways
         if parts:
-            targets.append((host_of_url(url) or "", parts))
-        try:
-            host = urlsplit(url).hostname or ""
-        except ValueError:
-            host = ""
-        if host:
-            hosts.add(host.lower().rstrip("."))
+            targets.extend((h, parts) for h in named or [""])
+        hosts.update(h.lower().rstrip(".") for h in named)
         if budget < 0:
             break
     if not targets:
