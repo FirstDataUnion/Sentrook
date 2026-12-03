@@ -389,7 +389,9 @@ def written_file_call(prepared: Any) -> CanonicalCall | None:
         step=written.step,
     )
     head = (pending.command or "").strip().split(maxsplit=1)
-    interpreter = _INTERPRETERS.get(interpreter_family(head[0].rsplit("/", 1)[-1])) if head else None
+    interpreter = (
+        _INTERPRETERS.get(interpreter_family(head[0].rsplit("/", 1)[-1])) if head else None
+    )
     if interpreter is None and written.path.endswith((".py", ".js", ".mjs", ".cjs")):
         interpreter = "python" if written.path.endswith(".py") else "node"
     if interpreter is not None:
