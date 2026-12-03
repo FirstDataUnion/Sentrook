@@ -131,8 +131,12 @@ read_shaped:
   statement_write_patterns:
     - '["'']?\b(?:sql|statement|stmt|cypher|command)["'']?\s*[:=]\s*(?:["'']\s*)?(?!(?:select|show|explain|describe|desc|match|with)\b)\w'
     - '\b(?:insert|update|upsert|delete|detach|remove|merge|replace|truncate|drop|alter|create|grant|revoke|rename|copy|call|into|set|load|attach|kill|vacuum|reindex|cluster|program|execute)\b'
-    # A function with a side effect, called from a SELECT.
-    - '\b(?:setval|nextval|pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|pg_switch_wal|pg_promote|pg_notify|pg_advisory(?:_xact)?_lock\w*|pg_create_\w+_slot|pg_drop_replication_slot|pg_file_write|set_config|lo_(?:import|export|unlink|create|put)|dblink(?:_exec|_send_query)?)\s*\('
+    # A function with a side effect, called from a SELECT: by its name, however the call is written
+    # (`"setval"(…)`, `setval/**/(…)`).
+    - '\b(?:setval|nextval|pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|pg_switch_wal|pg_promote|pg_notify|pg_advisory\w*|pg_create_\w+|pg_drop_\w+|pg_file_write|pg_stat_reset\w*|pg_logical_emit_message|set_config|lo_\w+|lowrite|dblink\w*|get_lock|release_lock)\b'
+    # A statement SQL Server (and others) runs after another with no `;`: by the words it starts with, so a
+    # column named `comment` or `lock` is no write.
+    - '\b(?:exec(?:ute)?\s+[\w\[\]"''.@(]|backup\s+(?:database|log)\b|restore\s+(?:database|log|headeronly|filelistonly)\b|shutdown\b|deny\s+\w|(?:disable|enable)\s+trigger\b|dbcc\s+\w|reconfigure\b|comment\s+on\b|refresh\s+materialized\b|lock\s+tables?\b|prepare\s+\w+\s+(?:as|from)\b|export\s+data\b|pragma\s+\w|optimize\s+table\b|discard\s+(?:all|plans|sequences|temp|temporary)\b|(?:notify|listen)\s+\w|security\s+label\b|checkpoint\b|unload\s*\(|bulk\s+insert\b|openrowset\b|opendatasource\b)'
   # Code that sends with a method other than POST or GET.
   write_method_patterns:
     - '\.(?:put|patch|delete)\s*\('

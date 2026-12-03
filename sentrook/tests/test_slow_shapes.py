@@ -143,6 +143,15 @@ SHAPES = {
     "a bi query body of one long statement": lambda size: _post(
         "/api/dataset", _repeat('{"query":"select ', "a;select ", '"}', size)
     ),
+    "a bi query statement of many prepare words": lambda size: _post(
+        "/api/dataset", _repeat('{"query":"select ', "prepare a ", '"}', size)
+    ),
+    "a bi query statement of exec and many spaces": lambda size: _post(
+        "/api/dataset", _repeat('{"query":"select 1 exec', " ", '"}', size)
+    ),
+    "a bi query body of many escaped keys": lambda size: _post(
+        "/api/dataset", _repeat("", '"q\\u0075ery":"select 1",', "", size // 2)
+    ),
     "a query body of many escapes": lambda size: _post(
         "/v1/query", _repeat("", "\\u0041%41", "", size * 4 // 5)
     ),

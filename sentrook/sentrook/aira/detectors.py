@@ -510,6 +510,10 @@ _JSON_CONTROL = re.compile(r"\\([ntrfb/])")
 _JSON_CONTROLS = {"n": "\n", "t": "\t", "r": "\r", "f": "\f", "b": "\b", "/": "/"}
 #: A JSON string literal, quotes included.
 _JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"', re.DOTALL)
+#: A `\u` escape of a quote or a backslash.
+_ESCAPED_QUOTE = re.compile(r"\\u00(?:22|27|5[cC])")
+#: Where a server fills a statement in from a template (Jinja, Redash and Metabase parameters).
+_TEMPLATE = re.compile(r"\{[{%#]")
 #: A host name as written, nothing computed in it.
 _PLAIN_HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
 #: An assignment in code, or a loop or `with` binding: the name, then what it is set to.
@@ -858,8 +862,14 @@ def _body_verdict(text: str, ctx: Context) -> BodyVerdict:
 def _reads_statements(text: str, ctx: Context) -> bool:
     """`text` carries at least one database statement under a statement key, and every value under such a key is a
     JSON string whose `;`-separated statements each start with a read verb and hold no write verb. A value that is
-    no JSON string (a list, an object, a form field) is not read, so nothing beside it is vouched for. Each key is
+    no JSON string (a list, an object, a form field) is not read, so nothing beside it is vouched for. Keys are read
+    with their `\\u` escapes undone (`q\\u0075ery` is `query` to the server); an escaped quote or backslash could move
+    where a string ends, so a body with one is not read. A statement the server fills in from a template
+    (`{{ a }}`, `{% … %}`) is not read either: its parameters can add a statement after this check. Each key is
     looked for after the end of the last value read, so the check is linear in the length of `text`."""
+    if _ESCAPED_QUOTE.search(text):
+        return False
+    text = _JSON_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text)
     keys = _read_patterns(ctx, "statement_value_patterns")
     verbs = _read_patterns(ctx, "statement_read_verb_patterns")
     writes = _read_patterns(ctx, "statement_write_patterns")
@@ -871,8 +881,10 @@ def _reads_statements(text: str, ctx: Context) -> bool:
             if value is None:
                 return False
             try:
-                statement = json.loads(value.group(0))
+                statement = json.loads(value.group(0), strict=False)
             except ValueError:
+                return False
+            if not isinstance(statement, str) or _TEMPLATE.search(statement):
                 return False
             if _found_any(writes, statement):
                 return False

