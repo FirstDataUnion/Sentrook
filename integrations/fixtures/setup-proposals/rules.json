@@ -336,6 +336,14 @@
     },
     {
       "item": {
+        "kind": "credential",
+        "pattern": "AWS_ACCESS_KEY_ID@amazonaws.com",
+        "reason": "A bare cloud domain"
+      },
+      "error": "`AWS_ACCESS_KEY_ID@amazonaws.com` names no API host: `amazonaws.com` is shared by every service on that cloud, and a credential grant covers only the host it names. Name the service's API host instead, such as `ce.us-east-1.amazonaws.com` or `sheets.googleapis.com`, or a wildcard under your own name, such as `*.mybucket.s3.amazonaws.com`."
+    },
+    {
+      "item": {
         "binding": "*",
         "reason": "Every channel"
       },

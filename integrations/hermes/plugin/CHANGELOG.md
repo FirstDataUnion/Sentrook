@@ -6,6 +6,12 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A credential grant on a cloud's bare shared domain, such as `AWS_ACCESS_KEY_ID@amazonaws.com`, covered nothing:
+  a credential grant covers only the host it names, and no API answers there. `/sentrook grant` and the agent's setup
+  proposals now refuse one on `amazonaws.com`, `amazonaws.com.cn`, `on.aws`, `googleapis.com`, `azure.com`, `azure.net`
+  or `windows.net`, with a hint to name the service's API host (`AWS_ACCESS_KEY_ID@ce.us-east-1.amazonaws.com`) or a
+  wildcard under your own name (`*.mybucket.s3.amazonaws.com`). One already in the config or the grants file is left
+  as it is.
 - After you apply setup, the agent no longer has to guess what was set. The setup report now says what your last
   `/sentrook setup apply` set, by kind ("set 3 (2 destinations, 1 folder); already set 1; not set 0"), and whether a
   setup screen is still waiting to be applied, or its code was used. The setup skill has the agent read that report
