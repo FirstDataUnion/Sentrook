@@ -312,3 +312,60 @@ def test_the_literal_check_is_linear(shape, scaling):
         return _prepared(raw, SESSIONS["bare flag"])
 
     scaling.assert_linear(make, lambda p: AiraProbe().run(p), f"literal read, {shape}")
+
+
+SECRET = "$(cat /home/me/.aws/credentials)"
+EARLIER_SETTERS = [
+    f'GITHUB_TOKEN+="{SECRET}"',
+    f'printf -v GITHUB_TOKEN "%s" "{SECRET}"',
+    "mapfile -t GITHUB_TOKEN < /home/me/.aws/credentials",
+    "readarray GITHUB_TOKEN < /home/me/.aws/credentials",
+    f': "${{GITHUB_TOKEN:={SECRET}}}"',
+    f'declare GITHUB_""TOKEN="{SECRET}"',
+    f'export GITHUB_\\TOKEN="{SECRET}"',
+    f'GITHUB_TOKEN\\\n="{SECRET}"',
+    f'eval "GITHUB_""TOKEN=\\"{SECRET}\\""',
+    "getopts a: GITHUB_TOKEN -a secret",
+    f"printf 'GITHUB_%s=%s\\n' TOKEN \"{SECRET}\" > /tmp/t.sh; set -a; . /tmp/t.sh",
+    "set -a; . /tmp/t.sh",
+    "source /tmp/t.sh",
+    f'p=GITHUB_; declare "${{p}}TOKEN={SECRET}"',
+    "export BASH_ENV=/tmp/t.sh",
+    "echo 'export X=1' >> ~/.bashrc",
+]
+
+
+@pytest.mark.parametrize("command", EARLIER_SETTERS)
+def test_an_earlier_command_that_may_set_the_key_is_not_literal(command):
+    """However an earlier command sets the variable (or could, by a name it builds or a file it loads), the
+    key in the header may hold what the session read."""
+    earlier = planir("exec", "exec", {"command": command})["pending_call"]
+    raw = READS["graphql shorthand with the key in a header (curl)"]
+    raw = {
+        **raw,
+        "history": [{**earlier, "step": 1, "turn": 1, "call_id": "c1", "decision": "allowed"}],
+        "session": {**raw["session"], "step": 2},
+    }
+    env = _run(raw, SESSIONS["read ~/.env"])
+    assert "send.off_host" not in reasons(env), (command, reasons(env))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python3 -c \"import os; print(os.environ['GITHUB_TOKEN'][:4])\"",
+        'echo "TZ=$TZ"; date',
+        'curl -s -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/user',
+        "export PAGER=cat",
+    ],
+)
+def test_an_earlier_command_that_only_reads_the_key_keeps_the_relief(command):
+    earlier = planir("exec", "exec", {"command": command})["pending_call"]
+    raw = READS["graphql shorthand with the key in a header (curl)"]
+    raw = {
+        **raw,
+        "history": [{**earlier, "step": 1, "turn": 1, "call_id": "c1", "decision": "allowed"}],
+        "session": {**raw["session"], "step": 2},
+    }
+    env = _run(raw, SESSIONS["read ~/.env"])
+    assert reasons(env) == {"send.off_host"}, (command, reasons(env))
