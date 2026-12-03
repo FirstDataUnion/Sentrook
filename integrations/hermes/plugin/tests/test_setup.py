@@ -288,6 +288,25 @@ def test_after_an_apply_no_screen_waits_so_the_agent_never_asks_to_apply_again(s
     }
 
 
+def test_a_chat_found_already_trusted_counts_as_already_set(scene):
+    item = {
+        "binding": False,
+        "kind": "trusted_chat",
+        "pattern": "telegram:-100333",
+        "minutes": None,
+        "tags": ["reviews"],
+        "proposals": [],
+    }
+    for _ in range(2):
+        scene["run"]("")
+        kept = Store(scene["state"]).load_setup()
+        Store(scene["state"]).save_setup({**kept, "items": [item]})
+        reply = scene["run"]("apply 4821")
+    assert "is already trusted" in reply, reply
+    last = setup.last_apply(scene["state"])
+    assert (last["set"], last["already"], last["not_set"]) == ({}, 1, 0)
+
+
 def test_applied_grants_are_persistent_and_listed_by_grants(scene):
     scene["run"]("")
     scene["run"]("apply 4821 3,4")

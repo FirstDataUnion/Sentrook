@@ -269,6 +269,22 @@ for (const c of APPLY.cases) {
   });
 }
 
+test("a chat found already trusted counts as already set", () => {
+  const s = scene();
+  const dir = s.cfg().stateDir;
+  const item = { binding: false, kind: "trusted_chat", pattern: "telegram:-100333", minutes: null, tags: ["reviews"], proposals: [] };
+  let reply = "";
+  for (let i = 0; i < 2; i++) {
+    s.run("");
+    const store = new Store(dir);
+    store.saveSetup({ ...store.loadSetup(), items: [item] });
+    reply = s.run("apply 4821");
+  }
+  assert.ok(reply.includes("is already trusted"), reply);
+  const last = setup.lastApply(dir)!;
+  assert.deepEqual([last.set, last.already, last.not_set], [{}, 1, 0]);
+});
+
 test("after an apply no screen waits, so the agent never asks to apply it again", () => {
   const s = scene();
   const dir = s.cfg().stateDir;

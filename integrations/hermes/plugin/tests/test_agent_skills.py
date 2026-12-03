@@ -405,6 +405,8 @@ def test_after_an_apply_setup_reports_only_what_the_report_shows(host):
     assert '"Last apply" says what that apply set, by kind' in after
     assert '"Setup screen waiting to apply: none" means the list was applied' in after
     assert "never ask the owner to apply it again" in after
+    assert "Check first that the apply went through" in after
+    assert "Never pass on an older apply's counts as this one's." in after
     assert "never give the apply command without saying the code goes there" in after
     talk = text[text.index("## How to talk to the owner") : text.index("## Just installed")]
     assert "Give each command once, written exactly as in this skill" in talk

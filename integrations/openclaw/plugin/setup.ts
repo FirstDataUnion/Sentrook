@@ -1119,6 +1119,9 @@ export interface LastApply {
 
 const count = (v: unknown, min: number) => typeof v === "number" && Number.isInteger(v) && v >= min;
 
+/** A trusted chat or user the apply found already trusted (`trust.run`'s reply): already set, not refused. */
+const alreadyTrusted = (line: string) => line.includes(" is already trusted") && line.endsWith("Nothing was changed.");
+
 function lastApplyOf(kept: Entry): LastApply | null {
   const raw = kept?.last_apply;
   if (!raw || typeof raw !== "object" || Array.isArray(raw) || !readTime(raw.at)) return null;
@@ -1315,7 +1318,7 @@ export function apply(
             (change.kind === "settings" ? trusts : changes).push(change);
             const label = applyLabel(item);
             counts[label] = (counts[label] ?? 0) + 1;
-          } else if (line.startsWith(`${n}. Already set:`)) already += 1;
+          } else if (line.startsWith(`${n}. Already set:`) || alreadyTrusted(line)) already += 1;
           else notSet += 1;
           applied.push(item);
         }

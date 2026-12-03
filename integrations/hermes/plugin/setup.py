@@ -1259,6 +1259,11 @@ def _apply_label(item: dict[str, Any]) -> str:
     return "channel binding" if item["binding"] else item["kind"]
 
 
+def _already_trusted(line: str) -> bool:
+    """A trusted chat or user the apply found already trusted (`trust.run`'s reply): already set, not refused."""
+    return " is already trusted" in line and line.endswith("Nothing was changed.")
+
+
 def _last_apply(kept: Any) -> dict[str, Any] | None:
     """What the last apply set, as `apply` kept it in `setup.json`: when, how many items of each kind it set, how many
     were already set and how many it could not set. None when not recorded or not readable."""
@@ -1368,7 +1373,7 @@ def apply(
                 (trusts if change.get("kind") == "settings" else changes).append(change)
                 label = _apply_label(item)
                 counts[label] = counts.get(label, 0) + 1
-            elif line.startswith(f"{n}. Already set:"):
+            elif line.startswith(f"{n}. Already set:") or _already_trusted(line):
                 already += 1
             else:
                 not_set += 1
