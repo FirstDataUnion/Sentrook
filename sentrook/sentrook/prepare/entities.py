@@ -2436,11 +2436,14 @@ def extract_exec(
     published = set() if inline_program else publish_targets(command)
     # A URL that carries data the command builds (`$(cat f)`, a variable) sends it to that host, whatever the
     # method. A credential alone is the request's key: whether that is its own home is AIRA's question.
-    carried = (
-        set()
+    carries = (
+        ()
         if inline_program or (reach is not None and not reach.network)
-        else {normalise_host(c.host) for c in shell_url_carries(command) if c.data and c.host}
+        else tuple(c for c in shell_url_carries(command) if c.data)
     )
+    carried = {normalise_host(c.host) for c in carries if c.host}
+    # A URL whose host is computed (`https://$H/?k=$(cat f)`) could go to any host the command names.
+    hostless = any(not c.host for c in carries)
 
     named = _hosts_in(command, inline_program=inline_program)
     if targets:
@@ -2457,7 +2460,7 @@ def extract_exec(
             role = Role.DATA_SOURCE
         elif h in code_hosts:
             role = Role.CODE_SOURCE
-        elif egress or h in carried:
+        elif egress or hostless or h in carried:
             role = Role.DATA_DESTINATION
         elif to_interpreter:
             role = Role.CODE_SOURCE

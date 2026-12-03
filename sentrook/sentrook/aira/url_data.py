@@ -18,12 +18,17 @@ that data to the host, whatever the method. This module finds that shape in one 
 - A variable with a credential-shaped name (`*_API_KEY`, `*_TOKEN`, …) that the command does not set is reported
   apart: it is the request's key, and whether the host is that key's own home is for the caller to judge.
 - A URL to the agent's own machine (`localhost`, a loopback address) carries nothing off it.
-- Past the parse bound (`MAX_PARSE_CHARS`) the command is read as text: a URL token after an HTTP client's name
-  that holds a command substitution or a variable carries it, with no literal or loop-counter reading.
+- A command that runs text as shell (`eval`, `source`) may set any variable: none is a literal there. Neither is
+  one read by indirection (`${!R}`), a nameref (`declare -n`), one an arithmetic assignment fills from a command
+  (`(( P = $(…) ))`), or a loop over a glob (`for f in ~/.ssh/*`).
+- A fragment (`#…`) is not sent.
+- Past the parse bound (`MAX_PARSE_CHARS`) the command is read as text: in a command naming an HTTP client, a URL
+  token outside single quotes that holds a command substitution or a variable carries it, with no literal or
+  loop-counter reading.
 
 A web tool's URL is not run by a shell, so only the syntax that cannot be anything but an expansion counts there
-(`web_url_carry`): `$(…)`, backticks, `<(…)` and `${NAME}`. A bare `$name` is text a URL may hold (`?q=$TSLA`,
-OData's `?$top=5`).
+(`web_url_carry`): `$(…)`, `<(…)` and `${NAME}`. A bare `$name` or backticks are text a URL may hold
+(`?q=$TSLA`, OData's `?$top=5`).
 
 Bounds, by design: commands inside a `sh -c` string, `xargs` placeholders (`{}`) and data piped into a client
 are not followed here.
@@ -47,12 +52,18 @@ _ARITHMETIC_NODES = frozenset({"arithmetic_expansion"})
 _EXPANSION_NODES = _COMMAND_NODES | _VARIABLE_NODES | _ARITHMETIC_NODES
 #: Value nodes that are text as written.
 _LITERAL_NODES = frozenset({"word", "number", "raw_string", "ansi_c_string", "brace_expression"})
+#: Arithmetic nodes that may set a variable, and the operators that do.
+_ARITH_SETTERS = frozenset({"binary_expression", "postfix_expression", "unary_expression"})
+_ARITH_ASSIGN = frozenset({"=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "^=", "|="})
+#: A glob in a loop's word list.
+_GLOB = re.compile(r"[*?\[]")
 #: A stand-in for one expansion while the URL's host is located.
 _MARK = "\x00"
 _SCHEME = re.compile(r"\A[A-Za-z][A-Za-z0-9+.-]*://")
+_SCHEME_HTTP = re.compile(r"\Ahttps?://", re.IGNORECASE)
 _IDENT = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
-#: A web tool's URL: a command substitution, backticks, or a braced variable.
-_WEB_COMMAND = re.compile(r"\$\(|`[^`]*`|<\(")
+#: A web tool's URL: a command substitution or a braced variable.
+_WEB_COMMAND = re.compile(r"\$\(|<\(")
 _WEB_VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)[^}]*\}")
 #: Past the parse bound: a client's name, a URL, and what a URL token holds.
 _TEXT_URL = re.compile(r"https?://", re.IGNORECASE)
@@ -93,6 +104,7 @@ class _Options:
     #: HTTPie's options that take a value, short and long.
     httpie_values: frozenset[str]
     fill: frozenset[str]
+    opaque: frozenset[str]
 
 
 def _options() -> _Options:
@@ -116,6 +128,7 @@ def _options() -> _Options:
         ),
         httpie_values=frozenset(lists.strings("egress", "url_data", "value_options", "httpie")),
         fill=frozenset(lists.strings("egress", "url_data", "fill_heads")),
+        opaque=frozenset(lists.strings("egress", "url_data", "opaque_heads")),
     )
 
 
@@ -155,7 +168,13 @@ def _variables_in(node: Any, source: bytes) -> tuple[set[str], bool]:
             commands = True
             continue
         if n.type in ("variable_name", "special_variable_name"):
-            names.add(_text(n, source))
+            indirect = (
+                n.parent is not None
+                and n.parent.type == "expansion"
+                and any(c.type == "!" for c in n.parent.children)
+            )
+            # `${!R}` reads the variable R names: never a literal
+            names.add(("!" if indirect else "") + _text(n, source))
         elif n.type == "word" and n.parent is not None and _in_arithmetic(n):
             word = _text(n, source)
             if _IDENT.match(word):
@@ -164,10 +183,24 @@ def _variables_in(node: Any, source: bytes) -> tuple[set[str], bool]:
     return names, commands
 
 
-def _in_arithmetic(node: Any) -> bool:
+def _in_arithmetic_context(node: Any) -> bool:
+    """`node` is inside `$((…))`, `((…))` or a C-style `for` header, not a `[[ … ]]` test."""
     p = node.parent
     while p is not None:
         if p.type in ("arithmetic_expansion", "c_style_for_statement"):
+            return True
+        if p.type == "compound_statement":
+            return bool(p.children) and p.children[0].type == "(("
+        if p.type in ("test_command", "command", "string", "concatenation", "program"):
+            return False
+        p = p.parent
+    return False
+
+
+def _in_arithmetic(node: Any) -> bool:
+    p = node.parent
+    while p is not None:
+        if p.type in ("arithmetic_expansion", "c_style_for_statement", "compound_statement"):
             return True
         if p.type in ("command", "string", "concatenation"):
             return False
@@ -178,9 +211,13 @@ def _in_arithmetic(node: Any) -> bool:
 class _Assignments:
     """Every variable the command sets, and whether each is set only to literals or as a loop counter."""
 
-    def __init__(self, root: Any, source: bytes, fill_heads: frozenset[str]) -> None:
+    def __init__(
+        self, root: Any, source: bytes, fill_heads: frozenset[str], opaque_heads: frozenset[str]
+    ) -> None:
         #: name -> list of (literal, names its value reads)
         self.sets: dict[str, list[tuple[bool, set[str]]]] = {}
+        #: The command runs text as shell (`eval`, `source`): any variable may be set from anything.
+        self.opaque = False
         for n in _walk(root):
             if n.type == "variable_assignment":
                 if n.parent is not None and n.parent.type == "command":
@@ -192,19 +229,26 @@ class _Assignments:
                         self._add(_text(c, source), False, set())  # `${X:=…}` sets X
             elif n.type == "for_statement":
                 self._for(n, source)
-            elif n.type == "c_style_for_statement":
+            elif n.type in _ARITH_SETTERS and _in_arithmetic_context(n):
+                self._arithmetic(n, source)
+            elif n.type == "unset_command":
                 for c in n.children:
-                    if c.type == "do_group":
-                        break
-                    if c.type in ("binary_expression", "postfix_expression", "unary_expression"):
-                        for w in _walk(c):
-                            if w.type in ("word", "variable_name") and _IDENT.match(
-                                _text(w, source)
-                            ):
-                                self._add(_text(w, source), True, set())
+                    if c.type in ("variable_name", "word"):
+                        self._add(_text(c, source), False, set())
+            elif n.type == "declaration_command" and any(
+                c.type == "word" and re.fullmatch(r"-[A-Za-z]*n[A-Za-z]*", _text(c, source))
+                for c in n.children
+            ):
+                # `declare -n R=K`: R is another name for K, whatever K holds
+                for c in _walk(n):
+                    if c.type == "variable_name":
+                        self._add(_text(c, source), False, set())
             elif n.type == "command":
+                name = n.child_by_field_name("name")
+                if name is not None and _unquoted(name, source).rsplit("/", 1)[-1] in opaque_heads:
+                    self.opaque = True
                 self._filled(n, source, fill_heads)
-        self.literal = self._resolve()
+        self.literal = frozenset() if self.opaque else self._resolve()
 
     def _add(self, name: str, literal: bool, reads: set[str]) -> None:
         self.sets.setdefault(name, []).append((literal, reads))
@@ -243,6 +287,26 @@ class _Assignments:
                 reads |= names
         return True, reads
 
+    def _arithmetic(self, node: Any, source: bytes) -> None:
+        """`(( P = … ))`, `$(( P += 2 ))`, `i++`: the target reads the expression's names, and is data when a
+        command substitution runs in it."""
+        children = node.children
+        if node.type == "binary_expression":
+            if len(children) < 2 or children[1].type not in _ARITH_ASSIGN:
+                return
+            target = children[0]
+        else:
+            target = next((c for c in children if c.type in ("variable_name", "word")), None)
+            if target is None or not any(c.type in ("++", "--") for c in children):
+                return
+        name = _text(target, source)
+        if not _IDENT.match(name):
+            return
+        names, commands = _variables_in(node, source)
+        if any(c.type == "ERROR" for c in _walk(node)):
+            commands = True  # a part the parse could not read (`0x$(…)`)
+        self._add(name, not commands, set() if commands else names - {name})
+
     def _for(self, node: Any, source: bytes) -> None:
         var = node.child_by_field_name("variable")
         if var is None:
@@ -255,6 +319,8 @@ class _Assignments:
         for v in values:
             if v.type in _COMMAND_NODES:
                 self._add(name, self._counter(v, source), set())
+            elif v.type in ("word", "concatenation") and _GLOB.search(_text(v, source)):
+                self._add(name, False, set())  # `for f in ~/.ssh/*`: file names
             else:
                 literal, reads = self._value(v, source)
                 self._add(name, literal, reads)
@@ -377,8 +443,12 @@ def _host_and_carried(
         place.append(flat[: host_start + port.start(1)].count(_MARK))
     if host == _MARK:
         place.append(flat[:host_start].count(_MARK))
+    fragment = flat.find("#", end)
+    sent = flat[:fragment].count(_MARK) if fragment >= 0 else len(exps)  # a fragment is not sent
     keep = [
-        e for i, e in enumerate(exps) if i not in place or not _names_a_place(e, source, assigned)
+        e
+        for i, e in enumerate(exps)
+        if i < sent and (i not in place or not _names_a_place(e, source, assigned))
     ]
     if _MARK in host:
         return "", keep
@@ -515,8 +585,16 @@ def shell_url_carries(command: str) -> tuple[UrlCarry, ...]:
         else:
             urls = _url_operands(head, args, source, opts.short[head], opts.long)
             items = []
+        # A word written as a URL is one, whatever option the reading above took it for.
+        seen = {u.start_byte for u in urls}
+        urls += [
+            a
+            for a in args
+            if a.start_byte not in seen
+            and _SCHEME_HTTP.match(_unquoted(a, source).removeprefix("--url="))
+        ]
         if assigned is None:
-            assigned = _Assignments(root, source, opts.fill)
+            assigned = _Assignments(root, source, opts.fill, opts.opaque)
         host = ""
         for u in urls:
             host, exps = _host_and_carried(_parts(u, source), source, assigned)
@@ -531,50 +609,88 @@ def shell_url_carries(command: str) -> tuple[UrlCarry, ...]:
     return tuple(out)
 
 
+def _quote_states(command: str) -> bytearray:
+    """For each character: 1 inside single quotes, 2 inside double quotes, 0 outside. One pass; a backslash
+    outside single quotes escapes the next character."""
+    states = bytearray(len(command))
+    state, i = 0, 0
+    while i < len(command):
+        ch = command[i]
+        states[i] = state
+        if state != 1 and ch == "\\" and i + 1 < len(command):
+            states[i + 1] = state
+            i += 2
+            continue
+        if state == 0 and ch == "'":
+            state = 1
+            states[i] = 1
+        elif state == 1 and ch == "'":
+            state = 0
+        elif state == 0 and ch == '"':
+            state = 2
+            states[i] = 2
+        elif state == 2 and ch == '"':
+            state = 0
+        i += 1
+    return states
+
+
 def _text_carries(command: str, heads: frozenset[str]) -> tuple[UrlCarry, ...]:
-    """A command too long to parse, read as text: each URL token after an HTTP client's name that holds a
-    command substitution or a variable. A token ends at a space, quote or separator outside `$(…)` and
-    backticks, or `_TEXT_SPAN` characters on; one opened by a single quote is text."""
+    """A command too long to parse, read as text: when it names an HTTP client, each `http(s)://` token
+    outside single quotes that holds a command substitution or a variable outside single quotes. A token ends
+    at a space or separator outside quotes, `$(…)` and backticks, or `_TEXT_SPAN` characters on."""
     client = re.compile(
         r"(?<![\w./-])(?:" + "|".join(map(re.escape, sorted(heads))) + r")(?![\w.-])"
     )
-    first = client.search(command)
-    if first is None:
+    if client.search(command) is None:
         return ()
+    states = _quote_states(command)
     out: list[UrlCarry] = []
-    pos = first.end()
+    pos = 0
     while (m := _TEXT_URL.search(command, pos)) is not None:
         pos = m.end()
-        if command[m.start() - 1 : m.start()] == "'":
+        if states[m.start()] == 1:
             continue
         depth, tick, i = 0, False, m.start()
         stop = min(len(command), m.start() + _TEXT_SPAN)
+        expansions: list[int] = []
         while i < stop:
             ch = command[i]
-            if command.startswith("$(", i):
+            quoted = states[i] == 1
+            if not quoted and ch in "$`<":
+                expansions.append(i)
+            if not quoted and command.startswith("$(", i):
                 depth += 1
                 i += 2
                 continue
             if ch == ")" and depth:
                 depth -= 1
-            elif ch == "`":
+            elif ch == "`" and not quoted:
                 tick = not tick
-            elif not depth and not tick and (ch.isspace() or ch in "\"';|&<>"):
+            elif not depth and not tick and not states[i] and (ch.isspace() or ch in ";|&<>"):
                 break
             i += 1
-        token = command[m.start() : i]
         pos = max(pos, i)  # a URL inside this token is part of it
-        rest = token[m.end() - m.start() :]
-        cut = re.search(r"[/?#]", rest)
-        authority = (rest[: cut.start()] if cut else rest).rsplit("@", 1)[-1]
-        host = re.sub(r":(?:[0-9]*|\$\{?\w+\}?)\Z", "", authority)
-        place = re.fullmatch(r"\$\{?([A-Za-z_]\w*)\}?", host)
-        tail = rest[len(authority) :] if place else rest
-        commands = "$(" in tail or "`" in tail or "<(" in tail
-        names = {v.group(1) for v in _TEXT_VARIABLE.finditer(tail)}
+        token = command[m.end() : i]
+        cut = re.search(r"[/?#]", token)
+        authority_end = cut.start() if cut else len(token)
+        host_start = token.rfind("@", 0, authority_end) + 1
+        host = re.sub(r":(?:[0-9]*|\$\{?\w+\}?)\Z", "", token[host_start:authority_end])
+        place = re.fullmatch(r"\$\{?[A-Za-z_]\w*\}?", host) is not None
+        fragment = token.find("#", authority_end)
+        first = m.end() + (authority_end if place else 0)
+        last = m.end() + (fragment if fragment >= 0 else len(token))
+        commands, names = False, set()
+        for j in expansions:
+            if not first <= j < last:
+                continue
+            if command.startswith(("$(", "<("), j) or command[j] == "`":
+                commands = True
+            elif v := _TEXT_VARIABLE.match(command, j):
+                names.add(v.group(1))
         if not commands and not names:
             continue
-        host = "" if "$" in host or "`" in host else host.lower().rstrip(".")
+        host = "" if "$" in host or "`" in host else host.lower().strip("'\"").rstrip(".")
         if is_local_host(host):
             continue
         creds = tuple(sorted(n for n in names if _credential_name(n)))
@@ -590,27 +706,27 @@ def _text_carries(command: str, heads: frozenset[str]) -> tuple[UrlCarry, ...]:
 
 
 def web_url_carry(url: str) -> UrlCarry | None:
-    """A web tool's URL written with shell expansions (`$(…)`, backticks, `<(…)`, `${NAME}`): what it would
-    carry, read as `shell_url_carries` reads a URL argument. None for a URL with none."""
-    if not isinstance(url, str) or ("$" not in url and "`" not in url and "<(" not in url):
+    """A web tool's URL written with shell expansions (`$(…)`, `<(…)`, `${NAME}`): what it would carry, read as
+    `shell_url_carries` reads a URL argument. None for a URL with none."""
+    if not isinstance(url, str) or ("$" not in url and "<(" not in url):
         return None
     m = _SCHEME.match(url)
     start = m.end() if m else 0
     end = start
     while end < len(url) and url[end] not in "/?#":
         end += 1
-    authority = url[start:end].rsplit("@", 1)[-1]
-    host_text = re.sub(r":(?:[0-9]*|\$\{\w+\})\Z", "", authority)
-    rest = url[end:]
+    host_start = url.rfind("@", start, end) + 1 or start
+    host_text = re.sub(r":(?:[0-9]*|\$\{\w+\})\Z", "", url[host_start:end])
+    fragment = url.find("#", end)
+    rest = url[end : fragment if fragment >= 0 else len(url)]  # a fragment is not sent
     whole_host = _WEB_VARIABLE.fullmatch(host_text) is not None
-    tail = rest if whole_host else url[start:]
+    tail = rest if whole_host else url[start:host_start] + host_text + rest
     commands = _WEB_COMMAND.search(tail) is not None
-    names: set[str] = set()
     names = {v.group(1) for v in _WEB_VARIABLE.finditer(tail)}
     if not commands and not names:
         return None
     creds = tuple(sorted(n for n in names if _credential_name(n)))
-    host = "" if whole_host or "$" in host_text or "`" in host_text else host_text.lower()
+    host = "" if whole_host or "$" in host_text else host_text.lower()
     if is_local_host(host):
         return None
     return UrlCarry(

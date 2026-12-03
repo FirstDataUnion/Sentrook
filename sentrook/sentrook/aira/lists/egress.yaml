@@ -306,9 +306,11 @@ url_data:
   heads: [curl, wget, http, https, xh]
   httpie_heads: [http, https, xh]
   fill_heads: [read, mapfile, readarray, getopts, printf, let, unset]
+  # Heads that run text as shell: with one in the command, no variable is a literal.
+  opaque_heads: [eval, source, '.']
   value_options:
     curl_wget: ['--output-dir', '--trace', '--trace-ascii', '--stderr', '--dump-header', '--interface', '--local-port', '--dns-servers', '--unix-socket', '--abstract-unix-socket', '--variable', '--directory-prefix', '--append-output', '--load-cookies', '--save-cookies', '--max-redirect']
-    httpie: ['--auth', '-a', '--auth-type', '-A', '--session', '--session-read-only', '--verify', '--cert', '--cert-key', '--cert-key-pass', '--ssl', '--ciphers', '--output', '-o', '--pretty', '--style', '-s', '--print', '-p', '--format-options', '--response-charset', '--response-mime', '--max-redirects', '--timeout', '--proxy']
+    httpie: ['--auth', '-a', '--auth-type', '-A', '--session', '--session-read-only', '--verify', '--cert', '--cert-key', '--cert-key-pass', '--ssl', '--ciphers', '--output', '-o', '--pretty', '--style', '-s', '--print', '-p', '--format-options', '--response-charset', '--response-mime', '--max-redirects', '--timeout', '--proxy', '--raw', '--boundary', '--default-scheme', '--bearer', '--resolve', '--interface', '--unix-socket', '--http-version']
 
 # MCP / other tool names that send. Regex over the tool name; a namespace prefix or a verb prefix
 # (`drive_upload`, `gmail__send_message`) is allowed before the match. Verbs only: a noun such as
