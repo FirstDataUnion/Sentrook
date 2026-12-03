@@ -8,12 +8,14 @@ import { afterEach, beforeEach, test } from "node:test";
 import { clearScanTokenCache } from "./auth.ts";
 import { helpText, OWNER_SUBCOMMANDS } from "./commands.ts";
 import {
+  CLOUD_APEXES,
   credentialPatternOk,
   destinationOk,
   nothingLiteral,
   providerOk,
   providerPattern,
   resolveConfig,
+  SHARED_HOSTING,
   wildcardDomainOk,
 } from "./config.ts";
 import * as grants from "./grants.ts";
@@ -1042,6 +1044,14 @@ for (const c of CLOUD_APEX.taken) {
     assert.deepEqual(grants.parseGrant(`credential ${c.typed}`, CMD), { kind: "credential", pattern: c.pattern, scope: "persistent" });
   });
 }
+
+test("the shared-domain lists are the ones the scanner and the Hermes plugin keep", () => {
+  // A wildcard on a suffix many owners share, or directly on a cloud's shared service domain, is refused alike on
+  // every host; the lists live in the shared fixtures so the three copies cannot drift.
+  const shared = JSON.parse(readFileSync(path.join(FIXTURES, "shared-domains.json"), "utf8"));
+  assert.deepEqual([...SHARED_HOSTING].sort(), [...shared.shared_hosting].sort());
+  assert.deepEqual([...CLOUD_APEXES].sort(), [...CLOUD_APEX.apexes].sort());
+});
 
 test("naming a session makes a credential grant a session grant", () => {
   const parsed = grants.parseGrant("credential EXAMPLE_API_KEY@api.example.invalid --session s_0123456789ab", CMD);

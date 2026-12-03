@@ -282,7 +282,11 @@ ignores such a grant wherever it comes from. It knows the common shared suffixes
 shared host's own name (`*.myname.github.io`). On AWS (`amazonaws.com`, `amazonaws.com.cn`, `on.aws`) a wildcard must start with your
 own bucket, API or load balancer name (`*.mybucket.s3.amazonaws.com`, `*.myapi.execute-api.us-east-1.amazonaws.com`):
 a wildcard over a region or a service (`*.us-east-1.amazonaws.com`, `*.execute-api.us-east-1.amazonaws.com`) is
-refused, as many AWS customers' endpoints sit there. A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or
+refused, as many AWS customers' endpoints sit there. The same goes for Google Cloud and Azure: a wildcard directly on
+`googleapis.com`, `azure.com`, `azure.net` or `windows.net`, or on a domain where each name is a different customer's
+app, function or storage (`*.run.app`, `*.cloudfunctions.net`, `*.appspot.com`, `*.azurewebsites.net`,
+`*.cloudapp.azure.com`), is refused; one under your own name is fine (`*.myproject.appspot.com`,
+`*.myaccount.blob.core.windows.net`). A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or
 before an `@` (`*@example.com`) is fine. `@example.com` means the same as `*@example.com`: any address at that
 domain, not at its subdomains (`@*.example.com` covers those), and the grant is stored as `*@example.com`.
 Write a host without a scheme, port or path: Sentrook reads a call's host without its port, so a destination grant
