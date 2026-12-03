@@ -916,6 +916,48 @@
       "send_platform": "discord",
       "arguments": { "action": "send", "target": "channel:1519377377082216448", "accountId": "sgt-johnson", "message": "Roll call" },
       "sent": false
+    },
+    {
+      "case": "bucket destination grant on a copy into that bucket",
+      "grant": { "kind": "destination", "pattern": "my-bucket.s3.amazonaws.com", "scope": "persistent" },
+      "identity": null,
+      "arguments": { "command": "aws s3 cp notes.txt s3://my-bucket/notes.txt" },
+      "sent": true
+    },
+    {
+      "case": "bucket destination grant on a put that names the bucket by option",
+      "grant": { "kind": "destination", "pattern": "my-bucket.s3.amazonaws.com", "scope": "persistent" },
+      "identity": null,
+      "arguments": { "command": "aws s3api put-object --bucket my-bucket --key k --body f" },
+      "sent": true
+    },
+    {
+      "case": "Cloud Storage bucket destination grant on a copy into that bucket",
+      "grant": { "kind": "destination", "pattern": "my-bucket.storage.googleapis.com", "scope": "persistent" },
+      "identity": null,
+      "arguments": { "command": "gsutil cp report.csv gs://my-bucket/" },
+      "sent": true
+    },
+    {
+      "case": "bucket destination grant on a put that names the bucket as --bucket=",
+      "grant": { "kind": "destination", "pattern": "my-bucket.s3.amazonaws.com", "scope": "persistent" },
+      "identity": null,
+      "arguments": { "command": "aws s3api put-object --bucket=my-bucket --key k --body f" },
+      "sent": true
+    },
+    {
+      "case": "bucket destination grant on a copy that writes the scheme and bucket in capitals",
+      "grant": { "kind": "destination", "pattern": "my-bucket.s3.amazonaws.com", "scope": "persistent" },
+      "identity": null,
+      "arguments": { "command": "aws s3 cp notes.txt S3://MY-BUCKET/notes.txt" },
+      "sent": true
+    },
+    {
+      "case": "bucket destination grant on a copy into another bucket",
+      "grant": { "kind": "destination", "pattern": "my-bucket.s3.amazonaws.com", "scope": "persistent" },
+      "identity": null,
+      "arguments": { "command": "aws s3 cp notes.txt s3://other-bucket/notes.txt" },
+      "sent": false
     }
   ]
 }

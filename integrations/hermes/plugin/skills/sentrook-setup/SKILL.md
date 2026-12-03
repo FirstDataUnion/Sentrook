@@ -123,7 +123,9 @@ approved.
 
    Write a host bare, without a scheme, port or path: `homeassistant.home.arpa`, not
    `http://homeassistant.home.arpa:8123/api`. A destination grant covers the host on every port, and Sentrook cannot
-   match one written with a path. A remote MCP server is `remote:` and its host (`remote:mcp.example.com`).
+   match one written with a path. A storage bucket is written `s3://my-bucket` or `gs://my-bucket` (no path after
+   it): it is stored as the host the bucket is served on and covers copies into that bucket only. A remote MCP server
+   is `remote:` and its host (`remote:mcp.example.com`).
    A credential item names the service's API host, the one the key is sent to (`EXAMPLE_API_KEY@api.example.com`),
    never a cloud's bare shared domain (the plain AWS, Google APIs or Azure domain with no service name in front): no
    API answers there, so the grant would cover nothing and Sentrook refuses it.

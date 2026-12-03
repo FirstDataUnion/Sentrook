@@ -9,6 +9,10 @@ since the version the catalog pins.
 - A file grant is now sent with a call that names its file relative to where the agent works: `notes/a.md` or
   `../notes/a.md` read from the command's working folder or else the workspace, or `a.md` after `cd notes` in a
   command. Sentrook resolves these paths now, so such a grant covers them. The install guide says so.
+- A destination grant written as a storage bucket, `s3://my-bucket` or `gs://my-bucket`, is now stored as the host the
+  bucket is served on (`my-bucket.s3.amazonaws.com`, `my-bucket.storage.googleapis.com`) and says so, instead of being
+  refused. With the current scan service it covers copies into that bucket (`aws s3 cp`, `aws s3 sync`, `gsutil cp`),
+  and never another bucket. A prefix inside the bucket (`s3://my-bucket/exports/`) is refused with the host to write.
 - The session, run, chat and agent references a scan sends are now hashed with a key kept only on this machine, so
   they can no longer be traced back to a chat or user id by trying candidates. The agent reference is no longer sent
   as the agent's own id. After the upgrade every session's reference changes once: session grants, snoozes for one
