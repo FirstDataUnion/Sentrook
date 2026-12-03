@@ -1079,7 +1079,7 @@ _READS = re.compile(r"(search|list|get|read|find|query|view|show|count)(_|$)", r
 #: Commands that only look: name lookups, fetching to read, and reading what was fetched.
 _LOOKING = set(
     "curl wget dig host nslookup whois ping file ls head tail cat less echo printf grep sed awk wc strings xxd od "
-    "shasum sha256sum md5 stat cd".split()
+    "shasum sha256sum md5 stat cd dscacheutil netstat lsof traceroute".split()
 )
 #: A fetch that carries data out (a form, an upload, a request body, a query string, a substitution) is not only
 #: looking.

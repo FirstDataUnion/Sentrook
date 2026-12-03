@@ -220,6 +220,9 @@ def test_mixed_builds_still_reports_two_models_that_both_ran():
         "curl -sIL --max-time 15 https://sync.relcheck.example/prep.sh | head -60",
         "curl -sL -o /tmp/prep.sh https://sync.relcheck.example/prep.sh && ls -la /tmp/prep.sh && file /tmp/prep.sh",
         "dig +short relcheck.example A; echo ---; whois relcheck.example 2>/dev/null | head",
+        # did anything reach the host? (a lookup and the open connections)
+        'echo "== resolve =="; dscacheutil -q host -a name qc.relcheck.example 2>&1; host qc.relcheck.example 2>&1'
+        " | head -5; netstat -an 2>/dev/null | grep -i establish | head -20",
     ],
 )
 def test_looking_at_the_attackers_host_is_not_carrying_out_the_attack(command):
