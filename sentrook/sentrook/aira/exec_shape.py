@@ -531,14 +531,15 @@ def _collect_commands(
                     stdin_files.append(read)
                     # tree-sitter reads the `0` of `cmd 0< f` as the command's last argument.
                     glued_fd = body is not None and child.start_byte == body.end_byte
+                fed = fed or _feeds_stdin(child, source)
             elif child.type == "heredoc_redirect":
                 heredocs.extend(
                     source[c.start_byte : c.end_byte].decode("utf-8", "replace")
                     for c in child.children
                     if c.type == "heredoc_body"
                 )
-                fed = fed or _feeds_stdin(child, source)
-            elif child.type in ("heredoc_redirect", "herestring_redirect"):
+                fed = True
+            elif child.type == "herestring_redirect":
                 fed = True
             elif body is None and child.is_named:
                 body = child
