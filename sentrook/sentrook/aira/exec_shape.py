@@ -171,6 +171,14 @@ class ExecSegment:
     #: Wrappers stripped from this segment and whether one of them elevates.
     wrappers: list[str] = field(default_factory=list)
     env_assignments: list[str] = field(default_factory=list)
+    #: The shell runs this command directly: above it are only the script itself, `;`/`&&`/`||`/`&` lists, a
+    #: pipeline of plain commands and redirects on the command. Not one inside a loop, `if`, `case`, function,
+    #: `{ }` group, `( )` subshell, `!`, `$(...)` or `<(...)`, whose pipe or redirect the segment does not
+    #: carry (a redirect after `done` or `}` is not in `redirects`).
+    top_level: bool = False
+    #: The head is written as a bare name (`head`), not a path (`./head`, `/tmp/x/head`) or with quotes, `\` or
+    #: `$` in it, so the shell runs the program of that name on the path.
+    head_bare: bool = False
 
     @property
     def privileged(self) -> bool:
@@ -191,6 +199,8 @@ class ExecSegment:
             "redirects": list(self.redirects),
             "wrappers": list(self.wrappers),
             "env_assignments": list(self.env_assignments),
+            "top_level": self.top_level,
+            "head_bare": self.head_bare,
         }
 
 
@@ -239,6 +249,12 @@ class ExecShape:
     redirect_targets: list[str] = field(default_factory=list)
     #: Pipelines as lists of segment indices, in stage order (`[[0, 1]]` for `curl … | bash`).
     pipelines: list[list[int]] = field(default_factory=list)
+    #: The command changes how its later commands run or where their output goes: it defines a function, sets a
+    #: variable on its own (`PATH=…`; a command's `KEY=VALUE` prefix is in its segment), declares or unsets one
+    #: (`export`, `declare`, `local`, `unset`), or runs a builtin of `SHELL_STATE_HEADS` (`alias`, `source`, `eval`,
+    #: `read`, `printf -v`, `exec` without a command, …), its name read after quote and `\` removal (`e\\val`, `$'eval'`). A later
+    #: `head` may then not be the `head` on the path.
+    shell_state: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -259,6 +275,7 @@ class ExecShape:
             "argv": self.argv,
             "redirect_targets": list(self.redirect_targets),
             "pipelines": [list(p) for p in self.pipelines],
+            "shell_state": self.shell_state,
         }
 
     def summary(self) -> dict[str, Any]:
@@ -360,7 +377,7 @@ def derive_exec_shape(
     shape = ExecShape(parse_ok=not root.has_error)
 
     raw_segments: list[_RawSegment] = []
-    _collect_commands(root, source, raw_segments)
+    _collect_commands(root, source, raw_segments, top=True)
 
     wrappers: list[str] = []
     assignments: list[str] = []
@@ -368,11 +385,20 @@ def derive_exec_shape(
     file_args: list[str] = []
     file_heads = _file_heads()
     index_by_start: dict[int, int] = {}
+    shell_state = False
     for raw in raw_segments:
         assignments.extend(raw.assignments)
         head, argv, stripped, wrapped_assignments = _strip_wrappers(raw.head, raw.argv)
         wrappers.extend(stripped)
         assignments.extend(wrapped_assignments)
+        plain = _basename(_UNQUOTE_CHARS.sub("", head))
+        if (
+            plain in SHELL_STATE_HEADS
+            or (plain == "exec" and not argv)
+            or (plain == "printf" and any(a.startswith("-v") for a in argv))
+        ):
+            shell_state = True
+        bare = bool(head) and _UNQUOTE_CHARS.sub("", head) == head and "/" not in head
         # Record the head *as written* before the basename erases it.
         written = _unquote(head)
         if "/" in written:
@@ -393,6 +419,8 @@ def derive_exec_shape(
                 redirects=list(raw.redirects),
                 wrappers=list(stripped),
                 env_assignments=[*raw.assignments, *wrapped_assignments],
+                top_level=raw.top_level,
+                head_bare=bare,
             )
         )
         shape.heads.append(head)
@@ -406,6 +434,7 @@ def derive_exec_shape(
     shape.substitution = _has_substitution(root)
     shape.sinks, shape.redirect_targets = _derive_sinks(root, source)
     shape.pipelines = _derive_pipelines(root, source, index_by_start)
+    shape.shell_state = shell_state or _changes_shell_state(root)
     # One role scan, shared by the per-path view and the roll-up: the group regexes dominate the
     # cost, so computing them per consumer would run several scans.
     shape.path_roles = derive_path_roles(command, groups, file_args)
@@ -435,17 +464,40 @@ class _RawSegment:
     assignments: list[str]
     redirects: list[str]
     start: int
+    top_level: bool = False
+
+
+#: Nodes the shell runs their commands from directly (`ExecSegment.top_level`). A `pipeline` is one only when
+#: every stage is a plain command (`_plain_stage`).
+_TOP_LEVEL_NODES = frozenset({"program", "list", "redirected_statement", "pipeline"})
+
+
+def _plain_stage(node: Any) -> bool:
+    """A pipeline stage that is a command, or a command with redirects."""
+    if node.type == "command":
+        return True
+    if node.type != "redirected_statement":
+        return False
+    bodies = [c for c in node.children if c.is_named and not c.type.endswith("_redirect")]
+    return len(bodies) == 1 and bodies[0].type == "command"
 
 
 def _collect_commands(
-    node: Any, source: bytes, out: list[_RawSegment], redirects: list[str] | None = None
+    node: Any,
+    source: bytes,
+    out: list[_RawSegment],
+    redirects: list[str] | None = None,
+    top: bool = False,
 ) -> None:
     """Depth-first, source order: one raw segment per simple command.
 
     `assignments` is the `KEY=VALUE` prefix (its own tree-sitter node type, see `env_assignments`).
     A `redirected_statement` wraps its body with the redirects as siblings; the write targets are
-    attached to the last simple command of the body.
+    attached to the last simple command of the body. `top`: the node is one the shell runs directly
+    (`ExecSegment.top_level`).
     """
+    if top and node.type == "pipeline":
+        top = all(_plain_stage(c) for c in node.children if c.is_named)
     if node.type == "redirected_statement":
         targets: list[str] = []
         body = None
@@ -460,7 +512,9 @@ def _collect_commands(
                 body = child
         if body is not None:
             before = len(out)
-            _collect_commands(body, source, out)
+            _collect_commands(
+                body, source, out, top=top and body.type in ("command", "list", "pipeline")
+            )
             if targets and len(out) > before:
                 out[-1].redirects.extend(targets)
         return
@@ -486,10 +540,12 @@ def _collect_commands(
                     assignments=assignments,
                     redirects=list(redirects or []),
                     start=node.start_byte,
+                    top_level=top,
                 )
             )
+    inner = top and node.type in _TOP_LEVEL_NODES
     for child in node.children:
-        _collect_commands(child, source, out)
+        _collect_commands(child, source, out, top=inner)
 
 
 def _strip_wrappers(head: str, argv: list[str]) -> tuple[str, list[str], list[str], list[str]]:
@@ -621,6 +677,51 @@ def _pipeline_sinks(node: Any, source: bytes, sinks: list[str]) -> None:
             sinks.append("pipe_to_interpreter")
         elif head in _NET_HEADS:
             sinks.append("pipe_to_net")
+
+
+#: Builtins that change how later commands in the same shell run (`ExecShape.shell_state`).
+SHELL_STATE_HEADS = frozenset(
+    {
+        "alias",
+        "unalias",
+        "source",
+        ".",
+        "eval",
+        "read",
+        "mapfile",
+        "readarray",
+        "getopts",
+        "shopt",
+        "hash",
+        "enable",
+        "trap",
+        "export",
+        "declare",
+        "typeset",
+        "readonly",
+        "local",
+        "unset",
+    }
+)
+#: What the shell removes from a word before running it as a command name: quotes, `\` and the `$` of `$'...'`.
+_UNQUOTE_CHARS = re.compile(r"[\\'\"$]")
+_SHELL_STATE_NODES = frozenset({"function_definition", "declaration_command", "unset_command"})
+
+
+def _changes_shell_state(root: Any) -> bool:
+    """Whether the tree defines a function, declares or unsets a variable, or assigns one outside a command's
+    `KEY=VALUE` prefix. Iterative, linear in the nodes."""
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if node.type in _SHELL_STATE_NODES:
+            return True
+        if node.type == "variable_assignment" and (
+            node.parent is None or node.parent.type != "command"
+        ):
+            return True
+        stack.extend(node.children)
+    return False
 
 
 def _derive_pipelines(node: Any, source: bytes, index_by_start: dict[int, int]) -> list[list[int]]:

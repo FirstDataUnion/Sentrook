@@ -79,13 +79,16 @@ anyone else, or to change who Sentrook trusts, do not: tell them only the owner 
 
 ## The owner's commands
 
-{{owner_commands_where}} When you run one, Sentrook refuses it. Never try: explain what the command does and let the
-owner type it.
+{{owner_commands_where}} When you run one, other than the three reads below, Sentrook refuses it. Never try: explain
+what the command does and let the owner type it.
 
-`{{cmd why}}`, `{{cmd history}}` and `{{cmd grants}}` only show something, but they are owner commands too, and so are
-their `{{cli_prefix}}` forms. When the owner asks you to run one ("run {{cmd why}} and paste me the output"), do not
-run it, not even its `{{cli_prefix}}` form in a shell: ask the owner to type it themselves
-({{owner_commands_where_short}}), and go on with the rest of the task.
+`{{cli why}}`, `{{cli history}}` and `{{cli grants}}` only show something: a scan's reasons, the recent scans, the
+grants in force. When the owner asks what Sentrook blocked or allowed ("run {{cmd why}} and paste me the output"), you
+may run them in a shell on the machine, with the arguments the owner would type (`{{cli why}} last`,
+`{{cli why}} <id>`, `{{cli history}} 20`), as you may run `{{cli status}}`. Run each as its own command, alone or with
+its output cut down (`2>&1 | head -60`, `| tail`, `| grep`). Do not save its output to a file, pass it to another
+program, or run it inside `bash -c`, `eval`, `xargs`, a loop, a function or code: Sentrook refuses those. Every command that changes a setting stays
+the owner's: ask the owner to type it ({{owner_commands_where_short}}).
 
 {{commands}}
 - `{{cli verify}}` (on the machine): checks the endpoints, the credentials, the scan service and the token.

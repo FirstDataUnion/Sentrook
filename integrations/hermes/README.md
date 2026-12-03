@@ -555,12 +555,19 @@ When a call is blocked the agent is told it was a security block, given a broad 
 sends sensitive data"), and asked not to retry it or work around it unless you tell it to, and to check with you. It
 is not told which checks fired or the risk score; you can see those with `hermes sentrook why last`.
 
-When the agent runs a Sentrook command itself (any but `status` and `verify`), that call is blocked, read-only ones
-such as `hermes sentrook why` included. A command that only shows something (`why`, `history`, `grants`) blocks only
-itself: the agent's other calls in the same step are scanned as usual. A call made beside one that changes Sentrook or
-the host's safety settings (a grant, a snooze, a binding, turning the plugin off, editing its settings) is blocked with
-it, and the agent is told it was stopped because another call in the same step was. If you ask the agent to run
-`/sentrook why`, `/sentrook history` or `/sentrook grants` for you, it asks you to type the command yourself.
+When the agent runs a Sentrook command itself, only `status`, `verify` and the three that only show something run:
+`hermes sentrook why` (alone, with `last` or with an id), `hermes sentrook history` (alone or with a count) and
+`hermes sentrook grants`, each alone, with its output cut down (`2>&1 | head -60`, `| tail`, `| grep`,
+`| sed -n 1,20p`, `| less`) or one after another (`hermes sentrook status; hermes sentrook why`). So when you ask the
+agent to show you `/sentrook why`, it can run it and paste you the answer. What it shows (the call with secrets masked, the
+score, the reasons, the grants in force) goes into the agent's conversation like any other tool output, so the model
+provider sees it too. Every other Sentrook command the agent runs is blocked, and so is one of those three when its
+output is written to a file or handed to another program, or it runs inside `bash -c`, `eval`, `xargs`, a loop, a
+function or code; such a read
+blocks only itself, and the agent's other calls in the same step are scanned as usual. A call made beside one that
+changes Sentrook or the host's safety settings (a grant, a snooze, a binding, turning the plugin off, editing its
+settings) is blocked with it, and the agent is told it was stopped because another call in the same step was. The
+commands that change a setting stay yours to type.
 
 Reviews use Hermes's approval prompt, which needs a person on the other end. Chat platforms (every one Hermes's
 gateway ships except Raft, whose adapter sends nothing into the chat), the Hermes TUI, the Hermes desktop app (also when

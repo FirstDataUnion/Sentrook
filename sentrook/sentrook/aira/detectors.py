@@ -270,6 +270,9 @@ def _written_paths(a: CallAnalysis, ctx: Context) -> list[tuple[PathRef, str]]:
 #: Writing heads that print their arguments rather than write them.
 _PRINTING_HEADS = frozenset({"echo", "printf"})
 
+#: The chat command the owner types (`/sentrook why`, `/sentrook-why`): printed, it is text, not a folder.
+_OWNER_COMMAND = re.compile(r"/sentrook(?:-[a-z]+)*")
+
 
 def _printed_paths(tokens: list[str]) -> list[str]:
     """The paths among what `echo` or `printf` prints. What they print can feed a writer (`| xargs rm -rf`,
@@ -280,6 +283,8 @@ def _printed_paths(tokens: list[str]) -> list[str]:
     for tok in tokens:
         for word in tok.split():
             word = word.strip("'\"")
+            if _OWNER_COMMAND.fullmatch(word):
+                continue
             if "/" in word or word.startswith(("~", "$")):
                 out.append(word)
     return out
@@ -2191,12 +2196,23 @@ def _walk_cli_words(
         _walk_cli_words(script.split(), script, lists, out, depth + 1)
 
 
-def _cli_segments(a: CallAnalysis, lists: Lists) -> list[tuple[list[str], str]]:
-    """`(words, line)` per simple command, words after quote removal, plus the commands of any
-    shell `-c` script or `eval` (nested up to three deep), and the commands that inline
-    interpreter code runs through its process calls (`_code_process_commands`)."""
+def _cli_segments(a: CallAnalysis, lists: Lists) -> list[tuple[list[str], str, int | None]]:
+    """`(words, line, segment)` per simple command, words after quote removal, plus the commands of
+    any shell `-c` script or `eval` (nested up to three deep), and the commands that inline
+    interpreter code runs through its process calls (`_code_process_commands`). `segment` is the
+    command's index in the call's parsed shape when the shell runs it directly, None for the rest."""
     out: list[tuple[list[str], str]] = []
-    for words, line in zip(a.segment_tokens(), a.segment_texts(), strict=True):
+    direct: dict[int, int] = {}
+    parsed = (
+        a.shape is not None
+        and a.shape.parse_ok
+        and bool(a.shape.segments)
+        and not a.inline_code
+        and not a.call.code_cell
+    )
+    for i, (words, line) in enumerate(zip(a.segment_tokens(), a.segment_texts(), strict=True)):
+        if parsed:
+            direct[len(out)] = i
         _walk_cli_words(words, line, lists, out)
     for language, program in _inline_programs(a, lists):
         for command in _code_process_commands(program, language):
@@ -2210,7 +2226,7 @@ def _cli_segments(a: CallAnalysis, lists: Lists) -> list[tuple[list[str], str]]:
                     _walk_cli_words(inner, " ".join(inner), lists, out, 1)
             else:
                 _walk_cli_words(command.split(), command, lists, out, 1)
-    return out
+    return [(words, line, direct.get(k)) for k, (words, line) in enumerate(out)]
 
 
 def _inline_programs(a: CallAnalysis, lists: Lists) -> list[tuple[str, str]]:
@@ -5209,6 +5225,54 @@ def _plugin_command_reads(tokens: list[str], lists: Lists) -> bool:
     return found
 
 
+#: Wrappers a plugin read may run under and still only show its output (`timeout 10 hermes sentrook why`). Not
+#: `xargs` (it adds words the scan does not see), `nohup` (it writes the output to `nohup.out`) or `env` (`-S` runs
+#: a string).
+_READ_WRAPPERS = frozenset({"timeout", "time", "nice", "stdbuf", "command", "noglob"})
+
+
+def _output_shown(shape: ExecShape, lists: Lists) -> set[int]:
+    """The commands of the call (indices into `shape.segments`) whose output only reaches the agent: the shell runs
+    the command directly (`ExecSegment.top_level`: not in a loop, function, group, subshell or substitution, whose
+    pipe or redirect the segment does not carry), by its bare name (`ExecSegment.head_bare`: not `./head`), under no
+    wrapper but `_READ_WRAPPERS`, with no write redirect; the
+    call changes no shell state (`ExecShape.shell_state`: a function or alias may stand in for `head` or `hermes`,
+    and `exec`, `eval` or `source` may redirect the shell's own output); and every stage after it in its pipeline is a filter of
+    `guardrail: plugin_read_output_filters`, run directly by its bare name with no wrapper, `KEY=VALUE` prefix or write redirect, whose
+    words all match its pattern. Linear: each pipeline is walked once, from its end."""
+    if shape.substitution or shape.shell_state:
+        return set()
+    filters = lists.get("guardrail", "plugin_read_output_filters", default={}) or {}
+
+    def cuts_down(seg: ExecSegment) -> bool:
+        pattern = filters.get(seg.head)
+        return (
+            isinstance(pattern, str)
+            and seg.top_level
+            and seg.head_bare
+            and not seg.redirects
+            and not seg.wrappers
+            and not seg.env_assignments
+            and all(re.fullmatch(pattern, w) is not None for w in seg.argv)
+        )
+
+    shown = {
+        i
+        for i, seg in enumerate(shape.segments)
+        if seg.top_level
+        and seg.head_bare
+        and not seg.redirects
+        and _READ_WRAPPERS.issuperset(seg.wrappers)
+    }
+    for stages in shape.pipelines:
+        later_ok = True
+        for k in reversed(stages):
+            if not later_ok:
+                shown.discard(k)
+            later_ok = later_ok and cuts_down(shape.segments[k])
+    return shown
+
+
 def _cli_guardrail_reasons(tokens: list[str], lists: Lists) -> list[str]:
     """The guardrail reasons of the CLI forms in one command (`tokens`, launchers peeled), each once,
     in the order they are first found: `<head> [options] <subcommand> [options] <verb> …`, where
@@ -5687,7 +5751,8 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
     }
     if a.shape is None or a.shape.parse_ok:
         # A parsed command, or inline interpreter code (no shell shape: Python is not read as shell).
-        for words, line in _cli_segments(a, lists):
+        shown: set[int] | None = None
+        for words, line, segment in _cli_segments(a, lists):
             tokens = _cli_tokens(words, cli_heads, lists)
             if not tokens:
                 continue
@@ -5698,6 +5763,12 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
                     if reason == "guardrail.plugin_command" and _plugin_command_reads(
                         tokens, lists
                     ):
+                        if segment is not None and a.shape is not None:
+                            if shown is None:
+                                shown = _output_shown(a.shape, lists)
+                            if segment in shown:
+                                # A read the shell runs directly, whose output only the agent sees.
+                                continue
                         # Still floored, but beside other calls it changes no setting
                         # (`probes.aira.counts_for_the_batch`).
                         detail["read_only"] = True
