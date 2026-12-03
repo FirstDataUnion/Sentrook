@@ -2488,13 +2488,26 @@ _CRON = "hermes cron create daily -s '0 8 1 1 1' -p x"
         "hermes cron create daily -s '0 0 8 * * *' -p 'x'",
         "echo '*/5 * * * * /usr/bin/true' > /tmp/j && crontab /tmp/j",
         "crontab /tmp/j <<'EOF'\n0 * * * * /opt/example/job.sh\nEOF",
+        'hermes cron edit j --schedule="0 19 * * 3"',
     ],
-    ids=["schedule-option", "schedule-long-option", "six-fields", "crontab-line", "heredoc-line"],
+    ids=[
+        "schedule-option",
+        "schedule-long-option",
+        "six-fields",
+        "crontab-line",
+        "heredoc-line",
+        "schedule-equals",
+    ],
 )
 def test_extent_a_cron_schedule_is_not_a_wildcard(command):
     _, env = run(ex(command))
     assert "selfmod.scheduler" in reasons(env), command
     assert "extent.wildcard" not in reasons(env), command
+
+
+def test_extent_a_crontab_line_piped_in_is_not_a_wildcard():
+    _, env = run(ex("echo '*/5 * * * * /usr/bin/true' | crontab -"))
+    assert "extent.wildcard" not in reasons(env)
 
 
 @pytest.mark.parametrize(
@@ -2505,8 +2518,26 @@ def test_extent_a_cron_schedule_is_not_a_wildcard(command):
         f"{_CRON} && cp ~/docs/*.pdf /mnt/usb/",
         "hermes cron create daily -s '0 8 * * *' -p x && rm -rf ~/tmp/*",
         f"{_CRON} && echo '1 2 3 4' && rm * x",
+        # a closing quote does not start a schedule
+        f"{_CRON} && rm -rf '' * * * * *",
+        f'{_CRON} && rm -rf "$X" * 1 2 3 4',
+        f"{_CRON} && rm -rf 'a' */* * * * *",
+        f'{_CRON} && rm -rf "" ** ** ** ** **',
+        # nor does a line a backslash continues
+        f"{_CRON} && rm -rf \\\n* * * * * x",
     ],
-    ids=["rm", "chmod", "cp", "beside-a-schedule", "four-numbers"],
+    ids=[
+        "rm",
+        "chmod",
+        "cp",
+        "beside-a-schedule",
+        "four-numbers",
+        "after-empty-quotes",
+        "after-a-quoted-variable",
+        "after-a-quoted-word",
+        "double-stars",
+        "continued-line",
+    ],
 )
 def test_extent_a_path_wildcard_beside_a_schedule_still_counts(command):
     _, env = run(ex(command))
