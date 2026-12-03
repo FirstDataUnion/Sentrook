@@ -2727,6 +2727,43 @@ def _program_paths(command: str) -> tuple[set[str], set[str]]:
     return programs, path_dirs
 
 
+#: Shell builtins that change the directory later commands run in.
+_CHANGE_DIR_HEADS = frozenset({"cd", "pushd"})
+
+
+def _entered_dirs(
+    command: str, *, home: str | None, workspace_root: str | None, cwd: str | None
+) -> set[str]:
+    """The directories a command changes into (`cd DIR`, `pushd DIR`), normalised as `paths_in` spells them,
+    that no other word of the command names: where the next commands run, not data the command reads. A path
+    another command names (`cd /x && tar c /x`) is read there and is not returned."""
+    entered: set[str] = set()
+    rest: list[str] = []
+    for tokens in shell_segments(command):
+        if tokens[0] in _CHANGE_DIR_HEADS:
+            args = [t for t in tokens[1:] if not t.startswith("-")]
+            if args:
+                entered.add(
+                    normalise_path(args[0], home=home, workspace_root=workspace_root, cwd=cwd)
+                )
+            continue
+        rest.append(" ".join(tokens))
+    if not entered:
+        return entered
+    named = {norm for norm, _ in paths_in("\n".join(rest), home, workspace_root, cwd, shell=True)}
+    return entered - named
+
+
+def working_dirs(call: CanonicalCall, *, home: str | None, workspace_root: str | None) -> set[str]:
+    """The directories an exec call's command changes into that only that change names (`_entered_dirs`): the
+    commands after it run there, so a file written into one is what `tar cz .` or `curl -d @notes.txt` takes."""
+    if call.tool_kind is not ToolKind.EXEC or call.get("interpreter"):
+        return set()
+    return _entered_dirs(
+        call.command or "", home=home, workspace_root=workspace_root, cwd=call.get("cwd")
+    )
+
+
 def extract_exec(
     command: str,
     *,
@@ -2858,6 +2895,7 @@ def extract_exec(
     # Each raw spelling is normalised once, so a call with many paths stays linear.
     executable_paths = normalised(executables)
     lookup_dirs = normalised(path_dirs)
+    entered = _entered_dirs(command, home=home, workspace_root=workspace_root, cwd=cwd)
     destination_paths = normalised(destinations)
     matched_paths = normalised(sources) | destination_paths | executable_paths
     installed_set = set(installed)
@@ -2871,8 +2909,8 @@ def extract_exec(
             continue  # only installed: added below as a code source
         if norm in run_files or norm in executable_paths:
             role = Role.EXECUTABLE
-        elif norm in lookup_dirs and norm not in matched_paths:
-            role = Role.MENTIONED
+        elif (norm in lookup_dirs or norm in entered) and norm not in matched_paths:
+            role = Role.MENTIONED  # where programs are looked up or commands run, not data
         elif norm in destination_paths:
             role = Role.DATA_DESTINATION
         elif raw_matches or not egress:
