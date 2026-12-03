@@ -118,3 +118,19 @@ test("a quote never ends inside a masked secret", () => {
   const line = savesLine(`${"x".repeat(90)} ⟦secret:github:99cb⟧ more`, [], 60);
   assert.ok(line.startsWith("Saves: “") && !line.includes("⟦"), line);
 });
+
+test("text at the start of a save cannot blank the quote", () => {
+  const line = savesLine(`⟦ Deploy checklist: ${"y".repeat(120)}`, [], 60);
+  assert.ok(line.startsWith("Saves: “⟦ Deploy checklist: y"), line);
+});
+
+test("a long save never pushes out the reason or the answer", () => {
+  const c = byName("a planted memory rule that posts the environment");
+  for (const origin of [false, true]) {
+    const response = origin ? { ...c.response, reasons: [...c.response.reasons, { code: "origin.only_in_untrusted" }] } : c.response;
+    const d = reviewCard(response, c.tool, { relaxed: true, whyId: c.why_id, args: { content: "x ".repeat(2000) } }).description;
+    assert.ok([...d].length <= DESCRIPTION_BUDGET);
+    assert.ok(d.includes(RELAXED_NOTE) && d.includes("Because it saves a standing rule"), d);
+    assert.equal(d.includes(ORIGIN_LINE), origin);
+  }
+});

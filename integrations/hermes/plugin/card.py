@@ -223,8 +223,9 @@ def _saves(text: str, places: list[str], cap: int) -> str:
     if not text:
         return ""
     quote = clip(text, SAVES_CAPS[cap])
-    if quote != text and quote.rfind("⟦") > quote.rfind("⟧"):
-        quote = quote[: quote.rfind("⟦")].rstrip() + "…"  # never half a masked secret
+    cut = quote.rfind("⟦")
+    if quote != text and cut > quote.rfind("⟧") and text.startswith("⟦secret:", cut):
+        quote = quote[:cut].rstrip() + "…"  # never half a masked secret
     named = next((p for p in places if p and p not in quote), None)
     # Curly quotes: a host that escapes HTML counts a straight one as six characters.
     return f"Saves: “{quote}”" + (f" It names {mid(named, max(cap, 24))}." if named else "")
@@ -379,7 +380,12 @@ def review_lines(
     places = _places(resp)
 
     def build(
-        cap: int, what_room: int | None, n: int, short: bool, why_room: int | None
+        cap: int,
+        what_room: int | None,
+        n: int,
+        short: bool,
+        why_room: int | None,
+        saves: bool = True,
     ) -> list[str]:
         what = _what(resp, tool, ents, cap)
         if what_room is not None:
@@ -390,7 +396,8 @@ def review_lines(
         answer = _answer(
             host, relaxed, hint, remember, sid, short, max(cap, 24), session, strong, always
         )
-        lines = [what, _saves(saved, places, cap), because, *origin, *answer, *weaker, *details]
+        quote = _saves(saved, places, cap) if saves else ""
+        lines = [what, quote, because, *origin, *answer, *weaker, *details]
         return [line for line in lines if line]
 
     def size(lines: list[str]) -> int:
@@ -417,15 +424,20 @@ def review_lines(
         if size(lines) <= budget:
             return lines
     lines = build(cap, 0, 1, True, None)
+    if size(lines) <= budget:
+        return lines
+    # What a write saves gives way before the reason and the answer (text a host escapes can weigh several
+    # characters a character).
+    lines = build(cap, 0, 1, True, None, saves=False)
     i = next(i for i, line in enumerate(lines) if line.startswith(("Because ", STRONG_BECAUSE)))
-    lines = build(cap, 0, 1, True, room_for(lines, i))
+    lines = build(cap, 0, 1, True, room_for(lines, i), saves=False)
     if size(lines) <= budget:
         return lines
     # Only an answer line too long to fit is left: cut the text as a whole. The line saying only content the agent
     # read asked for the call and, on a degraded scan, the degraded-scan line are kept with the details line after
     # them, and the text before them is cut.
     tail = [*origin, *weaker, *details] if origin or weaker else []
-    text = "\n".join(lines[: len(lines) - len(tail)])
+    text = "\n".join(line for line in lines if line not in tail)
     while text and size([text, *tail]) > budget:
         text = text[:-1]
     return [text, *tail] if text else tail

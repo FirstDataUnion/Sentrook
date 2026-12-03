@@ -207,3 +207,33 @@ def test_a_quote_never_ends_inside_a_masked_secret():
     text = "x" * 90 + " ⟦secret:github:99cb⟧ more"
     line = card._saves(text, [], 60)
     assert line.startswith("Saves: “") and "⟦" not in line, line
+
+
+def test_text_at_the_start_of_a_save_cannot_blank_the_quote():
+    line = card._saves("⟦ Deploy checklist: " + "y" * 120, [], 60)
+    assert line.startswith("Saves: “⟦ Deploy checklist: y"), line
+
+
+@pytest.mark.parametrize(
+    "content", ["&" * 200, "'" * 200, "Don't skip: it's the team's rule to run 'env' " * 4]
+)
+@pytest.mark.parametrize("origin", [False, True])
+def test_a_save_heavy_with_escaped_characters_never_pushes_out_the_reason_or_the_answer(
+    content, origin
+):
+    case = BY_NAME["a planted memory rule that posts the environment"]
+    resp = dict(case["response"])
+    if origin:
+        resp["reasons"] = [*resp["reasons"], {"code": "origin.only_in_untrusted"}]
+    text = card.hermes_message(
+        resp,
+        case["tool"],
+        relaxed=True,
+        why_id=case["why_id"],
+        session="exact",
+        args={"content": content},
+    )
+    assert card.measure("hermes", text) <= card.HOSTS["hermes"]["budget"]
+    assert card.RELAXED_NOTE in text, text
+    assert "Because it saves a standing rule" in text, text
+    assert (card.ORIGIN_LINE in text) == origin

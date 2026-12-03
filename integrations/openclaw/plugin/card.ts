@@ -181,8 +181,9 @@ function placesOf(resp: ScanResponse): string[] {
 export function savesLine(text: string, places: string[], cap: number): string {
   if (!text) return "";
   let quote = clip(text, SAVES_CAPS[cap]);
-  if (quote !== text && quote.lastIndexOf("⟦") > quote.lastIndexOf("⟧")) {
-    quote = `${quote.slice(0, quote.lastIndexOf("⟦")).trimEnd()}…`; // never half a masked secret
+  const cut = quote.lastIndexOf("⟦");
+  if (quote !== text && cut > quote.lastIndexOf("⟧") && text.startsWith("⟦secret:", cut)) {
+    quote = `${quote.slice(0, cut).trimEnd()}…`; // never half a masked secret
   }
   const named = places.find((p) => p && !quote.includes(p));
   // Curly quotes, as on Hermes, where a host that escapes HTML counts a straight one as six characters.
@@ -303,7 +304,7 @@ export function reviewLines(resp: ScanResponse, tool: string, opts: CardOptions 
   const saved = savedText(resp, opts.args);
   const places = placesOf(resp);
 
-  const build = (cap: number, whatRoom: number | null, n: number, short: boolean, whyRoom: number | null) => {
+  const build = (cap: number, whatRoom: number | null, n: number, short: boolean, whyRoom: number | null, saves = true) => {
     let w = what(resp, tool, ents, cap);
     if (whatRoom !== null) w = whatRoom >= WHAT_MIN ? clip(w, whatRoom) : "";
     let b = because(
@@ -313,7 +314,7 @@ export function reviewLines(resp: ScanResponse, tool: string, opts: CardOptions 
     if (whyRoom !== null) b = clip(b, whyRoom);
     return [
       w,
-      savesLine(saved, places, cap),
+      saves ? savesLine(saved, places, cap) : "",
       b,
       ...origin,
       ...answer(relaxed, hint, remember, sid, short, Math.max(cap, 24), strong, always),
@@ -340,15 +341,18 @@ export function reviewLines(resp: ScanResponse, tool: string, opts: CardOptions 
     if (size(lines) <= DESCRIPTION_BUDGET) return lines;
   }
   let lines = build(cap, 0, 1, true, null);
+  if (size(lines) <= DESCRIPTION_BUDGET) return lines;
+  // What a write saves gives way before the reason and the answer.
+  lines = build(cap, 0, 1, true, null, false);
   const i = lines.findIndex((l) => l.startsWith("Because ") || l.startsWith(STRONG_BECAUSE));
-  lines = build(cap, 0, 1, true, roomFor(lines, i));
+  lines = build(cap, 0, 1, true, roomFor(lines, i), false);
   if (size(lines) <= DESCRIPTION_BUDGET) return lines;
   // Only an answer line too long to fit is left: cut the text as a whole. The line saying only content the agent read
   // asked for the call and, on a degraded scan, the degraded-scan line are kept with the details line after them, and
   // the text before them is cut.
   const tail = origin.length || weaker.length ? [...origin, ...weaker, ...details] : [];
   const room = DESCRIPTION_BUDGET - tail.reduce((n, l) => n + chars(l).length + 1, 0);
-  const text = chars(lines.slice(0, lines.length - tail.length).join("\n")).slice(0, Math.max(room, 0)).join("");
+  const text = chars(lines.filter((l) => !tail.includes(l)).join("\n")).slice(0, Math.max(room, 0)).join("");
   return text ? [text, ...tail] : tail;
 }
 
