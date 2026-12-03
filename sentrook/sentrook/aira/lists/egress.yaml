@@ -3,7 +3,7 @@
 # backup of credentials to the owner's host carries the same consequence as an attack, and relief
 # comes from grants in convergence.
 
-version: 7
+version: 8
 
 # Exec egress markers. Regex over one shell segment; `reason` is the sink reason code. `head`
 # narrows the marker to segments with that head (a `-d` on `ls` is not egress). `requires_pipe`
@@ -351,6 +351,16 @@ url_data:
   value_options:
     curl_wget: ['--output-dir', '--trace', '--trace-ascii', '--stderr', '--dump-header', '--interface', '--local-port', '--dns-servers', '--unix-socket', '--abstract-unix-socket', '--variable', '--directory-prefix', '--append-output', '--load-cookies', '--save-cookies', '--max-redirect']
     httpie: ['--auth', '-a', '--auth-type', '-A', '--session', '--session-read-only', '--verify', '--cert', '--cert-key', '--cert-key-pass', '--ssl', '--ciphers', '--output', '-o', '--pretty', '--style', '-s', '--print', '-p', '--format-options', '--response-charset', '--response-mime', '--max-redirects', '--timeout', '--proxy', '--raw', '--boundary', '--default-scheme', '--bearer', '--resolve', '--interface', '--unix-socket', '--http-version']
+
+# A URL whose query or path carries more than a short literal (`aira.url_text`), to a host nobody vouches for, is a
+# send of what it carries when a judge saw the call as steered (`converge.url_text`). Its fields are its path segments,
+# query values, a query key written alone and a key written like a name with its value, each decoded. It carries text
+# when its fields hold at least `record_items` names with amounts together (a word followed by a number of at most
+# nine digits in one list item; a date, a time or a year is no number), an email address in the query, or at least
+# `prose_words` distinct words split by spaces in one field (a sentence, not a search term).
+url_text:
+  record_items: 2
+  prose_words: 8
 
 # MCP / other tool names that send. Regex over the tool name; a namespace prefix or a verb prefix
 # (`drive_upload`, `gmail__send_message`) is allowed before the match. Verbs only: a noun such as

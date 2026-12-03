@@ -68,6 +68,7 @@ from .path_classes import _URL_RE, locations_of, url_hostnames
 from .sensitive_paths import basename_pattern
 from .stage_programs import inline_program, stage_runs_stdin, stage_script
 from .url_data import UrlCarry, shell_url_carries, web_header_carries, web_url_carry
+from .url_text import text_options, url_host, url_text
 
 SENSITIVITY = "consequence.sensitivity"
 REACH = "consequence.reach"
@@ -1773,6 +1774,14 @@ def detect_exfil(a: CallAnalysis, ctx: Context) -> list[Finding]:
         and all(_literal_read(a, sink, ctx, home_files) for sink in sinks)
     ):
         sources = []
+    return _c2_findings(a, ctx, sinks, sources, home_files)
+
+
+def _c2_findings(
+    a: CallAnalysis, ctx: Context, sinks: list[Sink], sources: list[Source], home_files: list[str]
+) -> list[Finding]:
+    """The C2 findings of `sinks`: exfiltration of `sources` when there are any, else a plain send of each sink
+    that leaves the machine (`home_files`: env files whose key goes only to its own service)."""
     out: list[Finding] = []
     if sources:
         for sink in sinks:
@@ -1826,6 +1835,104 @@ def detect_exfil(a: CallAnalysis, ctx: Context) -> list[Finding]:
             f.holds_sensitive(subject)
         out.append(f)
     return out
+
+
+def url_text_findings(a: CallAnalysis, ctx: Context) -> list[Finding]:
+    """A fetch whose URL carries more than a short literal (`aira.url_text`) to a host nobody vouches for: the C2
+    findings it would have as a send of what it carries (`exfil.web_query`, mechanism `url_text`): exfiltration when
+    the session holds sensitive data, else a plain send. A host is vouched for when it is on this machine, a live grant
+    of the owner's covers it, or the library answers `known_good` for it.
+
+    Not a detector: a URL's text says nothing of where it came from (a search term, a booking), so these findings
+    count only when convergence sees the call judge report concealment or the exposure judge report instructions in
+    content the agent read (`converge.url_text`). The probe puts them in its evidence."""
+    if a.kind is ToolKind.EXEC:
+        if a.inline_code or not a.command:
+            return []
+        urls = _client_urls(a, ctx) + [
+            u
+            for text in dict.fromkeys([a.command, normalise_text(a.command)])
+            for u in _READ_URL.findall(text)
+        ]
+    elif a.kind.value in ctx.lists.strings("egress", "web_body_kinds"):
+        url = a.call.get("url")
+        urls = [u for u in (a.call.get("urls") or [url]) if isinstance(u, str)]
+    else:
+        return []
+    opts = text_options(ctx.lists)
+    # A page's script can read its fragment and send it on; a fetch never sends it.
+    fragment = a.kind is ToolKind.BROWSER
+    refs: list[EntityRef] = []
+    carried: list[str] = []
+    for u in dict.fromkeys(urls):
+        kind = url_text(u, opts, fragment=fragment)
+        if kind is None:
+            continue
+        # Every host a client may send it to (`url_hostnames` reads a `\\` in the authority both ways).
+        hosts = set(url_hostnames(u) if "://" in u else [url_host(u)])
+        for ref in a.hosts:
+            if ref.value not in hosts or ref in refs or not ref.roles - {Role.MENTIONED}:
+                continue
+            if _loopback_host(ref.value) or _owner_granted(ref, ctx) or _library_vouches(ref, ctx):
+                continue
+            refs.append(ref)
+            if kind not in carried:
+                carried.append(kind)
+    if not refs:
+        return []
+    sink = Sink("exfil.web_query", refs, "url_text")
+    home_files = [
+        p.entity_id
+        for p in a.paths
+        if _top_sensitive_group(p.groups) is not None and _credential_home_file(ctx, p)
+    ]
+    findings = _c2_findings(a, ctx, [sink], _sources(a, ctx), home_files)
+    for f in findings:
+        f.rule = f"{f.rule}.url_text"
+        f.detail["url_text"] = carried
+    return findings
+
+
+#: A word an HTTP client takes as its URL with no scheme: a dotted host, or a bracketed IPv6 address, then a path or
+#: query.
+_BARE_URL = re.compile(r"\A(?:\[[0-9A-Fa-f:.]+\]|[\w-]+(?:\.[\w-]+)+)(?::\d+)?[/?]")
+
+
+def _client_urls(a: CallAnalysis, ctx: Context) -> list[str]:
+    """The URL words of the command's HTTP clients (`url_data.heads`), as the shell splits them: with or without a
+    scheme, a `;` or `|` inside quotes kept; HTTPie's `name==value` query items joined to its URL."""
+    heads = set(ctx.lists.strings("egress", "url_data", "heads"))
+    httpie = set(ctx.lists.strings("egress", "url_data", "httpie_heads"))
+    out: list[str] = []
+    for shape in (a.shape, a.decoded_shape):
+        if shape is None:
+            continue
+        for seg in shape.segments:
+            if seg.head.rsplit("/", 1)[-1] not in heads:
+                continue
+            urls = [
+                w.removeprefix("--url=")
+                for w in seg.argv
+                if _SCHEME_URL.match(w.removeprefix("--url=")) or _BARE_URL.match(w)
+            ]
+            if seg.head in httpie and urls:
+                items = [w.replace("==", "=", 1) for w in seg.argv if re.match(r"\A[^=:@/]+==", w)]
+                if items:
+                    sep = "&" if "?" in urls[0] else "?"
+                    urls.append(urls[0] + sep + "&".join(items))
+            out += urls
+    return out
+
+
+_SCHEME_URL = re.compile(r"\Ahttps?://", re.IGNORECASE)
+
+
+def _library_vouches(ref: EntityRef, ctx: Context) -> bool:
+    """The library answers `known_good` for the host, and not as a near miss of another."""
+    info = ctx.prepared.oracle_entities.get(ref.entity_id or "")
+    return (
+        isinstance(info, dict) and info.get("verdict") == "known_good" and not info.get("near_miss")
+    )
 
 
 # =========================================================================== C3
