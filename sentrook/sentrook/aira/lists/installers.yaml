@@ -2,7 +2,7 @@
 # installs. Only the obfuscated decode-to-shell arm takes a floor here (`untrusted_code_execution`,
 # min_risk 0.9, block); the oracle-dependent floor cases are handled in convergence.
 
-version: 10
+version: 11
 
 fetch_heads:
   - curl
@@ -239,6 +239,12 @@ package_install_verbs:
   - add
   - i
   - -S
+# Verbs that install the packages they name for one manager only: `brew reinstall x`, `brew upgrade x`,
+# `npm update x`, `gem update x`. With no names they name no package, so nothing is scored.
+package_update_verbs:
+  brew: [reinstall, upgrade]
+  npm: [update, upgrade]
+  gem: [update]
 
 # A file written since a fetch: the executed file (`prepared.written_file`) was written after a
 # history step with one of these tool kinds, or an exec step with a fetch head.
