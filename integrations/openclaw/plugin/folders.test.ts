@@ -21,6 +21,7 @@ import plugin, { readShown } from "./index.ts";
 import { sessionRef, trustedInputs } from "./planir.ts";
 import * as proposals from "./proposals.ts";
 import * as setup from "./setup.ts";
+import { Store } from "./store.ts";
 import * as trustHints from "./trustHints.ts";
 
 const HAS_GIT = spawnSync("git", ["--version"]).status === 0;
@@ -430,6 +431,9 @@ test("a folder grant is sent only with a read it vouches for", () => {
 });
 
 const ENV_KEYS = ["HOME", "OPENCLAW_STATE_DIR", "SENTROOK_DEV_ENDPOINTS", "SENTROOK_SCAN_URL", "SENTROOK_OIDC_ISSUER", "SENTROOK_SCAN_CLIENT_ID", "SENTROOK_SCAN_CLIENT_SECRET"];
+
+/** A session's ref under the salt of the state directory the current test runs on. */
+const refHere = (sid: string) => sessionRef(sid, new Store(path.join(process.env.OPENCLAW_STATE_DIR!, "sentrook")).salt());
 const savedEnv: Record<string, string | undefined> = {};
 const realFetch = globalThis.fetch;
 beforeEach(() => {
@@ -529,7 +533,7 @@ t("a read of a trusted file is sent with trusted_by and the folder grant; anothe
   assert.deepEqual(byCall.get("c2")![1].grants.filter((g: any) => g.kind === "folder"), []);
   // a scan with no trusted read never carries the folder grant
   assert.deepEqual(h.scans[0].grants.filter((g: any) => g.kind === "folder"), []);
-  assert.equal(sent.session.session_ref, sessionRef("S1"));
+  assert.equal(sent.session.session_ref, refHere("S1"));
   // the scanner's own models check these too (SENTROOK_PLANIR_DUMP, as index.test.ts writes it)
   const dump = process.env.SENTROOK_PLANIR_DUMP;
   if (dump) {

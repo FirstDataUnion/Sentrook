@@ -53,9 +53,9 @@ SHARED_SECOND_LEVEL = frozenset(
     {"co", "com", "org", "net", "ac", "gov", "edu", "ne", "or", "go", "ed", "lg", "gr"}
 )
 #: Common shared-hosting and shared-registration suffixes, where anyone can get a name of their own
-#: (`someone.github.io`): a wildcard on one of these, or on a domain above one (`*.amazonaws.com`), covers strangers,
-#: and Sentrook refuses it. Not every such suffix: the most common ones. Sentrook's own list also has the tunnel
-#: services; the plugin leaves those to it.
+#: (`someone.github.io`, `someone.run.app`): a wildcard on one of these, or on a domain above one (`*.amazonaws.com`),
+#: covers strangers, and Sentrook refuses it. Not every such suffix: the most common ones. Sentrook's own list also has
+#: the tunnel services; the plugin leaves those to it (`integrations/fixtures/grants/shared-domains.json`).
 SHARED_HOSTING = frozenset(
     {
         "github.io",
@@ -68,9 +68,14 @@ SHARED_HOSTING = frozenset(
         "web.app",
         "firebaseapp.com",
         "appspot.com",
+        "cloudfunctions.net",
+        "run.app",
         "azurewebsites.net",
+        "azurestaticapps.net",
+        "cloudapp.azure.com",
         "cloudfront.net",
         "s3.amazonaws.com",
+        "storage.googleapis.com",
         "blob.core.windows.net",
         "onrender.com",
         "fly.dev",
@@ -92,7 +97,8 @@ SHARED_HOSTING = frozenset(
 AWS_DOMAINS = ("amazonaws.com", "amazonaws.com.cn", "on.aws")
 #: Domains a cloud shares among all its services, where no API answers at the domain itself: a credential grant
 #: matches its host exactly, so one on such a domain (`AWS_ACCESS_KEY_ID@amazonaws.com`) covers nothing, and the grant
-#: command refuses it (`cloud_apex`).
+#: command refuses it (`cloud_apex`). A wildcard directly on one (`*.googleapis.com`, `*.azure.com`) covers every
+#: service and every customer's endpoint on that cloud, and Sentrook refuses it too.
 CLOUD_APEXES = frozenset(
     {
         "amazonaws.com",
@@ -155,6 +161,8 @@ def credential_pattern_ok(pattern: str) -> bool:
         return False
     if any(s == base or s.endswith("." + base) for s in SHARED_HOSTING):
         return False
+    if base in CLOUD_APEXES:
+        return False  # every service and customer on that cloud: `*.googleapis.com`, `*.azure.com`
     # a region or service on AWS (`us-east-1.amazonaws.com`, `s3.eu-west-1.amazonaws.com`)
     return not _aws_wildcard_too_broad(base)
 

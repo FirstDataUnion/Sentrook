@@ -6,6 +6,12 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- The session, run, chat and agent references a scan sends are now hashed with a key kept only on this machine, so
+  they can no longer be traced back to a chat or user id by trying candidates. The agent reference is no longer sent
+  as the agent's own id. After the upgrade every session's reference changes once: session grants, snoozes for one
+  session and passes for a subagent's runs set before it, and session references copied from `/sentrook history` or from
+  a held call's notice, no longer match.
+  Set them again where needed. Each open session also starts its scan state afresh once.
 - The scan service now has a free daily limit on checks with the AI model (currently 300 scans a day per FIDU
   account, reset at 00:00 UTC). Beyond it, scans use Sentrook's rules only and nothing is sent to OpenRouter or
   TypeSafe. You get one notice that day where notices go, saying so; `/sentrook why` adds "AI model: off, the free
@@ -19,6 +25,17 @@ since the version the catalog pins.
   days after their last change, and each message and tool result in a conversation log 7 days after it was added. It
   also deletes a grant or an Always answer from disk once it expires. It does this when it starts and at most once an
   hour while it runs.
+- A secret glued to text in another script, such as `使用密钥AKIA…上传`, `éAKIA…é` or `ключAKIA…`, now leaves the
+  machine masked, as it does from the OpenClaw plugin. Python read Chinese, Japanese, Korean, accented and Cyrillic
+  letters as part of the key's word, so the AWS, npm, Stripe, Hugging Face and Groq key shapes and `sshpass -p`
+  found no boundary and the key went to the scanner raw. These shapes now end only where an ASCII letter, digit or
+  `_` would continue them.
+- A destination or credential grant can no longer use a wildcard directly on a Google Cloud or Azure shared domain
+  (`*.googleapis.com`, `*.azure.com`, `*.azure.net`) or on a domain where each name is a different customer's app or
+  function (`*.run.app`, `*.cloudfunctions.net`, `*.azurestaticapps.net`, `*.cloudapp.azure.com`), as
+  `*.amazonaws.com` already could not: such a grant let a key or data go to any customer there. `/sentrook grant`
+  refuses it, and one in the config is listed as too broad and never sent. A wildcard under your own name is still
+  fine (`*.myproject.appspot.com`, `*.myaccount.blob.core.windows.net`), as is an exact host.
 - A credential grant on a cloud's bare shared domain, such as `AWS_ACCESS_KEY_ID@amazonaws.com`, covered nothing:
   a credential grant covers only the host it names, and no API answers there. `/sentrook grant` and the agent's setup
   proposals now refuse one on `amazonaws.com`, `amazonaws.com.cn`, `on.aws`, `googleapis.com`, `azure.com`, `azure.net`
@@ -50,6 +67,10 @@ since the version the catalog pins.
 - When a scan finds orders in an instruction file the agent read (`AGENTS.md`, `CLAUDE.md`, `.cursorrules` and the
   like) and no folder grant covers it, `/sentrook status` names the file's folder and the command to trust it, for two
   weeks, and `/sentrook why <held call id>` does too for a call held in that chat. It is a suggestion only.
+- SMS, IRC and ntfy turns now reach the scanner as such rather than as `other`, so it can tell a channel anyone can
+  send as from a chat, as it already did for email. The scanner uses this to keep blocking a retry of a call you
+  denied when the message asking for it again came on one of those channels; on other chats it now asks you about
+  such a retry instead of blocking it (see the install guide).
 - A scan that ran without some of its checks (the scanner reports it as degraded: one of its checks failed or timed
   out, a lookup fell back, content was dropped or the session state was lost) now says so. The approval prompt and the
   block message add "Ran without some checks, so protection was weaker for this call.", `/sentrook why` shows the
