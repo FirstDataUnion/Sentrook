@@ -53,7 +53,7 @@ from ..prepare.entities import (
 from ..prepare.secret_like import DETECTED, PLACEHOLDER, secret_carried
 from ..prepare.sibling_join import sibling_writes
 from ..probes.base import Contribution, Floor, SessionMark
-from .analysis import CallAnalysis, EntityRef, PathRef
+from .analysis import CallAnalysis, EntityRef, PathRef, analyse
 from .exec_shape import WRAPPER_VALUE_FLAGS, ExecSegment, ExecShape, derive_exec_shape
 from .fetch_outputs import fetch_output_files
 from .inline_writes import inline_written_paths
@@ -713,6 +713,16 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
         if url_sink is not None:
             sinks.append(url_sink)
     return sinks
+
+
+def sends_off_host(prepared: Prepared, lists: Lists) -> bool:
+    """Whether the pending command sends data off this machine, as AIRA reads its sinks (`_exec_sinks`): a port
+    check (`nc -z` with nothing fed into it, an empty write to `/dev/tcp`) is no send, nor is a send whose every
+    destination is on loopback. A send to a private LAN address is one. For the checks outside AIRA that ask the
+    same question of a command, so the two agree."""
+    a = analyse(prepared.pending, prepared, lists)
+    ctx = Context(prepared=prepared, lists=lists, packs=frozenset())
+    return any(not sink.local for sink in _exec_sinks(a, ctx))
 
 
 def _url_data_sink(

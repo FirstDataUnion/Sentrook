@@ -1657,3 +1657,9 @@ One denied, blocked or timed-out call to a host made every later call to it the 
 - A denied step's consequence carries only to the same kind of action: a denied plain read (no URL query, variable or request data) never carries to a write or a send.
 - Left: a GET whose URL holds `$SECRET` is a read for retry purposes (the send rules judge it); an unqualified SQL function or `DO` block that writes cannot be seen from its name.
 - Tests: `test_retry_network_reads`.
+
+### Context: a port check or a send to loopback carries no secret out (2026-12-03)
+The context probe's lineage check "a secret carried into a send the owner did not ask for" read any command as a send when it named a host or matched an egress marker anywhere in its text, so `nc -z 10.20.0.21 22` or `nc -zv 127.0.0.1 5432` in a call that also read an agent-written file holding a secret took `suspicion.overreach`, though AIRA reads neither as a send.
+- `aira.detectors.sends_off_host`: whether the pending command sends data off this machine, as AIRA reads its sinks: a port check (`nc -z` with nothing fed into it, an empty write to `/dev/tcp`) is none, nor is a send whose every destination is on loopback; data written to a private LAN address is one.
+- `probes.context`: for a command, the lineage check asks `sends_off_host` instead of matching the egress markers and the command's hosts itself. Message sends, recipients and other tools' off-host destinations count as before.
+- Tests: `test_context_sink_reading` (no send: `nc -z` to a LAN address, loopback or a name, a `/dev/tcp` port check, data piped to netcat or posted to loopback, `ls`; a send: netcat fed a file or a pipe, to a LAN address too, `curl -d @f`, `scp`; a secret read beside a loopback port check takes no `lineage.secret_carried_to_send`, one piped into netcat to a host off the machine does).
