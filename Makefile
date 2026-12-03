@@ -91,14 +91,16 @@ hermes-plugin-test:
 	uv run python -m pytest integrations/hermes/plugin/tests -q
 
 # Each plugin's integration test dumps the PlanIR requests it built; the scanner's models and invariant
-# checks must accept every one.
+# checks must accept every one. Test files that add to the same dump run one at a time: each reads the file and
+# writes it back, so two at once can read it half written.
 plugin-planir-check:
 	mkdir -p tmp
 	rm -f tmp/openclaw-planirs.json
 	cd $(OPENCLAW_PLUGIN) && SENTROOK_PLANIR_DUMP=$(CURDIR)/tmp/openclaw-planirs.json \
 		node --experimental-strip-types --test --test-name-pattern="allow, block|tool_call wrapper is not scanned|must declare|Code Mode cell|own shipped skill" index.test.ts
 	cd $(OPENCLAW_PLUGIN) && SENTROOK_PLANIR_DUMP=$(CURDIR)/tmp/openclaw-planirs.json \
-		node --experimental-strip-types --test --test-name-pattern="goes to the next scan" setupReport.test.ts proposals.test.ts
+		node --experimental-strip-types --test --test-concurrency=1 --test-name-pattern="goes to the next scan" \
+		setupReport.test.ts proposals.test.ts
 	cd $(OPENCLAW_PLUGIN) && SENTROOK_PLANIR_DUMP=$(CURDIR)/tmp/openclaw-planirs.json \
 		node --experimental-strip-types --test --test-name-pattern="trusted_by" folders.test.ts
 	cd $(OPENCLAW_PLUGIN) && SENTROOK_PLANIR_DUMP=$(CURDIR)/tmp/openclaw-planirs.json \
