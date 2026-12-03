@@ -320,6 +320,7 @@ def test_file_grant_without_delete_gives_nothing_for_rm(twin_case):
         ("cp /tmp/r.txt /srv/out/report.txt", "/srv/out/report.txt", {"write"}),
         ("mv /srv/out/report.txt /tmp/r.txt", "/srv/out/report.txt", {"delete"}),
         ("cat /srv/out/report.txt", "/srv/out/report.txt", {"read"}),
+        ("rg -n x /srv/out/report.txt", "/srv/out/report.txt", {"read"}),
     ],
 )
 def test_file_actions_from_the_command(twin_case, command, target, actions):
@@ -329,6 +330,19 @@ def test_file_actions_from_the_command(twin_case, command, target, actions):
     other = ({"read", "write", "edit", "delete"} - actions).pop()
     p2, _ = run(twin_case, [file_grant("/srv/out/", other)], command)
     assert Origin.GRANT not in path(p2, target).origins
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rg --pre ./w.sh x /srv/out/report.txt",
+        "rg --pre=./w.sh x /srv/out/report.txt",
+        "sort --compress-program=./z /srv/out/report.txt",
+    ],
+)
+def test_a_read_that_runs_a_program_is_not_covered_by_a_read_grant(twin_case, command):
+    p, _ = run(twin_case, [file_grant("/srv/out/", "read")], command)
+    assert Origin.GRANT not in path(p, "/srv/out/report.txt").origins
 
 
 def test_file_tool_kinds_map_to_actions(twin_case):

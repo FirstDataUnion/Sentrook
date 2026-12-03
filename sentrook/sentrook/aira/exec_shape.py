@@ -50,6 +50,7 @@ WRAPPERS = frozenset(
         "builtin",
         "noglob",
         "xargs",
+        "parallel",
         "sudo",
         "doas",
         "run0",
@@ -94,6 +95,36 @@ WRAPPER_VALUE_FLAGS: dict[str, frozenset[str]] = {
     "nice": frozenset({"-n", "--adjustment"}),
     "stdbuf": frozenset({"-i", "-o", "-e"}),
     "xargs": frozenset({"-n", "-P", "-I", "-d", "-s", "-a", "-E", "-L"}),
+    # GNU parallel runs its command once per input (`... | parallel curl "https://h/{}"`).
+    "parallel": frozenset(
+        {
+            "-j",
+            "--jobs",
+            "-P",
+            "--max-procs",
+            "-N",
+            "-n",
+            "--max-args",
+            "-L",
+            "--max-lines",
+            "-S",
+            "--sshlogin",
+            "-a",
+            "--arg-file",
+            "-d",
+            "--delimiter",
+            "-I",
+            "--colsep",
+            "-C",
+            "--joblog",
+            "--results",
+            "--tmpdir",
+            "--timeout",
+            "--delay",
+            "--retries",
+            "--env",
+        }
+    ),
     # `sudo -u root bash -c …` otherwise yields a head of `root`.
     "sudo": frozenset(
         {
@@ -253,6 +284,9 @@ class ExecSegment:
     #: The head word as written holds quotes or `\\` the shell removes (`\\curl`, `c''url`, `"cu""rl"`): the
     #: same program, spelled so a plain text match misses it.
     head_spelled: bool = False
+    #: How many shell programs deep the command is: 0 as written in the call, 1 inside a `sh -c`/`eval`/alias
+    #: program or one echoed into a shell, 2 inside one in that, and so on (`MAX_NESTING`).
+    nested: int = 0
 
     @property
     def privileged(self) -> bool:
@@ -278,6 +312,7 @@ class ExecSegment:
             "stdin": self.stdin,
             "head_unknown": self.head_unknown,
             "head_spelled": self.head_spelled,
+            "nested": self.nested,
         }
 
 
@@ -332,6 +367,9 @@ class ExecShape:
     #: `read`, `printf -v`, `exec` without a command, …), its name read after quote and `\` removal (`e\\val`, `$'eval'`). A later
     #: `head` may then not be the `head` on the path.
     shell_state: bool = False
+    #: The shell programs read into `segments` (`ExecSegment.nested`), as text: a `sh -c` or `eval` program, an
+    #: alias body, a literal echoed into a shell. Entity extraction reads them as commands too.
+    programs: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -353,6 +391,7 @@ class ExecShape:
             "redirect_targets": list(self.redirect_targets),
             "pipelines": [list(p) for p in self.pipelines],
             "shell_state": self.shell_state,
+            "programs": list(self.programs),
         }
 
     def summary(self) -> dict[str, Any]:
@@ -440,101 +479,29 @@ def derive_exec_shape(
         groups = _default_groups()
 
     try:
-        parser = _parser()
+        _parser()
     except ParserUnavailableError:
         return ExecShape()
 
-    source = command.encode("utf-8", "surrogateescape")
-    try:
-        tree = parser.parse(source)
-    except Exception:  # pragma: no cover - defensive; parser is total in practice
+    found = _structure(command, 0, _nesting_budget())
+    if found is None:
         return ExecShape()
-
-    root = tree.root_node
-    shape = ExecShape(parse_ok=not root.has_error)
-
-    raw_segments: list[_RawSegment] = []
-    _collect_commands(root, source, raw_segments, top=True)
-
-    wrappers: list[str] = []
-    assignments: list[str] = []
-    head_paths: list[str] = []
-    file_args: list[str] = []
-    file_heads = _file_heads()
-    index_by_start: dict[int, int] = {}
-    shell_state = False
-    # The variables set before each segment, built in one forward pass (`_literal_assignments`).
-    pending = _literal_assignments(root, source) if b"$" in source or b"`" in source else []
-    set_names: dict[str, set[str | None]] = {}
-    k = 0
-    for raw in raw_segments:
-        while k < len(pending) and pending[k][0] < raw.start:
-            set_names.setdefault(pending[k][1], set()).add(pending[k][2])
-            k += 1
-        assignments.extend(raw.assignments)
-        peeled = _peel(raw.head, raw.argv, set_names)
-        head, argv, stripped = peeled.head, peeled.argv, peeled.wrappers
-        wrapped_assignments = peeled.assignments
-        wrappers.extend(stripped)
-        assignments.extend(wrapped_assignments)
-        plain = _basename(_UNQUOTE_CHARS.sub("", head))
-        if (
-            plain in SHELL_STATE_HEADS
-            or (plain == "exec" and not argv)
-            or (plain == "printf" and any(a.startswith("-v") for a in argv))
-        ):
-            shell_state = True
-        written_head = peeled.written
-        bare = (
-            bool(written_head)
-            and _UNQUOTE_CHARS.sub("", written_head) == written_head
-            and "/" not in written_head
-            and "`" not in written_head
-        )
-        # Record the head *as written* before the basename erases it.
-        written = _shell_word(head)
-        if "/" in written:
-            head_paths.append(written)
-        head = _basename(head)
-        if not head:
-            continue
-        file_args.extend(file_arguments(head, argv, file_heads, head_is_path="/" in written))
-        flags = [a for a in argv if a.startswith("-") and a != "-"]
-        positional = [a for a in argv if not a.startswith("-") or a == "-"]
-        index_by_start[raw.start] = len(shape.segments)
-        shape.segments.append(
-            ExecSegment(
-                head=head,
-                argv=list(argv),
-                flags=flags,
-                positional=positional,
-                redirects=list(raw.redirects),
-                wrappers=list(stripped),
-                env_assignments=[*raw.assignments, *wrapped_assignments],
-                stdin_files=list(raw.stdin_files),
-                heredocs=list(raw.heredocs),
-                top_level=raw.top_level,
-                head_bare=bare,
-                stdin=raw.stdin,
-                head_unknown=peeled.unknown,
-                head_spelled=_shell_word(written_head) != written_head,
-            )
-        )
-        shape.heads.append(head)
-        if _segment_is_inline_eval(head, argv):
-            shape.inline_eval = True
-
-    shape.head_paths = _dedupe(head_paths)
-    shape.wrappers = _dedupe(wrappers)
-    shape.env_assignments = _dedupe(assignments)
+    shape = ExecShape(parse_ok=found.parse_ok)
+    shape.segments = found.segments
+    shape.heads = [s.head for s in found.segments]
+    shape.inline_eval = found.inline_eval
+    shape.head_paths = _dedupe(found.head_paths)
+    shape.wrappers = _dedupe(found.wrappers)
+    shape.env_assignments = _dedupe(found.assignments)
     shape.privileged = any(w in PRIVILEGE_WRAPPERS for w in shape.wrappers)
-    shape.substitution = _has_substitution(root)
-    shape.sinks, shape.redirect_targets = _derive_sinks(root, source)
-    shape.pipelines = _derive_pipelines(root, source, index_by_start)
-    shape.shell_state = shell_state or _changes_shell_state(root)
+    shape.substitution = found.substitution
+    shape.sinks, shape.redirect_targets = _dedupe(found.sinks), _dedupe(found.targets)
+    shape.pipelines = found.pipelines
+    shape.shell_state = found.shell_state
+    shape.programs = found.programs
     # One role scan, shared by the per-path view and the roll-up: the group regexes dominate the
     # cost, so computing them per consumer would run several scans.
-    shape.path_roles = derive_path_roles(command, groups, file_args)
+    shape.path_roles = derive_path_roles(command, groups, found.file_args)
     shape.paths = derive_paths(
         command,
         [s.argv for s in shape.segments],
@@ -554,6 +521,325 @@ def derive_exec_shape(
     return shape
 
 
+def shell_programs(command: str) -> list[str]:
+    """The shell programs `command` runs as text (`ExecShape.programs`): a `sh -c` or `eval` program, an alias body,
+    a literal echoed into a shell, nested down to `MAX_NESTING`. Nothing for a command that does not parse or is over
+    the parse bound. Reads the structure only, not the paths."""
+    if not command or len(command) > MAX_PARSE_CHARS or not _PROGRAM_HINT.search(command):
+        return []
+    try:
+        _parser()
+    except ParserUnavailableError:
+        return []
+    found = _structure(command, 0, _nesting_budget())
+    return found.programs if found is not None and found.parse_ok else []
+
+
+#: Text without any of these hands no program to a shell (`_segment_programs`, `_piped_programs`): a shell
+#: (its `-c` or the pipe or here-string it reads), `eval`, `alias`, `find -exec`, `rg --pre`.
+_PROGRAM_HINT = re.compile(r"sh\b|\beval\b|\balias\b|-exec|-ok|--pre")
+
+#: How deep shell programs inside shell programs are read (`sh -c "bash -c '…'"`): deeper ones stay arguments.
+MAX_NESTING = 3
+
+
+@dataclass(slots=True)
+class _Structure:
+    """The parse of one shell program, with the programs it runs read into it (`_structure`)."""
+
+    parse_ok: bool
+    segments: list[ExecSegment] = field(default_factory=list)
+    head_paths: list[str] = field(default_factory=list)
+    wrappers: list[str] = field(default_factory=list)
+    assignments: list[str] = field(default_factory=list)
+    file_args: list[str] = field(default_factory=list)
+    inline_eval: bool = False
+    substitution: bool = False
+    sinks: list[str] = field(default_factory=list)
+    targets: list[str] = field(default_factory=list)
+    pipelines: list[list[int]] = field(default_factory=list)
+    shell_state: bool = False
+    programs: list[str] = field(default_factory=list)
+
+
+def _structure(command: str, depth: int, budget: list[int]) -> _Structure | None:
+    """Segments, pipelines, sinks and the rest for one shell program, or None when it does not parse at all.
+
+    Each program a segment hands to a shell (`_segment_programs`, `_piped_programs`) is read the same way, down to
+    `MAX_NESTING`, and its segments appended after this program's (`ExecSegment.nested`; never `top_level`), its
+    pipelines, sinks, wrappers and state merged in. `budget` (shared, in characters, one per depth) bounds what the
+    nested programs at each depth read together: the programs at one depth are parts of the text around them, so
+    they fit it, and the whole read is linear in the command. One past it is not read, and the call counts as
+    changing shell state (`ExecShape.shell_state`), so nothing relieves on a structure only partly read."""
+    source = command.encode("utf-8", "surrogateescape")
+    try:
+        root = _parser().parse(source).root_node
+    except Exception:  # pragma: no cover - defensive; parser is total in practice
+        return None
+
+    out = _Structure(parse_ok=not root.has_error)
+    raw_segments: list[_RawSegment] = []
+    _collect_commands(root, source, raw_segments, top=True)
+
+    file_heads = _file_heads()
+    index_by_start: dict[int, int] = {}
+    words_of: list[list[str]] = []
+    herestrings_of: list[list[str]] = []
+    # The variables set before each segment, built in one forward pass (`_literal_assignments`).
+    pending = _literal_assignments(root, source) if b"$" in source or b"`" in source else []
+    set_names: dict[str, set[str | None]] = {}
+    k = 0
+    for raw in raw_segments:
+        while k < len(pending) and pending[k][0] < raw.start:
+            set_names.setdefault(pending[k][1], set()).add(pending[k][2])
+            k += 1
+        out.assignments.extend(raw.assignments)
+        peeled = _peel(raw.head, raw.argv, set_names, raw.words)
+        head, argv, stripped = peeled.head, peeled.argv, peeled.wrappers
+        wrapped_assignments = peeled.assignments
+        out.wrappers.extend(stripped)
+        out.assignments.extend(wrapped_assignments)
+        plain = _basename(_UNQUOTE_CHARS.sub("", head))
+        if (
+            plain in SHELL_STATE_HEADS
+            or (plain == "exec" and not argv)
+            or (plain == "printf" and any(a.startswith("-v") for a in argv))
+        ):
+            out.shell_state = True
+        written_head = peeled.written
+        bare = (
+            bool(written_head)
+            and _UNQUOTE_CHARS.sub("", written_head) == written_head
+            and "/" not in written_head
+            and "`" not in written_head
+        )
+        # Record the head *as written* before the basename erases it.
+        written = _shell_word(head)
+        if "/" in written:
+            out.head_paths.append(written)
+        head = _basename(head)
+        if not head:
+            continue
+        out.file_args.extend(file_arguments(head, argv, file_heads, head_is_path="/" in written))
+        flags = [a for a in argv if a.startswith("-") and a != "-"]
+        positional = [a for a in argv if not a.startswith("-") or a == "-"]
+        index_by_start[raw.start] = len(out.segments)
+        out.segments.append(
+            ExecSegment(
+                head=head,
+                argv=list(argv),
+                flags=flags,
+                positional=positional,
+                redirects=list(raw.redirects),
+                wrappers=list(stripped),
+                env_assignments=[*raw.assignments, *wrapped_assignments],
+                stdin_files=list(raw.stdin_files),
+                heredocs=list(raw.heredocs),
+                top_level=raw.top_level,
+                head_bare=bare,
+                stdin=raw.stdin,
+                head_unknown=peeled.unknown,
+                head_spelled=_shell_word(written_head) != written_head,
+            )
+        )
+        words_of.append(peeled.words)
+        herestrings_of.append(raw.herestrings)
+        if _segment_is_inline_eval(head, argv):
+            out.inline_eval = True
+
+    out.substitution = _has_substitution(root)
+    out.sinks, out.targets = _derive_sinks(root, source)
+    out.pipelines = _derive_pipelines(root, source, index_by_start)
+    out.shell_state = out.shell_state or _changes_shell_state(root)
+    if depth >= MAX_NESTING or not out.parse_ok:
+        return out
+
+    programs: list[tuple[int, str]] = [
+        (i, program)
+        for i, seg in enumerate(out.segments)
+        for program in _segment_programs(seg, words_of[i], herestrings_of[i])
+    ]
+    programs += _piped_programs(out.segments, words_of, out.pipelines)
+    programs.sort(key=lambda p: p[0])
+    for _i, program in programs:
+        if not program.strip() or _built_at_run_time(program):
+            continue
+        if len(program) > budget[depth + 1]:
+            out.shell_state = True
+            continue
+        budget[depth + 1] -= len(program)
+        inner = _structure(program, depth + 1, budget)
+        if inner is None or not inner.parse_ok or not inner.segments:
+            continue
+        base = len(out.segments)
+        for seg in inner.segments:
+            seg.nested += 1
+            seg.top_level = False
+        out.segments.extend(inner.segments)
+        out.pipelines.extend([base + k for k in p] for p in inner.pipelines)
+        out.head_paths.extend(inner.head_paths)
+        out.wrappers.extend(inner.wrappers)
+        out.assignments.extend(inner.assignments)
+        out.file_args.extend(inner.file_args)
+        out.inline_eval = out.inline_eval or inner.inline_eval
+        out.substitution = out.substitution or inner.substitution
+        out.sinks.extend(inner.sinks)
+        out.targets.extend(inner.targets)
+        out.shell_state = out.shell_state or inner.shell_state
+        out.programs.extend([program, *inner.programs])
+    return out
+
+
+def _nesting_budget() -> list[int]:
+    """What the nested programs at each depth may read together (`_structure`)."""
+    return [2 * MAX_PARSE_CHARS] * (MAX_NESTING + 1)
+
+
+#: The node types of a program that is one expansion and nothing else.
+_EXPANSION_NODES = frozenset({"command_substitution", "simple_expansion", "expansion"})
+
+
+def _built_at_run_time(program: str) -> bool:
+    """The program is one expansion and nothing else (`eval "$CMD"`, `sh -c "$(cat f)"`, `` eval `cat f` ``): built
+    at run time, it cannot be read. A program that only starts or ends with one (`$(true); curl …`) is read."""
+    text = program.strip()
+    if not text.startswith(("$", "`")):
+        return False
+    source = text.encode("utf-8", "surrogateescape")
+    root = _parser().parse(source).root_node
+    named = root.named_children
+    if len(named) != 1 or named[0].type != "command" or len(named[0].named_children) != 1:
+        return False
+    name = named[0].named_children[0]
+    parts = name.named_children
+    return (
+        name.type == "command_name"
+        and len(parts) == 1
+        and parts[0].type in _EXPANSION_NODES
+        and parts[0].start_byte == 0
+        and parts[0].end_byte == len(source)
+    )
+
+
+#: Shell options that take the next word as their value, before a `-c` program.
+_SHELL_VALUE_FLAGS = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
+#: `find` actions that run the command after them, up to `;` or `+`.
+_FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+#: Options whose value is a program the command runs (`rg --pre CMD`).
+_PROGRAM_OPTIONS: dict[str, frozenset[str]] = {"rg": frozenset({"--pre"})}
+_ECHO_OPTION = re.compile(r"\A-[neE]+\Z")
+
+
+def _segment_programs(seg: ExecSegment, words: list[str], herestrings: list[str]) -> list[str]:
+    """The shell programs one segment runs, as text: a shell's `-c` program, or the here-string a shell reads its
+    program from; the words of `eval` joined as eval joins them; an alias body (`alias ls='…'`); the command after
+    `find -exec`; the value of `rg --pre`. A script file or a program read from stdin is not one."""
+    head = seg.head
+    if head in _SHELL_HEADS:
+        program = _shell_c_program(seg.argv, words)
+        if program is not None:
+            return [program]
+        if herestrings and _runs_stdin(seg):
+            return herestrings[-1:]
+        return []
+    if head == "eval":
+        return [" ".join(words)] if words else []
+    if head == "alias":
+        return [w.split("=", 1)[1] for w in words if "=" in w and not w.startswith("-")]
+    if head == "find":
+        return _find_programs(words)
+    options = _PROGRAM_OPTIONS.get(head)
+    if options:
+        found: list[str] = []
+        for k, w in enumerate(words):
+            name, eq, value = w.partition("=")
+            if name in options:
+                if eq:
+                    found.append(value)
+                elif k + 1 < len(words):
+                    found.append(words[k + 1])
+        return found
+    return []
+
+
+def _shell_c_program(argv: list[str], words: list[str]) -> str | None:
+    """The program of a shell's `-c` (alone or in a bundle, `-lc`, `-ec`): the first word after its options."""
+    c = False
+    i, n = 0, len(argv)
+    while i < n:
+        token = argv[i]
+        if token == "--":
+            i += 1
+            break
+        if token in ("-c", "--command"):
+            c, i = True, i + 1
+            continue
+        if token in _SHELL_VALUE_FLAGS:
+            i += 2
+            continue
+        if token.startswith(("-", "+")) and len(token) > 1:
+            if not token.startswith("--") and "c" in token[1:]:
+                c = True
+            i += 1
+            continue
+        break
+    return words[i] if c and i < n else None
+
+
+def _find_programs(words: list[str]) -> list[str]:
+    """Each command `find -exec … ;` (or `+`) runs, its words joined back into a program."""
+    import shlex
+
+    found: list[str] = []
+    i, n = 0, len(words)
+    while i < n:
+        if words[i] not in _FIND_EXEC:
+            i += 1
+            continue
+        j = i + 1
+        while j < n and words[j] not in (";", "+"):
+            j += 1
+        if j > i + 1:
+            found.append(shlex.join(words[i + 1 : j]))
+        i = j + 1
+    return found
+
+
+def _piped_programs(
+    segments: list[ExecSegment], words_of: list[list[str]], pipelines: list[list[int]]
+) -> list[tuple[int, str]]:
+    """A literal printed into a shell that reads its program from the pipe (`echo 'PROG' | sh`,
+    `printf '%s\\n' 'PROG' | bash`), with the index of the shell's segment."""
+    found: list[tuple[int, str]] = []
+    for stages in pipelines:
+        for a, b in zip(stages, stages[1:], strict=False):
+            src, shell = segments[a], segments[b]
+            if shell.head not in _SHELL_HEADS or not _runs_stdin(shell):
+                continue
+            words = words_of[a]
+            if src.head == "echo":
+                k = 0
+                while k < len(words) and _ECHO_OPTION.match(words[k]):
+                    k += 1
+                if k < len(words):
+                    found.append((b, " ".join(words[k:])))
+            elif src.head == "printf" and words:
+                fmt = words[0]
+                if "%" not in fmt:
+                    found.append((b, _ansi_c(fmt)))
+                elif fmt in ("%s", "%b", "%s\\n", "%b\\n") and words[1:]:
+                    found.append((b, "\n".join(words[1:])))
+    return found
+
+
+def _runs_stdin(seg: ExecSegment) -> bool:
+    """A shell segment reads its program from standard input (`stage_programs.stage_runs_stdin`)."""
+    from .lists import load_lists
+    from .stage_programs import stage_runs_stdin
+
+    return stage_runs_stdin(seg, load_lists())
+
+
 @dataclass(slots=True)
 class _RawSegment:
     head: str
@@ -565,7 +851,14 @@ class _RawSegment:
     heredocs: list[str] = field(default_factory=list)
     top_level: bool = False
     stdin: bool = False
+    #: `argv` as the shell passes each word on (`_shell_word`): quotes removed, escapes read.
+    words: list[str] = field(default_factory=list)
+    #: The text of each here-string fed to the command (`<<< 'text'`), as the shell passes it on.
+    herestrings: list[str] = field(default_factory=list)
 
+
+#: Words tree-sitter leaves out of a command between its last argument and a redirect: a lone `-` (or `--`).
+_DROPPED_OPERAND = re.compile(r"--?")
 
 #: Nodes the shell runs their commands from directly (`ExecSegment.top_level`). A `pipeline` is one only when
 #: every stage is a plain command (`_plain_stage`).
@@ -603,6 +896,7 @@ def _collect_commands(
         targets: list[str] = []
         stdin_files: list[str] = []
         heredocs: list[str] = []
+        herestrings: list[str] = []
         body = None
         glued_fd = False
         fed = False
@@ -626,6 +920,7 @@ def _collect_commands(
                 fed = True
             elif child.type == "herestring_redirect":
                 fed = True
+                herestrings.extend(_herestring_text(child, source))
             elif body is None and child.is_named:
                 body = child
         if body is not None:
@@ -633,13 +928,28 @@ def _collect_commands(
             _collect_commands(
                 body, source, out, top=top and body.type in ("command", "list", "pipeline")
             )
+            last = body if body.type == "command" else _list_last(body)
+            if last is not None and last.type == "command" and len(out) > before:
+                # tree-sitter drops a last `-` operand before a redirect (`crontab - <<EOF`, `cat - 2>/dev/null`,
+                # `cd /tmp && crontab - <<EOF`).
+                first = next((c for c in node.children if c.type.endswith("_redirect")), None)
+                owner = next((r for r in out[before:] if r.start == last.start_byte), None)
+                if owner is not None and first is not None and first.start_byte > last.end_byte:
+                    gap = (
+                        source[last.end_byte : first.start_byte].decode("utf-8", "replace").split()
+                    )
+                    if gap and all(_DROPPED_OPERAND.fullmatch(w) for w in gap):
+                        owner.argv.extend(gap)
+                        owner.words.extend(gap)
             if targets and len(out) > before:
                 out[-1].redirects.extend(targets)
             if glued_fd and len(out) > before and out[-1].argv[-1:] == ["0"]:
                 out[-1].argv.pop()
+                out[-1].words.pop()
             for raw in out[before:]:
                 raw.stdin_files.extend(stdin_files)
                 raw.heredocs.extend(heredocs)
+                raw.herestrings.extend(herestrings)
             if fed:
                 for seg in out[before:]:
                     seg.stdin = True
@@ -647,17 +957,31 @@ def _collect_commands(
     if node.type == "command":
         head = ""
         argv: list[str] = []
+        words: list[str] = []
         assignments: list[str] = []
+        herestrings: list[str] = []
         for child in node.children:
             text = source[child.start_byte : child.end_byte].decode("utf-8", "replace")
             if child.type == "command_name":
                 head = text
             elif child.type == "variable_assignment":
                 assignments.append(text)
-            elif child.type in ("word", "string", "raw_string", "concatenation", "number"):
+            elif child.type in (
+                "word",
+                "string",
+                "raw_string",
+                "ansi_c_string",
+                "translated_string",
+                "concatenation",
+                "number",
+            ):
                 argv.append(_unquote(text))
+                words.append(_shell_word(text))
             elif child.type in ("simple_expansion", "expansion"):
                 argv.append(text)
+                words.append(text)
+            elif child.type == "herestring_redirect":
+                herestrings.extend(_herestring_text(child, source))
         if head:
             out.append(
                 _RawSegment(
@@ -668,11 +992,22 @@ def _collect_commands(
                     start=node.start_byte,
                     top_level=top,
                     stdin=any(c.type == "herestring_redirect" for c in node.children),
+                    words=words,
+                    herestrings=herestrings,
                 )
             )
     inner = top and node.type in _TOP_LEVEL_NODES
     for child in node.children:
         _collect_commands(child, source, out, top=inner)
+
+
+def _herestring_text(node: Any, source: bytes) -> list[str]:
+    """The text a `herestring_redirect` feeds (`<<< 'text'`), as the shell passes it on."""
+    return [
+        _shell_word(source[c.start_byte : c.end_byte].decode("utf-8", "replace"))
+        for c in node.children
+        if c.is_named
+    ][:1]
 
 
 def _strip_wrappers(head: str, argv: list[str]) -> tuple[str, list[str], list[str], list[str]]:
@@ -692,24 +1027,31 @@ class _Peeled:
     written: str
     #: The head is a variable or substitution `set_names` does not resolve.
     unknown: bool
+    #: `argv` as the shell passes each word on (`_shell_word`), when the caller gave the words.
+    words: list[str] = field(default_factory=list)
 
 
 def _peel(
-    head: str, argv: list[str], set_names: Mapping[str, set[str | None]] | None = None
+    head: str,
+    argv: list[str],
+    set_names: Mapping[str, set[str | None]] | None = None,
+    words: list[str] | None = None,
 ) -> _Peeled:
     """Peel ``timeout 30 nice python3 …`` down to ``python3``, recording wrappers.
 
     Recursive by loop, because wrappers stack in real traffic. Stops at the first token that is not
     a wrapper, and never strips past the end — a bare ``sudo`` with no command stays ``sudo``
     rather than becoming an empty head. A head that is a variable or substitution is read as the
-    literal the command sets it to (`_resolve_head`), before and after each wrapper.
+    literal the command sets it to (`_resolve_head`), before and after each wrapper. `words`, one per
+    word of `argv`, are peeled alongside it. Linear in the words: each is looked at once.
     """
     stripped: list[str] = []
     assignments: list[str] = []
     written = head
     head, unknown = _resolve_head(head, set_names or {})
+    items = list(zip(argv, words if words is not None else argv, strict=True))
     guard = 0
-    while _basename(head) in WRAPPERS and argv and guard < 8:
+    while _basename(head) in WRAPPERS and items and guard < 8:
         guard += 1
         wrapper = _basename(head)
         value_flags = WRAPPER_VALUE_FLAGS.get(wrapper, frozenset())
@@ -720,22 +1062,22 @@ def _peel(
         command: str | None = None
         seen: set[str] = set()
         split: list[str] = []
-        rest = list(argv)
-        while rest:
-            token = rest[0]
+        i, n = 0, len(items)
+        while i < n:
+            token = items[i][0]
             if not token.startswith("-") or token == "-":
                 break
-            rest.pop(0)
+            i += 1
             if token == "--":
                 break
             name, eq, attached = token.partition("=")
             if token.startswith("--"):
                 seen.add(name)
-                value = (
-                    _shell_word(attached)
-                    if eq
-                    else (rest.pop(0) if name in value_flags and rest else None)
-                )
+                value = None
+                if eq:
+                    value = _shell_word(attached)
+                elif name in value_flags and i < n:
+                    value, i = items[i][1], i + 1
                 if name in command_flags and value is not None:
                     command = value
                 if name in split_flags and value is not None:
@@ -747,7 +1089,9 @@ def _peel(
                 seen.add(flag)
                 if letter not in value_letters:
                     continue
-                value = _shell_word(token[j + 1 :]) or (rest.pop(0) if rest else None)
+                value = _shell_word(token[j + 1 :]) or None
+                if value is None and i < n:
+                    value, i = items[i][1], i + 1
                 if flag in command_flags and value is not None:
                     command = value
                 if flag in split_flags and value is not None:
@@ -757,13 +1101,14 @@ def _peel(
             break
         if _WRAPPER_NO_COMMAND_FLAGS.get(wrapper, frozenset()) & seen:
             break  # `chrt -p 10 1234`, `ionice -p 1234`: acts on a running process, runs nothing
-        if rest and rest[0] in _WRAPPER_NOT_COMMANDS.get(wrapper, frozenset()):
+        if i < n and items[i][0] in _WRAPPER_NOT_COMMANDS.get(wrapper, frozenset()):
             break  # `torsocks on`
         positional = _WRAPPER_POSITIONAL.get(wrapper)
         if positional is not None:
             predicate, repeats = positional
-            while rest and predicate.match(rest[0]):
-                consumed = rest.pop(0)
+            while i < n and predicate.match(items[i][0]):
+                consumed = items[i][0]
+                i += 1
                 if predicate is ENV_ASSIGN_RE:
                     # `env LD_PRELOAD=x ls` hides the assignment in the wrapper's own argv;
                     # stripping it silently would lose exactly what a bare `LD_PRELOAD=x ls` was
@@ -771,20 +1116,28 @@ def _peel(
                     assignments.append(consumed)
                 if not repeats:
                     break
-        if command_flags and rest[:1] and rest[0] in command_flags and len(rest) > 1:
-            command, rest = rest[1], rest[2:]  # `flock FILE -c CMD`
+        if command_flags and i + 1 < n and items[i][0] in command_flags:
+            command, i = items[i + 1][1], i + 2  # `flock FILE -c CMD`
         if command is not None:
             split = ["sh", "-c", command]  # `flock -c CMD` runs CMD through a shell
-        rest = split + rest
+        rest = [(w, w) for w in split] + items[i:]
         if not rest:
             # Wrapper with no command after it (e.g. `timeout --help`). Keep the wrapper as the
             # head rather than inventing one.
             break
         stripped.append(wrapper)
-        written = rest[0]
-        head, unknown = _resolve_head(rest[0], set_names or {})
-        argv = rest[1:]
-    return _Peeled(head, argv, stripped, assignments, written, unknown)
+        written = rest[0][0]
+        head, unknown = _resolve_head(written, set_names or {})
+        items = rest[1:]
+    return _Peeled(
+        head,
+        [a for a, _ in items],
+        stripped,
+        assignments,
+        written,
+        unknown,
+        [w for _, w in items] if words is not None else [],
+    )
 
 
 def _split_words(value: str) -> list[str]:
@@ -963,9 +1316,15 @@ def _segment_is_inline_eval(head: str, argv: list[str]) -> bool:
 
 
 def _has_substitution(node: Any) -> bool:
-    if node.type in ("command_substitution", "process_substitution"):
-        return True
-    return any(_has_substitution(child) for child in node.children)
+    """Whether the tree holds a command or process substitution. Iterative: a deep tree (a long run of nested
+    `${a:-${b:-…}}`) does not exhaust the stack."""
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        if n.type in ("command_substitution", "process_substitution"):
+            return True
+        stack.extend(n.children)
+    return False
 
 
 def _derive_sinks(node: Any, source: bytes) -> tuple[list[str], list[str]]:
@@ -1116,8 +1475,32 @@ def _changes_shell_state(root: Any) -> bool:
     return False
 
 
+def crontab_reads_input(seg: ExecSegment) -> bool:
+    """`crontab` fed a heredoc, here-string or file on standard input, with no operand but `-` and no option but
+    `-u USER`: it installs the table it reads."""
+    if seg.head != "crontab" or not seg.stdin:
+        return False
+    words = list(seg.argv)
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if w == "-u":
+            i += 2
+            continue
+        if w.startswith("-u") or w in ("-", "--"):
+            i += 1
+            continue
+        return False
+    return True
+
+
 def _derive_pipelines(node: Any, source: bytes, index_by_start: dict[int, int]) -> list[list[int]]:
-    """Each pipeline as the segment indices of its stages, in order."""
+    """Each pipeline as the segment indices of its stages, in order.
+
+    tree-sitter reads `a && b 2>&1 | c` as a pipeline whose first stage is the list `a && b` under the redirect;
+    bash runs `a`, then `b 2>&1 | c`. So a stage that is a list (`&&`, `||`, `;`), bare or under a redirect, writes
+    into the pipe with its last command and reads from it with its first: the pipeline ends at that first command
+    and a new one starts at its last."""
     pipelines: list[list[int]] = []
 
     def walk(n: Any) -> None:
@@ -1126,8 +1509,19 @@ def _derive_pipelines(node: Any, source: bytes, index_by_start: dict[int, int]) 
             for stage in (c for c in n.children if c.is_named):
                 found: list[_RawSegment] = []
                 _collect_commands(stage, source, found)
-                if found and found[0].start in index_by_start:
+                found = [f for f in found if f.start in index_by_start]
+                if not found:
+                    continue
+                last = _list_last(stage)
+                if last is not None and len(found) > 1:
+                    # The last element's own command (not one in a substitution inside it, collected after it).
+                    tail = [f for f in found if f.start >= last.start_byte]
                     stages.append(index_by_start[found[0].start])
+                    if len(stages) >= 2:
+                        pipelines.append(stages)
+                    stages = [index_by_start[tail[0].start]] if tail else []
+                    continue
+                stages.append(index_by_start[found[0].start])
             if len(stages) >= 2:
                 pipelines.append(stages)
         for child in n.children:
@@ -1135,6 +1529,21 @@ def _derive_pipelines(node: Any, source: bytes, index_by_start: dict[int, int]) 
 
     walk(node)
     return pipelines
+
+
+def _list_last(node: Any) -> Any | None:
+    """For a list of commands (`a && b`, `a; b`), bare or under a redirect, its last element (descending into a
+    nested list); None for anything else."""
+    if node.type == "redirected_statement":
+        bodies = [c for c in node.children if c.is_named and not c.type.endswith("_redirect")]
+        if len(bodies) != 1:
+            return None
+        node = bodies[0]
+    if node.type != "list":
+        return None
+    while node.type == "list" and node.named_children:
+        node = node.named_children[-1]
+    return node
 
 
 def _first_head(node: Any, source: bytes) -> str:
@@ -1145,11 +1554,32 @@ def _first_head(node: Any, source: bytes) -> str:
     return _peel(found[0].head, found[0].argv).head
 
 
+#: An interpreter binary named with its version or by another name for the same language: `python3.11`,
+#: `python2.7`, `pypy3`, `nodejs`, `ruby3.2`, `perl5.36`, `php8.2`, `lua5.4`. A version is one major digit
+#: for Python (`python3.11`, not `python311`) and any dotted number for the others.
+_INTERPRETER_NAME = re.compile(
+    r"(?:python|pypy)(?:(?P<py>\d)(?:\.\d+)*)?|(?P<node>nodejs)|(?P<lang>ruby|perl|php|lua)\d+(?:\.\d+)*"
+)
+
+
+def interpreter_family(name: str) -> str:
+    """The head every list names an interpreter by: `python3.11` and `pypy3` → `python3`, `python2.7` →
+    `python2`, `pypy` → `python`, `nodejs` → `node`, `ruby3.2` → `ruby`. Any other name is returned as is."""
+    m = _INTERPRETER_NAME.fullmatch(name)
+    if m is None:
+        return name
+    if m.group("node"):
+        return "node"
+    if m.group("lang"):
+        return m.group("lang")
+    return "python" + (m.group("py") or "")
+
+
 def _basename(token: str) -> str:
-    """``/usr/bin/python3`` → ``python3``. Lowercased."""
+    """``/usr/bin/python3`` → ``python3``. Lowercased; an interpreter by its family (`interpreter_family`)."""
     if not token:
         return ""
-    return os.path.basename(_shell_word(token)).lower()
+    return interpreter_family(os.path.basename(_shell_word(token)).lower())
 
 
 def _unquote(token: str) -> str:

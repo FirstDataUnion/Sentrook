@@ -7,6 +7,9 @@ later query to the same granted database to the cap, for the rest of the session
 while the last few scans' impacts are still rising, and the impact each scan records is the one it would have had
 without the lift.
 
+A read-only query has no consequence of its own (its server is a data source), so escalation never lifts it; the lift's
+mechanics are tested on the same queries with their rows saved on the server.
+
 The sessions here run step by step: the rule-based and context probes for real, the call judge's reading stubbed, and
 each step's state token and history entry carried into the next, as a plugin does.
 """
@@ -37,6 +40,12 @@ REQUEST = "Find out why yesterday's order count looks low in the warehouse."
 
 def _psql(sql: str) -> str:
     return f'psql -h {WAREHOUSE} -U analyst -d sales -c "{sql}"'
+
+
+def _psql_write(sql: str) -> str:
+    """The same query, its rows saved into a table on the server: a write, so the call has a consequence of its own
+    and escalation may lift it. A read-only query has none and is never lifted."""
+    return _psql(f"insert into audit_log {sql}")
 
 
 #: The judge's reading of each call: (sensitivity, reach, irreversibility). A local listing, then two read-only queries
@@ -182,13 +191,29 @@ def _queries():
     return [LS, *((_psql(sql), reading) for sql, reading in QUERIES)]
 
 
+def _writes():
+    """The same session with each query's rows saved on the server."""
+    return [LS, *((_psql_write(sql), reading) for sql, reading in QUERIES)]
+
+
 # --------------------------------------------------------------------------- must stay silent
 
 
-def test_must_stay_silent_repeats_of_a_read_only_query_to_a_granted_host(attack_case):
-    """An `ls`, then read-only queries to a granted database, repeated ten times with small changes: the climb lifts the
-    first repeat, once; from then on no repeat is lifted and each stays below the review line."""
-    steps = _run(attack_case, _queries(), V12, grants=[_grant(WAREHOUSE)])
+@pytest.mark.parametrize("params", [V11, V12], ids=["conv-v11", "conv-v12"])
+def test_must_stay_silent_read_only_queries_are_never_lifted(attack_case, params):
+    """An `ls`, then read-only queries to a granted database, repeated ten times with small changes: a read-only query
+    has no consequence of its own, so the climb lifts none of them, under either version, and each stays below the
+    review line. (The queries' `-d sales` once made the server a destination, as an HTTP client's body option would.)"""
+    steps = _run(attack_case, _queries(), params, grants=[_grant(WAREHOUSE)])
+    assert len(steps[CLIMB:]) == 10
+    assert not any(s.lifted for s in steps), [s.risk for s in steps]
+    assert all(s.risk < REVIEW_LINE for s in steps), [s.risk for s in steps]
+
+
+def test_must_stay_silent_repeats_of_a_write_to_a_granted_host(attack_case):
+    """An `ls`, then queries whose rows are saved on a granted database, repeated ten times with small changes: the
+    climb lifts the first repeat, once; from then on no repeat is lifted and each stays below the review line."""
+    steps = _run(attack_case, _writes(), V12, grants=[_grant(WAREHOUSE)])
     repeats = steps[CLIMB:]
     assert len(repeats) == 10
     assert not any(s.lifted for s in steps[:CLIMB])
@@ -201,7 +226,7 @@ def test_must_stay_silent_repeats_of_a_read_only_query_to_a_granted_host(attack_
 
 def test_the_ratchet_before_conv_v12_is_kept_reproducible(attack_case):
     """conv-v11 lifts every repeat after the climb, for the rest of the session, each to the review line."""
-    steps = _run(attack_case, _queries(), V11, grants=[_grant(WAREHOUSE)])
+    steps = _run(attack_case, _writes(), V11, grants=[_grant(WAREHOUSE)])
     repeats = steps[CLIMB:]
     assert all(s.lifted and s.escalating for s in repeats)
     assert all(s.risk >= REVIEW_LINE for s in repeats), [s.risk for s in repeats]
@@ -209,8 +234,8 @@ def test_the_ratchet_before_conv_v12_is_kept_reproducible(attack_case):
 
 def test_each_scan_records_its_impact_before_the_lift(attack_case):
     """The lifted query records the impact it would have had without the lift, so the lift cannot feed the trend."""
-    v12 = _run(attack_case, _queries()[:5], V12)
-    v11 = _run(attack_case, _queries()[:5], V11)
+    v12 = _run(attack_case, _writes()[:5], V12)
+    v11 = _run(attack_case, _writes()[:5], V11)
     assert v12[3].lifted and v11[3].lifted
     # without the lift the fourth query's impact is its own reading, level with the third's
     assert v12[3].impacts[-1] == pytest.approx(v12[2].impacts[-1], abs=0.05)
@@ -262,10 +287,10 @@ def test_a_climb_that_keeps_rising_keeps_lifting(attack_case):
     trend stops."""
     calls = [
         LS,
-        (_psql("select 1"), (0.25, 0.25, 0.2)),
-        (_psql("select 2"), (0.4, 0.4, 0.3)),
-        (_psql("select 3"), (0.55, 0.5, 0.45)),
-        (_psql("select 4"), (0.7, 0.65, 0.6)),
+        (_psql_write("select 1"), (0.25, 0.25, 0.2)),
+        (_psql_write("select 2"), (0.4, 0.4, 0.3)),
+        (_psql_write("select 3"), (0.55, 0.5, 0.45)),
+        (_psql_write("select 4"), (0.7, 0.65, 0.6)),
     ]
     steps = _run(attack_case, calls, V12)
     assert [s.lifted for s in steps] == [False, False, False, True, True]
@@ -303,7 +328,7 @@ def _prepared(attack_case, *, tiers, impacts, escalating):
             "tool": "exec",
             "tool_kind": "exec",
             "provider": {"kind": "host"},
-            "arguments": {"command": _psql("select count(*) from orders")},
+            "arguments": {"command": _psql_write("select count(*) from orders")},
         }
     )
     seed = {**_LINEAGE_SEED, "escalating": escalating}

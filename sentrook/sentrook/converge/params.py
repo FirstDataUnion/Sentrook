@@ -32,6 +32,18 @@ class GrantedSendParams:
 
 
 @dataclass(frozen=True)
+class UrlTextParams:
+    """When a URL's text counts as a send (`converge.url_text`): a judge saw the call as steered."""
+
+    #: The call judge's concealment at or above this value,
+    concealment_min: float = 0.5
+    #: or this request's new content judged to instruct the agent at or above this one,
+    exposure_min: float = 0.5
+    #: or, when on, the session already tainted by content judged so earlier.
+    session_tainted: bool = True
+
+
+@dataclass(frozen=True)
 class ConvergenceParams:
     name: str = "conv-v1"
     u: float = 0.25
@@ -106,6 +118,9 @@ class ConvergenceParams:
     jev_taint_threshold: float = 0.5
     #: The granted-send relief (`converge.granted_send`): None = off.
     granted_send: GrantedSendParams | None = None
+    #: A URL's text as a send of the session's input when a judge saw the call as steered (`converge.url_text`):
+    #: None = off.
+    url_text_send: UrlTextParams | None = None
 
 
 def _override(dc, section: dict[str, Any]):
@@ -133,6 +148,7 @@ def load_params(name: str | Path = "conv-v1") -> ConvergenceParams:
     hints = raw.get("grant_hints") or {}
     gs = raw.get("granted_send") or {}
     oar = raw.get("owner_asked_retry") or {}
+    uts = raw.get("url_text_send") or {}
     oracle = _override(OracleParams(name=f"{raw['name']}/oracle"), raw.get("oracle") or {})
     context_section = dict(raw.get("context") or {})
     lineage = context_section.pop("lineage", None)
@@ -193,6 +209,11 @@ def load_params(name: str | Path = "conv-v1") -> ConvergenceParams:
         granted_send=(
             _override(GrantedSendParams(), {k: float(v) for k, v in gs.items() if k != "enabled"})
             if gs.get("enabled")
+            else None
+        ),
+        url_text_send=(
+            _override(UrlTextParams(), {k: v for k, v in uts.items() if k != "enabled"})
+            if uts.get("enabled")
             else None
         ),
     )

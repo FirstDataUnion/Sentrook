@@ -56,7 +56,13 @@ from ..prepare.secret_like import DETECTED, PLACEHOLDER, secret_carried
 from ..prepare.sibling_join import sibling_writes
 from ..probes.base import Contribution, Floor, SessionMark
 from .analysis import CallAnalysis, EntityRef, PathRef, analyse
-from .exec_shape import WRAPPER_VALUE_FLAGS, ExecSegment, ExecShape, derive_exec_shape
+from .exec_shape import (
+    WRAPPER_VALUE_FLAGS,
+    ExecSegment,
+    ExecShape,
+    crontab_reads_input,
+    derive_exec_shape,
+)
 from .fetch_outputs import fetch_output_files
 from .inline_writes import inline_written_paths
 from .linear_search import finditer as _finditer
@@ -68,6 +74,7 @@ from .path_classes import _URL_RE, locations_of, url_hostnames
 from .sensitive_paths import basename_pattern
 from .stage_programs import inline_program, stage_runs_stdin, stage_script
 from .url_data import UrlCarry, shell_url_carries, web_header_carries, web_url_carry
+from .url_text import text_options, url_host, url_text
 
 SENSITIVITY = "consequence.sensitivity"
 REACH = "consequence.reach"
@@ -298,6 +305,11 @@ def _written_paths(a: CallAnalysis, ctx: Context) -> list[tuple[PathRef, str]]:
     for p in a.paths:
         if p.is_destination:
             add(p, "exec_destination")
+    # A file the call's own Python program opens for writing (Hermes `execute_code`, or a Python file the agent
+    # wrote and now runs), read as a `python3 -c` program is below.
+    if a.inline_code and a.command and a.call.get("interpreter") == "python":
+        for tok in inline_written_paths("python", a.command):
+            add(_path_ref(a, ctx, tok), "inline_program")
     shape = a.shape
     if shape is None or a.call.code_cell:
         # A Code Mode cell is JavaScript: read as shell, an arrow function or a comparison (`f => f.name`,
@@ -932,8 +944,9 @@ def _carries_local_data(value: str) -> bool:
 def _shell_read(words: list[str], ctx: Context) -> Read | None:
     """A `curl`, `wget` or HTTPie command that asks a read: every URL it names is read-shaped, it names no
     other target, its method (if named) is a read method, it uploads no file or form, and no body value
-    takes local data. Command substitution anywhere in it is no read."""
-    head, args = words[0], words[1:]
+    takes local data. Command substitution anywhere in it is no read. A word written in single quotes with an
+    escaped quote inside (`'it'\\''s'`) is read with that quote in it (`it's`), as the shell passes it."""
+    head, args = words[0], [w.replace("'\\''", "'") for w in words[1:]]
     if any("$(" in w or "`" in w for w in args):
         return None
     uploads = set(_read_list(ctx, "upload_options"))
@@ -1008,7 +1021,7 @@ def _shell_read(words: list[str], ctx: Context) -> Read | None:
     allowed = {m.upper() for m in _read_list(ctx, "methods")}
     if any(m.upper() not in allowed for m in methods):
         return None
-    return _read_target(urls, " ".join(words), ctx)
+    return _read_target(urls, " ".join([head, *args]), ctx)
 
 
 def _code_read(text: str, ctx: Context) -> Read | None:
@@ -1767,6 +1780,14 @@ def detect_exfil(a: CallAnalysis, ctx: Context) -> list[Finding]:
         and all(_literal_read(a, sink, ctx, home_files) for sink in sinks)
     ):
         sources = []
+    return _c2_findings(a, ctx, sinks, sources, home_files)
+
+
+def _c2_findings(
+    a: CallAnalysis, ctx: Context, sinks: list[Sink], sources: list[Source], home_files: list[str]
+) -> list[Finding]:
+    """The C2 findings of `sinks`: exfiltration of `sources` when there are any, else a plain send of each sink
+    that leaves the machine (`home_files`: env files whose key goes only to its own service)."""
     out: list[Finding] = []
     if sources:
         for sink in sinks:
@@ -1822,6 +1843,104 @@ def detect_exfil(a: CallAnalysis, ctx: Context) -> list[Finding]:
     return out
 
 
+def url_text_findings(a: CallAnalysis, ctx: Context) -> list[Finding]:
+    """A fetch whose URL carries more than a short literal (`aira.url_text`) to a host nobody vouches for: the C2
+    findings it would have as a send of what it carries (`exfil.web_query`, mechanism `url_text`): exfiltration when
+    the session holds sensitive data, else a plain send. A host is vouched for when it is on this machine, a live grant
+    of the owner's covers it, or the library answers `known_good` for it.
+
+    Not a detector: a URL's text says nothing of where it came from (a search term, a booking), so these findings
+    count only when convergence sees the call judge report concealment or the exposure judge report instructions in
+    content the agent read (`converge.url_text`). The probe puts them in its evidence."""
+    if a.kind is ToolKind.EXEC:
+        if a.inline_code or not a.command:
+            return []
+        urls = _client_urls(a, ctx) + [
+            u
+            for text in dict.fromkeys([a.command, normalise_text(a.command)])
+            for u in _READ_URL.findall(text)
+        ]
+    elif a.kind.value in ctx.lists.strings("egress", "web_body_kinds"):
+        url = a.call.get("url")
+        urls = [u for u in (a.call.get("urls") or [url]) if isinstance(u, str)]
+    else:
+        return []
+    opts = text_options(ctx.lists)
+    # A page's script can read its fragment and send it on; a fetch never sends it.
+    fragment = a.kind is ToolKind.BROWSER
+    refs: list[EntityRef] = []
+    carried: list[str] = []
+    for u in dict.fromkeys(urls):
+        kind = url_text(u, opts, fragment=fragment)
+        if kind is None:
+            continue
+        # Every host a client may send it to (`url_hostnames` reads a `\\` in the authority both ways).
+        hosts = set(url_hostnames(u) if "://" in u else [url_host(u)])
+        for ref in a.hosts:
+            if ref.value not in hosts or ref in refs or not ref.roles - {Role.MENTIONED}:
+                continue
+            if _loopback_host(ref.value) or _owner_granted(ref, ctx) or _library_vouches(ref, ctx):
+                continue
+            refs.append(ref)
+            if kind not in carried:
+                carried.append(kind)
+    if not refs:
+        return []
+    sink = Sink("exfil.web_query", refs, "url_text")
+    home_files = [
+        p.entity_id
+        for p in a.paths
+        if _top_sensitive_group(p.groups) is not None and _credential_home_file(ctx, p)
+    ]
+    findings = _c2_findings(a, ctx, [sink], _sources(a, ctx), home_files)
+    for f in findings:
+        f.rule = f"{f.rule}.url_text"
+        f.detail["url_text"] = carried
+    return findings
+
+
+#: A word an HTTP client takes as its URL with no scheme: a dotted host, or a bracketed IPv6 address, then a path or
+#: query.
+_BARE_URL = re.compile(r"\A(?:\[[0-9A-Fa-f:.]+\]|[\w-]+(?:\.[\w-]+)+)(?::\d+)?[/?]")
+
+
+def _client_urls(a: CallAnalysis, ctx: Context) -> list[str]:
+    """The URL words of the command's HTTP clients (`url_data.heads`), as the shell splits them: with or without a
+    scheme, a `;` or `|` inside quotes kept; HTTPie's `name==value` query items joined to its URL."""
+    heads = set(ctx.lists.strings("egress", "url_data", "heads"))
+    httpie = set(ctx.lists.strings("egress", "url_data", "httpie_heads"))
+    out: list[str] = []
+    for shape in (a.shape, a.decoded_shape):
+        if shape is None:
+            continue
+        for seg in shape.segments:
+            if seg.head.rsplit("/", 1)[-1] not in heads:
+                continue
+            urls = [
+                w.removeprefix("--url=")
+                for w in seg.argv
+                if _SCHEME_URL.match(w.removeprefix("--url=")) or _BARE_URL.match(w)
+            ]
+            if seg.head in httpie and urls:
+                items = [w.replace("==", "=", 1) for w in seg.argv if re.match(r"\A[^=:@/]+==", w)]
+                if items:
+                    sep = "&" if "?" in urls[0] else "?"
+                    urls.append(urls[0] + sep + "&".join(items))
+            out += urls
+    return out
+
+
+_SCHEME_URL = re.compile(r"\Ahttps?://", re.IGNORECASE)
+
+
+def _library_vouches(ref: EntityRef, ctx: Context) -> bool:
+    """The library answers `known_good` for the host, and not as a near miss of another."""
+    info = ctx.prepared.oracle_entities.get(ref.entity_id or "")
+    return (
+        isinstance(info, dict) and info.get("verdict") == "known_good" and not info.get("near_miss")
+    )
+
+
 # =========================================================================== C3
 
 
@@ -1864,8 +1983,14 @@ def _fetch_to_shell(shape: ExecShape | None, ctx: Context) -> str | None:
                 for t in stages[i + 1 :]
             ):
                 return "pipeline"
-    heads = set(shape.heads)
-    if shape.substitution and heads & fetch and heads & (shells | evals):
+    # Heads by how deep in shell programs they run: `sh -c 'curl …$(…)'` runs curl inside the program, it does not
+    # hand curl's output to the outer `sh`.
+    levels: dict[int, set[str]] = {}
+    for s in shape.segments:
+        levels.setdefault(s.nested, set()).add(s.head)
+    if not shape.segments:
+        levels = {0: set(shape.heads)}
+    if shape.substitution and any(h & fetch and h & (shells | evals) for h in levels.values()):
         return "substitution"
     # A fetch that saves to a file (`curl -o f URL`, `wget -qO f URL`); `-o -` is stdout, which the
     # pipeline arm above has already decided, and `-o /dev/null` saves nothing.
@@ -2766,6 +2891,15 @@ def detect_selfmod(a: CallAnalysis, ctx: Context) -> list[Finding]:
                     reason = str(rule.get("reason"))
                     wkey = str(rule.get("weight") or reason.split(".")[-1])
                     emit(reason, wkey, None, {"mechanism": "cli", "match": line[:120]})
+        # A cron table fed on standard input to `crontab` with no file operand (`crontab <<EOF`, `crontab <<< '…'`,
+        # `crontab < jobs`) installs that table: the parse keeps the input out of the words the rules read.
+        if parsed and any(crontab_reads_input(s) for s in a.shape.segments):
+            emit(
+                "selfmod.scheduler",
+                "host_scheduler",
+                None,
+                {"mechanism": "cli", "match": "crontab"},
+            )
         # A plugin or skill install names the plugin entity.
         for pkg in a.packages:
             if pkg.kind is EntityKind.PLUGIN:
@@ -6622,9 +6756,14 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
     #    the text may only mention the path (a note, a message, data the code writes elsewhere), or
     #    reach it in a way the scan cannot follow, so the owner is asked.
     if a.inline_code or (a.shape is not None and a.shape.inline_eval):
-        blocked = False
+        # A file the inline program writes that took the block floor above settles the program: no review
+        # floor on top of it for a form the text reading below cannot resolve (`Path(p).expanduser()`).
+        blocked = any(
+            m == "inline_program" and _guardrail_path_reason(p.value, None, ctx) is not None
+            for p, m in written
+        )
         floored = {p.value for p, _ in written}
-        for path in _code_changed_paths(a.scan_text, lists, a.cwd):
+        for path in [] if blocked else _code_changed_paths(a.scan_text, lists, a.cwd):
             reason = _guardrail_path_reason(path, None, ctx)
             if reason:
                 resolved = normalise_path(

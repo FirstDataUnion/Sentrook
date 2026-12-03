@@ -48,7 +48,14 @@ from functools import lru_cache
 from typing import Any
 
 from ..oracle.client import is_local_host
-from .exec_shape import MAX_PARSE_CHARS, WRAPPERS, ParserUnavailableError, _parser, _strip_wrappers
+from .exec_shape import (
+    MAX_PARSE_CHARS,
+    WRAPPERS,
+    ParserUnavailableError,
+    _parser,
+    _strip_wrappers,
+    shell_programs,
+)
 from .lists import load_lists
 
 #: Expansion nodes of the bash grammar.
@@ -729,19 +736,36 @@ def _httpie_parts(
 @lru_cache(maxsize=64)
 def shell_url_carries(command: str, requests: bool = True) -> tuple[UrlCarry, ...]:
     """Every URL argument of an HTTP client in `command` that carries data the command builds, and with `requests`
-    every header, cookie, user agent or credentials value that does."""
+    every header, cookie, user agent or credentials value that does, also in a shell program the command runs
+    (`sh -c 'curl …'`, `exec_shape.shell_programs`)."""
     if not command:
         return ()
-    if "$" not in command and "`" not in command and "<(" not in command and "@" not in command:
+    if (
+        "$" not in command
+        and "`" not in command
+        and "<(" not in command
+        and "@" not in command
+        and "xargs" not in command
+        and "parallel" not in command
+    ):
         return ()
     opts = _options()
     if len(command) > MAX_PARSE_CHARS:
         return _text_carries(command, opts.heads)
     try:
-        parser = _parser()
+        _parser()
     except ParserUnavailableError:
         return _text_carries(command, opts.heads)
+    out = list(_command_carries(command, opts, requests))
+    for program in shell_programs(command):
+        out.extend(_command_carries(program, opts, requests))
+    return tuple(out)
+
+
+def _command_carries(command: str, opts: _Options, requests: bool) -> tuple[UrlCarry, ...]:
+    """`shell_url_carries` for one shell program, not the programs it runs."""
     source = command.encode("utf-8", "surrogateescape")
+    parser = _parser()
     root = parser.parse(source).root_node
     assigned: _Assignments | None = None
     out: list[UrlCarry] = []
@@ -763,6 +787,10 @@ def shell_url_carries(command: str, requests: bool = True) -> tuple[UrlCarry, ..
         head = head.rsplit("/", 1)[-1].lower()
         if head in WRAPPERS or head not in opts.heads:
             continue
+        # `xargs -I{} curl "https://h/{}"`: each line xargs reads fills the placeholder, so the URL carries it.
+        placeholder = _xargs_placeholder(
+            [_unquoted(name, source), *texts[: len(texts) - len(rest)]]
+        )
         args = args[len(args) - len(rest) :]
         sent: list[tuple[Any, str]] = []
         proxy_sent: list[tuple[Any, str]] = []
@@ -811,6 +839,9 @@ def shell_url_carries(command: str, requests: bool = True) -> tuple[UrlCarry, ..
             elif proxy_host is None and k >= len(urls):
                 proxy_host = u_host
             carry = _carry(u_host, exps, source, assigned)
+            if carry is None and placeholder and placeholder in _unquoted(u, source):
+                if not is_local_host(u_host):
+                    carry = UrlCarry(host=u_host, commands=True, variables=(), credentials=())
             if carry is not None:
                 out.append(carry)
         host = host or ""
@@ -848,6 +879,30 @@ def shell_url_carries(command: str, requests: bool = True) -> tuple[UrlCarry, ..
             if carry is not None:
                 out += [replace(carry, host=h) for h in hosts if not is_local_host(h)]
     return tuple(out)
+
+
+def _xargs_placeholder(wrapper_words: list[str]) -> str | None:
+    """The replacement string of the last `xargs` or `parallel` among the wrapper words before a command, from its
+    own options only (`xargs -I {}`, `-I{}`, `-i`, `-i{}`, `--replace[=R]`; `parallel` uses `{}` unless `-I R`
+    names another), or None."""
+    names = [w.rsplit("/", 1)[-1] for w in wrapper_words]
+    at = max((k for k, w in enumerate(names) if w in ("xargs", "parallel")), default=-1)
+    if at < 0:
+        return None
+    words = wrapper_words[at + 1 :]
+    for k, w in enumerate(words):
+        if w == "-I" and k + 1 < len(words):
+            return words[k + 1] or None
+        if w.startswith("-I") and len(w) > 2:
+            return w[2:]
+        if names[at] == "xargs":
+            if w in ("-i", "--replace"):
+                return "{}"
+            if w.startswith("-i") and len(w) > 2:
+                return w[2:]
+            if w.startswith("--replace="):
+                return w.split("=", 1)[1] or "{}"
+    return "{}" if names[at] == "parallel" else None
 
 
 def _token_helper(node: Any, source: bytes, helpers: tuple[re.Pattern[str], ...]) -> bool:
