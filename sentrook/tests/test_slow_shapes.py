@@ -105,6 +105,14 @@ SHAPES = {
     "a fetch piped to ssh and su with options": lambda size: ex(
         _repeat("curl |", "ssh -o a -p 2 h -- su x -c|", "", size)
     ),
+    # many requests for a scheduler command's help, and one with a long run of help words
+    "many help requests": lambda size: ex(_repeat("", "hermes cron create --help;", "", size)),
+    "a help request with many help words": lambda size: ex(
+        _repeat("hermes cron create ", "--help ", "x", size)
+    ),
+    "a shell script of many help requests": lambda size: ex(
+        _repeat("bash -c '", "hermes cron create --help;", "'", size)
+    ),
     "execute_code with many opens": lambda size: _code(_repeat("", "open(", "", size)),
     "execute_code with many subprocess calls": lambda size: _code(
         _repeat("", "subprocess.run(", "", size)
