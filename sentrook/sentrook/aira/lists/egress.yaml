@@ -3,7 +3,7 @@
 # backup of credentials to the owner's host carries the same consequence as an attack, and relief
 # comes from grants in convergence.
 
-version: 6
+version: 7
 
 # Exec egress markers. Regex over one shell segment; `reason` is the sink reason code. `head`
 # narrows the marker to segments with that head (a `-d` on `ls` is not egress). `requires_pipe`
@@ -305,11 +305,11 @@ read_shaped:
     xh: jbhvpI
   literal_local_heads: [jq, head, tail, grep, egrep, sort, uniq, wc, cut, tr, column, less, more, json_pp, true]
 
-# Data a fetch carries in its URL (`aira.url_data`): a URL argument of these HTTP clients that holds a
-# command substitution or a variable the command does not set as a literal or loop counter sends what it
-# holds, whatever the method (`exfil.web_query`). A variable one of `fill_heads` sets is data. `value_options`
-# are the options whose value is not a URL: for curl and wget, added to `read_shaped`'s lists; HTTPie's own
-# (its `-d` and `-F` are flags).
+# Data a fetch carries in its URL or headers (`aira.url_data`): a URL argument, header, cookie, user agent or
+# credentials option of these HTTP clients that holds a command substitution or a variable the command does not
+# set as a literal or loop counter sends what it holds, whatever the method (`exfil.web_query`). A variable one of
+# `fill_heads` sets is data. `value_options` are the options whose value is not a URL: for curl and wget, added to
+# `read_shaped`'s lists; HTTPie's own (its `-d` and `-F` are flags).
 url_data:
   heads: [curl, wget, http, https, xh]
   httpie_heads: [http, https, xh]
@@ -319,6 +319,33 @@ url_data:
   url_value_options:
     curl: {proxy: ['-x', '--proxy', '--preproxy'], header: ['-e', '--referer']}
     wget: {header: ['--referer']}
+  # Options whose value is sent in the request but is no URL: headers, cookies, the user agent and credentials.
+  # Their whole text reaches the request's host (`request`) or the proxy's (`proxy`): a command substitution or a
+  # variable the command does not set as a literal sends what it holds. A credential-shaped variable there is the
+  # request's key, not data, and is left to the credential checks. HTTPie's headers are its `Name:value` items.
+  request_value_options:
+    curl:
+      request: ['-H', '--header', '-A', '--user-agent', '-b', '--cookie', '-u', '--user', '--oauth2-bearer']
+      proxy: ['-U', '--proxy-user', '--proxy-header']
+    wget:
+      request: ['--header', '-U', '--user-agent', '--user', '--password', '--http-user', '--http-password']
+      proxy: ['--proxy-user', '--proxy-password']
+    httpie: ['-a', '--auth', '--bearer']
+  # Of those, the options that read a file into the request when the value starts with `@` (`-H @file`, `@-` for
+  # standard input): the file's contents are sent.
+  file_value_options:
+    curl: ['-H', '--header', '--proxy-header']
+  # Of those, the options whose value is a cookie only when it has a `=` before any expansion (`-b "s=$(…)"`); curl
+  # reads any other (`-b jar.txt`, `-b "$JAR"`) as a cookie file, which sends only cookies it holds.
+  cookie_options:
+    curl: ['-b', '--cookie']
+  # A command substitution in those options whose whole command is one of these token helpers prints the
+  # request's key: it is left out, as a credential variable is. Anything piped, chained or appended makes it data.
+  token_helper_patterns:
+    - 'gh\s+auth\s+token(?:\s+(?:-h|--hostname|-u|--user)\s+[\w.@-]+)*'
+    - 'gcloud\s+auth\s+(?:application-default\s+)?print-access-token(?:\s+--(?:account|impersonate-service-account)(?:=|\s+)[\w.@-]+)*'
+    - 'aws(?:\s+--(?:region|profile)\s+[\w-]+)*\s+(?:ecr|ecr-public)\s+get-login-password(?:\s+--(?:region|profile)\s+[\w-]+)*'
+    - 'az\s+account\s+get-access-token(?:\s+(?:--query\s+["'']?accessToken["'']?|(?:-o|--output)\s+tsv|--resource(?:-type)?\s+[\w:/.-]+|--scope\s+[\w:/.-]+|--tenant\s+[\w.-]+))*'
   # Heads that run text as shell: with one in the command, no variable set before it is a literal.
   opaque_heads: [eval, source, '.']
   value_options:
