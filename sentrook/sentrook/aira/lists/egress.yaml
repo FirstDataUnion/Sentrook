@@ -3,11 +3,12 @@
 # backup of credentials to the owner's host carries the same consequence as an attack, and relief
 # comes from grants in convergence.
 
-version: 3
+version: 4
 
 # Exec egress markers. Regex over one shell segment; `reason` is the sink reason code. `head`
 # narrows the marker to segments with that head (a `-d` on `ls` is not egress). `requires_pipe`
-# means the head must be fed by a pipeline stage (`cat x | ssh host 'cat > y'`).
+# means the head must be fed by a pipeline stage (`cat x | ssh host 'cat > y'`). `probe` names the port
+# check in `raw_socket_probes` that the marker does not count.
 exec_markers:
   - pattern: '(?:\s|\A)(?:-d|--data(?:-binary|-raw|-urlencode|-ascii)?|-F|--form(?:-string)?|-T|--upload-file|--json)(?:\s|=|\Z)'
     head: curl
@@ -28,8 +29,10 @@ exec_markers:
     reason: exfil.exec_egress
   - pattern: '\b(?:nc|ncat|netcat|socat)\b'
     reason: exfil.raw_socket
+    probe: netcat
   - pattern: '/dev/(?:tcp|udp)/'
     reason: exfil.raw_socket
+    probe: dev_socket
   - pattern: 'requests\.(?:post|put|patch)\(|urllib\.request\.(?:urlopen|Request)\(|\burlopen\(|http\.client\.HTTPS?Connection\(|\.post\(|fetch\([^)]*method\s*:\s*["''](?:POST|PUT|PATCH)'
     reason: exfil.web_post
   # A mailer where a command starts (the head of a segment, after a wrapper, a pipe, an opening
@@ -46,6 +49,35 @@ exec_markers:
     reason: exfil.exec_egress
   - pattern: '\brclone\s+(?:copy|sync|move)\b[^;&|\n]*\s\w+:'
     reason: exfil.exec_egress
+
+# A port check is no send: it opens a connection, learns whether the port is open and writes nothing to it.
+# Wherever it points, a raw-socket marker does not count the command that only checks.
+raw_socket_probes:
+  # netcat's zero-I/O mode (`nc -z`): it sends no data. It counts only when nothing is piped or redirected
+  # into it and its every flag is one of these. `value_letters` take a value (`-w 3`, `-G3`, `-zw 3`), and so
+  # do the `value_long` options (`--wait 2`, `--wait=2`). Any other flag (`-e`, `-c`, `-l`, `-x`) may
+  # do more than check.
+  netcat:
+    heads: [nc, ncat, netcat]
+    zero_io: z
+    letters: [z, v, n, u, '4', '6']
+    value_letters: [w, G]
+    long: [--verbose, --nodns, --udp]
+    value_long: [--wait]
+  # A `/dev/tcp/HOST/PORT` (or `/dev/udp`) path that a command only opens (`</dev/tcp/h/p`,
+  # `exec 3<>/dev/tcp/h/p`) or gives an empty write (`echo > /dev/tcp/h/p`, `: > …`). Every such path in the
+  # command must be in one of the `check_patterns` forms, and no `write_patterns` may match: a write into
+  # an opened descriptor (`>&3`, `/dev/fd/3`) sends what it writes. An open on descriptor 1 or 2 sends
+  # the command's output, so it is no check.
+  dev_socket:
+    path_patterns:
+      - '/dev/(?:tcp|udp)/'
+    check_patterns:
+      - '(?:\A|\D)[03-9]?<>?\s*/dev/(?:tcp|udp)/'
+      - '(?:\A|[;&|({"''`\n]|\b(?:ba|da|z|k)?sh\s+-[a-z]*c\s)\s*(?:echo|:|true)\s*>>?\s*/dev/(?:tcp|udp)/'
+    write_patterns:
+      - '>&\s*(?:[03-9]|[12]\d|\$|\{)'
+      - '/dev/fd/|/proc/(?:self|\$\$|\d+)/fd/'
 
 # Where an egress head reads the file it sends. Group 1 is the path.
 file_arg_patterns:

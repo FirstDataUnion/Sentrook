@@ -420,6 +420,70 @@ def _in_pipeline_tail(shape: ExecShape, index: int) -> bool:
     return any(index in p[1:] for p in shape.pipelines)
 
 
+def netcat_check(words: Sequence[str], *, fed: bool, lists: Lists) -> bool:
+    """Whether `words` (a command's head and arguments) is a netcat port check (`nc -z`): zero-I/O mode, every
+    flag one `raw_socket_probes.netcat` lists, and nothing fed into it (`fed`: piped or redirected)."""
+    conf = ("egress", "raw_socket_probes", "netcat")
+    if fed or not words or words[0] not in lists.strings(*conf, "heads"):
+        return False
+    letters = set(lists.strings(*conf, "letters"))
+    value_letters = set(lists.strings(*conf, "value_letters"))
+    long = set(lists.strings(*conf, "long"))
+    value_long = set(lists.strings(*conf, "value_long"))
+    zero_io = str(lists.get(*conf, "zero_io", default="z"))
+    seen_zero_io = False
+    takes_value = False
+    for word in words[1:]:
+        if takes_value:
+            takes_value = False
+        elif word.startswith("--") and len(word) > 2:
+            name, eq, _value = word.partition("=")
+            if name in value_long:
+                takes_value = not eq
+            elif name not in long or eq:
+                return False
+        elif word.startswith("-") and len(word) > 1:
+            for i, letter in enumerate(word[1:]):
+                if letter in value_letters:
+                    takes_value = (
+                        i == len(word) - 2
+                    )  # the value is the next word unless it follows here
+                    break
+                if letter not in letters:
+                    return False
+                seen_zero_io = seen_zero_io or letter == zero_io
+    return seen_zero_io
+
+
+def dev_socket_check(text: str, whole: str, *, lists: Lists) -> bool:
+    """Whether `text` (one command's words, or the whole command when it could not be parsed) only checks a
+    port through `/dev/tcp` or `/dev/udp`: every such path in it is opened or given an empty write
+    (`raw_socket_probes.dev_socket.check_patterns`), and neither it nor `whole` (the call's text) writes into
+    a descriptor (`write_patterns`)."""
+    conf = ("egress", "raw_socket_probes", "dev_socket")
+    paths = lists.patterns(*conf, "path_patterns")
+    checks = lists.patterns(*conf, "check_patterns")
+    if not paths or not checks:
+        return False
+    if any(_found(rx, t) for rx in lists.patterns(*conf, "write_patterns") for t in (text, whole)):
+        return False
+    ends = {m.end() for rx in paths for m in _finditer(rx, text)}
+    checked = {m.end() for rx in checks for m in _finditer(rx, text)}
+    return bool(ends) and ends <= checked
+
+
+def _only_checks(
+    probe: str, seg_text: str, words: list[str] | None, fed: bool, a: CallAnalysis, ctx: Context
+) -> bool:
+    """Whether the command a raw-socket marker matched in is the port check `probe` names
+    (`raw_socket_probes`): no send, wherever it points."""
+    if probe == "netcat":
+        return words is not None and netcat_check(words, fed=fed, lists=ctx.lists)
+    if probe == "dev_socket":
+        return dev_socket_check(seg_text, a.scan_text, lists=ctx.lists)
+    return False
+
+
 def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
     if a.code_reach is not None and not a.code_reach.network:
         # A program that reaches no network sink: a URL or a quoted `curl -X POST …` in its strings is
@@ -436,7 +500,11 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
     hits: dict[str, list[tuple[str | None, list[str] | None, str]]] = {}
 
     def consider(
-        seg_text: str, head: str | None, index: int | None, words: list[str] | None = None
+        seg_text: str,
+        head: str | None,
+        index: int | None,
+        words: list[str] | None = None,
+        stdin: bool = False,
     ) -> None:
         for rule in rules:
             want_head = rule.get("head")
@@ -453,8 +521,11 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
                     continue
             if not _found(rule.regex, seg_text):
                 continue
-            reason = str(rule.get("reason", "exfil.exec_egress"))
             fed = shape is not None and index is not None and _in_pipeline_tail(shape, index)
+            probe = rule.get("probe")
+            if probe and _only_checks(str(probe), seg_text, words, fed or stdin, a, ctx):
+                continue
+            reason = str(rule.get("reason", "exfil.exec_egress"))
             hits.setdefault(reason, []).append((head, None if fed else words, seg_text))
             if reason in seen:
                 continue
@@ -464,10 +535,12 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
 
     if shape is not None and shape.parse_ok and shape.segments:
         for i, seg in enumerate(shape.segments):
-            consider(" ".join([seg.head, *seg.argv]), seg.head, i, [seg.head, *seg.argv])
+            words = [seg.head, *seg.argv]
+            consider(" ".join(words), seg.head, i, words, seg.stdin)
         if a.decoded_shape is not None and a.decoded_shape.segments:
             for i, seg in enumerate(a.decoded_shape.segments):
-                consider(" ".join([seg.head, *seg.argv]), seg.head, i, [seg.head, *seg.argv])
+                words = [seg.head, *seg.argv]
+                consider(" ".join(words), seg.head, i, words, seg.stdin)
     else:
         for line in a.segment_texts():
             consider(line, None, None)
