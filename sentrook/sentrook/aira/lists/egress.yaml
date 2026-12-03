@@ -71,7 +71,9 @@ web_body_methods:
 read_shaped:
   # A regex over the URL path (no query string or fragment). `graphql: true` also needs the body to
   # ask a query (`query_patterns`). `statement: true` also needs the body to carry a database statement
-  # that reads (`statement_read_patterns`) and no write verb anywhere in it (`statement_write_patterns`).
+  # that reads: every value under a statement key (`statement_value_patterns`) is a JSON string, each of its
+  # `;`-separated statements starts with a read verb (`statement_read_verb_patterns`), and no write verb of
+  # `statement_write_patterns` appears in it or anywhere in the body.
   # The Notion entries are covered by the generic suffixes too; they are named so that narrowing a
   # suffix cannot drop them.
   paths:
@@ -111,19 +113,26 @@ read_shaped:
     - '["'']type["'']\s*:\s*["''](?:insert|update|delete|run_sql|bulk|(?:create|drop|track|untrack|set|add|replace|reload|clear)_\w+)'
     - '\bx-(?:http-)?method(?:-override)?["'']?\s*:'
     - '\b_method\b'
+    # Superset SQL Lab asked to save the result as a new table (CREATE TABLE AS).
+    - '["'']?\bselect_as_cta["'']?\s*[:=]\s*(?!["'']?(?:false|null|0)\b)[^\s,}]'
   # A body that carries a database statement (SQL, InfluxQL, Cypher) under a statement key. Such a body
   # reads only when the statement starts with a read verb and no verb in `statement_write_patterns`
   # appears anywhere in it.
   statement_key_patterns:
     - '["'']?\b(?:sql|statement|stmt|cypher|command)["'']?\s*[:=]'
     - '["'']?\bq["'']?\s*[:=]\s*(?:["'']\s*)?(?:select|show|with|explain|describe|delete|drop|alter|create|grant|revoke|insert|update|kill|match)\b'
-  # A statement that reads, under the key a BI tool sends it in (Metabase `native.query`, Superset `sql`,
-  # Redash `query`): it starts `SELECT`, `WITH`, `SHOW` or `EXPLAIN`.
-  statement_read_patterns:
-    - '["'']?\b(?:query|sql|statement|stmt)["'']?\s*[:=]\s*["'']\s*\(?\s*(?:select|with|show|explain)\b'
+  # Where a BI tool's statement starts: the key it sends it under (Metabase `native.query`, Superset `sql`,
+  # Redash `query`), up to the value.
+  statement_value_patterns:
+    - '["'']?\b(?:query|sql|statement|stmt)["'']?\s*[:=]\s*'
+  # How a statement that reads starts: `SELECT`, `WITH`, `SHOW` or `EXPLAIN`.
+  statement_read_verb_patterns:
+    - '\A\s*\(*\s*(?:select|with|show|explain)\b'
   statement_write_patterns:
     - '["'']?\b(?:sql|statement|stmt|cypher|command)["'']?\s*[:=]\s*(?:["'']\s*)?(?!(?:select|show|explain|describe|desc|match|with)\b)\w'
-    - '\b(?:insert|update|upsert|delete|detach|remove|merge|replace|truncate|drop|alter|create|grant|revoke|rename|copy|call|into|set|load|attach|kill|vacuum|reindex|cluster|program)\b'
+    - '\b(?:insert|update|upsert|delete|detach|remove|merge|replace|truncate|drop|alter|create|grant|revoke|rename|copy|call|into|set|load|attach|kill|vacuum|reindex|cluster|program|execute)\b'
+    # A function with a side effect, called from a SELECT.
+    - '\b(?:setval|nextval|pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|pg_switch_wal|pg_promote|pg_notify|pg_advisory(?:_xact)?_lock\w*|pg_create_\w+_slot|pg_drop_replication_slot|pg_file_write|set_config|lo_(?:import|export|unlink|create|put)|dblink(?:_exec|_send_query)?)\s*\('
   # Code that sends with a method other than POST or GET.
   write_method_patterns:
     - '\.(?:put|patch|delete)\s*\('

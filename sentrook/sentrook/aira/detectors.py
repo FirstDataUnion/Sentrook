@@ -505,6 +505,11 @@ _PLAIN_STRING = re.compile(r"""[rRbBuU]{0,2}(["'])(?!\s*https?://)[^"'{}$\n]*\1\
 _NAME_ARG = re.compile(r"([A-Za-z_$][\w$]*)\s*[,)]")
 _HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "QUERY"})
 _JSON_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
+#: A JSON escape of a control character or a slash (`\n`, `\t`), and what it stands for.
+_JSON_CONTROL = re.compile(r"\\([ntrfb/])")
+_JSON_CONTROLS = {"n": "\n", "t": "\t", "r": "\r", "f": "\f", "b": "\b", "/": "/"}
+#: A JSON string literal, quotes included.
+_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"', re.DOTALL)
 #: A host name as written, nothing computed in it.
 _PLAIN_HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
 #: An assignment in code, or a loop or `with` binding: the name, then what it is set to.
@@ -547,8 +552,10 @@ def _url_host(url: str) -> str:
 
 
 def _unescaped(body: str) -> str:
-    """`body` with JSON and URL escapes undone (`a`, `\"`, `%61`), so a keyword cannot hide in them."""
+    """`body` with JSON and URL escapes undone (`a`, `\"`, `\n`, `%61`), so a keyword cannot hide in them
+    (in `\nDELETE` no word starts at `DELETE` until the line break is undone)."""
     text = _JSON_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), body).replace('\\"', '"')
+    text = _JSON_CONTROL.sub(lambda m: _JSON_CONTROLS[m.group(1)], text)
     return unquote_plus(unquote_plus(text))
 
 
@@ -844,10 +851,37 @@ def _body_verdict(text: str, ctx: Context) -> BodyVerdict:
         for t, w in zip(texts, stated_writes, strict=True)
     )
     query = any(_found_any(_read_patterns(ctx, "query_patterns"), t) for t in texts)
-    statement = not any(stated_writes) and any(
-        _found_any(_read_patterns(ctx, "statement_read_patterns"), t) for t in texts
-    )
+    statement = not any(stated_writes) and _reads_statements(text, ctx)
     return BodyVerdict(writes, query, statement)
+
+
+def _reads_statements(text: str, ctx: Context) -> bool:
+    """`text` carries at least one database statement under a statement key, and every value under such a key is a
+    JSON string whose `;`-separated statements each start with a read verb and hold no write verb. A value that is
+    no JSON string (a list, an object, a form field) is not read, so nothing beside it is vouched for. Each key is
+    looked for after the end of the last value read, so the check is linear in the length of `text`."""
+    keys = _read_patterns(ctx, "statement_value_patterns")
+    verbs = _read_patterns(ctx, "statement_read_verb_patterns")
+    writes = _read_patterns(ctx, "statement_write_patterns")
+    found = False
+    for rx in keys:
+        pos = 0
+        while (m := _search(rx, text, pos)) is not None:
+            value = _JSON_STRING.match(text, m.end())
+            if value is None:
+                return False
+            try:
+                statement = json.loads(value.group(0))
+            except ValueError:
+                return False
+            if _found_any(writes, statement):
+                return False
+            for part in statement.split(";"):
+                if part.strip() and not _found_any(verbs, part):
+                    return False
+            found = True
+            pos = value.end()
+    return found
 
 
 def _as_path(target: str) -> str:

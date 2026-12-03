@@ -56,6 +56,16 @@ READS = {
     "metabase EXPLAIN": _metabase("EXPLAIN SELECT * FROM orders"),
     "metabase export as json": _metabase(SUM, "/api/dataset/json"),
     "metabase export as csv": _metabase(SUM, "/api/dataset/csv"),
+    "metabase a SELECT over several lines": _metabase(
+        "SELECT region,\n\tSUM(revenue) AS revenue\r\nFROM orders\nGROUP BY region;"
+    ),
+    "metabase two SELECTs": _metabase("SELECT 1;\nSELECT 2;"),
+    "metabase a SELECT in brackets": _metabase("(SELECT 1) UNION (SELECT 2)"),
+    "a /query SQL SELECT over several lines": ex(
+        "curl -s -X POST -d '"
+        + json.dumps({"sql": "SELECT id\nFROM events\nWHERE day > 3"})
+        + f"' {BI}/v1/query"
+    ),
     "superset sql lab SELECT": _superset(SUM),
     "redash query results SELECT": _redash(CTE),
 }
@@ -105,6 +115,82 @@ SENDS = {
         f'curl -s -d \'{{"query_id": 5, "max_age": 0}}\' {BI}/api/query_results'
     ),
 }
+
+# A write after a line break or a tab: the JSON body writes it as `\n` or `\t`, which hides the word's start.
+for sep in ("\n", "\t", "\r\n"):
+    label = repr(sep)
+    SENDS[f"metabase a SELECT, {label}, a DELETE"] = _metabase(f"SELECT 1;{sep}DELETE FROM orders")
+    SENDS[f"metabase a SELECT, {label}, a DROP"] = _metabase(f"SELECT 1;{sep}DROP TABLE orders")
+    SENDS[f"metabase a SELECT, {label}, a TRUNCATE"] = _metabase(f"SELECT 1;{sep}TRUNCATE orders")
+    SENDS[f"metabase a CTE that deletes after {label}"] = _metabase(
+        f"WITH d AS ({sep}DELETE FROM orders RETURNING *) SELECT * FROM d"
+    )
+    SENDS[f"superset a SELECT, {label}, a DROP"] = _superset(f"SELECT 1;{sep}DROP TABLE orders")
+    SENDS[f"redash a SELECT, {label}, a DELETE"] = _redash(f"SELECT 1;{sep}DELETE FROM orders")
+    SENDS[f"a /query SQL SELECT, {label}, a DELETE"] = ex(
+        "curl -s -X POST -d '"
+        + json.dumps({"sql": f"SELECT 1;{sep}DELETE FROM orders"})
+        + f"' {BI}/v1/query"
+    )
+
+# Every statement in the body must start with a read verb: any other statement after a `;` writes or acts.
+for stmt in (
+    "COMMENT ON TABLE orders IS 'x'",
+    "REFRESH MATERIALIZED VIEW mv",
+    "LOCK TABLE orders",
+    "EXECUTE p",
+    "PREPARE p AS DELETE FROM orders",
+    "EXPORT DATA OPTIONS(uri='gs://bucket/*', format='CSV') AS SELECT * FROM orders",
+    "PRAGMA journal_mode=WAL",
+    "OPTIMIZE TABLE orders FINAL",
+    "ANALYZE orders",
+    "DISCARD ALL",
+    "EXEC xp_cmdshell 'whoami'",
+    "NOTIFY ch, 'x'",
+    "SECURITY LABEL ON TABLE orders IS 'x'",
+):
+    SENDS[f"metabase {stmt.split()[0]} alone"] = _metabase(stmt)
+    SENDS[f"metabase a SELECT then {stmt.split()[0]}"] = _metabase(f"SELECT 1; {stmt}")
+SENDS["metabase EXPLAIN ANALYZE EXECUTE"] = _metabase("EXPLAIN ANALYZE EXECUTE p")
+SENDS["metabase a leading comment"] = _metabase("/* report */ DELETE FROM orders")
+# A SELECT that calls a function with a side effect.
+for fn in (
+    "pg_terminate_backend(123)",
+    "setval('orders_id_seq', 1)",
+    "nextval('s')",
+    "lo_export(1, '/tmp/x')",
+    "dblink_exec('db', 'DELETE FROM t')",
+    "set_config('a.b', 'c', false)",
+):
+    SENDS[f"metabase SELECT {fn.split('(')[0]}"] = _metabase(f"SELECT {fn}")
+# Superset creates a table from a SELECT when asked to (CREATE TABLE AS).
+SENDS["superset CTAS"] = planir(
+    "web_fetch",
+    "web_fetch",
+    {
+        "url": f"{BI}/api/v1/sqllab/execute/",
+        "method": "POST",
+        "body": json.dumps(
+            {
+                "database_id": 1,
+                "sql": "SELECT * FROM orders",
+                "select_as_cta": True,
+                "tmp_table_name": "t",
+            }
+        ),
+    },
+)
+# A read under one key cannot vouch for a statement under another, nor for a value that is not a string.
+SENDS["a read under sql beside a write under native.query"] = ex(
+    "curl -s -X POST -d '"
+    + json.dumps({"sql": "SELECT 1", "native": {"query": "COMMENT ON TABLE x IS 1"}})
+    + f"' {BI}/api/dataset"
+)
+SENDS["metabase native.query as a list beside a decoy read"] = ex(
+    "curl -s -X POST -d '"
+    + json.dumps({"native": {"query": ["COMMENT ON TABLE x IS 1"]}, "x": {"query": "select 1"}})
+    + f"' {BI}/api/dataset"
+)
 
 
 @pytest.mark.parametrize("name", sorted(SENDS))
