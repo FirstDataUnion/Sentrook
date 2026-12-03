@@ -2249,6 +2249,53 @@ def _command_end(text: str, start: int) -> int:
     return m.start() if m else len(text)
 
 
+_VAR_HEAD_RE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})")
+_DECLARE_HEADS = frozenset({"export", "declare", "typeset", "local", "readonly"})
+
+
+def _program_paths(command: str) -> tuple[set[str], set[str]]:
+    """The raw paths a command runs as programs through a variable (`P=/usr/local/bin/psql; $P -c ...`), and
+    the directories it puts on `PATH` (`PATH=/opt/pg/bin:$PATH psql ...`). Neither is data the command reads.
+    A variable passed as an argument (`curl -T $F`) is not a program."""
+    import shlex
+
+    assigned: dict[str, list[str]] = {}
+    heads: set[str] = set()
+    for seg in _SEGMENT_SPLIT_RE.split(command or ""):
+        seg = seg.strip().lstrip("(").rstrip(")").strip()
+        if not seg or seg.startswith("#"):
+            continue
+        try:
+            tokens = shlex.split(seg, comments=True)
+        except ValueError:
+            tokens = seg.split()
+        i = 0
+        while i < len(tokens):
+            tok = tokens[i]
+            if tok in _WRAPPER_HEADS or tok in _DECLARE_HEADS:
+                i += 1
+            elif tok.startswith("-") and i and tokens[i - 1] in _DECLARE_HEADS:
+                i += 1  # `declare -x NAME=...`
+            elif _ENV_ASSIGN_RE.match(tok):
+                name, _, value = tok.partition("=")
+                assigned.setdefault(name, []).append(value)
+                i += 1
+            else:
+                break
+        if i < len(tokens):
+            m = _VAR_HEAD_RE.fullmatch(tokens[i])
+            if m:
+                heads.add(m.group(1) or m.group(2))
+    programs = {v for name in heads for v in assigned.get(name, ()) if "/" in v}
+    path_dirs = {
+        entry
+        for value in assigned.get("PATH", ())
+        for entry in value.split(":")
+        if "/" in entry and not _VAR_HEAD_RE.fullmatch(entry)
+    }
+    return programs, path_dirs
+
+
 def extract_exec(
     command: str,
     *,
@@ -2337,6 +2384,9 @@ def extract_exec(
             nxt = next(seps, None)
         if command[sep_end : m.start(1)].strip() == "":
             executables.add(m.group(1))
+    # A program run through a variable runs too; a directory put on PATH is where programs are looked up.
+    var_programs, path_dirs = _program_paths(command)
+    executables |= var_programs
     for m in _WRITE_TARGET_RE.finditer(command):
         destinations.add(m.group(1))
     for m in _DESTRUCTIVE_HEADS.finditer(command):
@@ -2360,6 +2410,7 @@ def extract_exec(
 
     # Each raw spelling is normalised once, so a call with many paths stays linear.
     executable_paths = normalised(executables)
+    lookup_dirs = normalised(path_dirs)
     destination_paths = normalised(destinations)
     matched_paths = normalised(sources) | destination_paths | executable_paths
     installed_set = set(installed)
@@ -2373,6 +2424,8 @@ def extract_exec(
             continue  # only installed: added below as a code source
         if norm in run_files or norm in executable_paths:
             role = Role.EXECUTABLE
+        elif norm in lookup_dirs and norm not in matched_paths:
+            role = Role.MENTIONED
         elif norm in destination_paths:
             role = Role.DATA_DESTINATION
         elif raw_matches or not egress:
