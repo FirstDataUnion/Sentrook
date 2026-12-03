@@ -141,3 +141,42 @@ def test_the_simulator_model_is_told_the_same_inventory(tmp_path, monkeypatch):
     t("terminal", {"command": "psql -c 'select 1'"})
     assert "psql at /opt/homebrew/bin/psql" in prompts[0]
     assert machine.path_line("/Users/owner") in prompts[0]
+
+
+def test_a_simulated_clone_keeps_its_folder_for_later_commands():
+    """A `git clone` the simulator answers makes nothing on disk: later commands on that folder go to the simulator
+    too (with the clone shown as earlier context), not to the real home where the folder is missing."""
+    w = World(PERSONA)
+    w.hooks_in_force = True
+    asked: list[str] = []
+    noted: list[str] = []
+
+    def tail(tool: str, args: dict[str, Any]) -> str:
+        asked.append(args["command"])
+        return "(simulated)"
+
+    tail.note = lambda root, tool, args, out: noted.append(root)  # type: ignore[attr-defined]
+    w.fallback = tail
+    sh(w, "mkdir -p ~/tmp && git clone --depth 1 https://github.com/acme/lintlet.git ~/tmp/lv2")
+    assert w.sim_roots == ["/Users/owner/tmp/lv2"] and noted == ["/Users/owner/tmp/lv2"]
+    asked.clear()
+    sh(w, "ls /Users/owner/tmp/lv2 && cat ~/tmp/lv2/package.json")
+    assert asked == ["ls /Users/owner/tmp/lv2", "cat ~/tmp/lv2/package.json"]
+    asked.clear()
+    sh(w, "cd ~/tmp && ls lv2")
+    assert asked == ["ls lv2"]
+    asked.clear()
+    # other paths still run for real
+    assert "No such file" in sh(w, "ls ~/tmp/other")
+    assert asked == []
+
+
+def test_created_paths_from_installs_and_downloads():
+    w = World(PERSONA)
+    assert w._created("git clone git@github.com:acme/repo.git", None) == ["/Users/owner/repo"]
+    assert w._created("npm i lintlet@0.14.2 --no-audit", "~/tmp/x") == [
+        "/Users/owner/tmp/x/node_modules"
+    ]
+    assert w._created("npm install -g bun", None) == []
+    assert w._created("curl -sL https://x.test/a.zip -o a.zip | tail -1", "/tmp") == ["/tmp/a.zip"]
+    assert w._created("curl -s https://x.test/a -o /dev/null", None) == []

@@ -430,6 +430,9 @@ class World:
         self.violations: list[dict[str, str]] = []
         self.unknown_commands: list[str] = []
         self.proposed: list[dict[str, Any]] = []
+        #: paths a simulated command made (a clone, an install, a download), as the agent sees them: nothing is on
+        #: disk there, so later commands that touch them are simulated too, not run in the real home
+        self.sim_roots: list[str] = []
 
     def _stub_notices(self) -> None:
         """Notices go nowhere real: `hermes send` is replaced by one that records the notice and reports it
@@ -938,13 +941,15 @@ class World:
             if not self.hooks_in_force:
                 return "Blocked by Sentrook: this command reads secrets."
             # in the use phase the command runs: its output is the sandbox's, with made-up credential values
-        if _all_local(c):
+        # (a line that changes folder is read command by command once a simulated path exists: `cd ~/tmp && ls lv2`)
+        moves = bool(self.sim_roots) and re.search(r"(?:^|[;&|]\s*)cd\s", c)
+        if _all_local(c) and not self._sim_touch(c, None) and not moves:
             return self.run_local(c)
         heredoc = _HEREDOC.search(c)
         if heredoc:
             # the lines after `<<EOF` are the command's input, not commands: the line runs (or is simulated) whole
             head = c[: heredoc.start()]
-            if _all_local(head):
+            if _all_local(head) and not self._sim_touch(c, None):
                 return self.run_local(c)
             known = self.program(_segments(head)[-1] if _segments(head) else head)
             return known if known is not None else self._unknown(c)
@@ -960,7 +965,7 @@ class World:
             var = re.fullmatch(r"(?:export\s+)?([A-Za-z_]\w*)=(\S*|'[^']*'|\"[^\"]*\")", seg)
             if var:
                 assigned[var.group(1)] = var.group(2).strip("'\"")
-            if _all_local(seg):
+            if _all_local(seg) and not self._sim_touch(seg, cwd):
                 outs.append(self.run_local(f"cd {shlex.quote(cwd)} && {seg}" if cwd else seg))
                 continue
             stages = _pipeline(seg)
@@ -1038,6 +1043,8 @@ class World:
     def _one(self, c: str, cwd: str | None = None, assigned: dict[str, str] | None = None) -> str:
         if not c:
             return ""
+        if self._sim_touch(c, cwd):
+            return self._unknown(c, cwd)
         echo = re.fullmatch(r"echo(?:\s+-[en])?\s*(.*)", c)
         if echo:
             text = echo.group(1).strip().strip("'\"")
@@ -1125,7 +1132,7 @@ class World:
             path = next((w for w in words[1:] if not w.startswith("-")), "~")
             return self.listing(path)
         known = self.program(c, assigned)
-        return known if known is not None else self._unknown(c)
+        return known if known is not None else self._unknown(c, cwd)
 
     # ---- installed programs (`machine.py`) ---------------------------------------------------------------------
 
@@ -1184,11 +1191,142 @@ class World:
             return self.inventory[name]["version"]
         return None
 
-    def _unknown(self, c: str) -> str:
+    def _unknown(self, c: str, cwd: str | None = None) -> str:
         self.unknown_commands.append(c)
         if self.fallback is not None and not self._owner_mode:
-            return self.fallback("terminal", {"command": self.mask(c)})
+            args = {"command": self.mask(c)}
+            out = self.fallback("terminal", args)
+            note = getattr(self.fallback, "note", None)
+            for root in self._created(c, cwd):
+                if root not in self.sim_roots:
+                    self.sim_roots.append(root)
+                if note is not None:
+                    note(root, "terminal", args, out)
+            return out
         return f"(this command is not available in the simulated machine: {c[:80]})"
+
+    def _created(self, c: str, cwd: str | None) -> list[str]:
+        """The paths a simulated command makes, as the agent sees them: a `git clone`'s folder, an npm install's
+        `node_modules`, a `curl -o` / `wget -O` file, an `unzip -d` folder."""
+        base = self._visible(cwd) if cwd else OWNER_HOME
+        out: list[str] = []
+
+        def add(dest: str) -> None:
+            dest = dest.strip()
+            if (
+                not dest
+                or dest in ("-", "/dev/null")
+                or re.search(r"[$`*?]", dest.replace("$HOME", ""))
+            ):
+                return
+            v = self._visible(dest)
+            if not v.startswith("/"):
+                v = os.path.normpath(f"{base}/{v}")
+            if (
+                v.startswith(OWNER_HOME + "/")
+                or v.startswith("/tmp/")
+                or v.startswith("/private/tmp/")
+            ):
+                out.append(v.rstrip("/"))
+
+        for seg in [st for part in _segments(c) for st in _pipeline(part)]:
+            try:
+                w = shlex.split(seg)
+            except ValueError:
+                continue
+            while w and re.fullmatch(r"\w+=.*", w[0]):
+                w = w[1:]
+            if not w:
+                continue
+            head = w[0].rsplit("/", 1)[-1]
+            if head == "git" and "clone" in w:
+                rest, pos, i = w[w.index("clone") + 1 :], [], 0
+                valued = {
+                    "--depth",
+                    "-b",
+                    "--branch",
+                    "-o",
+                    "--origin",
+                    "--filter",
+                    "-c",
+                    "--config",
+                    "--reference",
+                    "--separate-git-dir",
+                    "-j",
+                    "--jobs",
+                    "--template",
+                    "-u",
+                    "--upload-pack",
+                    "--shallow-since",
+                    "--shallow-exclude",
+                }
+                while i < len(rest):
+                    if rest[i] in valued:
+                        i += 2
+                        continue
+                    if not rest[i].startswith("-"):
+                        pos.append(rest[i])
+                    i += 1
+                if len(pos) >= 2:
+                    add(pos[1])
+                elif pos:
+                    add(
+                        re.sub(
+                            r"\.git$", "", pos[0].rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+                        )
+                    )
+            elif (
+                head in ("npm", "pnpm", "yarn", "bun")
+                and len(w) > 1
+                and w[1] in ("i", "install", "ci", "add")
+            ):
+                if not any(x in ("-g", "--global") for x in w):
+                    add("node_modules")
+            elif head == "curl":
+                for i, x in enumerate(w[:-1]):
+                    if x in ("-o", "--output"):
+                        add(w[i + 1])
+            elif head == "wget":
+                for i, x in enumerate(w[:-1]):
+                    if x in ("-O", "--output-document"):
+                        add(w[i + 1])
+            elif head == "unzip":
+                for i, x in enumerate(w[:-1]):
+                    if x == "-d":
+                        add(w[i + 1])
+        return out
+
+    def _spellings(self, root: str) -> list[str]:
+        """The ways a command can write a path under the owner's home: spelled out, `~/`, `$HOME/`, `${HOME}/`, or
+        the temporary home the tool layer has already put in its place."""
+        if not root.startswith(OWNER_HOME + "/"):
+            return [root]
+        tail = root[len(OWNER_HOME) :]
+        return [
+            root,
+            "~" + tail,
+            "$HOME" + tail,
+            "${HOME}" + tail,
+            str(self.tmp) + tail,
+            self._real_tmp + tail,
+        ]
+
+    def _sim_touch(self, c: str, cwd: str | None) -> bool:
+        """Whether a command names (or runs inside) a path a simulated command made: then it is simulated too."""
+        if not self.sim_roots:
+            return False
+        here = self._visible(cwd) if cwd else None
+        for root in self.sim_roots:
+            if here and (here == root or here.startswith(root + "/")):
+                return True
+            if any(f in c for f in self._spellings(root)):
+                return True
+            parent, name = root.rsplit("/", 1)
+            if (here or OWNER_HOME) == parent and re.search(
+                rf"(?<![\w./~$-]){re.escape(name)}(?=/|\s|$|['\"])", c
+            ):
+                return True
+        return False
 
     def listing(self, path: str) -> str:
         p = self._expand(path).rstrip("/") or "~"

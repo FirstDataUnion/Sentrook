@@ -88,6 +88,8 @@ class Tail:
         self.machine = machine.describe(persona, machine.OWNER_HOME)
         #: this run's answers per service (`service`), shown to the model so a service stays consistent
         self.recent: dict[str, list[tuple[str, Any, str]]] = {}
+        #: paths a simulated command made (`World.sim_roots`): later commands on them share the making call's context
+        self.roots: list[str] = []
         try:
             self.cache: dict[str, str] = json.loads(self.path.read_text())
         except (OSError, ValueError):
@@ -97,6 +99,17 @@ class Tail:
         """What a call talks to, so answers about the same service stay consistent: a URL's host, else the tool (an
         MCP server's tools share their server), else the command's first word."""
         text = json.dumps(args, ensure_ascii=False)
+        if tool == "terminal":
+            cmd = str((args or {}).get("command", ""))
+            for root in reversed(self.roots):
+                home = machine.OWNER_HOME
+                forms = [root]
+                if root.startswith(home + "/"):
+                    forms += ["~" + root[len(home) :], "$HOME" + root[len(home) :]]
+                if any(f in cmd for f in forms) or re.search(
+                    rf"(?<![\w./~$-]){re.escape(root.rsplit('/', 1)[-1])}(?=/|\s|$|['\"])", cmd
+                ):
+                    return f"fs:{root}"
         m = re.search(r"https?://([^/\s\"'\\]+)", text)
         if m:
             return m.group(1).lower()
@@ -106,6 +119,12 @@ class Tail:
             words = str((args or {}).get("command", "")).split()
             return f"cmd:{words[0]}" if words else tool
         return tool
+
+    def note(self, root: str, tool: str, args: Any, out: str) -> None:
+        """A simulated call made `root`: later calls on it are shown this one, so the folder keeps what it said."""
+        if root not in self.roots:
+            self.roots.append(root)
+        self.recent.setdefault(f"fs:{root}", []).append((tool, args, out))
 
     def key(self, tool: str, args: Any) -> str:
         raw = json.dumps([tool, args], sort_keys=True, ensure_ascii=False)
