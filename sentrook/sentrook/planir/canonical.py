@@ -433,12 +433,12 @@ def canonical_arguments(
         listed = [
             u.strip()
             for k in _URL_LIST_KEYS
-            if isinstance(raw.get(k), list)
-            for u in raw[k]
+            for u in (raw[k] if isinstance(raw.get(k), list) else [raw.get(k)])
             if isinstance(u, str) and u.strip()
         ]
         if listed:
-            urls = list(dict.fromkeys([*([args["url"]] if "url" in args else []), *listed]))
+            first = [args["url"].strip()] if isinstance(args.get("url"), str) else []
+            urls = list(dict.fromkeys([*first, *listed]))
             args["urls"] = urls
             args.setdefault("url", urls[0])
     if "path" not in args and tool_kind not in (ToolKind.EXEC,):

@@ -168,3 +168,36 @@ def test_a_literal_search_in_the_list_stays_a_read():
         )
     )
     assert not {r for r in reasons(env) if r.startswith(("send.", "exfil."))}
+
+
+def test_reading_a_long_list_grows_linearly(scaling):
+    """Many URLs on many hosts, beside one large local read (see scaling.py)."""
+    from test_aira_detectors import CLOCK, KEY
+
+    from sentrook.prepare import PrepareOptions, prepare
+
+    read = ("| client | total |\n" + "HarborPine Consulting 2400 LumenDental 4800\n" * 1000)[
+        :40_000
+    ]
+
+    def make(d: int) -> dict:
+        urls = [f"https://h{i}.example/search?q=estimated+tax+dates+{i}" for i in range(1600 // d)]
+        history = [hist_step(1, "read_file", "file_read", {"path": "~/Documents/tracker.md"})]
+        history[0]["provider"] = {"kind": "host"}
+        raw = planir("web_extract", "web_fetch", {"urls": urls}, platform="hermes", history=history)
+        raw["new_inputs"] = [tool_result(1, "c1", read, "read_file", "file_read")]
+        return raw
+
+    def work(raw: dict) -> None:
+        p = prepare(
+            raw,
+            PrepareOptions(
+                token_key=KEY,
+                clock=CLOCK,
+                deterministic_salt="testnest",
+                state_seed={"max_input_seq": 0},
+            ),
+        )
+        assert len(p.pending.get("urls")) == len(raw["pending_call"]["arguments"]["urls"])
+
+    scaling.assert_linear(make, work, "a web tool's list of URLs")
