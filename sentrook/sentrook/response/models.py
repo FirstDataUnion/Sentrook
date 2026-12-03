@@ -249,7 +249,8 @@ class SelfEditSave(_Model):
 
 
 class AiModel(_Model):
-    """Whether the AI model ran for this scan and, for a caller with a free daily limit, how much of it is used."""
+    """Whether the AI model ran for this scan and, for a caller with a free daily limit, how much of it is used (or,
+    for a paid member, that there is no limit)."""
 
     off: Literal["no_key", "limit_reached"] | None = Field(
         default=None,
@@ -270,6 +271,13 @@ class AiModel(_Model):
     resets_at: str | None = Field(
         default=None,
         description="When the daily count starts again (the next 00:00 UTC), as `YYYY-MM-DDTHH:MM:SSZ`",
+    )
+    unlimited: bool | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="True when the caller is a paid member: no daily limit applies and the scan was not counted, so "
+        "there is no count or limit (`resets_at` is still given: the day the answer is for ends then); absent "
+        "otherwise",
     )
 
 
@@ -382,7 +390,7 @@ class Response(_Model):
         default=None,
         exclude_if=lambda v: v is None,
         description="When the AI model was off for this scan, or the caller has a free daily limit: why, and the "
-        "day's count; absent otherwise",
+        "day's count; for a paid member, that there is no limit; absent otherwise",
     )
     metadata: Metadata
 

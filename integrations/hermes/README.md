@@ -1179,8 +1179,10 @@ beta and does not guarantee protection.
 count resets at 00:00 UTC. Beyond it, until 00:00 UTC, scans use Sentrook's rules only and nothing is sent to
 OpenRouter or TypeSafe, so protection is weaker. Each such scan is marked as having run without some checks, you get
 one notice that day where notices go, `/sentrook why` says the AI model was off, and `/sentrook status` shows the day's count
-(`AI checks today: 120 of 300 (resets 00:00 UTC)`). Calls are still scanned and decided as usual. The plugin keeps
-only that count and time, in `~/.hermes/sentrook/free-limit.json`.
+(`AI checks today: 120 of 300 (resets 00:00 UTC)`). Calls are still scanned and decided as usual. A paid FIDU
+membership removes the limit: every scan can use the AI model, `/sentrook status` shows `AI checks today: no limit
+(paid member)` and no limit notice is sent. A change of membership applies from the scan service's next sign-in token,
+within 30 minutes. The plugin keeps only that count and time, in `~/.hermes/sentrook/free-limit.json`.
 
 A local copy of each scan (the redacted request and the response) is kept in `~/.hermes/sentrook/traffic.jsonl`,
 readable only by your user and rotated at 50 MB. Records are kept for 30 days: the plugin deletes older ones from it

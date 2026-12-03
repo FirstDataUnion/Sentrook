@@ -2,7 +2,7 @@
   "$defs": {
     "AiModel": {
       "additionalProperties": true,
-      "description": "Whether the AI model ran for this scan and, for a caller with a free daily limit, how much of it is used.",
+      "description": "Whether the AI model ran for this scan and, for a caller with a free daily limit, how much of it is used (or,\nfor a paid member, that there is no limit).",
       "properties": {
         "daily_limit": {
           "anyOf": [
@@ -61,6 +61,19 @@
           "default": null,
           "description": "The caller's scans with the AI model this UTC day, this one included when it used the model",
           "title": "Scans Today"
+        },
+        "unlimited": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "True when the caller is a paid member: no daily limit applies and the scan was not counted, so there is no count or limit (`resets_at` is still given: the day the answer is for ends then); absent otherwise",
+          "title": "Unlimited"
         }
       },
       "title": "AiModel",
@@ -940,7 +953,7 @@
         }
       ],
       "default": null,
-      "description": "When the AI model was off for this scan, or the caller has a free daily limit: why, and the day's count; absent otherwise"
+      "description": "When the AI model was off for this scan, or the caller has a free daily limit: why, and the day's count; for a paid member, that there is no limit; absent otherwise"
     },
     "approval_fingerprint": {
       "anyOf": [

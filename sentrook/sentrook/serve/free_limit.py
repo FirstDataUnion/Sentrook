@@ -65,6 +65,11 @@ class FreeModelLimit:
             :32
         ]
 
+    def resets_at(self) -> datetime:
+        """When today's counts start again: the next 00:00 UTC."""
+        today = self._now().astimezone(UTC).date()
+        return datetime.combine(today + timedelta(days=1), time(0), tzinfo=UTC)
+
     def take(self, caller: str) -> Allowance:
         """Counts one AI-model scan for `caller` when it is under the limit today."""
         now = self._now().astimezone(UTC)

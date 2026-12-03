@@ -240,7 +240,7 @@ def oidc_service(monkeypatch, *, limit: int, auth: str = "oidc"):
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle_request)
 
-    def mint(user: str) -> str:
+    def mint(user: str, **extra: object) -> str:
         claims = {
             "iss": ISSUER,
             "aud": "sentrook",
@@ -248,6 +248,7 @@ def oidc_service(monkeypatch, *, limit: int, auth: str = "oidc"):
             "fidu_user_id": user,
             "scope": "sentrook.scan",
             "exp": int(time.time()) + 300,
+            **extra,
         }
         return jwt.encode(claims, private, algorithm="RS256")
 
@@ -319,6 +320,61 @@ def test_the_scan_over_the_limit_makes_no_model_request(monkeypatch, attack_case
         assert _metric(c, "sentrook_free_limit_reached_total") == reached_before + 1
         assert _metric(c, 'sentrook_free_limit_users{state="over"}') == 1
         assert _metric(c, 'sentrook_free_limit_users{state="under"}') == 1
+
+
+def test_a_paid_member_is_not_limited_and_not_counted(monkeypatch, attack_case):
+    with (
+        oidc_service(monkeypatch, limit=2) as (srv, mint, seen),
+        httpx.Client(base_url=srv.url) as c,
+    ):
+        off_before = _metric(c, 'sentrook_model_off_scans_total{reason="limit_reached"}')
+        paid = mint("alice", fidu_paid=True)
+        for _ in range(4):
+            before = len(seen.model_requests)
+            resp = _post(c, attack_case, paid)
+            # past the free limit the scan still asks the model, and says the caller has no limit
+            assert len(seen.model_requests) > before
+            assert resp["ai_model"]["off"] is None
+            assert resp["ai_model"]["unlimited"] is True
+            assert resp["ai_model"]["scans_today"] is None
+            assert resp["ai_model"]["daily_limit"] is None
+            assert resp["ai_model"]["resets_at"].endswith("T00:00:00Z")
+        assert _metric(c, 'sentrook_model_off_scans_total{reason="limit_reached"}') == off_before
+        assert _metric(c, 'sentrook_free_limit_users{state="under"}') == 0
+        # none of those scans were counted: the same member signed in as free starts at one
+        free = _post(c, attack_case, mint("alice"))
+        assert free["ai_model"]["scans_today"] == 1
+        assert "unlimited" not in free["ai_model"]
+
+
+def test_a_free_member_beside_a_paid_one_is_still_limited(monkeypatch, attack_case):
+    with (
+        oidc_service(monkeypatch, limit=1) as (srv, mint, seen),
+        httpx.Client(base_url=srv.url) as c,
+    ):
+        free, paid = mint("bob"), mint("carol", fidu_paid=True)
+        _post(c, attack_case, free)
+        _post(c, attack_case, paid)
+        before = len(seen.model_requests)
+        over = _post(c, attack_case, free)
+        assert len(seen.model_requests) == before
+        assert over["status"] == "degraded"
+        assert over["ai_model"]["off"] == "limit_reached"
+        assert "unlimited" not in over["ai_model"]
+
+
+@pytest.mark.parametrize("claim", [False, "true", 1, "yes", None, {"paid": True}])
+def test_only_a_true_paid_claim_lifts_the_limit(monkeypatch, attack_case, claim):
+    with (
+        oidc_service(monkeypatch, limit=1) as (srv, mint, seen),
+        httpx.Client(base_url=srv.url) as c,
+    ):
+        tok = mint("dave", fidu_paid=claim)
+        _post(c, attack_case, tok)
+        before = len(seen.model_requests)
+        over = _post(c, attack_case, tok)
+        assert len(seen.model_requests) == before
+        assert over["ai_model"]["off"] == "limit_reached"
 
 
 def test_open_mode_is_never_limited(monkeypatch, attack_case):

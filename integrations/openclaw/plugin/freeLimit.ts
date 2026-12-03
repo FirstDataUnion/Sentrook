@@ -8,6 +8,8 @@
  * - The owner is told once per UTC day, at the notify target, the first time a scan is over the limit (`NOTICE`).
  * - `why` adds a line saying the model was off and why (`whyLine`).
  * - The full status shows the day's count from the last response that carried one (`statusLine`).
+ * - A paid member has no limit: the scanner says `unlimited: true` (with `resets_at`) instead of a count, that is kept
+ *   the same way, and the status says so until `resets_at`. No notice is ever sent for it.
  *
  * Only counts and times are kept (`free-limit.json`). The texts are shared with the Hermes plugin's tests
  * (`integrations/fixtures/free-limit`).
@@ -27,8 +29,14 @@ export const NOTICE =
 export const LIMIT_REACHED = "limit_reached";
 export const NO_KEY = "no_key";
 
-/** The response's `ai_model` block, as kept and shown. */
-export type Usage = { off: string | null; scans_today: number; daily_limit: number; resets_at: string };
+/** The response's `ai_model` block with a count, as kept and shown. */
+export type Counted = { off: string | null; scans_today: number; daily_limit: number; resets_at: string };
+/** A paid member's `ai_model` block: no limit, no count; `resets_at` ends the day the answer is for. */
+export type Unlimited = { off: string | null; unlimited: true; resets_at: string };
+export type Usage = Counted | Unlimited;
+
+export const isUnlimited = (usage: Usage | null | undefined): usage is Unlimited =>
+  !!usage && (usage as Unlimited).unlimited === true;
 
 const count = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null);
 const stamp = (v: unknown): string | null =>
@@ -45,19 +53,22 @@ export function offReason(resp: ScanResponse | null | undefined): string | null 
   return typeof off === "string" && off ? off : null;
 }
 
-/** The day's count from a response, when the scanner gave a whole one; null otherwise. */
+/** The day's count from a response, when the scanner gave a whole one, or `{off, unlimited: true, resets_at}` for a
+ * paid member; null otherwise. */
 export function usageOf(resp: ScanResponse | null | undefined): Usage | null {
   const b = block(resp);
   if (!b) return null;
+  const off = typeof b.off === "string" && b.off ? b.off : null;
+  const resets = stamp(b.resets_at);
+  if (b.unlimited === true) return resets === null ? null : { off, unlimited: true, resets_at: resets };
   const scans = count(b.scans_today);
   const limit = count(b.daily_limit);
-  const resets = stamp(b.resets_at);
   if (scans === null || limit === null || limit < 1 || resets === null) return null;
-  return { off: typeof b.off === "string" && b.off ? b.off : null, scans_today: scans, daily_limit: limit, resets_at: resets };
+  return { off, scans_today: scans, daily_limit: limit, resets_at: resets };
 }
 
 /** The owner's notice for a scan over the limit. */
-export function noticeText(usage: Usage): string {
+export function noticeText(usage: Counted): string {
   return NOTICE.replace("{limit}", String(usage.daily_limit));
 }
 
@@ -67,16 +78,18 @@ export function whyLine(resp: ScanResponse | null | undefined): string | null {
   if (off === null) return null;
   if (off === LIMIT_REACHED) {
     const usage = usageOf(resp);
-    const limit = usage ? ` of ${usage.daily_limit} checks` : "";
+    const limit = usage && !isUnlimited(usage) ? ` of ${usage.daily_limit} checks` : "";
     return `AI model: off, the free daily limit${limit} is used up (resets 00:00 UTC)`;
   }
   if (off === NO_KEY) return "AI model: off, the scan service has no key for it";
   return "AI model: off";
 }
 
-/** The full status's line: the day's count from the last response kept, while it is still that day. */
+/** The full status's line: the day's count from the last response kept, while it is still that day, or that a paid
+ * member has no limit. */
 export function statusLine(kept: Usage | null, now: Date): string {
   if (!kept || now.getTime() >= Date.parse(kept.resets_at)) return "AI checks today: none yet";
+  if (isUnlimited(kept)) return "AI checks today: no limit (paid member)";
   const head = `AI checks today: ${kept.scans_today} of ${kept.daily_limit}`;
   return kept.off === LIMIT_REACHED ? `${head}, limit reached: rules only until 00:00 UTC` : `${head} (resets 00:00 UTC)`;
 }
@@ -114,7 +127,8 @@ export function keep(stateDir: string, resp: ScanResponse | null | undefined, ca
   const file = path.join(stateDir, FILE);
   return withFileLock(file, () => {
     const data = read(file);
-    const tell = canTell && usage.off === LIMIT_REACHED && data.told_until !== usage.resets_at;
+    const tell =
+      canTell && !isUnlimited(usage) && usage.off === LIMIT_REACHED && data.told_until !== usage.resets_at;
     write(stateDir, file, { usage, told_until: tell ? usage.resets_at : (data.told_until ?? null) });
     return tell;
   });

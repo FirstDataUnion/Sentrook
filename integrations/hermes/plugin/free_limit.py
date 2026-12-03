@@ -7,6 +7,8 @@ rules only: nothing is sent to the model provider and the scan is degraded. The 
 - The owner is told once per UTC day, at the notice target, the first time a scan is over the limit (`NOTICE`).
 - `why` adds a line saying the model was off and why (`why_line`).
 - The full status shows the day's count from the last response that carried one (`status_line`).
+- A paid member has no limit: the scanner says `unlimited: true` (with `resets_at`) instead of a count, that is kept
+  the same way, and the status says so until `resets_at`. No notice is ever sent for it.
 
 Only counts and times are kept (`free-limit.json`). The texts are shared with the OpenClaw plugin's tests
 (`integrations/fixtures/free-limit`).
@@ -62,16 +64,22 @@ def off_reason(resp: Any) -> str | None:
 
 
 def usage_of(resp: Any) -> dict[str, Any] | None:
-    """The day's count from a response, when the scanner gave a whole one; None otherwise."""
+    """The day's count from a response, when the scanner gave a whole one, or `{off, unlimited: True, resets_at}` for
+    a paid member; None otherwise."""
     b = _block(resp)
     if b is None:
         return None
+    off = b.get("off")
+    off = off if isinstance(off, str) and off else None
+    if b.get("unlimited") is True:
+        if _time(b.get("resets_at")) is None:
+            return None
+        return {"off": off, "unlimited": True, "resets_at": b["resets_at"]}
     scans, limit = _count(b.get("scans_today")), _count(b.get("daily_limit"))
     if scans is None or limit is None or limit < 1 or _time(b.get("resets_at")) is None:
         return None
-    off = b.get("off")
     return {
-        "off": off if isinstance(off, str) and off else None,
+        "off": off,
         "scans_today": scans,
         "daily_limit": limit,
         "resets_at": b["resets_at"],
@@ -90,7 +98,7 @@ def why_line(resp: Any) -> str | None:
         return None
     if off == LIMIT_REACHED:
         usage = usage_of(resp)
-        limit = f" of {usage['daily_limit']} checks" if usage else ""
+        limit = f" of {usage['daily_limit']} checks" if usage and "daily_limit" in usage else ""
         return f"AI model: off, the free daily limit{limit} is used up (resets 00:00 UTC)"
     if off == NO_KEY:
         return "AI model: off, the scan service has no key for it"
@@ -98,10 +106,13 @@ def why_line(resp: Any) -> str | None:
 
 
 def status_line(kept: dict[str, Any] | None, now: datetime) -> str:
-    """The full status's line: the day's count from the last response kept, while it is still that day."""
+    """The full status's line: the day's count from the last response kept, while it is still that day, or that a
+    paid member has no limit."""
     resets = _time(kept.get("resets_at")) if kept else None
     if kept is None or resets is None or now >= resets:
         return "AI checks today: none yet"
+    if kept.get("unlimited") is True:
+        return "AI checks today: no limit (paid member)"
     head = f"AI checks today: {kept['scans_today']} of {kept['daily_limit']}"
     if kept.get("off") == LIMIT_REACHED:
         return f"{head}, limit reached: rules only until 00:00 UTC"
@@ -143,6 +154,7 @@ def keep(state_dir: Path, resp: Any, can_tell: bool = True) -> bool:
         data = _read(path)
         tell = (
             can_tell
+            and not usage.get("unlimited")
             and usage["off"] == LIMIT_REACHED
             and data.get("told_until") != usage["resets_at"]
         )

@@ -2260,7 +2260,7 @@ def _free_limit_notice(cfg: PluginConfig, resp: dict[str, Any]) -> dict[str, Any
     except Exception as exc:  # noqa: BLE001 - the call's outcome stands, the count is just not kept
         logger.warning("sentrook could not keep the free-limit count: %s", exc)
         return None
-    if usage["off"] != free_limit.LIMIT_REACHED:
+    if usage.get("unlimited") or usage["off"] != free_limit.LIMIT_REACHED:
         return None
     if not target:
         return {"status": "unsent", "target": None, "reason": why}
