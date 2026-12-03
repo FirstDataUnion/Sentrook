@@ -28,8 +28,11 @@ and a memory note is the agent's own standing context, so every read of them sco
 session, though the host loads the same content into the prompt with no tool call. `own_store_read` names the new
 tool results that are such reads, for the exposure probe to leave out (`prepare`, step 8). They stay untrusted for
 everything else. A read counts only as a host tool that succeeded:
-- Hermes: `skill_view` and `skills_list` (installed skills, as for the self-edit mark). A `read_file` or a reading
-  command of an installed skill or memory file is left out too, under guards of its own (`own_store_files`).
+- Hermes: `skill_view` and `skills_list` (installed skills, as for the self-edit mark), unless the skill they read may
+  hold what content put there this session, by the guards a file read of a skill follows (`own_store_files`): a
+  `skill_view` of a skill in the tainted set, or one the session changed in a way that is not the agent's own, keeps
+  exposure, and `skills_list` keeps it when any skill was changed that way. A `read_file` or a reading command of an
+  installed skill or memory file is left out too, under those guards (`own_store_files`).
 - OpenClaw: `skill_workshop` `view` (and `read` on hosts before the proposal flow was retired), which read a skill
   the agent has; `list` and `inspect` can show proposals nobody approved and keep exposure.
 - OpenClaw: `plugin_skill:read` (`PLUGIN_SKILL_READ`), the name the Sentrook plugin reports a `read` under when the
