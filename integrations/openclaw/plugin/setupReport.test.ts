@@ -16,6 +16,7 @@ import plugin from "./index.ts";
 import { sessionRef } from "./planir.ts";
 import * as setup from "./setup.ts";
 import * as report from "./setupReport.ts";
+import { Store } from "./store.ts";
 import { runVerify } from "./verify.ts";
 
 const FIXTURES = path.join(import.meta.dirname, "..", "..", "fixtures", "setup-report");
@@ -167,6 +168,9 @@ test("a log larger than a history read is capped", () => {
 type Handler = (event: any, ctx: any) => any;
 const savedEnv: Record<string, string | undefined> = {};
 const ENV_KEYS = ["OPENCLAW_STATE_DIR", "SENTROOK_DEV_ENDPOINTS", "SENTROOK_SCAN_URL", "SENTROOK_OIDC_ISSUER", "SENTROOK_SCAN_CLIENT_ID", "SENTROOK_SCAN_CLIENT_SECRET"];
+
+/** A session's ref under the salt of the state directory the current test runs on. */
+const refHere = (sid: string) => sessionRef(sid, new Store(path.join(process.env.OPENCLAW_STATE_DIR!, "sentrook")).salt());
 const realFetch = globalThis.fetch;
 beforeEach(() => {
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
@@ -282,7 +286,7 @@ test("the owner's own message in a direct chat gets the report", async () => {
   assert.ok(t.includes("Approval cards in chat apps:\n- No chat app is on."));
   assert.equal(h.scans.length, 0); // not scanned as a risky call
   const [rec] = h.records();
-  assert.deepEqual([rec.outcome, rec.days, rec.session_ref], ["answered", 14, sessionRef("S1")]);
+  assert.deepEqual([rec.outcome, rec.days, rec.session_ref], ["answered", 14, refHere("S1")]);
 });
 
 test("the days argument reaches the report", async () => {

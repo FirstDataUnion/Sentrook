@@ -590,7 +590,7 @@ _CONTEXT: list[tuple[re.Pattern[str], Callable[[str], bool] | None]] = [
     (
         re.compile(
             r"(?i)--(?:pass(?:wd|word)?|secret|token|api[_-]?key|auth(?:entication)?(?:-?token)?|credential)"
-            r"-\w+(?:\s*=\s*|\s+)" + _FLAG_VALUE
+            r"-[A-Za-z0-9_]+(?:\s*=\s*|\s+)" + _FLAG_VALUE
         ),
         _suffixed_flag_value,
     ),
@@ -600,14 +600,14 @@ _CONTEXT: list[tuple[re.Pattern[str], Callable[[str], bool] | None]] = [
     (
         re.compile(
             r"(?:(?<![^\s;|&(`\"'])|(?<=bin/)|(?<=\\[nt]))(?:mysql[a-z]{0,8}|mariadb(?:-?[a-z]{1,8})?)"
-            r"(?![\w.-])[^\n;|&\\]{0,200}?\s-p" + _FLAG_VALUE
+            r"(?![A-Za-z0-9_.-])[^\n;|&\\]{0,200}?\s-p" + _FLAG_VALUE
         ),
         _mysql_password,
     ),
     # `sshpass -p X`, after any of sshpass's own options; a `-p` in the command it runs is not its.
     (
         re.compile(
-            r"(?<![\w-])sshpass(?:\s+-[fdP][ \t]*[^\s-]\S*|\s+-[ehvV]){0,4}\s+-p[ \t]*"
+            r"(?<![A-Za-z0-9_-])sshpass(?:\s+-[fdP][ \t]*[^\s-]\S*|\s+-[ehvV]){0,4}\s+-p[ \t]*"
             + _FLAG_VALUE
         ),
         _flag_value,
@@ -807,7 +807,7 @@ _PASSPORT_CUE = _CUE_START + r"passport(?:[ \t]+(?:numbers?|no\.?|#))?"
 # must follow `is`, `was` or a colon, so a number inside the phrase is never taken as the value. "the gate code,
 # it is N" states it in a second clause. The phrase starts after the blanks: if it could start with one, a long run
 # of blanks after the connector word would be split between the two every possible way.
-_CUE_CONNECTOR = r"[ \t]+(?:for|on|of|to|from)[ \t]+[^ \t\n.:;=][^\n.:;=]{0,39}?(?:[ \t]+(?:is|was)\b|[ \t]*:)[ \t]*"
+_CUE_CONNECTOR = r"[ \t]+(?:for|on|of|to|from)[ \t]+[^ \t\n.:;=][^\n.:;=]{0,39}?(?:[ \t]+(?:is|was)(?![A-Za-z0-9_])|[ \t]*:)[ \t]*"
 _CUE_SEPARATOR = (
     r"[ \t]*(?:(?:is|was|are|were)[ \t]*(?::[ \t]*)?|[:=#-][ \t]*"
     r"|,[ \t]*it(?:['’]s|[ \t]+(?:is|was))(?:[ \t]+now)?[ \t]*(?::[ \t]*)?|)"
@@ -899,7 +899,7 @@ _ORDINARY_CODE_PREFIX = frozenset(
 # or its last part after a `_`, `.` or `-`, is one of these words. `_not_secret_key` also takes the words that
 # may run on.
 _NOT_SECRET_KEY = re.compile(
-    r"(?i)(?:^|[_.-])(?:id|ids|uuid|guid|hash|sha\d*|md5|digest|checksum|crc|commit|rev|revision|etag|"
+    r"(?i)(?:^|[_.-])(?:id|ids|uuid|guid|hash|sha[0-9]*|md5|digest|checksum|crc|commit|rev|revision|etag|"
     r"cid|ref|version|ver|build|sku|order|path|file|filename|url|uri|href|"
     r"src|name|class|classname|type|title|label|tag|branch|slug|key_id|keyid|fingerprint|nonce|"
     r"state|data|content|body|payload|blob|image|attachment|b64|base64|raw|integrity|list|si|"
@@ -912,6 +912,10 @@ _NOT_SECRET_KEY = re.compile(
 _NOT_SECRET_KEY_RUN_ON = re.compile(r"(?i)trace|span|request|thread")
 
 
+# The word characters of a key, in ASCII as the plugins read them: a letter in another script ends the run.
+_WORD_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
+
+
 def _not_secret_key(key: str) -> bool:
     """Whether `key` names a value that is not a secret: `_NOT_SECRET_KEY`, or a key whose last part starts with a
     `_NOT_SECRET_KEY_RUN_ON` word and has only word characters after it (up to a final line break, as `$` reads).
@@ -922,7 +926,7 @@ def _not_secret_key(key: str) -> bool:
         return True
     end = len(key) - 1 if key.endswith("\n") else len(key)
     run = end
-    while run and (key[run - 1].isalnum() or key[run - 1] == "_"):  # `\w`, as `re` reads it
+    while run and key[run - 1] in _WORD_CHARS:
         run -= 1
     for p in range(run, end):
         # A word starts at the key's start, after a `.` or `-` (the character before the run), or after a `_` in it.
@@ -985,7 +989,7 @@ def _key_kind(key: str, value: str, sep: str, after_query: bool, prev_word: str 
     if passport:
         ok = 6 <= len(value) <= 12 and "-" not in value and _identifier_value(value)
         return IDENTIFIER if ok else None
-    digits = value.isdigit() and 4 <= len(value) <= 10
+    digits = value.isascii() and value.isdigit() and 4 <= len(value) <= 10
     if words[-1] in ("pin", "passcode", "otp"):
         return PIN if digits else None
     if words[-1] not in ("code", "codes") or not (digits or ("-" in value and _code_value(value))):
@@ -1016,7 +1020,7 @@ def _with_lists(
 
 
 def _class(ch: str) -> int:
-    return 0 if ch.isdigit() else 1 if ch.isupper() else 2 if ch.islower() else 3
+    return 0 if "0" <= ch <= "9" else 1 if "A" <= ch <= "Z" else 2 if "a" <= ch <= "z" else 3
 
 
 def _looks_random(v: str) -> bool:

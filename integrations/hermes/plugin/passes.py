@@ -13,7 +13,7 @@ The job is the one Hermes's run metadata names (`current_cron_execution().job_id
 A hold on another unattended run is bound to the run's source instead (`source_of`), when Hermes's run metadata
 names one: a subagent's parent session, a webhook's route, an API-server key's name. Its `allow` is a one-use pass
 for the next matching call from the same source within 7 days (nothing is started), and `allow always` and `deny`
-are bound to the same source. The source is hashed as `session_ref` is (`source_ref`), and never read from the
+are bound to the same source. The source is hashed (SHA-256, 12 hex) (`source_ref`), and never read from the
 prompt or the call. A run with no source the plugin can name has nothing to bind to: there `allow` gives a one-use
 pass bound to the call's exact arguments, for 7 days, and nothing else is offered.
 
@@ -133,7 +133,7 @@ def level_covers(have: str | None, need: str | None) -> bool:
 
 
 def job_ref(job_id: str | None) -> str | None:
-    """A cron job's ref, hashed as `session_ref` is."""
+    """A cron job's ref, hashed (SHA-256, 12 hex)."""
     if not job_id:
         return None
     return "j_" + hashlib.sha256(job_id.encode()).hexdigest()[:12]
@@ -154,7 +154,7 @@ _SOURCE_TEXT = {
 
 
 def source_ref(kind: str, value: str | None) -> str | None:
-    """A source's ref: the kind and the host's value, hashed as `session_ref` is. None with no value."""
+    """A source's ref: the kind and the host's value, hashed (SHA-256, 12 hex). None with no value."""
     if not isinstance(value, str) or not value.strip() or kind not in _SOURCE_PREFIX:
         return None
     digest = hashlib.sha256(f"{kind}\n{value.strip()}".encode()).hexdigest()[:12]

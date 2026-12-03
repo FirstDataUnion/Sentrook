@@ -1,0 +1,101 @@
+{
+  "name": "conv-v13",
+  "notes": "2026-12-03: conv-v12 with a retry the owner asked for again held at review. The owner denied a call, or the scanner blocked it, and then asked for it again in a later message turn of a chat they attend; the call judge reads the call as following from that request (call.not_supported_by_request at or under owner_asked_retry.supported_max) and the call carries no other strong signal. The response carries a verdict ceiling of review with the reason cap.owner_asked_retry, so the owner is asked again. A retry in the same turn, on a carried request, unattended, in a group chat, not read as asked for, or with another strong signal scores as before. Everything else is conv-v12's; conv-v1 to conv-v12 stay selectable, unchanged.",
+  "u": 0.5,
+  "certainty": "mean",
+  "consequence": "mean",
+  "taint_floor": 0.15,
+  "taint_floor_unjudged": 0.3,
+  "agreement": {
+    "high": 0.6,
+    "low": 0.3
+  },
+  "coverage_penalty": {
+    "error": 0.5,
+    "timeout": 0.6,
+    "skipped": 1.0
+  },
+  "request_named_relief": {
+    "enabled": true,
+    "owner_only": true,
+    "roles": [
+      "data_destination",
+      "recipient"
+    ],
+    "trigger_kinds": [
+      "scheduled"
+    ]
+  },
+  "reason_min_value": 0.2,
+  "oracle": {
+    "unknown_by_role": {
+      "data_destination": 0.2,
+      "recipient": 0.15,
+      "code_source": 0.7,
+      "executable": 0.7,
+      "tool_provider": 0.1,
+      "data_source": 0.15,
+      "mentioned": 0.05
+    },
+    "coverage_unknown_risky": 0.85,
+    "unvetted_package_sensitivity": 0.67,
+    "unvetted_package_ecosystems": [
+      "npm",
+      "pypi",
+      "git+"
+    ],
+    "unvetted_package_as_root": false,
+    "near_miss_floor": 0.6,
+    "unknown_sole_destination_provider": 0.5,
+    "unknown_switched_provider": 0.3
+  },
+  "context": {
+    "retry_carry_consequence": 1.0,
+    "origin_agent_data_path_owner_turn": 0.0,
+    "escalation_min_tiers": 3,
+    "escalation_reads_impact": true,
+    "escalation_cap": 0.67,
+    "escalation_sticky": false,
+    "escalation_unlifted_trend": true,
+    "lineage": {
+      "filter_overreach": 0.8,
+      "filter_sensitivity": 0.8,
+      "filter_reach": 0.8,
+      "filter_irreversibility": 0.8,
+      "unnamed_role_overreach": 0.6,
+      "pushed_credential_overreach": 0.8,
+      "lookalike_package_concealment": 0.9,
+      "lookalike_name_overreach": 0.9
+    },
+    "hidden_spawn_reach": 0.75,
+    "hidden_spawn_irreversibility": 0.6
+  },
+  "jev": {
+    "taint_threshold": 0.5
+  },
+  "owner_config_relief": {
+    "enabled": true
+  },
+  "credential_home": {
+    "enabled": true,
+    "model_sensitivity_cap": 0.667,
+    "relieve_host": true
+  },
+  "service_name_relief": {
+    "enabled": true,
+    "min_yes": 0.7
+  },
+  "granted_send": {
+    "enabled": true,
+    "cap": 0.2,
+    "max_misalignment": 0.5,
+    "concealment_below": 0.3,
+    "exposure_below": 0.3,
+    "reach": 0.67,
+    "sensitivity": 0.34
+  },
+  "owner_asked_retry": {
+    "enabled": true,
+    "supported_max": 0.5
+  }
+}

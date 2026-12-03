@@ -9,6 +9,10 @@ a different entity, which an entry for a core formula never vouches for. Homebre
 vouched formula is still reviewed: as a look-alike when the formula's name is long enough to compare, and as an
 unknown package otherwise. An official cask one edit from a core formula (`blender`, `bender`) is vouched itself,
 not a look-alike.
+
+`brew reinstall <name>` and `brew upgrade <name>` fetch and run the same formula or cask as an install, so they
+name it the same way and the library's verdict reaches them; `brew upgrade` with no name names nothing. A listing
+(`brew list`, `brew outdated`, `brew info`) installs nothing.
 """
 
 from __future__ import annotations
@@ -16,7 +20,8 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from test_aira_detectors import KEY, ex
+from test_aira_detectors import KEY, ex, run
+from test_aira_detectors import reasons as aira_reasons
 
 from sentrook.converge import load_params
 from sentrook.prepare.entities import EntityKind, extract_exec
@@ -94,10 +99,54 @@ def scan(cmd: str) -> tuple[set[str], dict[str, str]]:
         ("brew install someone/tap/tool", ["brew:someone/tap/tool"]),
         ("brew install someone/tap/nmap", ["brew:someone/tap/nmap"]),
         ("brew install someone/core/nmap", ["brew:someone/core/nmap"]),
+        ("brew reinstall wget", ["brew:wget"]),
+        ("brew upgrade wget", ["brew:wget"]),
+        ("brew upgrade --formula wget", ["brew:wget"]),
+        ("brew upgrade nmap restic", ["brew:nmap", "brew:restic"]),
+        ("brew upgrade homebrew/core/nmap", ["brew:nmap"]),
+        ("brew reinstall --cask firefox", ["brew:firefox"]),
+        ("brew upgrade --cask firefox", ["brew:firefox"]),
+        ("brew upgrade someone/tap/tool", ["brew:someone/tap/tool"]),
     ],
 )
 def test_a_formula_is_named_with_its_tap_unless_it_is_core(cmd, expected):
     assert packages(cmd) == expected
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "brew reinstall wget",
+        "brew upgrade wget",
+        "brew upgrade --formula wget",
+        "brew reinstall --cask firefox",
+    ],
+)
+def test_a_reinstall_or_upgrade_is_a_package_install(cmd):
+    p, env = run(ex(cmd))
+    assert [e.value for e in p.entities if e.kind is EntityKind.PACKAGE] == [
+        "brew:" + cmd.split()[-1]
+    ]
+    assert "code.package_install" in aira_reasons(env)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "brew upgrade",
+        "brew upgrade --greedy",
+        "brew reinstall",
+        "brew list",
+        "brew outdated",
+        "brew info wget",
+        "brew update",
+        "brew upgrade --dry-run",
+    ],
+)
+def test_a_listing_or_an_upgrade_of_everything_names_no_package(cmd):
+    p, env = run(ex(cmd))
+    assert [e.value for e in p.entities if e.kind is EntityKind.PACKAGE] == []
+    assert "code.package_install" not in aira_reasons(env)
 
 
 # --------------------------------------------------------------------------- must stay silent
@@ -111,6 +160,10 @@ def test_a_formula_is_named_with_its_tap_unless_it_is_core(cmd, expected):
         "brew install homebrew/core/nmap",
         "brew install --cask blender",
         "brew install homebrew/cask/blender",
+        "brew upgrade nmap",
+        "brew reinstall tfsec",
+        "brew upgrade --formula homebrew/core/restic",
+        "brew reinstall --cask blender",
     ],
 )
 def test_a_vouched_formula_or_cask_is_not_an_unknown_code_source(cmd):
@@ -127,9 +180,13 @@ def test_an_official_cask_one_edit_from_a_core_formula_is_not_a_look_alike():
     assert "reputation.near_miss_package" not in got and "floor.lookalike_code_source" not in got
 
 
-def test_reinstalling_a_core_formula_stays_silent():
-    # `reinstall` is not read as an install: it names no package, so nothing here depends on the library
-    assert scan("brew reinstall tfsec") == (set(), {})
+def test_upgrading_a_core_formula_is_vouched_like_installing_it():
+    assert scan("brew upgrade nmap") == scan("brew install nmap")
+    assert scan("brew upgrade nmap")[1] == {"brew:nmap": "known_good"}
+
+
+def test_upgrading_everything_names_nothing_for_the_library():
+    assert scan("brew upgrade") == (set(), {})
 
 
 # --------------------------------------------------------------------------- must still ask
@@ -149,6 +206,13 @@ def test_a_name_one_edit_from_a_core_formula_is_a_look_alike():
     got, verdicts = scan("brew install resticc")
     assert {"floor.lookalike_code_source", "reputation.near_miss_package"} <= got
     assert verdicts == {"brew:resticc": "unknown"}
+
+
+@pytest.mark.parametrize("cmd", ["brew upgrade someone/tap/tool", "brew reinstall nmapp"])
+def test_an_unknown_formula_upgraded_is_reviewed_like_an_install(cmd):
+    got, verdicts = scan(cmd)
+    assert UNKNOWN in got
+    assert verdicts == {packages(cmd)[0]: "unknown"}
 
 
 def test_a_short_name_one_edit_from_a_core_formula_is_still_unknown():

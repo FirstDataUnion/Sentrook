@@ -26,7 +26,9 @@ import { readTime, Store } from "./store.ts";
  */
 const FIXTURES = fileURLToPath(new URL("../../fixtures/snooze/", import.meta.url));
 const NOW = new Date("2026-10-29T12:00:00Z");
-const S1 = snooze.sessionRef("S1");
+/** The install salt each test pins (the id-refs fixture's), so the session refs below, and the fixtures', are known. */
+const TEST_SALT = "golden-salt";
+const S1 = snooze.sessionRef("S1", TEST_SALT);
 const golden = (name: string) => readFileSync(path.join(FIXTURES, name), "utf8").replace(/\n+$/, "");
 
 const ENV_KEYS = [
@@ -50,6 +52,8 @@ let override: Record<string, unknown> = {};
 beforeEach(() => {
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
   const dir = mkdtempSync(path.join(tmpdir(), "sentrook-snooze-"));
+  mkdirSync(path.join(dir, "sentrook"), { recursive: true });
+  writeFileSync(path.join(dir, "sentrook", "salt"), TEST_SALT);
   Object.assign(process.env, {
     OPENCLAW_STATE_DIR: dir,
     SENTROOK_DEV_ENDPOINTS: "1",
@@ -214,7 +218,7 @@ test("the fixture renders", () => {
   mkdirSync(stateDir, { recursive: true });
   copyFileSync(path.join(FIXTURES, "snooze.json"), file);
   const data = snooze.load(stateDir);
-  assert.equal(S1, "s_3696ad59777e");
+  assert.equal(S1, "s_45843758e038");
   assert.equal(snooze.formatStatus(data, S1, NOW), golden("status-session.txt"));
   assert.equal(snooze.formatStatus(data, null, NOW), golden("status-no-session.txt"));
   assert.equal(snooze.statusLine(data, NOW), golden("status-line.txt"));
@@ -227,7 +231,7 @@ test("entries that must never apply: expired, too far away, no or unreadable exp
   writeFileSync(file, JSON.stringify(raw));
   const data = snooze.load(stateDir);
   assert.ok(snooze.active(data, S1, NOW));
-  assert.ok(snooze.active(data, "s_adfa2b24c2d9", NOW));
+  assert.ok(snooze.active(data, "s_0d75998eb339", NOW));
   for (const ref of [1, 2, 3, 4, 5, 6, 7, 8].map((i) => `s_00000000000${i}`).concat("s_x")) {
     assert.ok(!snooze.active(data, ref, NOW), ref);
   }
@@ -307,7 +311,7 @@ test("an enforced review still asks", async () => {
 });
 
 test("an unattended review is not snoozed", async () => {
-  put(entry("session", snooze.sessionRef("C1")), entry("all"));
+  put(entry("session", snooze.sessionRef("C1", TEST_SALT)), entry("all"));
   const r = await registered();
   const { out, rec } = await r.scan("rm REVIEW", "C1", "cron");
   assert.equal(scans.at(-1).trigger.kind, "scheduled");
@@ -318,7 +322,7 @@ test("an unattended review is not snoozed", async () => {
 });
 
 test("a subagent review is not snoozed, even where the approval policy leaves subagents out: it is held", async () => {
-  put(entry("session", snooze.sessionRef("sub-1")), entry("all"));
+  put(entry("session", snooze.sessionRef("sub-1", TEST_SALT)), entry("all"));
   const r = await registered({ approval: { scheduledIntentKinds: ["cron"] } });
   const { out, rec } = await r.scan("rm REVIEW", "sub-1", "user", { inputProvenance: { sourceRole: "subagent" } });
   assert.equal(scans.at(-1).trigger.kind, "subagent");
@@ -479,7 +483,7 @@ const ANSWERS: Record<string, string> = { once: "allow-once", always: "allow-alw
 for (const c of RELAX) {
   test(`snooze outcome: ${c.name}`, async () => {
     const sid = c.attended ? "S1" : "C1";
-    if (c.snoozed) put(entry("session", snooze.sessionRef(sid)));
+    if (c.snoozed) put(entry("session", snooze.sessionRef(sid, TEST_SALT)));
     if (c.mode === "observe") process.env.SENTROOK_MODE = "observe";
     override = { ceiling: null, ...c.response };
     const r = await registered();
@@ -735,7 +739,7 @@ test("a snooze needs a session unless --all", async () => {
 });
 
 test("off ends what applies here, and --all ends everything", async () => {
-  const S2 = snooze.sessionRef("S2");
+  const S2 = snooze.sessionRef("S2", TEST_SALT);
   put(entry(), entry("session", S2), entry("all"));
   const r = await registered();
   assert.equal(await run(r, "off"), "Snooze off: ended 2 snoozes.");
@@ -775,7 +779,7 @@ test("status and the traffic log", async () => {
 });
 
 test("a write drops expired entries", async () => {
-  const S2 = snooze.sessionRef("S2");
+  const S2 = snooze.sessionRef("S2", TEST_SALT);
   put(entry("session", "s_old", -5), entry("session", S2));
   const r = await registered();
   await run(r, "");

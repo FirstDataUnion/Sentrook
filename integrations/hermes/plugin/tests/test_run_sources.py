@@ -15,6 +15,7 @@ import pytest
 
 import plugin
 from plugin import hold, passes
+from plugin.tests.conftest import TEST_SALT
 
 from .test_hold import FIXTURES, held_call_harness, holds
 from .test_hold import slash as _slash
@@ -78,7 +79,7 @@ def unattended(monkeypatch):
 
 
 def parent_ref(parent):
-    return plugin.planir.session_ref(parent)
+    return plugin.planir.session_ref(parent, TEST_SALT)
 
 
 # ---- must stay silent ----------------------------------------------------------------------------------------

@@ -26,7 +26,10 @@ def test_not_secret_key_answers_as_the_single_regex_with_the_run_on_words_did():
     pattern = redact._NOT_SECRET_KEY.pattern
     head = "(?:^|[_.-])(?:"
     assert pattern.count(head) == 1
-    reference = re.compile(pattern.replace(head, head + r"trace\w*|span\w*|request\w*|thread\w*|"))
+    # Read in ASCII, as the plugins read it: `ſ`, `é` and `٣` are not word characters, and `ſpan` is not `span`.
+    reference = re.compile(
+        pattern.replace(head, head + r"trace\w*|span\w*|request\w*|thread\w*|"), re.ASCII
+    )
     parts = [
         "span",
         "SPAN",
