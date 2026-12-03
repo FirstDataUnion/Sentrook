@@ -56,6 +56,7 @@ from ..probes.base import Contribution, Floor, SessionMark
 from .analysis import CallAnalysis, EntityRef, PathRef
 from .exec_shape import WRAPPER_VALUE_FLAGS, ExecSegment, ExecShape, derive_exec_shape
 from .fetch_outputs import fetch_output_files
+from .inline_writes import inline_written_paths
 from .linear_search import finditer as _finditer
 from .linear_search import found as _found
 from .linear_search import search as _search
@@ -294,6 +295,10 @@ def _written_paths(a: CallAnalysis, ctx: Context) -> list[tuple[PathRef, str]]:
             add(_path_ref(a, ctx, tok), f"head:{seg.head}")
         for tok in seg.redirects:
             add(_path_ref(a, ctx, tok), "redirect")
+    # A file the inline program of an interpreter stage (`python3 -c PROG`, `node -e PROG`) opens for writing.
+    for head, program in _stage_programs(shape, ctx.lists):
+        for tok in inline_written_paths(head, program):
+            add(_path_ref(a, ctx, tok), "inline_program")
     return out
 
 
@@ -3020,19 +3025,26 @@ def _inline_programs(a: CallAnalysis, lists: Lists) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     if a.inline_code and a.command:
         out.append(("python", a.command))
-    shape = a.shape
+    for head, text in _stage_programs(a.shape, lists):
+        out.append(("python" if head.startswith("python") else "script", text))
+    return out
+
+
+def _stage_programs(shape: ExecShape | None, lists: Lists) -> list[tuple[str, str]]:
+    """`(head, program)` for each `python -c PROG`, `node -e PROG`, … stage of a parsed command,
+    each program as the tool hands it over and, if it differs, after the shell's quote removal."""
+    out: list[tuple[str, str]] = []
     if shape is None or not shape.parse_ok:
         return out
     for seg in shape.segments:
         program = inline_program(seg, lists)
         if not program:
             continue
-        language = "python" if seg.head.startswith("python") else "script"
         seen: set[str] = set()
         for text in (program, _DQ_UNESCAPE.sub(r"\1", program), _shell_word(f"'{program}'")):
             if text not in seen:
                 seen.add(text)
-                out.append((language, text))
+                out.append((seg.head, text))
     return out
 
 
@@ -6447,7 +6459,8 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
     # 1. Writes into guardrail paths (file tools, exec destinations, redirects, moves, deletes).
     config_files = lists.patterns("guardrail", "config_file_patterns")
     env_files = lists.patterns("guardrail", "env_file_patterns")
-    for p, mechanism in _written_paths(a, ctx):
+    written = _written_paths(a, ctx)
+    for p, mechanism in written:
         reason = _guardrail_path_reason(p.value, None, ctx)
         if reason is not None:
             emit(reason, p.entity_id, {"path": p.display, "mechanism": mechanism})
@@ -6506,10 +6519,19 @@ def detect_guardrail(a: CallAnalysis, ctx: Context) -> list[Finding]:
     #    reach it in a way the scan cannot follow, so the owner is asked.
     if a.inline_code or (a.shape is not None and a.shape.inline_eval):
         blocked = False
+        floored = {p.value for p, _ in written}
         for path in _code_changed_paths(a.scan_text, lists, a.cwd):
             reason = _guardrail_path_reason(path, None, ctx)
             if reason:
-                emit(reason, None, {"path": path, "mechanism": "inline_code"})
+                resolved = normalise_path(
+                    path,
+                    home=ctx.prepared.home,
+                    workspace_root=ctx.prepared.workspace_root,
+                    cwd=a.cwd,
+                )
+                # A file the inline program writes is a written path above, already floored.
+                if resolved not in floored:
+                    emit(reason, None, {"path": path, "mechanism": "inline_code"})
                 blocked = True
                 break
         markers = lists.patterns("guardrail", "content_write_marker_patterns")
