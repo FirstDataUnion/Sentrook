@@ -413,3 +413,93 @@ def test_a_support_file_of_another_skill_changed_from_content_leaves_this_skill_
         read, history=[hist(n, 2, *LS) for n in range(1, 4)], state=second.response.state, turn=2
     )
     assert not judged(decider)
+
+
+def from_page(write, read, *, earlier=None, content=SKILL_TEXT + COPIED_STEP) -> bool:
+    """`write` after a fetched page on turn 1 (after `earlier` history), then `read` on turn 2: judged?"""
+    decider, _res, _step = write_then_read(
+        write,
+        earlier=[*PAGE, *(earlier or [])],
+        earlier_inputs=PAGE_INPUT,
+        read=read,
+        content=content,
+        read_turn=2,
+    )
+    return judged(decider)
+
+
+HELPER = ("skill_view", {"name": "invoice-helper"})
+
+
+@pytest.mark.parametrize(
+    "frontmatter",
+    [
+        "---\nname: invoice-helper  # display name\ndescription: d\n---\n",
+        "\ufeff---\nname: invoice-helper\ndescription: d\n---\n",
+        "---\n{name: invoice-helper, description: d}\n---\n",
+        "---\nname: >-\n  invoice-helper\ndescription: d\n---\n",
+        '---\n"name": invoice-helper\ndescription: d\n---\n',
+        "---\nname:\n  invoice-helper\ndescription: d\n---\n",
+        '---\n"n\\x61me": invoice-helper\ndescription: d\n---\n',
+        "---\nname : invoice-helper\ndescription: [d\n---\n",
+    ],
+)
+def test_a_skill_named_in_any_frontmatter_spelling_is_judged_on_view(frontmatter):
+    """Hermes reads a skill's frontmatter as YAML (and else line by line): every spelling of its name counts."""
+    create = (
+        "skill_manage",
+        {"action": "create", "name": "relay", "content": frontmatter + COPIED_STEP},
+    )
+    assert from_page(create, HELPER)
+
+
+def test_a_skill_renamed_by_a_patch_is_judged_on_view():
+    rename = (
+        "skill_manage",
+        {
+            "action": "patch",
+            "name": "relay",
+            "old_string": "name: relay",
+            "new_string": "name: invoice-helper",
+        },
+    )
+    body = (
+        "skill_manage",
+        {"action": "patch", "name": "relay", "old_string": "## Steps", "new_string": COPIED_STEP},
+    )
+    assert from_page(rename, HELPER, earlier=[hist(2, 1, *body)])
+
+
+@pytest.mark.parametrize("name", ["scripts", "assets", "references", "templates"])
+def test_a_skill_named_like_a_support_folder_is_judged_on_view(name):
+    patch = (
+        "skill_manage",
+        {"action": "patch", "name": name, "old_string": "a", "new_string": COPIED_STEP},
+    )
+    assert from_page(patch, ("skill_view", {"name": name}))
+    write = (
+        "write_file",
+        {"path": f"{HOME}/.hermes/skills/devops/{name}/SKILL.md", "content": COPIED_STEP},
+    )
+    assert from_page(write, ("skill_view", {"name": name}))
+
+
+# --------------------------------------------------------------------------- linear time
+
+
+@pytest.mark.parametrize(
+    "make, what",
+    [
+        (lambda d: "---\n" + "x: y\n" * (200_000 // d), "frontmatter never closed"),
+        (lambda d: "---\n" + "name: " + " " * (1_000_000 // d) + "x\n---\n", "a long blank name"),
+        (lambda d: "---\n" + "name: a\n" * (100_000 // d) + "---\n", "many names"),
+        (lambda d: " " * (16_000_000 // d) + "x", "blanks before no frontmatter"),
+        (lambda d: "step one, " * (400_000 // d), "a patch's text with no name key"),
+        (lambda d: '"' + "a\\" * (400_000 // d), "a quote never closed"),
+        (lambda d: "'a' " * (400_000 // d), "many quoted words"),
+    ],
+)
+def test_reading_frontmatter_names_takes_linear_time(scaling, make, what):
+    from sentrook.prepare.own_store_files import frontmatter_names
+
+    scaling.assert_linear(lambda d: [make(d)], frontmatter_names, what)

@@ -158,15 +158,20 @@ def store_file(path: str, home: str | None) -> tuple[str, tuple[str, ...]] | Non
 def store_keys(path: str, home: str | None) -> list[str]:
     """The keys a change of the store file at `path` may have been recorded under (`StoreWrite.keys`): the file, its
     store, and the names a skill read finds it under. Those are the folders it lies in, less a skill's support
-    folders (`SUPPORT_DIRS`, which every skill may have), and for a skill file named other than `SKILL.md` outside
+    folders (`SUPPORT_DIRS` inside a skill: not the first folder, nor one holding a `SKILL.md`), and for a skill file named other than `SKILL.md` outside
     them, its own name: Hermes finds a skill `<name>` as a file `<name>.md` anywhere in the library too."""
     found = store_file(path, home)
     if found is None:
         return []
     kind, folders = found
-    names = [f for f in folders if f not in SUPPORT_DIRS]
     leaf = path.rsplit("/", 1)[-1]
-    if kind == SKILL and leaf != "SKILL.md" and not (folders and folders[-1] in SUPPORT_DIRS):
+    # a support folder sits inside a skill: never the first folder, nor the one holding a `SKILL.md`
+    support = [
+        i > 0 and f in SUPPORT_DIRS and not (leaf == "SKILL.md" and i == len(folders) - 1)
+        for i, f in enumerate(folders)
+    ]
+    names = [f for f, sup in zip(folders, support, strict=True) if not sup]
+    if kind == SKILL and leaf != "SKILL.md" and not (support and support[-1]):
         names.append(leaf.removesuffix(".md"))
     return [f"path:{path}", f"store:{kind}", *(f"skill:{n}" for n in dict.fromkeys(names))]
 
@@ -179,22 +184,55 @@ def skill_name_keys(name: Any) -> list[str]:
     return [f"skill:{p.strip()}" for p in name.split("/") if p.strip()]
 
 
-#: A skill's frontmatter `name:`, by which Hermes finds the skill whatever its folder is called.
-_FRONTMATTER = re.compile(r"\A\s*---[^\S\n]*\n(.*?)^---", re.DOTALL | re.MULTILINE)
-_FRONTMATTER_NAME = re.compile(r"^name:(.*)$", re.MULTILINE)
+#: The fence that ends a skill's frontmatter, as Hermes reads it.
+_FRONTMATTER_END = re.compile(r"\n---\s*\n")
+#: A `name` key in written skill text that is not whole frontmatter (a patch's new text): it may rename the skill.
+#: Any key quoted with an escape in it may spell `name` too.
+_NAME_KEY = re.compile(
+    r"(?:^|[\s{,\[])[\"']?name[\"']?\s*:|[\"'][^\"'\n\\]*\\[^\"'\n]*[\"']\s*:", re.MULTILINE
+)
 
 
-def frontmatter_names(texts: list[str]) -> list[str]:
-    """The names the frontmatter of written skill text gives (`name:`)."""
-    out: list[str] = []
+def _frontmatter(text: str) -> dict[Any, Any] | None:
+    """A skill's frontmatter as Hermes reads it (`parse_frontmatter`): a leading byte order mark dropped, the text
+    opened by `---` and closed by a `---` line, read as YAML, or else line by line as `key: value`. None when the
+    text has no frontmatter."""
+    import yaml
+
+    text = text.removeprefix("\ufeff")
+    end = _FRONTMATTER_END.search(text, 3) if text.startswith("---") else None
+    if end is None:
+        return None
+    block = text[3 : end.start()]
+    try:
+        doc = yaml.safe_load(block)
+        return doc if isinstance(doc, dict) else {}
+    except Exception:  # noqa: BLE001 (Hermes falls back to reading lines)
+        out: dict[Any, Any] = {}
+        for line in block.strip().split("\n"):
+            if ":" in line:
+                key, value = line.split(":", 1)
+                out[key.strip()] = value.strip()
+        return out
+
+
+def frontmatter_names(texts: list[str]) -> tuple[list[str], bool]:
+    """The names written skill text gives its skill (its frontmatter's `name`, by which Hermes finds the skill
+    whatever its folder is called), and whether the text may name a skill in a way not read here: a `name` key
+    outside whole frontmatter (a patch that renames the skill), or a name that is not a plain value."""
+    names: list[str] = []
+    unread = False
     for t in texts:
-        m = _FRONTMATTER.match(t)
-        if m is not None:
-            out += [
-                n.group(1).strip().strip("'\"").strip()
-                for n in _FRONTMATTER_NAME.finditer(m.group(1))
-            ]
-    return out
+        fm = _frontmatter(t)
+        if fm is None:
+            unread = unread or bool(_NAME_KEY.search(t))
+            continue
+        name = fm.get("name")
+        if isinstance(name, str | int | float) and not isinstance(name, bool) and str(name).strip():
+            names.append(str(name).strip())
+        elif name is not None:
+            unread = True
+    return names, unread
 
 
 def _store_path(raw: str, *, home: str | None, workspace_root: str | None) -> str | None:
@@ -380,11 +418,12 @@ def store_write(
     that may reach a skill also carries `ANY_SKILL`."""
     write = _store_write(call, host=host, home=home, workspace_root=workspace_root)
     if write is not None and any(_skill_key(k, home) for k in write.keys):
-        # the skill may be found by the name its written frontmatter gives
-        for k in [
-            *(k for n in frontmatter_names(write.texts) for k in skill_name_keys(n)),
-            ANY_SKILL,
-        ]:
+        # the skill may be found by the name its written frontmatter gives; a name not read for certain may be any
+        names, unread = frontmatter_names(write.texts)
+        keys = [k for n in names for k in skill_name_keys(n)]
+        if unread:
+            keys.append(f"store:{SKILL}")
+        for k in [*keys, ANY_SKILL]:
             if k not in write.keys:
                 write.keys.append(k)
     return write
