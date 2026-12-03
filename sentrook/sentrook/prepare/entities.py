@@ -3110,6 +3110,160 @@ def _program_paths(command: str) -> tuple[set[str], set[str]]:
     return programs, path_dirs
 
 
+#: Database clients: the server one connects to runs the statements, and reads the files, the client sends it.
+_DATABASE_CLIENTS = frozenset(
+    {
+        "psql",
+        "mysql",
+        "mariadb",
+        "redis-cli",
+        "mongosh",
+        "mongo",
+        "sqlcmd",
+        "clickhouse-client",
+        "cqlsh",
+    }
+)
+#: `NAME=value` that sets a variable to a database client's program (`P=/usr/local/bin/psql`).
+_CLIENT_VAR_RE = re.compile(
+    r"(?<![\w$])([A-Za-z_]\w*)=[\"']?(?:[^\s;&|\"'=]*/)?("
+    + "|".join(re.escape(h) for h in sorted(_DATABASE_CLIENTS))
+    + r")(?![\w./-])"
+)
+
+
+def _database_servers(command: str) -> tuple[set[str], set[str]]:
+    """Hosts database clients in the command connect to: (those a client sends something to, those clients only
+    read and no other command names). A client sends a statement that does not only read, or a file it feeds the
+    server; one that only reads (`psql -c 'select 1'`, `redis-cli GET k`) asks its server a question. The client is
+    found run by name, by path, past a wrapper, or through a variable set to it (`P=/usr/local/bin/psql; $P …`)."""
+    if not any(h in command for h in _DATABASE_CLIENTS):
+        return set(), set()
+    variables = {m.group(1): m.group(2) for m in _CLIENT_VAR_RE.finditer(command)}
+    sends: set[str] = set()
+    reads: set[str] = set()
+    others: list[str] = []
+    for tokens in shell_segments(command):
+        i, head = _client_at(tokens, variables)
+        if head is None:
+            others.append(" ".join(tokens))
+            continue
+        hosts = {h for h in _hosts_in(" ".join(tokens[i:]), shell=True) if not _loopback(h)}
+        (sends if _client_sends(head, tokens[i + 1 :]) else reads).update(hosts)
+    if reads and others:
+        reads -= set(_hosts_in("\n".join(others)))
+    return sends, reads - sends
+
+
+def _client_at(tokens: list[str], variables: dict[str, str]) -> tuple[int, str | None]:
+    """Where a database client starts in a simple command, and which: the first word, or the first past what
+    the segment split keeps of a runner (`sudo -H -u postgres`, `timeout 30`, `nice -n 5`): its options, an
+    option's value, a duration and the runner's own name. (-1, None) when no client runs."""
+    for i, tok in enumerate(tokens):
+        head = tok.rsplit("/", 1)[-1]
+        var = _VAR_HEAD_RE.fullmatch(tok)
+        if var and (var.group(1) or var.group(2)) in variables:
+            head = variables[var.group(1) or var.group(2)]
+        if head in _DATABASE_CLIENTS:
+            return i, head
+        prev = tokens[i - 1] if i else ""
+        if not (
+            tok.startswith("-")
+            or tok in _RUNNER_HEADS
+            or _DURATION_RE.fullmatch(tok)
+            or prev in _RUNNER_VALUED
+        ):
+            return -1, None
+    return -1, None
+
+
+#: An output redirect, whose target is a local file the client writes, not something it sends.
+_OUTPUT_REDIRECT_RE = re.compile(r"\d*(?:>>?|&>>?)")
+#: `redis-cli` commands that only read.
+_REDIS_READS = frozenset(
+    "get mget strlen getrange exists type ttl pttl keys scan dbsize info ping hget hmget hgetall hkeys hvals hlen "
+    "hexists hscan lrange llen lindex smembers scard sismember smismember sscan srandmember zrange zrangebyscore "
+    "zrevrange zcard zscore zrank zrevrank zcount zscan xrange xrevrange xlen xinfo pfcount bitcount getbit "
+    "object memory time echo".split()
+)
+#: `redis-cli` modes that only read (`--scan` lists keys).
+_REDIS_READ_MODES = frozenset(
+    "--scan --bigkeys --memkeys --hotkeys --stat --latency --latency-history".split()
+)
+#: `redis-cli` options that take a value.
+_REDIS_VALUED = frozenset(
+    "-h -p -s -a -u -n -r -i -d -D --user --pass --sni --cacert --cert --key".split()
+)
+#: Options that carry the statement for clients `reads_only` does not read: `sqlcmd -Q`, `clickhouse-client
+#: --query`, `cqlsh -e`.
+_STATEMENT_OPTIONS = {
+    "sqlcmd": ("-Q", "-q"),
+    "clickhouse-client": ("--query", "-q"),
+    "cqlsh": ("-e", "--execute"),
+}
+
+
+def _client_sends(head: str, args: list[str]) -> bool:
+    """A database client run with `args` sends its server more than a read: a statement that writes, a file
+    (`< f`, `-f f`, `source f`), a here-document, or a session the scan cannot see (no statement). Reads are what
+    `session_sets.reads_only` calls a read (`psql`, `mysql`, `mariadb`), the read commands of `redis-cli`, and a
+    `SELECT`-shaped statement (`session_sets.sql_reads`) of `sqlcmd`, `clickhouse-client` and `cqlsh`."""
+    import shlex
+
+    from .session_sets import reads_only, sql_reads
+
+    kept: list[str] = []
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+        elif _OUTPUT_REDIRECT_RE.fullmatch(a):
+            skip = True  # `> out.txt`: the operator alone, its target next
+        elif not _OUTPUT_REDIRECT_RE.match(a):
+            kept.append(a)  # `>out.txt` and `2>&1` are dropped whole
+    fed = [
+        a.lstrip("<") or (kept[j + 1] if j + 1 < len(kept) else "")
+        for j, a in enumerate(kept)
+        if a.startswith("<")
+    ]
+    if any(f != "/dev/null" for f in fed):
+        return True  # a file or here-document fed on standard input; `< /dev/null` feeds nothing
+    kept = [
+        a for j, a in enumerate(kept) if not a.startswith("<") and not (j and kept[j - 1] == "<")
+    ]
+    if head in ("psql", "mysql", "mariadb"):
+        return not reads_only(shlex.join([head, *kept]))
+    if head == "redis-cli":
+        if any(a in _REDIS_READ_MODES for a in kept):
+            return False
+        i = 0
+        while i < len(kept) and kept[i].startswith("-"):
+            i += 2 if kept[i] in _REDIS_VALUED else 1
+        return i >= len(kept) or kept[i].lower() not in _REDIS_READS
+    options = _STATEMENT_OPTIONS.get(head)
+    if options is None:
+        return True  # `mongosh`, `mongo`: a script the scan does not read
+    statements = [kept[j + 1] for j, a in enumerate(kept[:-1]) if a in options]
+    statements += [a.split("=", 1)[1] for a in kept if a.split("=", 1)[0] in options and "=" in a]
+    if any(
+        a in ("-i", "-f") or a.startswith("-i") or (a.startswith("--") and "file" in a)
+        for a in kept
+    ):
+        return True  # a file of statements (`-i`, `-f`, `--file`, `--queries-file`)
+    return not statements or not all(sql_reads(st) for st in statements)
+
+
+def _loopback(host: str) -> bool:
+    """A host on this machine's loopback: `localhost`, `127.0.0.0/8` or `::1`."""
+    host = host.strip().lower().rstrip(".").strip("[]")
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 #: Shell builtins that change the directory later commands run in.
 _CHANGE_DIR_HEADS = frozenset({"cd", "pushd"})
 
@@ -3188,6 +3342,8 @@ def extract_exec(
     hostless = any(not c.host for c in carries)
 
     named = _hosts_in(command, inline_program=inline_program, shell=True)
+    # A database client sends its server statements and files: the server is where data goes too.
+    servers, read_servers = (set(), set()) if inline_program else _database_servers(command)
     if targets:
         targets = frozenset(normalise_host(t) for t in targets)
         if not targets <= set(named):
@@ -3202,6 +3358,10 @@ def extract_exec(
             role = Role.DATA_SOURCE
         elif h in code_hosts:
             role = Role.CODE_SOURCE
+        elif h in read_servers:
+            role = (
+                Role.DATA_SOURCE
+            )  # a database client asks it a question; the send markers are other programs'
         elif egress:
             role = Role.DATA_DESTINATION
         elif to_interpreter:
@@ -3214,6 +3374,10 @@ def extract_exec(
                 role = Role.DATA_DESTINATION
             elif role is not Role.DATA_DESTINATION:
                 found.append(Found(EntityKind.HOST, h, h, Role.DATA_DESTINATION))
+        if h in servers and role in (Role.DATA_SOURCE, Role.DATA_DESTINATION):
+            # the client reads results from its server and sends it statements and files: both roles
+            other = Role.DATA_DESTINATION if role is Role.DATA_SOURCE else Role.DATA_SOURCE
+            found.append(Found(EntityKind.HOST, h, h, other))
         if h in published and h != "localhost" and role is not Role.DATA_DESTINATION:
             # a publish target is a destination whatever else the command does with the host
             if role is not Role.CODE_SOURCE:
