@@ -31,6 +31,7 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from . import (
@@ -48,6 +49,7 @@ from . import (
     skill_review,
     snooze,
     trust,
+    trust_hints,
 )
 from .auth import missing_credentials
 from .config import HIDE_SETTING, PluginConfig, hermes_home, resolve_config
@@ -107,6 +109,15 @@ SHORT_STATUS_NOTE = (
 )
 
 
+def _live_folders(cfg: Any) -> list[str]:
+    """The folders the owner's live folder grants trust."""
+    return [
+        g["pattern"]
+        for g in grants.effective(cfg, grants.load(cfg.state_dir), datetime.now(UTC), "")
+        if g.get("kind") == "folder" and isinstance(g.get("pattern"), str)
+    ]
+
+
 def run_status(
     rest: str,
     settings: dict[str, Any],
@@ -149,6 +160,13 @@ def run_status(
             ),
             "traffic log: " + (f"on, {cfg.traffic_log_path}" if cfg.traffic_log_enabled else "off"),
             f"grants: {grant_count}",
+            *trust_hints.status_lines(
+                cfg.state_dir,
+                _live_folders(cfg),
+                str(Path.home()),
+                CMD("grant"),
+                datetime.now(UTC),
+            ),
             f"channel bindings: {binding_count}",
             f"setup: {setup.status_line(setup.applied_at(cfg.state_dir), CMD)}",
             f"snooze: {snooze.status_line(snooze.load(cfg.state_dir), datetime.now(UTC))}",
@@ -199,6 +217,9 @@ def run_why(
             datetime.now(UTC),
             CMD,
             show_call=not cfg.hide_tool_calls,
+            trust_hint=lambda sref: trust_hints.session_line(
+                cfg.state_dir, sref, _live_folders(cfg), str(Path.home()), CMD("grant")
+            ),
         )
     match = history.parse_ref(rest)
     if match is None:
