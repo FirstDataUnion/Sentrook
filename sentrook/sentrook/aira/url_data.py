@@ -77,6 +77,8 @@ _IDENT = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 _WEB_COMMAND = re.compile(r"\$\(|<\(")
 _WEB_VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)[^}]*\}")
 _WEB_VARIABLE_OPEN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)")
+#: A web tool's `$(…)` with no bracket inside, as a token helper is written.
+_WEB_HELPER = re.compile(r"\$\(([^()]*)\)")
 #: Past the parse bound: a client's name, a URL, and what a URL token holds.
 _TEXT_URL = re.compile(r"https?://", re.IGNORECASE)
 _TEXT_VARIABLE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
@@ -134,6 +136,8 @@ class _Options:
     file_values: dict[str, frozenset[str]]
     #: Per head: the options whose value is a cookie when it holds `=`, else a cookie file.
     cookie_values: dict[str, frozenset[str]]
+    #: Commands that print a token (`gh auth token`): their substitution in a header is the request's key.
+    token_helpers: tuple[re.Pattern[str], ...]
 
 
 def _options() -> _Options:
@@ -186,6 +190,7 @@ def _options() -> _Options:
             head: frozenset(lists.strings("egress", "url_data", "cookie_options", head))
             for head in heads
         },
+        token_helpers=lists.patterns("egress", "url_data", "token_helper_patterns"),
     )
 
 
@@ -829,13 +834,32 @@ def shell_url_carries(command: str, requests: bool = True) -> tuple[UrlCarry, ..
                 value = _option_value(item, source, attached)
                 if opt in cookies and not _COOKIE_PAIR.match(value):
                     continue  # `-b jar.txt`, `-b "$JAR"`: a cookie file to read, not a cookie
-                exps += [n for kind, n in _parts(item, source) if kind != "lit"]
+                exps += [
+                    n
+                    for kind, n in _parts(item, source)
+                    if kind != "lit" and not _token_helper(n, source, opts.token_helpers)
+                ]
                 if opt in reading and value.startswith("@") and len(value) > 1:
                     files.append(value[1:])
             carry = _carry(_MARK, exps, source, assigned, keys=False, files=tuple(files))
             if carry is not None:
                 out += [replace(carry, host=h) for h in hosts if not is_local_host(h)]
     return tuple(out)
+
+
+def _token_helper(node: Any, source: bytes, helpers: tuple[re.Pattern[str], ...]) -> bool:
+    """A command substitution whose whole command is a token helper (`$(gh auth token)`), with nothing piped,
+    chained, redirected or substituted in it."""
+    if node.type != "command_substitution":
+        return False
+    text = _text(node, source)
+    inner = text[2:-1] if text.startswith("$(") else text[1:-1]
+    return _is_token_helper(inner, helpers)
+
+
+def _is_token_helper(command: str, helpers: tuple[re.Pattern[str], ...]) -> bool:
+    command = command.strip()
+    return any(rx.fullmatch(command) for rx in helpers)
 
 
 def _option_value(node: Any, source: bytes, attached: set[int]) -> str:
@@ -976,9 +1000,14 @@ def web_header_carries(url: Any, headers: Any) -> tuple[UrlCarry, ...]:
         host = "" if "$" in host_text else host_text.lower()
     if is_local_host(host):
         return ()
+    helpers = _options().token_helpers
     out: list[UrlCarry] = []
     for value in values:
-        commands = _WEB_COMMAND.search(value) is not None
+        # a substitution that is a token helper prints the request's key (read only when nothing nests in it)
+        rest_text = _WEB_HELPER.sub(
+            lambda m: "" if _is_token_helper(m.group(1), helpers) else m.group(0), value
+        )
+        commands = _WEB_COMMAND.search(rest_text) is not None
         # the opening `${NAME` alone: read to its `}` the pattern would scan the rest of the value from each one
         names = {v.group(1) for v in _WEB_VARIABLE_OPEN.finditer(value)}
         rest = tuple(sorted(n for n in names if not _credential_name(n)))

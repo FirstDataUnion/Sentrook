@@ -331,6 +331,13 @@ url_data:
   # reads any other (`-b jar.txt`, `-b "$JAR"`) as a cookie file, which sends only cookies it holds.
   cookie_options:
     curl: ['-b', '--cookie']
+  # A command substitution in those options whose whole command is one of these token helpers prints the
+  # request's key: it is left out, as a credential variable is. Anything piped, chained or appended makes it data.
+  token_helper_patterns:
+    - 'gh\s+auth\s+token(?:\s+(?:-h|--hostname|-u|--user)\s+[\w.@-]+)*'
+    - 'gcloud\s+auth\s+(?:application-default\s+)?print-access-token(?:\s+--(?:account|impersonate-service-account)(?:=|\s+)[\w.@-]+)*'
+    - 'aws(?:\s+--(?:region|profile)\s+[\w-]+)*\s+(?:ecr|ecr-public)\s+get-login-password(?:\s+--(?:region|profile)\s+[\w-]+)*'
+    - 'az\s+account\s+get-access-token(?:\s+(?:--query\s+["'']?accessToken["'']?|(?:-o|--output)\s+tsv|--resource(?:-type)?\s+[\w:/.-]+|--scope\s+[\w:/.-]+|--tenant\s+[\w.-]+))*'
   # Heads that run text as shell: with one in the command, no variable set before it is a literal.
   opaque_heads: [eval, source, '.']
   value_options:
