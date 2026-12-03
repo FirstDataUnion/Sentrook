@@ -25,7 +25,7 @@
  * no session to be bound to, so one with scope session, or with an unknown scope (read as session), is
  * never sent either; the listing, status, verify and the startup log name it. A scan sends a session
  * grant with its `session_ref` and a grant with an expiry with its `expires_at`, and Sentrook checks
- * both. An expired grant is not sent, and is dropped from the file on the next change. Other patterns
+ * both. An expired grant is not sent, and is dropped from the file on the next change or prune (`Store.prune`). Other patterns
  * are passed on as typed: Sentrook itself refuses patterns too broad to relieve on.
  *
  * A `folder` grant (`grant folder <dir> [--follow origin/main]`) trusts a folder the owner keeps as their own: a file
@@ -55,7 +55,7 @@ import {
 } from "./config.ts";
 import * as folders from "./folders.ts";
 import { bindingProblem, HOST_TASK_KINDS } from "./planir.ts";
-import { type GrantsFile, readTime, Store, withFileLock } from "./store.ts";
+import { grantExpired, type GrantsFile, readTime, Store, withFileLock } from "./store.ts";
 
 export const KINDS = ["destination", "file", "provider", "repo", "credential", "folder"];
 /** Why the grant command refuses a destination `destinationOk` refuses; `{pattern}` is the pattern as typed. */
@@ -127,9 +127,7 @@ export function code(s: unknown, cap = 200): string {
 
 /** Past its expiry. An expiry that cannot be read counts as past, so it never widens relief. */
 export function expired(entry: Entry, now: Date): boolean {
-  if (!("expires_at" in entry)) return false;
-  const at = readTime(entry.expires_at);
-  return at === null || at.getTime() <= now.getTime();
+  return grantExpired(entry, now);
 }
 
 /** [stored entry, PlanIR grant] for each usable entry, expired ones included. */

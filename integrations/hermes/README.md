@@ -1090,8 +1090,8 @@ Data Union Ltd:
   [Hermes's own skill and memory saves](#hermess-own-skill-and-memory-saves)): recent messages with who sent them,
   the agent's replies and excerpts of the tool results the save draws on, all redacted the same way. To have them at
   hand, the plugin keeps the last 200 or so messages and tool results of each session, redacted, in
-  `~/.hermes/sentrook/conversations/`. When it writes one of these logs, at most once an hour, it deletes logs not
-  changed in 7 days and keeps only the 100 most recently changed. With `skill_review` set to `review` it deletes them
+  `~/.hermes/sentrook/conversations/`. Each message and tool result is deleted from the log 7 days after it was
+  added, and only the 100 most recently changed logs are kept. With `skill_review` set to `review` it deletes them
   all (at startup, or on its next hook after you change the setting) and keeps nothing.
 
 Secrets such as API keys, tokens and passwords are replaced with placeholders on your machine before anything is
@@ -1118,7 +1118,11 @@ and so is a quoted example value that only stands in for one, such as `"access_t
 
 To judge a call, the scan service may pass it to OpenRouter and TypeSafe (United States). The scan service does not
 store scan content. On your machine, the redacted traffic log keeps
-records for 30 days (see below) and the conversation copies above are kept for 7 days. Sentrook is a beta and does not guarantee protection.
+records for 30 days (see below) and the conversation copies above are kept for 7 days. The plugin's other files about
+sessions and turns (`sessions/` and `turns/` in `~/.hermes/sentrook/`, which hold the request, the agent's reply and
+the session's recent calls) are deleted 7 days after their last change, and a grant or an Always answer is deleted
+from disk once it expires. The plugin does this when it starts and at most once an hour while it runs. Sentrook is a
+beta and does not guarantee protection.
 
 A local copy of each scan (the redacted request and the response) is kept in `~/.hermes/sentrook/traffic.jsonl`,
 readable only by your user and rotated at 50 MB. Records are kept for 30 days: the plugin deletes older ones from it

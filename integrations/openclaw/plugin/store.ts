@@ -11,6 +11,12 @@
  *   `SELF_EDIT_KEEP_DAYS` days and the latest `SELF_EDIT_KEEP_RUNS` runs
  * - `salt`: per-install key for placeholder refs and hashed ids
  *
+ * Retention (`prune`): a file in `sessions/`, `runs/`, `assistant/` or `selfedit/` not modified for more than
+ * `KEEP_DAYS` days is deleted, and so are expired grants in `grants.json` and Always answers past
+ * `ALWAYS_MAX_AGE_MS` in `always-allows.json`. It runs at startup and at most once every `PRUNE_EVERY_MS` per
+ * process when a session, run, assistant message or conversation is written. The Hermes plugin keeps the same rule
+ * (shared fixture `integrations/fixtures/local-retention`).
+ *
  * Writes are atomic (temp file then rename). Read-modify-write of a session goes through
  * `withSession`, which serialises callers per session in this process.
  */
@@ -231,9 +237,36 @@ export function readTime(raw: unknown): Date | null {
   return Number.isNaN(year) || year < 1 || year > 9999 ? null : at;
 }
 
+/** Retention of local state: files in `AGED_FOLDERS` not modified for longer than this are deleted. */
+export const KEEP_DAYS = 7;
+const KEEP_MS = KEEP_DAYS * 86_400_000;
+/** The folders of per-session and per-run files, some holding raw conversation text, deleted by age. */
+export const AGED_FOLDERS = ["sessions", "runs", "assistant", "selfedit"];
+/** How often a write prunes, at most, per process and state directory (`prune`). */
+export const PRUNE_EVERY_MS = 3_600_000;
+/** When this process last pruned each state directory. */
+const PRUNED_AT = new Map<string, number>();
+/** How long one Always answer lets later calls through (alwaysAllow.ts); older answers are deleted. */
+export const ALWAYS_MAX_AGE_MS = 30 * 86_400_000;
+
 /** Retention of the self-edit conversation logs. */
-export const SELF_EDIT_KEEP_DAYS = 7;
+export const SELF_EDIT_KEEP_DAYS = KEEP_DAYS;
 export const SELF_EDIT_KEEP_RUNS = 100;
+
+/** A grant past its expiry. An expiry that cannot be read counts as past, so it never widens relief. */
+export function grantExpired(entry: Record<string, unknown>, now: Date): boolean {
+  if (!("expires_at" in entry)) return false;
+  const at = readTime(entry.expires_at);
+  return at === null || at.getTime() <= now.getTime();
+}
+
+/** The answers of an Always entry still in force at `now` (`ALWAYS_MAX_AGE_MS` from each). */
+export function liveAlwaysAnswers(entry: Record<string, any>, now: Date): Record<string, any>[] {
+  return (Array.isArray(entry.answers) ? entry.answers : []).filter((a: Record<string, any>) => {
+    const at = a && typeof a === "object" ? readTime(a.at) : null;
+    return at !== null && now.getTime() - at.getTime() <= ALWAYS_MAX_AGE_MS;
+  });
+}
 
 const fileKey = (s: string) => s.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 120);
 
@@ -337,6 +370,7 @@ export class Store {
     if (s.seenCallIds.length > 2000) s.seenCallIds = s.seenCallIds.slice(-2000);
     if (s.runs.length > 2000) s.runs = s.runs.slice(-2000);
     this.writeJson(this.sessionFile(sid), s);
+    this.pruneSoon();
   }
 
   /** Run `fn` with exclusive access to the session (per process); the callback saves explicitly. */
@@ -364,6 +398,7 @@ export class Store {
     if (typeof cur.seenAtMs !== "number") cur.seenAtMs = Date.now();
     for (const [k, v] of Object.entries(patch)) if (v !== undefined && v !== null && v !== "") cur[k] = v;
     this.writeJson(file, cur);
+    this.pruneSoon();
   }
 
   loadRun(runId: string | undefined): RunContext {
@@ -372,6 +407,7 @@ export class Store {
 
   saveAssistant(sessionKey: string, value: unknown): void {
     this.writeJson(path.join(this.dir, "assistant", `${fileKey(sessionKey)}.json`), value);
+    this.pruneSoon();
   }
 
   loadAssistant(sessionKey: string | undefined): any {
@@ -575,6 +611,79 @@ export class Store {
   updateConversation(runId: string, change: (entries: any[]) => any[], now = Date.now()): void {
     this.writeJson(this.selfEditFile(runId), change(this.loadConversation(runId)));
     this.pruneConversations(now);
+    this.pruneSoon();
+  }
+
+  /** `prune` after a write, never throwing: a write's caller must not fail because an old file could not go. */
+  private pruneSoon(now = Date.now()): void {
+    try {
+      this.prune(now);
+    } catch {
+      // best effort: the next prune tries again
+    }
+  }
+
+  /**
+   * Deletes what local retention no longer keeps: files in `AGED_FOLDERS` not modified for more than `KEEP_DAYS` days
+   * (and self-edit logs past `SELF_EDIT_KEEP_RUNS`), expired grants, and Always answers past `ALWAYS_MAX_AGE_MS`.
+   * Runs at most once every `PRUNE_EVERY_MS` per process and state directory, unless `force` (at startup).
+   */
+  prune(now = Date.now(), force = false): void {
+    const last = PRUNED_AT.get(this.dir);
+    if (!force && last !== undefined && now - last < PRUNE_EVERY_MS) return;
+    PRUNED_AT.set(this.dir, now);
+    const cutoff = now - KEEP_MS;
+    for (const folder of AGED_FOLDERS) {
+      const dir = path.join(this.dir, folder);
+      let names: string[];
+      try {
+        names = readdirSync(dir);
+      } catch {
+        continue;
+      }
+      for (const name of names) {
+        const file = path.join(dir, name);
+        try {
+          const st = statSync(file);
+          if (st.isFile() && st.mtimeMs < cutoff) rmSync(file, { force: true });
+        } catch {
+          // gone already, or unreadable: the next prune tries again
+        }
+      }
+    }
+    this.pruneConversations(now);
+    const at = new Date(now);
+    this.dropStale("grants.json", "grants", (g) => !(g && typeof g === "object" && grantExpired(g, at)));
+    this.dropStale("always-allows.json", "allows", (e) => {
+      if (!e || typeof e !== "object") return true;
+      const live = liveAlwaysAnswers(e, at);
+      if (!live.length) return false;
+      if (Array.isArray(e.answers) && live.length !== e.answers.length) e.answers = live;
+      return true;
+    });
+  }
+
+  /**
+   * Rewrites `name` (under its cross-process lock) without the entries of its `key` list that `keep` refuses; `keep`
+   * may also trim an entry in place. The file is left as it is when it cannot be read or nothing changes.
+   */
+  private dropStale(name: string, key: string, keep: (entry: any) => boolean): void {
+    const file = path.join(this.dir, name);
+    const changed = (data: any): boolean => {
+      if (!data || typeof data !== "object" || !Array.isArray(data[key])) return false;
+      const before = JSON.stringify(data[key]);
+      data[key] = data[key].filter(keep);
+      return JSON.stringify(data[key]) !== before;
+    };
+    try {
+      if (!existsSync(file) || !changed(this.readJson<any>(file, null))) return;
+      withFileLock(file, () => {
+        const data = this.readJson<any>(file, null);
+        if (changed(data)) this.writeJson(file, data);
+      });
+    } catch {
+      // another process holds the file, or it cannot be written: the next prune tries again
+    }
   }
 
   /** Drops conversation logs past the retention limits (on every write, and at startup). */

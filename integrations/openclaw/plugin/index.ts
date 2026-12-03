@@ -696,7 +696,9 @@ const plugin = {
       return false;
     };
     safely("startup", () => {
-      if (capturing(boot)) store.pruneConversations();
+      capturing(boot);
+      // Local retention: old session, run, assistant and conversation files, expired grants (`Store.prune`).
+      store.prune(Date.now(), true);
     });
 
     // ---- context joins -------------------------------------------------------------------------
