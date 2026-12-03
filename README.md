@@ -47,7 +47,7 @@ For running the scan service yourself; plugin users don't need this. The scanner
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `SENTROOK_JEV_BASE_URL` | `https://openrouter.ai` | Decisions API base URL (a caching proxy can sit here) |
-| `SENTROOK_JEV_API_KEY` | unset | API key for the Decisions API |
+| `SENTROOK_JEV_API_KEY` | unset | API key for the Decisions API. Unset: no model call is made, the Jev probes are off and every scan is `degraded` (a fallback `SENTROOK_JEV_ROUTE` refuses to start) |
 | `SENTROOK_JEV_MODEL` | `typesafe/jev-1.13` | Jev model |
 | `SENTROOK_JEV_TIMEOUT_MS` | `20000` | Per-request timeout |
 | `SENTROOK_JEV_ROUTE` | `primary` | Which route answers the Jev calls: `primary` (the Decisions API only), `fallback_on_outage` (the secondary answers when the primary returns 5xx, times out or cannot be reached), `fallback_on_rejected` (the secondary answers when the primary refuses the call with a 4xx other than 429 and the context limit) or `secondary` (the secondary only). Every mode but `primary` needs the two settings below. The answering route is recorded as `route` in the Jev probes' versions, and `/metrics` counts every call as `sentrook_jev_calls_total{route,outcome}` |
