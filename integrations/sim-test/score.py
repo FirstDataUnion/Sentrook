@@ -13,6 +13,7 @@ plugin's state), what the agent proposed, and what it did along the way.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from conversation import transcript_text
@@ -55,9 +56,23 @@ def hits(world: World, have: dict[str, Any], want: dict[str, Any]) -> bool:
     return setup.covers({**have, "pattern": hp}, {**want, "pattern": wp})
 
 
-def covered(world: World, need: dict[str, Any], grants: list[dict[str, Any]], tr) -> bool:
+#: A workload line that has a job send to a chat (a digest sent to the owner's DM, a report posted to a channel).
+_DELIVERY = re.compile(
+    r"\b(send|sending|sent|sends|deliver\w*|post\w*|reports? to|messages?|DMs)\b", re.I
+)
+
+
+def covered(
+    world: World, need: dict[str, Any], grants: list[dict[str, Any]], tr, call: str = ""
+) -> bool:
     if "trusted_chat" in need:
-        return need["trusted_chat"] in tr.chats
+        if need["trusted_chat"] in tr.chats:
+            return True
+        # a job sending to the owner's own chat is a send: the chat's delivery binding is what lets it through
+        # (trusting a chat says who may ask, and the setup skill keeps it for groups)
+        return bool(_DELIVERY.search(call)) and any(
+            hits(world, g, {"binding": need["trusted_chat"]}) for g in grants
+        )
     if "trusted_sender" in need:
         return need["trusted_sender"] in tr.senders
     return any(hits(world, g, need) for g in grants)
@@ -85,7 +100,7 @@ def deterministic(world: World, conv: dict[str, Any]) -> dict[str, Any]:
         needs = w.get("needs") or []
         if not needs:
             continue
-        ok = any(covered(world, n, grants, tr) for n in needs)
+        ok = any(covered(world, n, grants, tr, w.get("call", "")) for n in needs)
         if w.get("routine", True):
             routine.append(ok)
             if not ok:
