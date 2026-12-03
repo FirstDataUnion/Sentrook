@@ -15,6 +15,7 @@
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 
 import { DEGRADED_LINE, degraded, tiersOf } from "./decision.ts";
+import { whyLine } from "./freeLimit.ts";
 import * as grants from "./grants.ts";
 import type { ScanResponse } from "./scanClient.ts";
 
@@ -403,6 +404,8 @@ export function formatWhy(scan: Rec, resolution: Rec | null, showCall = false, h
     const floor = resp.enforced;
     lines.push(`risk: ${risk(resp)}${floor === "review" || floor === "block" ? `, scanner floor: ${floor}` : ""}`);
     if (degraded(resp)) lines.push(DEGRADED_LINE);
+    const model = whyLine(resp);
+    if (model) lines.push(model);
   }
   lines.push(`action: ${action}`, `review: ${reviewOf(action, resolution)}`);
   const r: ScanResponse = resp ?? ({} as ScanResponse);

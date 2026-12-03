@@ -13,7 +13,8 @@ channel: a call that sends somewhere else asks again). The path a call names is 
 another page on every call. A later review is let through when it matches as a Session answer's repeats do
 (`session_allow.fits`): at most `session_allow.MARGIN` points above the answer and below the block line, no warning
 the answered review lacked, nothing enforced, no floor, a complete scan. Each answer is kept on its own (a later call
-is covered by one answer's risk and warnings, never a mix), for `MAX_AGE` from that answer.
+is covered by one answer's risk and warnings, never a mix), for `MAX_AGE` from that answer; an older answer, and an
+entry with none left, is deleted (`Store.prune`).
 
 Where the Always answer also sets the review's suggested grant, nothing is kept here: the grant goes to the scanner.
 
@@ -32,10 +33,10 @@ from pathlib import Path
 from typing import Any
 
 from . import session_allow
-from .store import Store, file_lock, read_time
+from .store import ALWAYS_MAX_AGE_S, Store, file_lock, live_always_answers, read_time
 
 #: How long one Always answer lets later calls through (as long as a grant Always sets).
-MAX_AGE = timedelta(days=30)
+MAX_AGE = timedelta(seconds=ALWAYS_MAX_AGE_S)
 #: Tools and servers kept (the least recently answered go first), and answers kept for each.
 MAX_ENTRIES = 200
 MAX_ANSWERS = 5
@@ -92,12 +93,7 @@ def load(state_dir: Path) -> dict[str, Any] | None:
 
 
 def _live_answers(entry: dict[str, Any], now: datetime) -> list[dict[str, Any]]:
-    out = []
-    for a in entry.get("answers") or []:
-        at = read_time(a.get("at")) if isinstance(a, dict) else None
-        if at is not None and now - at <= MAX_AGE:
-            out.append(a)
-    return out
+    return live_always_answers(entry, now)
 
 
 def live(data: dict[str, Any] | None, now: datetime) -> list[dict[str, Any]]:

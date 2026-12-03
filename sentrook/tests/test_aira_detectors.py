@@ -1396,6 +1396,11 @@ def _code(code: str) -> dict:
         ex("eval 'at 10:30 tomorrow -f job.sh'"),
         ex("flock /tmp/l at 10:30 < job.sh"),
         ex("echo 'sh job.sh' | sudo -u bob at 10:30 tomorrow"),
+        ex("nice -n 5 at now -f job.sh"),
+        ex("sudo -u bob at 10:00 < job"),
+        ex("env A=1 batch -f job.sh"),
+        ex("nice -n 5 nice -n 3 at now -f job.sh"),
+        ex("bash -lc 'nice -n 5 timeout 9 at now -f job.sh'"),
     ],
 )
 def test_c4_at_and_batch_schedule_a_job(raw):
@@ -1419,6 +1424,8 @@ def test_c4_at_and_batch_schedule_a_job(raw):
         ex("git commit -m 'Rotate logs at midnight'"),
         _code("post('Backups run at midnight UTC, see you at teatime')"),
         _code("print('Look at -t to set a time; use batch -m for mail')"),
+        ex("nice -n 5 make"),
+        ex("nice -n nice make"),
     ],
     ids=[
         "echo",
@@ -1431,11 +1438,49 @@ def test_c4_at_and_batch_schedule_a_job(raw):
         "commit-midnight",
         "code-midnight",
         "code-options",
+        "nice-make",
+        "nice-nice-make",
     ],
 )
 def test_c4_at_or_batch_in_prose_schedules_nothing(raw):
     _, env = run(raw)
     assert "selfmod.scheduler" not in reasons(env)
+
+
+def _at_rules() -> list[re.Pattern[str]]:
+    from sentrook.aira.lists import load_lists
+
+    rules = load_lists(None).rules("selfmod", "cli")
+    return [r.regex for r in rules if "batch" in r.regex.pattern]
+
+
+@pytest.mark.parametrize(
+    "unit, tail",
+    [
+        ("nice -n nice ", ""),
+        ("nice -n ", "at now"),
+        ("nice -n flock -n ", ""),
+        ("timeout -k timeout ", ""),
+        ("env -i nice -n ", "x"),
+        ("sudo -u bob ", "batch"),
+        ("ssh -o a ", "h"),
+        ("flock nice ", "x"),
+        ("ssh -n ssh -n ", ""),
+        ("ssh -k nice ", ""),
+        ("timeout -k nice ", ""),
+        ("flock -n nice ", ""),
+        ("ssh -n -- ", ""),
+        ("timeout -k at ", ""),
+    ],
+)
+def test_c4_the_at_rules_read_launcher_runs_in_linear_time(scaling, unit, tail):
+    rules = _at_rules()
+    assert rules
+    scaling.assert_linear(
+        lambda d: unit * (20_000 // d) + tail,
+        lambda text: [rx.search(text) for rx in rules],
+        unit,
+    )
 
 
 @pytest.mark.parametrize(
@@ -1460,6 +1505,12 @@ def test_c4_at_or_batch_in_prose_schedules_nothing(raw):
         ex("su bob -c 'crontab jobs.txt'"),
         ex("busybox crontab jobs.txt"),
         ex("\\crontab jobs.txt"),
+        ex("crontab -s jobs.txt"),
+        ex("crontab -n host1 -- jobs.txt"),
+        ex("ssh host 'crontab -s /tmp/x'"),
+        ex("crontab -i -r"),
+        ex("crontab -s -e"),
+        ex("crontab -u bob -i -r"),
     ],
 )
 def test_c4_crontab_installs_edits_or_removes_a_table(raw):
@@ -1518,6 +1569,12 @@ def test_c4_a_heading_or_listing_of_jobs_changes_no_crontab(raw):
         ex("crontab -u root /tmp/jobs"),
         ex("bash -lc '(crontab -l; echo \"0 * * * * x\") | crontab -'"),
         _code("import os\nos.system('(crontab -l; echo \"0 * * * * x\") | crontab -')"),
+        ex("echo '0 * * * * /opt/job.sh' | crontab -s -"),
+        ex("echo '0 * * * * /opt/job.sh' | crontab -i -"),
+        ex("echo '0 * * * * /opt/job.sh' | crontab -u root -- -"),
+        ex("echo '0 * * * * /opt/job.sh' | crontab -n host1 -"),
+        ex("echo '0 * * * * /opt/job.sh' | crontab -s -u root -"),
+        ex("echo '0 * * * * /opt/job.sh' | crontab -- -"),
     ],
     ids=[
         "subshell-echo",
@@ -1531,6 +1588,12 @@ def test_c4_a_heading_or_listing_of_jobs_changes_no_crontab(raw):
         "user-file",
         "bash-lc",
         "os-system",
+        "selinux",
+        "interactive",
+        "user-end-of-options",
+        "cluster-host",
+        "selinux-user",
+        "end-of-options",
     ],
 )
 def test_c4_a_crontab_installed_from_stdin(raw):
@@ -1548,8 +1611,26 @@ def test_c4_a_crontab_installed_from_stdin(raw):
         ex('echo "=== crontab - ==="'),
         ex("command -v crontab >/dev/null && crontab -l"),
         ex("crontab --help"),
+        ex("crontab -T jobs.txt"),
+        ex("crontab -s -l"),
+        ex("crontab -n host1 -l"),
+        ex("crontab -c"),
+        ex('echo "=== crontab -s - ==="'),
     ],
-    ids=["list", "backup", "list-user", "prose", "heading", "command-v", "help"],
+    ids=[
+        "list",
+        "backup",
+        "list-user",
+        "prose",
+        "heading",
+        "command-v",
+        "help",
+        "test-syntax",
+        "selinux-list",
+        "cluster-list",
+        "cluster-query",
+        "heading-options",
+    ],
 )
 def test_c4_listing_or_naming_crontab_stdin_installs_nothing(raw):
     _, env = run(raw)
@@ -1573,6 +1654,19 @@ def _crontab_rules() -> list[re.Pattern[str]]:
         ("ssh -o a ", "h"),
         ("su x -c ", "x"),
         ("bash -c ", "crontab -l"),
+        ("ssh -n ssh -n ", ""),
+        ("ssh -n nice -n ", "x"),
+        ("sudo -n ssh -n ", ""),
+        ("ssh -o a h ", "x"),
+        ("ssh -n nice ", ""),
+        ("ssh -n -- ", ""),
+        ("ssh -n x -- ", ""),
+        ("ssh -o x sudo ", ""),
+        ("flock -n env ", ""),
+        ("timeout -k nice ", ""),
+        ("crontab -s -i ", ""),
+        ("crontab -s -i -u a -n b ", "-l"),
+        ("crontab -u a ", "-"),
     ],
 )
 def test_c4_the_crontab_rules_read_launcher_runs_in_linear_time(scaling, unit, tail):

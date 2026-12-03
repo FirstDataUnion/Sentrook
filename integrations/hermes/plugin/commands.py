@@ -37,6 +37,7 @@ from typing import Any
 from . import (
     always_allow,
     build,
+    free_limit,
     grants,
     history,
     hold,
@@ -56,6 +57,7 @@ from .config import HIDE_SETTING, PluginConfig, hermes_home, resolve_config
 from .intent import hermes_config
 from .owner import refusal
 from .planir import PLUGIN_VERSION, session_ref
+from .store import Store
 from .traffic import TrafficLog
 
 logger = logging.getLogger("sentrook")
@@ -170,6 +172,7 @@ def run_status(
             f"channel bindings: {binding_count}",
             f"setup: {setup.status_line(setup.applied_at(cfg.state_dir), CMD)}",
             f"snooze: {snooze.status_line(snooze.load(cfg.state_dir), datetime.now(UTC))}",
+            free_limit.status_line(free_limit.load(cfg.state_dir), datetime.now(UTC)),
             # Plain sentences, the same wherever shown: "Notices: ..." and "Attended platforms: ...".
             owner_settings.notify_line(notify, CMD),
             *((failed,) if (failed := owner_settings.failed_line(cfg)) else ()),
@@ -281,7 +284,7 @@ def run_grants(
     session_id: str = "",
 ) -> str:
     cfg = resolve_config(settings, env)
-    ref = session_ref(session_id) if session_id else None
+    ref = session_ref(session_id, Store(cfg.state_dir).salt()) if session_id else None
     now = datetime.now(UTC)
     listing = grants.format_grants(
         cfg, grants.load(cfg.state_dir), now, CMD, ref, state_dir=cfg.state_dir
@@ -300,7 +303,7 @@ def run_grant(
     cfg = resolve_config(settings, env)
     if who is None:
         return refusal("grant")
-    ref = session_ref(session_id) if session_id else None
+    ref = session_ref(session_id, Store(cfg.state_dir).salt()) if session_id else None
     now = datetime.now(UTC)
     return _changed(cfg, grants.add_grant(cfg.state_dir, rest, ref, who, now, CMD), who)
 
@@ -340,7 +343,7 @@ def run_snooze(
     cfg = resolve_config(settings, env)
     if who is None:
         return refusal("snooze")
-    ref = session_ref(session_id) if session_id else None
+    ref = session_ref(session_id, Store(cfg.state_dir).salt()) if session_id else None
     now = datetime.now(UTC)
     return _changed(cfg, snooze.run(cfg.state_dir, rest, ref, who, now, CMD), who, "snooze")
 

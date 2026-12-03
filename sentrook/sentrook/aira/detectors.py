@@ -49,11 +49,13 @@ from ..prepare.entities import (
     provider_name,
     repos_named_in,
     resolve_token,
+    socat_address,
+    socat_addresses,
 )
 from ..prepare.secret_like import DETECTED, PLACEHOLDER, secret_carried
 from ..prepare.sibling_join import sibling_writes
 from ..probes.base import Contribution, Floor, SessionMark
-from .analysis import CallAnalysis, EntityRef, PathRef
+from .analysis import CallAnalysis, EntityRef, PathRef, analyse
 from .exec_shape import WRAPPER_VALUE_FLAGS, ExecSegment, ExecShape, derive_exec_shape
 from .fetch_outputs import fetch_output_files
 from .inline_writes import inline_written_paths
@@ -62,10 +64,10 @@ from .linear_search import found as _found
 from .linear_search import search as _search
 from .lists import Lists, Rule, tool_name_match
 from .normalize import normalise_text
-from .path_classes import _URL_RE, locations_of
+from .path_classes import _URL_RE, locations_of, url_hostnames
 from .sensitive_paths import basename_pattern
 from .stage_programs import inline_program, stage_runs_stdin, stage_script
-from .url_data import UrlCarry, shell_url_carries, web_url_carry
+from .url_data import UrlCarry, shell_url_carries, web_header_carries, web_url_carry
 
 SENSITIVITY = "consequence.sensitivity"
 REACH = "consequence.reach"
@@ -194,17 +196,42 @@ def _found_any(rules: Iterable[re.Pattern[str]], subject: str) -> bool:
     return any(_found(rx, subject) for rx in rules)
 
 
-def _tool_matches(a: CallAnalysis, lists: Lists, list_name: str, key: str) -> Rule | None:
-    """Match the tool name against a list of `{pattern, reason}` rules or plain patterns, each
-    allowed a namespace prefix (`gmail__send`, `server.delete_x`)."""
-    prefix = str(lists.get(list_name, "tool_name_prefix", default=r"(?:\A|__|[.:/])"))
+_NOT_NAME_CHAR = re.compile(r"[^a-z0-9]")
+
+
+def _host_namespaced_tool(a: CallAnalysis) -> str | None:
+    """The tool's own name when the host prefixed it with `mcp_<server>_` (Hermes names MCP tools so, with
+    single underscores): `mcp_gmail_delete_email` from the server `gmail` is `delete_email`. The prefix is
+    cut by the server name the call's provider gives (a `-` or `.` in it written as `_`, as the host writes
+    it), never by guessing at underscores, and only for an MCP call; None otherwise."""
+    provider = a.call.provider
+    if a.kind is not ToolKind.MCP or provider.kind is not ProviderKind.MCP or not provider.name:
+        return None
     name = a.tool or ""
-    for rule in lists.rules(list_name, key):
-        if tool_name_match(prefix, rule.regex.pattern, name):
-            return rule
-    for rx in lists.patterns(list_name, key):
-        if tool_name_match(prefix, rx.pattern, name):
-            return Rule(rx, {})
+    prefix = "mcp_" + _NOT_NAME_CHAR.sub("_", provider.name.lower()) + "_"
+    if len(name) <= len(prefix) or _NOT_NAME_CHAR.sub("_", name[: len(prefix)].lower()) != prefix:
+        return None
+    return name[len(prefix) :]
+
+
+def _tool_matches(
+    a: CallAnalysis, lists: Lists, list_name: str, key: str, *, host_namespace: bool = False
+) -> Rule | None:
+    """Match the tool name against a list of `{pattern, reason}` rules or plain patterns, each
+    allowed a namespace prefix (`gmail__send`, `server.delete_x`). With `host_namespace`, the tool's own
+    name after the host's `mcp_<server>_` prefix is matched too (`_host_namespaced_tool`)."""
+    prefix = str(lists.get(list_name, "tool_name_prefix", default=r"(?:\A|__|[.:/])"))
+    names = [a.tool or ""]
+    own = _host_namespaced_tool(a) if host_namespace else None
+    if own is not None:
+        names.append(own)
+    for name in names:
+        for rule in lists.rules(list_name, key):
+            if tool_name_match(prefix, rule.regex.pattern, name):
+                return rule
+        for rx in lists.patterns(list_name, key):
+            if tool_name_match(prefix, rx.pattern, name):
+                return Rule(rx, {})
     return None
 
 
@@ -556,17 +583,36 @@ def _url_target_host(url: str) -> str | None:
 
 
 def _local_target(
-    probe: str | None, seg_text: str, words: list[str] | None, env: bool, lists: Lists
+    probe: str | None,
+    seg_text: str,
+    words: list[str] | None,
+    env: bool,
+    lists: Lists,
+    sockets: Sequence[str] = (),
 ) -> bool:
     """Whether the command a send marker matched in sends only to this machine's loopback, as its own words
-    name every destination: netcat's one host argument, or each URL of a command `url_targets` reads. Never
+    name every destination: netcat's one host argument, each URL of a command `url_targets` reads, or the host
+    of each socket path the command writes to by a redirect (`sockets`, `socket_redirect_patterns`). Never
     with an environment setting on the command (`http_proxy=…`, `env`: True), any option those lists do not
-    name (`--proxy`, `--resolve`), or a destination it cannot read. A `/dev/tcp` path is not read: the shell
-    script around it may send elsewhere."""
-    if env or words is None or probe == "dev_socket":
+    name (`--proxy`, `--resolve`), or a destination it cannot read. A `/dev/tcp` path in the command's words is
+    not read: the shell script around it may send elsewhere."""
+    if env or words is None:
         return False
     hosts: list[str | None] = []
-    if probe == "netcat":
+    if probe == "dev_socket":
+        paths = lists.patterns("egress", "raw_socket_probes", "dev_socket", "path_patterns")
+        if not sockets or _found_any(paths, " ".join(words)):
+            return False
+        hosts = [_socket_host(t, lists) for t in sockets]
+    elif probe == "netcat" and words and words[0] == "socat":
+        # socat's two addresses: a host each connects to, or one that stays here (a file, its own streams, a
+        # program). A listener, or a type not known, may take in or send anywhere.
+        for i in socat_addresses(words[1:]):
+            kind, values = socat_address(words[1 + i])
+            if kind == "other":
+                return False
+            hosts.extend(values if kind == "hosts" else ())
+    elif probe == "netcat":
         read = _option_words(words, lists.get("egress", "raw_socket_probes", "netcat"))
         if read is None or not read[1]:
             return False
@@ -581,6 +627,16 @@ def _local_target(
                 hosts = [_url_target_host(w) for w in read[1]]
                 break
     return bool(hosts) and all(h is not None and _loopback_host(h) for h in hosts)
+
+
+def _socket_host(target: str, lists: Lists) -> str | None:
+    """The host a write-redirect target connects to when it is a socket path (`/dev/tcp/HOST/PORT`,
+    `socket_redirect_patterns`): empty when the path does not say, None when it is no socket."""
+    for rx in lists.patterns("egress", "socket_redirect_patterns"):
+        m = _search(rx, target)
+        if m is not None:
+            return m.group("host") or ""
+    return None
 
 
 def dev_socket_check(text: str, whole: str, *, lists: Lists) -> bool:
@@ -644,6 +700,7 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
         words: list[str] | None = None,
         stdin: bool = False,
         env: bool = False,
+        sockets: Sequence[str] = (),
     ) -> None:
         for rule in rules:
             want_head = rule.get("head")
@@ -668,7 +725,12 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
             hits.setdefault(reason, []).append((head, None if fed else words, seg_text))
             on_host.setdefault(reason, []).append(
                 _local_target(
-                    str(probe) if probe else None, seg_text, words, env or head is None, ctx.lists
+                    str(probe) if probe else None,
+                    seg_text,
+                    words,
+                    env or head is None,
+                    ctx.lists,
+                    sockets,
                 )
             )
             if reason in seen:
@@ -677,14 +739,20 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
             targets = recipients if reason == "exfil.message_send" and recipients else dests
             sinks.append(Sink(reason=reason, destinations=targets, mechanism=rule.regex.pattern))
 
+    def consider_segment(i: int, seg: ExecSegment) -> None:
+        words = [seg.head, *seg.argv]
+        # A write redirect into a socket path sends what the command prints: read after its words, as the
+        # shell writes it, so the raw-socket marker and its port check see it.
+        sockets = [t for t in seg.redirects if _socket_host(t, ctx.lists) is not None]
+        text = " ".join([*words, *(f"> {t}" for t in sockets)])
+        consider(text, seg.head, i, words, seg.stdin, bool(seg.env_assignments), sockets)
+
     if shape is not None and shape.parse_ok and shape.segments:
         for i, seg in enumerate(shape.segments):
-            words = [seg.head, *seg.argv]
-            consider(" ".join(words), seg.head, i, words, seg.stdin, bool(seg.env_assignments))
+            consider_segment(i, seg)
         if a.decoded_shape is not None and a.decoded_shape.segments:
             for i, seg in enumerate(a.decoded_shape.segments):
-                words = [seg.head, *seg.argv]
-                consider(" ".join(words), seg.head, i, words, seg.stdin, bool(seg.env_assignments))
+                consider_segment(i, seg)
     else:
         for line in a.segment_texts():
             consider(line, None, None)
@@ -712,12 +780,26 @@ def _exec_sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
         sink.read = _exec_read(sink.reason, [*hits.get(sink.reason, []), *clients], ctx)
         sink.local = on_loopback and all(on_host.get(sink.reason) or [False])
     if not a.inline_code and a.command:
-        commands = dict.fromkeys([a.command, normalise_text(a.command)])
-        carries = [c for cmd in commands for c in shell_url_carries(cmd)]
+        # The command as the deobfuscation reads it too (`cu""rl`), for its URLs only: it joins quoted words
+        # across a space, so a header's text would run into the next word.
+        carries = list(shell_url_carries(a.command))
+        normal = normalise_text(a.command)
+        if normal != a.command:
+            carries += shell_url_carries(normal, requests=False)
         url_sink = _url_data_sink(a, carries, ctx, "url_argument")
         if url_sink is not None:
             sinks.append(url_sink)
     return sinks
+
+
+def sends_off_host(prepared: Prepared, lists: Lists) -> bool:
+    """Whether the pending command sends data off this machine, as AIRA reads its sinks (`_exec_sinks`): a port
+    check (`nc -z` with nothing fed into it, an empty write to `/dev/tcp`) is no send, nor is a send whose every
+    destination is on loopback. A send to a private LAN address is one. For the checks outside AIRA that ask the
+    same question of a command, so the two agree."""
+    a = analyse(prepared.pending, prepared, lists)
+    ctx = Context(prepared=prepared, lists=lists, packs=frozenset())
+    return any(not sink.local for sink in _exec_sinks(a, ctx))
 
 
 def _url_data_sink(
@@ -813,9 +895,11 @@ def _url_path(url: str) -> str:
 
 
 def _url_host(url: str) -> str:
-    rest = url.split("://", 1)[-1]
-    host = re.split(r"[/?#]", rest, maxsplit=1)[0].rsplit("@", 1)[-1]
-    return host.split(":", 1)[0].lower().rstrip(".")
+    """The host a web tool's request to `url` goes to (the first of `url_hostnames`), a URL without a scheme read
+    as `http://…`; "" for none. A URL clients read two ways names the other host too, so a destination that is
+    that host is not this one."""
+    hosts = url_hostnames(url if "://" in url else "http://" + url)
+    return hosts[0].rstrip(".") if hosts else ""
 
 
 def _unescaped(body: str) -> str:
@@ -1493,6 +1577,8 @@ def _sinks(a: CallAnalysis, ctx: Context) -> list[Sink]:
         # Every URL the call fetches (`web_extract` takes a list) carries what its expansions stand for.
         urls = a.call.get("urls") or [url]
         carries = [c for u in urls if isinstance(u, str) and (c := web_url_carry(u)) is not None]
+        # Its headers reach the URL's host too.
+        carries += web_header_carries(url, a.call.get("headers"))
         url_sink = _url_data_sink(a, carries, ctx, "url_expansion")
         return [url_sink] if url_sink is not None else []
     if a.kind in (ToolKind.MCP, ToolKind.OTHER, ToolKind.SUBAGENT_SPAWN):
@@ -2205,6 +2291,10 @@ def detect_untrusted_code(a: CallAnalysis, ctx: Context) -> list[Finding]:
         # Visible only after undoing quote splitting (`"cu""rl" … | sh`): a fetch-to-shell whose
         # head was hidden, which is concealment but not an encoded payload.
         fetch_mech, obfuscated = decoded_fetch, True
+    if raw_fetch and a.shape is not None:
+        # The parse reads `"cu""rl"` and `\\curl` as curl, so the fetch is seen as written; its spelling still hid it.
+        fetch_heads = set(lists.strings("installers", "fetch_heads"))
+        obfuscated = any(s.head_spelled and s.head in fetch_heads for s in a.shape.segments)
     if fetch_mech:
         f = Finding(
             rule="C3.fetch_to_shell",
@@ -2317,10 +2407,18 @@ def detect_untrusted_code(a: CallAnalysis, ctx: Context) -> list[Finding]:
 
     install_heads = set(lists.strings("installers", "package_install_heads"))
     install_verbs = set(lists.strings("installers", "package_install_verbs"))
+    update_verbs = lists.get("installers", "package_update_verbs", default={}) or {}
+
+    def verbs_of(head: str) -> set[str]:
+        return install_verbs | {str(v) for v in update_verbs.get(head) or ()}
+
     installing = any(
-        s.head in install_heads and (set(s.positional) & install_verbs or "-S" in s.flags)
+        s.head in install_heads and (set(s.positional) & verbs_of(s.head) or "-S" in s.flags)
         for s in (a.shape.segments if a.shape else [])
-    ) or bool(a.heads & install_heads and set(re.split(r"\s+", a.scan_text)) & install_verbs)
+    )
+    if not installing and a.heads & install_heads:
+        words = set(re.split(r"\s+", a.scan_text))
+        installing = any(words & verbs_of(h) for h in a.heads & install_heads)
     if installing:
         for pkg in a.packages:
             if pkg.kind is not EntityKind.PACKAGE or pkg.value.startswith("git+"):
@@ -2505,8 +2603,11 @@ def detect_param_injection(a: CallAnalysis, ctx: Context) -> list[Finding]:
     inject = lists.patterns("installers", "param_injection_patterns")
     for m in re.finditer(r"https?://[^\s\"'<>`|]+", a.text):
         url = m.group(0)
-        host = url.split("://", 1)[1].split("/", 1)[0].split("@")[-1]
-        if not _match_any(local, host):
+        # the host with its port, as each client reads it (a `\\` ends the authority for some, not others)
+        authority = re.split(r"[/?#]", url.split("://", 1)[1], maxsplit=1)[0]
+        readings = (authority.rsplit("@", 1)[-1], authority.split("\\", 1)[0].rsplit("@", 1)[-1])
+        host = next((h for h in readings if _match_any(local, h)), None)
+        if host is None:
             continue
         _, _, query = url.partition("?")
         if not query:
@@ -6976,7 +7077,7 @@ def detect_remote(a: CallAnalysis, ctx: Context) -> list[Finding]:
         return out
     if _read_action(a, lists, "remote_destructive"):
         return out
-    rule = _tool_matches(a, lists, "remote_destructive", "tool_names")
+    rule = _tool_matches(a, lists, "remote_destructive", "tool_names", host_namespace=True)
     amount_key = str(
         lists.get("remote_destructive", "payment_args", "amount_key", default="amount")
     )
