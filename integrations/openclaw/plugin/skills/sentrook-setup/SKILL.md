@@ -102,8 +102,8 @@ Do this every time this skill says to call a setup tool. Only if the catalog doe
 6. **Propose, then ask once.** Show the owner a short numbered list, one line per item: what it lets through and
    why you think it is routine. Ask which to keep, and: "Is there anything else you ask me to do regularly that
    should not need approval?" If your work reads instructions from a repository or folder (a job's instructions,
-   project notes), also ask whether the owner writes and maintains it themselves; if so, it can be a trusted folder
-   (see "Trusted folders"). Only the owner can say this: never assume it.
+   project notes, an `AGENTS.md` you follow), also ask whether the owner writes and maintains it themselves; if so, it
+   can be a trusted folder (see "Trusted folders"). Only the owner can say this: never assume it.
 7. **Group chats.** If the owner uses you in a group chat or server channel, or wants others there to use you, see
    "Group chats".
 8. **The owner's own addresses (optional).** Mention it once, in two or three sentences, and skip it if the owner is
@@ -231,6 +231,13 @@ more often. It relieves nothing else: every call is still checked.
 
 Offer it when the owner says they keep instructions or their own project in a folder, or when Sentrook keeps asking
 after you read the owner's own files. Then:
+
+- **Instructions you follow: the folder, never a file grant.** When you follow instructions from a file in a folder
+  the owner writes (an `AGENTS.md`, a job or process note), propose a `folder` item for the folder that holds it, not a
+  `file` item for the file. A `file` grant only marks the file as fine to read or write; reading it still counts as
+  outside content, which is what the owner wants to avoid. Say what it does in one line, such as "so reading your
+  instructions doesn't count as outside content". If `sentrook_propose_setup` answers with a hint about an
+  instruction file, propose the folder instead.
 
 - **Only the owner's own folders.** Suggest a folder only when the owner writes and maintains what is in it: their own
   repository or notes. Never a repository cloned from someone else, a dependency or vendor folder, downloads or

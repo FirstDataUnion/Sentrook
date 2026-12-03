@@ -11,6 +11,10 @@ since the version the catalog pins.
   setup screen is still waiting to be applied, or its code was used. The setup skill has the agent read that report
   after you apply, tell you only what it shows, never ask you to apply the same screen again, and give each command
   once, exactly as written, with the code where one is needed.
+- When your agent follows instructions from a file in a folder you write (an `AGENTS.md`, a job note), the setup skill
+  now has it propose a trusted folder for that folder rather than a file read grant on the file, which did not stop
+  reading it counting as outside content. If the agent still proposes a file grant on such a file, the proposal tool
+  adds it and tells the agent a folder item is what it wants; you decide.
 - The approval prompt now says when only a web page or message the agent read asked for the call, not you: "Only a
   web page or message the agent read asked for this, not you." And a save to the agent's memory, skills or
   configuration shows what it saves: a "Saves:" line quotes its start, with secrets masked, and names a host it sends
