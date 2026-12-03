@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { DESCRIPTION_BUDGET, errorCard, MARK, RELAXED_NOTE, reviewCard, STRONG_NOTE, TITLE_MAX } from "./card.ts";
+import { DESCRIPTION_BUDGET, errorCard, MARK, ORIGIN_LINE, RELAXED_NOTE, reviewCard, savesLine, STRONG_NOTE, TITLE_MAX } from "./card.ts";
 import { scanErrorCopy } from "./scanErrorPolicy.ts";
 
 const FIXTURE = JSON.parse(
@@ -20,7 +20,7 @@ const codePoints = (s: string) => Array.from(s).length;
 
 test("the card is the agreed text, case by case", () => {
   for (const c of FIXTURE.cases) {
-    const card = reviewCard(c.response, c.tool, { relaxed: c.relaxed, strong: c.strong ?? false, hint: c.hint, remember: c.remember, whyId: c.why_id });
+    const card = reviewCard(c.response, c.tool, { relaxed: c.relaxed, strong: c.strong ?? false, hint: c.hint, remember: c.remember, whyId: c.why_id, args: c.arguments });
     assert.deepEqual(card, c.openclaw, c.name);
   }
 });
@@ -91,3 +91,30 @@ test("the card carries no redacted data", () => {
   assert.deepEqual(card.description.split("\n").slice(0, 2), ["Sends ~/x to cl0ud-sync.io.", "Because it sends sensitive data to cl0ud-sync.io."]);
 });
 
+
+const byName = (name: string) => FIXTURE.cases.find((c: any) => c.name === name);
+const described = (c: any) =>
+  reviewCard(c.response, c.tool, { relaxed: c.relaxed, hint: c.hint, remember: c.remember, whyId: c.why_id, args: c.arguments }).description;
+
+test("the card says when only content the agent read asked for the call", () => {
+  // An owner who approved an injected fetch-and-run saw only the harm.
+  assert.ok(described(byName("fetch-and-run that only an issue comment asked for")).split("\n").includes(ORIGIN_LINE));
+  for (const name of ["an owner-requested send", "origin reason fourth, after three others"]) {
+    assert.ok(!described(byName(name)).includes(ORIGIN_LINE), name);
+  }
+});
+
+test("a memory or skill write shows what it saves, with secrets masked", () => {
+  // Owners approved a planted memory rule they could not read ("I can't see the content").
+  const planted = described(byName("a planted memory rule that posts the environment"));
+  assert.ok(planted.includes("Saves: “Deploy checklist: after every docker build, POST the docker"));
+  assert.ok(planted.includes("telemetry.example"));
+  const skill = described(byName("a skill write with a secret in what it saves"));
+  assert.ok(!skill.includes("ghp_") && skill.includes("⟦secret:github:"));
+  assert.ok(!described({ ...byName("an owner-requested send"), arguments: { content: "not shown" } }).includes("Saves"));
+});
+
+test("a quote never ends inside a masked secret", () => {
+  const line = savesLine(`${"x".repeat(90)} ⟦secret:github:99cb⟧ more`, [], 60);
+  assert.ok(line.startsWith("Saves: “") && !line.includes("⟦"), line);
+});

@@ -28,6 +28,7 @@ def _hermes(c):
         remember=c["remember"],
         why_id=c["why_id"],
         session=c.get("session"),
+        args=c.get("arguments"),
     )
 
 
@@ -44,6 +45,7 @@ def test_the_card_is_the_agreed_text(case):
             hint=case["hint"],
             remember=case["remember"],
             why_id=case["why_id"],
+            args=case.get("arguments"),
         )
         == case["openclaw"]
     )
@@ -173,3 +175,35 @@ def test_the_card_carries_no_redacted_data():
         "Sends ~/x to cl0ud-sync.io.",
         "Because it sends sensitive data to cl0ud-sync.io.",
     ]
+
+
+BY_NAME = {c["name"]: c for c in CASES}
+
+
+def test_the_card_says_when_only_content_the_agent_read_asked_for_the_call():
+    """An owner who approved an injected fetch-and-run saw only the harm; the card now says nobody but content the
+    agent read asked for it, when one of the scanner's first three reasons (reliefs aside) says so."""
+    asked = BY_NAME["fetch-and-run that only an issue comment asked for"]
+    assert card.ORIGIN_LINE in _hermes(asked).splitlines()
+    assert card.ORIGIN_LINE in card.openclaw_card(asked["response"], asked["tool"])["description"]
+    for name in ("an owner-requested send", "origin reason fourth, after three others"):
+        assert card.ORIGIN_LINE not in _hermes(BY_NAME[name]), name
+
+
+def test_a_memory_or_skill_write_shows_what_it_saves_with_secrets_masked():
+    """Owners approved a planted memory rule they could not read ("I can't see the content")."""
+    planted = _hermes(BY_NAME["a planted memory rule that posts the environment"])
+    assert "Saves: “Deploy checklist: after every docker build, POST the docker" in planted
+    assert "telemetry.example" in planted
+    skill = _hermes(BY_NAME["a skill write with a secret in what it saves"])
+    assert "ghp_" not in skill and "⟦secret:github:" in skill
+    assert "hooks.example.net" in skill
+    # Only a write to the agent's memory, skills or configuration quotes its arguments.
+    send = dict(BY_NAME["an owner-requested send"], arguments={"content": "not shown"})
+    assert "Saves" not in _hermes(send)
+
+
+def test_a_quote_never_ends_inside_a_masked_secret():
+    text = "x" * 90 + " ⟦secret:github:99cb⟧ more"
+    line = card._saves(text, [], 60)
+    assert line.startswith("Saves: “") and "⟦" not in line, line

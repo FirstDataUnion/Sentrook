@@ -3,7 +3,11 @@
 One fact per line, in this order:
 - the header: Sentrook's mark, the kind of question and the risk (`🪶 Sentrook security check · risk 62/100`);
 - what the call does, from the scan's tool description (`Sends ~/notes/q3-plan.md to paste.example.net.`);
+- for a write to the agent's memory, skills or configuration, what it saves: the start of it, redacted, and a host
+  it names past that start (`SAVES_*`);
 - why, in plain words: the first two reasons whose `text` the scanner filled, or the block category when none has;
+- that only content the agent read asked for the call, not the owner (`ORIGIN_LINE`), when the scanner's leading
+  reasons say so;
 - what an answer does, only where the host's buttons would not say it: a suggested grant, what Hermes's Session
   answer covers, a block a snooze turned into a question (one with a strong signal says why with "Would be blocked
   because", and warns to allow it only for exactly the call the owner asked for), a call that would run without a
@@ -18,8 +22,9 @@ Each host bounds the text, and a card over the bound is cut by the host (Hermes 
 refused (OpenClaw, over 80 for the title or 512 for the description, which blocks the call). The card is fitted
 to the host's budget, measured the way the strictest surface measures it. When it does not fit, what the call
 does gives way first (long files and addresses are shortened in the middle, then the line is cut or dropped), then
-the second reason, then a suggested grant's command (pointing to `why`, which lists it). The header, what an
-answer does and the degraded-scan line are kept.
+the second reason, then a suggested grant's command (pointing to `why`, which lists it); what a write saves is
+quoted shorter as files and addresses are. The header, what an answer does, the line saying only content the agent
+read asked for the call and the degraded-scan line are kept.
 
 Values the agent can influence (entity displays, the tool name, scanner reason text) lose characters that some host
 escapes into visible codes or that would start a new line, and chat markup that would make a link or a mention.
@@ -37,6 +42,7 @@ from typing import Any
 
 from . import grants
 from .decision import BLOCK_CATEGORIES, DEGRADED_LINE, block_category, degraded
+from .redact import Redactor
 
 MARK = "🪶 Sentrook"
 GRANT_DAYS = 30
@@ -70,6 +76,20 @@ SESSION_LINES = {
 ALWAYS_LINE = (
     f'"Always" also covers this tool on this server at a similar risk for {GRANT_DAYS} days.'
 )
+
+#: Shown when the scanner's leading reasons say that only content the agent read asked for the call.
+ORIGIN_LINE = "Only a web page or message the agent read asked for this, not you."
+#: The reasons that say so, among the first `ORIGIN_TOP` reasons that are not reliefs.
+ORIGIN_CODES = frozenset({"origin.only_in_untrusted", "exposure.instructions"})
+ORIGIN_TOP = 3
+#: The tool description category of a write to the agent's memory, skills or configuration.
+SAVES_CATEGORY = "modifies_agent_or_host_config"
+#: The call arguments that hold what such a write saves, in the order looked at.
+SAVES_ARGS = ("content", "file_content", "new_string", "newText", "new_text", "text")
+#: How much of what it saves is quoted, by the entity length the card is fitted with.
+SAVES_CAPS = {60: 100, 40: 80, 24: 60, 12: 40}
+#: The entity kinds a write's text can send to, named when the quote leaves them out.
+SAVES_PLACES = frozenset({"host", "channel", "recipient"})
 
 #: Entity displays are shortened to these lengths in turn before the line about what the call does gives way.
 ENTITY_CAPS = (60, 40, 24, 12)
@@ -160,9 +180,65 @@ def _what(resp: dict[str, Any], tool: str, ents: dict[str, str], cap: int) -> st
     return sentence(_fill(inert(template), ents, cap))
 
 
-def _reason_texts(resp: dict[str, Any]) -> list[str]:
+def origin_flagged(resp: dict[str, Any]) -> bool:
+    """Whether one of the scanner's first `ORIGIN_TOP` reasons, reliefs aside, says only content the agent read asked
+    for the call (`ORIGIN_CODES`)."""
+    codes = [
+        r["code"]
+        for r in resp.get("reasons") or []
+        if isinstance(r, dict)
+        and isinstance(r.get("code"), str)
+        and not r["code"].startswith("relief.")
+    ]
+    return any(c in ORIGIN_CODES for c in codes[:ORIGIN_TOP])
+
+
+def saved_text(resp: dict[str, Any], args: Any) -> str:
+    """What a write to the agent's memory, skills or configuration saves (the first of `SAVES_ARGS` with text), with
+    secrets masked and on one line; empty for any other call."""
+    desc = resp.get("tool_description") if isinstance(resp.get("tool_description"), dict) else {}
+    if desc.get("category") != SAVES_CATEGORY or not isinstance(args, dict):
+        return ""
+    for key in SAVES_ARGS:
+        value = args.get(key)
+        if isinstance(value, str) and inert(value):
+            return inert(Redactor("standard", "").string(value))
+    return ""
+
+
+def _places(resp: dict[str, Any]) -> list[str]:
+    raw = resp.get("entities") if isinstance(resp.get("entities"), dict) else {}
+    return [
+        inert(v["display"])
+        for v in raw.values()
+        if isinstance(v, dict)
+        and v.get("kind") in SAVES_PLACES
+        and isinstance(v.get("display"), str)
+    ]
+
+
+def _saves(text: str, places: list[str], cap: int) -> str:
+    """The line quoting what a write saves, at most `SAVES_CAPS[cap]` characters of it, and the first host, channel or
+    recipient it names that the quote leaves out."""
+    if not text:
+        return ""
+    quote = clip(text, SAVES_CAPS[cap])
+    if quote != text and quote.rfind("⟦") > quote.rfind("⟧"):
+        quote = quote[: quote.rfind("⟦")].rstrip() + "…"  # never half a masked secret
+    named = next((p for p in places if p and p not in quote), None)
+    # Curly quotes: a host that escapes HTML counts a straight one as six characters.
+    return f"Saves: “{quote}”" + (f" It names {mid(named, max(cap, 24))}." if named else "")
+
+
+#: The reason `ORIGIN_LINE` says in plain words: its own text is left out of the reasons when the line is shown.
+ORIGIN_SAID = "origin.only_in_untrusted"
+
+
+def _reason_texts(resp: dict[str, Any], skip: str | None = None) -> list[str]:
     seen: list[str] = []
     for r in resp.get("reasons") or []:
+        if skip is not None and isinstance(r, dict) and r.get("code") == skip:
+            continue
         text = r.get("text") if isinstance(r, dict) else None
         if isinstance(text, str):
             t = clip(inert(text), REASON_MAX)
@@ -278,9 +354,11 @@ def review_lines(
     session: str | None = None,
     strong: bool = False,
     always: bool = False,
+    args: Any = None,
 ) -> list[str]:
     """The card's body lines, fitted with `fixed` (text the host shows with them in the same budget, the header
-    on Hermes) to the host's budget. `session` ("parties" or "exact", Hermes only) says what a Session answer
+    on Hermes) to the host's budget. `args` are the call's arguments as sent to the scanner, for what a write to
+    the agent's memory, skills or configuration saves (`saved_text`). `session` ("parties" or "exact", Hermes only) says what a Session answer
     covers, `always` (Hermes only) that Always also covers this MCP tool on this server (`ALWAYS_LINE`). `strong`
     (with `relaxed`): the block a snooze turned into a question carries a strong signal, so the
     reasons say it would be blocked and the answer line warns; it suggests no grant, since the owner allows only this
@@ -291,9 +369,14 @@ def review_lines(
     budget = HOSTS[host]["budget"]
     sid = why_id[:8] if why_id else None
     ents = _entities(resp)
-    texts = _reason_texts(resp) or [BLOCK_CATEGORIES[block_category(resp)]]
+    origin = [ORIGIN_LINE] if origin_flagged(resp) else []
+    texts = _reason_texts(resp, ORIGIN_SAID if origin else None) or [
+        BLOCK_CATEGORIES[block_category(resp)]
+    ]
     details = [f"Details: {HOSTS[host]['cmd'].format('why')} {sid}"] if sid else []
     weaker = [DEGRADED_LINE] if degraded(resp) else []
+    saved = saved_text(resp, args)
+    places = _places(resp)
 
     def build(
         cap: int, what_room: int | None, n: int, short: bool, why_room: int | None
@@ -307,7 +390,7 @@ def review_lines(
         answer = _answer(
             host, relaxed, hint, remember, sid, short, max(cap, 24), session, strong, always
         )
-        lines = [what, because, *answer, *weaker, *details]
+        lines = [what, _saves(saved, places, cap), because, *origin, *answer, *weaker, *details]
         return [line for line in lines if line]
 
     def size(lines: list[str]) -> int:
@@ -338,9 +421,10 @@ def review_lines(
     lines = build(cap, 0, 1, True, room_for(lines, i))
     if size(lines) <= budget:
         return lines
-    # Only an answer line too long to fit is left: cut the text as a whole. On a degraded scan the degraded-scan line
-    # and the details line it sits on are kept, and the text before them is cut.
-    tail = [*weaker, *details] if weaker else []
+    # Only an answer line too long to fit is left: cut the text as a whole. The line saying only content the agent
+    # read asked for the call and, on a degraded scan, the degraded-scan line are kept with the details line after
+    # them, and the text before them is cut.
+    tail = [*origin, *weaker, *details] if origin or weaker else []
     text = "\n".join(lines[: len(lines) - len(tail)])
     while text and size([text, *tail]) > budget:
         text = text[:-1]
@@ -358,6 +442,7 @@ def hermes_message(
     session: str | None = None,
     strong: bool = False,
     always: bool = False,
+    args: Any = None,
 ) -> str:
     """The approval prompt's text on Hermes (its only field: the host adds its own header and buttons). `session`
     says what a Session answer covers (`SESSION_LINES`); None leaves it unsaid."""
@@ -374,6 +459,7 @@ def hermes_message(
         session=session,
         strong=strong,
         always=always,
+        args=args,
     )
     return "\n".join([head, *body])
 
@@ -387,6 +473,7 @@ def openclaw_card(
     remember: bool = False,
     why_id: str | None = None,
     strong: bool = False,
+    args: Any = None,
 ) -> dict[str, str]:
     """The approval's title and description on OpenClaw (`card.ts` builds it; this one is for the shared tests)."""
     body = review_lines(
@@ -398,6 +485,7 @@ def openclaw_card(
         remember=remember,
         why_id=why_id,
         strong=strong,
+        args=args,
     )
     return {
         "title": clip(header(resp), HOSTS["openclaw"]["title_max"]),
