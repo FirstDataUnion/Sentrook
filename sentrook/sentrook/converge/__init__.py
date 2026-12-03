@@ -19,6 +19,7 @@ from ..prepare import INPUT_TOO_LARGE, Prepared, kernel_effects_of, kernel_hashe
 from ..prepare.entities import EntityKind, Role
 from ..prepare.save_adds import SaveReading
 from ..probes.base import Envelope
+from ..probes.context import ESCALATION_REASON
 from ..response.models import (
     ConfidenceTier,
     ConsequenceTier,
@@ -136,6 +137,8 @@ def _mint_session_sets(
         call=call_hash(state.salt, prepared.planir.pending_call.call_id),
         flags=set(own_flags),
         jobs=list(prepared.own_job_writes),
+        own_store_write=prepared.own_store_write,
+        store_dirty=list(prepared.store_dirty),
     )
     # What a code-tool call leaves in the conversation's interpreter for later programs.
     effects = kernel_effects_of(state, prepared.pending)
@@ -384,6 +387,28 @@ def _grant_effect(
     )
 
 
+def recorded_impact(
+    tiers: Tiers,
+    claims: list[Claim],
+    excluded: set[tuple[str, str | None]],
+    envelopes: list[Envelope],
+    params: ConvergenceParams,
+    *,
+    exposure_unjudged: bool,
+) -> float:
+    """The impact the state token keeps for the escalation trend. With `escalation_unlifted_trend` it is the scan's
+    impact without the escalation lift (relief applied as for the scan), so a lifted call does not raise the trend
+    the next call is lifted from; otherwise the scan's impact as scored."""
+    if not params.context.escalation_unlifted_trend:
+        return tiers.impact
+    kept = [c for c in claims if c.reason != ESCALATION_REASON]
+    if len(kept) == len(claims):
+        return tiers.impact
+    return compute(
+        merge(kept, excluded), envelopes, params, exposure_unjudged=exposure_unjudged
+    ).impact
+
+
 def converge(
     prepared: Prepared,
     envelopes: list[Envelope],
@@ -614,7 +639,9 @@ def converge(
     own_flags = {f for f in flags if f in OWN_READ_FLAGS} - state.flags
     state.flags = flags - own_flags
     state.max_input_seq = prepared.scanned_max_seq
-    state.add_impact(tiers.impact)
+    state.add_impact(
+        recorded_impact(tiers, claims, excluded, envelopes, params, exposure_unjudged=unjudged)
+    )
     pending = _mint_session_sets(prepared, envelopes, own_flags)
     token = encode_state(
         state,

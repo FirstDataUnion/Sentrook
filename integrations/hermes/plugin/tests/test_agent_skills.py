@@ -387,6 +387,34 @@ def test_setup_still_leaves_every_change_to_the_owner(host):
     assert "you never change Sentrook yourself" in text
 
 
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+@pytest.mark.parametrize("host", list(render.HOSTS))
+def test_after_an_apply_setup_reports_only_what_the_report_shows(host):
+    """Agents have told owners things no tool said after an apply: "Added both as trusted folders" before any tool
+    said so; to deselect an item and send the apply command again, without its code, after it was already applied;
+    that a delivery chat "was already picked up" with no binding set; that notices were still not set right after
+    the owner set them; and a command with a space in it (`/sent rook setup`). The skill sends the agent back to the
+    report after an apply, has it quote only what the report shows, and never asks for the same apply again."""
+    text = _flat(_setup(host))
+    hand_over = text[text.index("## Hand over") : text.index("### If the setup tools are missing")]
+    after = hand_over[hand_over.index("**After the owner applies.**") :]
+    assert "call `sentrook_setup_report` again" in after
+    assert '"Last apply" says what that apply set, by kind' in after
+    assert '"Setup screen waiting to apply: none" means the list was applied' in after
+    assert "never ask the owner to apply it again" in after
+    assert "Check first that the apply went through" in after
+    assert "Never pass on an older apply's counts as this one's." in after
+    assert "never give the apply command without saying the code goes there" in after
+    talk = text[text.index("## How to talk to the owner") : text.index("## Just installed")]
+    assert "Give each command once, written exactly as in this skill" in talk
+    assert "never with a space or a word changed" in talk
+    assert "Never say something is set" in talk
+    assert "call the report again before you say what changed" in talk
+
+
 def test_the_openclaw_guide_explains_approval_cards_in_chat_apps():
     guide = _guide("openclaw")
     section = guide[guide.index("### Approval cards in chat apps") : guide.index("## 6.")]
@@ -397,3 +425,21 @@ def test_the_openclaw_guide_explains_approval_cards_in_chat_apps():
 
 def test_the_hermes_guide_suggests_the_first_setup_off_a_chat_app():
     assert "best in the\n  terminal (`hermes chat`), the TUI or the desktop app" in _guide("hermes")
+
+
+@pytest.mark.parametrize("host", list(render.HOSTS))
+def test_setup_proposes_the_folder_of_an_instruction_file_not_a_file_grant(host):
+    """Agents set up an analyst's workspace with a file read grant on the `AGENTS.md` they follow. A file grant does
+    not keep the read from counting as outside content, so the session was still treated as exposed; a folder grant
+    on the folder that holds it does."""
+    text = " ".join(_setup(host).split())
+    trusted = text[text.index("## Trusted folders") : text.index("## Group chats")]
+    assert "**Instructions you follow: the folder, never a file grant.**" in trusted
+    assert (
+        "propose a `folder` item for the folder that holds it, not a `file` item for the file"
+        in trusted
+    )
+    assert "so reading your instructions doesn't count as outside content" in trusted
+    assert "If `sentrook_propose_setup` answers with a hint about an instruction file" in trusted
+    steps = text[text.index("## Just installed") : text.index("## Hand over")]
+    assert "an `AGENTS.md` you follow" in steps

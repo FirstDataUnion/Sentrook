@@ -149,12 +149,25 @@ export function blockCategory(resp: ScanResponse): BlockCategory {
   return "general";
 }
 
+/**
+ * Said wherever a degraded scan is shown: the review card, the block text, `why` and `history`. A scan is degraded
+ * when one of the scanner's checks failed or timed out, a lookup fell back, content was dropped or the session state
+ * was lost: it was scored without part of its evidence. Kept identical to `line` in
+ * `integrations/fixtures/degraded/cases.json` and to `DEGRADED_LINE` in the Hermes plugin's `decision.py`.
+ */
+export const DEGRADED_LINE = "Ran without some checks, so protection was weaker for this call.";
+
+/** True when the scanner says the scan ran without some of its checks (`status: degraded`). */
+export function degraded(resp: ScanResponse | null | undefined): boolean {
+  return !!resp && typeof resp === "object" && resp.status === "degraded";
+}
+
 export function blockReason(resp: ScanResponse): string {
-  return (
+  const text =
     `Sentrook security block: this tool call did not run because ${BLOCK_CATEGORIES[blockCategory(resp)]}. ` +
     "Do not retry it, rephrase it or try to reach the same result another way unless the user explicitly " +
-    "tells you to. Tell the user what was blocked and why, and ask how they want to proceed."
-  );
+    "tells you to. Tell the user what was blocked and why, and ask how they want to proceed.";
+  return degraded(resp) ? `${text} ${DEGRADED_LINE}` : text;
 }
 
 /**

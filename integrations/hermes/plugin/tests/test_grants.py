@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 import plugin  # noqa: E402
-from plugin import grants
+from plugin import grants, proposals
 from plugin.config import (
     credential_pattern_ok,
     destination_ok,
@@ -615,6 +615,71 @@ def test_a_provider_pattern_is_taken_as_sentrook_takes_it(c):
     assert cfg.unsent_grants == ({} if c["ok"] else {0: "too broad"})
 
 
+HOST_FORMS = json.loads((FIXTURES / "host-forms.json").read_text())
+
+
+def host_form_refusal(c):
+    if c["refusal"] == "too_broad":
+        fx = DESTINATION_PATTERNS if c["kind"] == "destination" else PROVIDER_PATTERNS
+        return fx["refusal"].format(pattern=c["typed"])
+    return HOST_FORMS["refusals"][c["refusal"]].format(
+        typed=f"`{c['typed']}`", write=f"`{c.get('write', '')}`"
+    )
+
+
+@pytest.mark.parametrize("c", HOST_FORMS["cases"], ids=lambda c: f"{c['kind']} {c['typed']}")
+def test_a_grant_written_as_a_url_or_with_a_port_is_stored_as_its_host(c, tmp_path):
+    """Shared with the OpenClaw plugin's tests: Sentrook reads a call's host without its scheme or port, so
+    the grant command stores the host alone and says so, or refuses a pattern whose host alone would cover
+    more than was written."""
+    rest = f"{c['kind']} {c['typed']} --persistent"
+    parsed = grants.parse_grant(rest, CMD)
+    reply, record = grants.add_grant(tmp_path, rest, S1, {}, NOW, CMD)
+    if "refusal" in c:
+        assert parsed == host_form_refusal(c)
+        assert reply.startswith(host_form_refusal(c) + "\n") and record is None
+        return
+    stored = c.get("stored", c["typed"])
+    assert parsed == {"kind": c["kind"], "pattern": stored, "scope": "persistent"}
+    assert record["entry"]["pattern"] == stored
+    note = HOST_FORMS["notes"][c["kind"]].format(stored=f"`{stored}`")
+    if "stored" in c:
+        assert reply.endswith(f"(persistent). {note}")
+    else:
+        assert reply.endswith("(persistent).")
+
+
+@pytest.mark.parametrize("c", HOST_FORMS["cases"], ids=lambda c: f"{c['kind']} {c['typed']}")
+def test_a_grant_already_set_with_a_port_is_sent_as_its_host(c):
+    """A grant in the config or the grants file is sent as the grant command would store it; one it would
+    refuse is sent as written (it covers nothing), or not at all when it is too broad."""
+    raw = {"kind": c["kind"], "pattern": c["typed"]}
+    cfg = resolve_config({"grants": [raw]}, {})
+    data = {"grants": [{"id": "gr-000001", **raw, "scope": "persistent"}], "bindings": []}
+    sent = grants.effective(resolve_config({}, {}), data, NOW, S1)
+    if c.get("refusal") == "too_broad":
+        assert cfg.unsent_grants == {0: "too broad"}
+        return
+    want = c.get("stored", c["typed"])
+    assert cfg.unsent_grants == {} and cfg.grants[0]["pattern"] == want
+    assert [g["pattern"] for g in sent] == [want]
+
+
+def test_a_port_grant_in_the_file_is_listed_and_sent_for_a_call_to_its_host(term):
+    term.file.parent.mkdir(parents=True, exist_ok=True)
+    entry = {
+        "id": "gr-000001",
+        "kind": "destination",
+        "pattern": "homeassistant.home.arpa:8123",
+        "scope": "persistent",
+    }
+    term.file.write_text(json.dumps({"grants": [entry]}))
+    sent = grants.effective(resolve_config({}, {}), grants.load(term.file.parent), NOW, S1)
+    args = json.dumps({"command": "curl http://homeassistant.home.arpa:8123/api/states"})
+    assert [g["pattern"] for g in relevant_grants(sent, args)] == ["homeassistant.home.arpa"]
+    assert "`homeassistant.home.arpa`" in slash(term, "grants")
+
+
 def test_a_too_broad_provider_grant_already_in_the_file_is_listed_and_never_sent(term):
     term.file.parent.mkdir(parents=True, exist_ok=True)
     entry = {
@@ -850,6 +915,33 @@ def test_a_credential_pattern_is_read_as_sentrook_reads_it(c):
         assert isinstance(parsed, str) and "is not a credential pattern" in parsed
     else:
         assert parsed == {"kind": "credential", "pattern": c["pattern"], "scope": "persistent"}
+
+
+CLOUD_APEX = json.loads((FIXTURES / "credential-cloud-apex.json").read_text())
+
+
+@pytest.mark.parametrize("c", CLOUD_APEX["refused"], ids=lambda c: c["typed"])
+def test_a_credential_grant_on_a_bare_cloud_domain_is_refused(c, tmp_path):
+    """Shared with the OpenClaw plugin's tests: a credential grant covers only the host it names, and no API answers
+    at a shared cloud domain itself, so the grant command, the setup proposal tool and the setup screen refuse it with
+    a hint to name the API host. One already set is left as it is."""
+    want = CLOUD_APEX["refusal"].format(pattern=f"`{c['typed']}`", apex=f"`{c['apex']}`")
+    rest = f"credential {c['typed']}"
+    assert grants.parse_grant(rest, CMD) == want
+    reply, record = grants.add_grant(tmp_path, rest, S1, {}, NOW, CMD)
+    assert reply.startswith(want + "\n") and record is None
+    assert (
+        proposals.check_item({"kind": "credential", "pattern": c["typed"], "reason": "x"}) == want
+    )
+    assert grants.hint_grant({"kind": "credential", "pattern": c["typed"]}) is None
+    cfg = resolve_config({"grants": [{"kind": "credential", "pattern": c["typed"]}]}, {})
+    assert cfg.unsent_grants == {} and cfg.grants[0]["pattern"] == c["typed"]
+
+
+@pytest.mark.parametrize("c", CLOUD_APEX["taken"], ids=lambda c: c["typed"])
+def test_a_credential_grant_on_an_api_host_is_taken(c):
+    parsed = grants.parse_grant(f"credential {c['typed']}", CMD)
+    assert parsed == {"kind": "credential", "pattern": c["pattern"], "scope": "persistent"}
 
 
 def test_naming_a_session_makes_a_credential_grant_a_session_grant():

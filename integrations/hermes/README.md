@@ -31,8 +31,9 @@ Hermes keeps its files in `~/.hermes` (`/opt/data` in the Docker image, or where
 hermes plugins install FirstDataUnion/Sentrook-hermes --enable
 ```
 
-From now until you sign in (next step), Sentrook stops every tool call: it never lets a call through unchecked. Each
-block tells the agent, and you, to run `hermes sentrook login`.
+From now until you sign in (next step), Sentrook cannot check any call. With the default `on_scan_error: review`, it asks you
+about each tool call where you can answer and blocks it where nobody can (cron jobs, for example); it never lets a
+call through unasked. Each prompt and block tells the agent, and you, to run `hermes sentrook login`.
 
 ## 2. Sign in
 
@@ -251,7 +252,12 @@ An agent that reads an API key from its env file and sends it to the service it 
 thing. Sentrook already knows the keys of some common providers and the hosts they go to; for any other
 service, a `credential` grant says the same: `NAME@host`, the key's environment name and the service's API host.
 The name may end in `*` after three or more characters (`MY_SERVICE_*`), and the host may be `*.example.com` (that
-domain and every name under it, but not a shared suffix such as `*.co.uk`). With it, sending that key only to that host is not treated as sensitive data
+domain and every name under it, but not a shared suffix such as `*.co.uk`). The host must be one the key is sent to:
+a credential grant covers only the host it names, so `/sentrook grant` refuses a cloud's bare shared domain, where no API
+answers (`amazonaws.com`, `amazonaws.com.cn`, `on.aws`, `googleapis.com`, `azure.com`, `azure.net`, `windows.net`).
+Name the service's API host instead (`AWS_ACCESS_KEY_ID@ce.us-east-1.amazonaws.com`) or a wildcard under your own
+name (`AWS_*@*.mybucket.s3.amazonaws.com`). One already in the config or the grants file is left as it is. With it,
+sending that key only to that host is not treated as sensitive data
 leaving the machine, and the host is not treated as unfamiliar on that call. The key sent anywhere else, written to a
 file or printed, sent alongside another secret or file, or sent to a host that content the agent read named, is
 still reviewed. A credential grant lasts until you revoke it unless you give `--scope session` or `--expires`. When a
@@ -279,6 +285,12 @@ a wildcard over a region or a service (`*.us-east-1.amazonaws.com`, `*.execute-a
 refused, as many AWS customers' endpoints sit there. A wildcard in a channel's name (`#daily-*`, `discord:#daily-*`) or
 before an `@` (`*@example.com`) is fine. `@example.com` means the same as `*@example.com`: any address at that
 domain, not at its subdomains (`@*.example.com` covers those), and the grant is stored as `*@example.com`.
+Write a host without a scheme, port or path: Sentrook reads a call's host without its port, so a destination grant
+covers the host on every port. `/sentrook grant` and the agent's setup proposals store `homeassistant.home.arpa:8123` or
+`http://homeassistant.home.arpa:8123/` as `homeassistant.home.arpa` and say so, and refuse a URL with a path
+(`https://api.example.com/v1`: write `api.example.com`) or with another scheme (`s3://my-bucket`). A provider
+written as a server's URL (`https://mcp.example.com`) is stored as `remote:mcp.example.com`. A grant written with
+a port or as a URL that is already in the config or the grants file is listed and sent as its host.
 Anyone can publish on GitHub and Hugging Face, so a script fetched from one and run counts as code from an unknown source until a
 repo grant covers its repository: `github.com/<owner>/<repo>` (raw.githubusercontent.com and git remotes count as
 github.com), `github.com/<owner>/*` for an account, `huggingface.co/<org>/<name>`. The host and owner must be written
@@ -298,31 +310,37 @@ that one folder is yours:
 /sentrook grant folder ~/src/my-jobs --follow origin/main
 ```
 
-When the agent reads a file there with Hermes's `read_file` tool and the file is unchanged since you trusted the
-folder, Sentrook reads it as your own words, as it reads the agent's own instruction files. It relieves nothing
-else: every call after it is still checked, nothing a file says lowers a floor, and a chat that had already read
-untrusted content stays so.
+When the agent reads a file there and the file is unchanged since you trusted the folder, Sentrook reads it as your
+own words, as it reads the agent's own instruction files. It relieves nothing else: every call after it is still
+checked, nothing a file says lowers a floor, and a chat that had already read untrusted content stays so.
 
 - **What "unchanged" means.** When you set the grant, the plugin records what the folder holds in its own state
   folder: in a git repository, the commit checked out (each tracked file's blob id); anywhere else, the sha256 of each
-  file (at most 20,000 files and 200 MB). A file edited since, a new or untracked file, a symlink that leads out of the
-  folder, a read by a relative path, a read whose text is not the file's (a terminal backend in a container or on
-  another machine reading its own copy) and a file read through a shell command rather than `read_file` are not
-  trusted. Set the grant again after
-  you change the folder; it replaces the old one.
+  file (at most 20,000 files and 200 MB). A file edited since, a new or untracked file, a symlink that leads out of
+  the folder, a read by a relative path, and a read whose text is not the file's (a terminal backend in a container or
+  on another machine reading its own copy) are not trusted. Set the grant again after you change the folder; it
+  replaces the old one.
+- **Which reads.** A read with `read_file`, or a `terminal` command that only reads that one file and succeeds:
+  `cat F`, `head F` or `tail F` (with `-n N` at most), or `sed -n '1,60p' F`, optionally after `cd <folder> &&` and
+  with `2>/dev/null`. A command that does anything else as well (`cat AGENTS.md && git status`, a pipe, a second file)
+  is read as outside content, as before.
 - **Following a branch.** With `--follow origin/main` in a git repository, a file is trusted when it matches the tip
   of `main` on that remote, at the address the remote had when you set the grant. The plugin asks the remote itself,
   at most every five minutes, and the commit must have been fetched. Anyone who can push to that branch then decides
-  what is trusted: use it only for a branch you, or reviewers you trust, control, and never one the agent can push
-  to.
+  what is trusted: use it only for a branch you, or reviewers you trust, control, and never one the agent can push to.
 - **Which folders.** Only a folder you write and maintain. The grant refuses `/`, your home folder or one above it, a
   wildcard, a path that is not a folder, and the agent's own folders (`~/.hermes`, `~/.openclaw`) and Sentrook's.
   Sentrook refuses the same again. Do not trust a repository you cloned from someone else, a folder of many projects
   (`~/src`) or a downloads folder.
 - **How long.** A folder grant lasts until you revoke it unless you give `--scope session` or `--expires`. It is set
   only with this command or from `/sentrook setup` (where the agent may suggest one): a folder grant in the plugin
-  settings is never sent, and Sentrook never suggests one on a review. `/sentrook grants` shows what each folder
-  grant is pinned to.
+  settings is never sent, and Sentrook never suggests one on a review. `/sentrook grants` shows what each folder grant
+  is pinned to.
+- **When Sentrook suggests one.** When a scan finds orders in what the agent read and that included an instruction
+  file (`AGENTS.md`, `CLAUDE.md`, `.cursorrules` and the like) and no folder grant covers it, `/sentrook status` names
+  that file's folder and the command to trust it, for two weeks, and `/sentrook why <held call id>` does too for a
+  call held in that chat. It is a suggestion only: nothing is set until you run the command, and a folder the grant
+  would refuse is never named.
 
 ### Or keep them in config
 
@@ -456,7 +474,10 @@ help with one scan.
 
 ### The agent's setup report
 
-The plugin also gives the agent one read-only tool, `sentrook_setup_report`, which the setup skill uses at check-in.
+The plugin also gives the agent one read-only tool, `sentrook_setup_report`, which the setup skill uses at check-in
+and after you apply setup. Your `/sentrook setup` replies go to you, not to the agent, so the report says what your last
+`/sentrook setup apply` set, counted by kind (how many destinations, folders, channel bindings and so on, how many were
+already set and how many could not be set), and whether a setup screen is still waiting to be applied.
 It tells the agent whether setup is done, what is set and what is missing, the grants Sentrook suggested on reviews you approved at least
 twice (marked covered when a grant already lets them through), the reviews you approved at least twice with nothing
 to suggest (by tool), and the API key names Sentrook saw sent only to their own service, over the last 14 days (up
@@ -479,7 +500,9 @@ The agent has a second tool, `sentrook_propose_setup`, which the setup skill use
 the agent (a service, a folder, a key name, a channel a job posts to, a group chat or person you know) to your `/sentrook setup` list, up to 20 items
 at a time, each with a short reason. It sets nothing: you read each item on the list in Sentrook's words and set it
 with the list's code. Each item must be one `/sentrook grant ... --persistent` or `/sentrook bind add` would accept;
-the agent is told which it did not add and why. It never takes settings, attended platforms or grants for one
+the agent is told which it did not add and why. A file item on a file agents follow as instructions (such as
+`AGENTS.md` or `CLAUDE.md`) is added, but the agent is told that a folder item for the folder that holds it is what
+keeps reading it from counting as outside content, so it can offer you that instead. It never takes settings, attended platforms or grants for one
 session, a destination's wildcard may only be `*.` and one registrable domain (such as `*.example.com`, never `*`
 or `*.com`), and a key is named, never its value (a name shaped like a key itself is refused). The agent hears only how many items were added and to ask you to open
 `/sentrook setup`: never the list, its warnings or its code. A proposal is kept in `proposals.json` in the plugin's
@@ -554,12 +577,19 @@ When a call is blocked the agent is told it was a security block, given a broad 
 sends sensitive data"), and asked not to retry it or work around it unless you tell it to, and to check with you. It
 is not told which checks fired or the risk score; you can see those with `hermes sentrook why last`.
 
-When the agent runs a Sentrook command itself (any but `status` and `verify`), that call is blocked, read-only ones
-such as `hermes sentrook why` included. A command that only shows something (`why`, `history`, `grants`) blocks only
-itself: the agent's other calls in the same step are scanned as usual. A call made beside one that changes Sentrook or
-the host's safety settings (a grant, a snooze, a binding, turning the plugin off, editing its settings) is blocked with
-it, and the agent is told it was stopped because another call in the same step was. If you ask the agent to run
-`/sentrook why`, `/sentrook history` or `/sentrook grants` for you, it asks you to type the command yourself.
+When the agent runs a Sentrook command itself, only `status`, `verify` and the three that only show something run:
+`hermes sentrook why` (alone, with `last` or with an id), `hermes sentrook history` (alone or with a count) and
+`hermes sentrook grants`, each alone, with its output cut down (`2>&1 | head -60`, `| tail`, `| grep`,
+`| sed -n 1,20p`, `| less`) or one after another (`hermes sentrook status; hermes sentrook why`). So when you ask the
+agent to show you `/sentrook why`, it can run it and paste you the answer. What it shows (the call with secrets masked, the
+score, the reasons, the grants in force) goes into the agent's conversation like any other tool output, so the model
+provider sees it too. Every other Sentrook command the agent runs is blocked, and so is one of those three when its
+output is written to a file or handed to another program, or it runs inside `bash -c`, `eval`, `xargs`, a loop, a
+function or code; such a read
+blocks only itself, and the agent's other calls in the same step are scanned as usual. A call made beside one that
+changes Sentrook or the host's safety settings (a grant, a snooze, a binding, turning the plugin off, editing its
+settings) is blocked with it, and the agent is told it was stopped because another call in the same step was. The
+commands that change a setting stay yours to type.
 
 Reviews use Hermes's approval prompt, which needs a person on the other end. Chat platforms (every one Hermes's
 gateway ships except Raft, whose adapter sends nothing into the chat), the Hermes TUI, the Hermes desktop app (also when
@@ -658,6 +688,10 @@ Details: /sentrook why 3f9c2a1b
 - The next lines say what the call does and, in plain words, the main reasons. Long files and addresses are
   shortened in the middle; on small screens (a Discord message holds 300 characters) the reasons and your options
   are kept and the description of the call is shortened first.
+- When the call saves to the agent's memory, its skills or its configuration, a "Saves:" line quotes the start of
+  what it saves, with secrets masked, and names a host it sends to further on. When the main reasons say that only
+  content the agent read (a web page, an issue, a message) put this call up, not you, the card says so: "Only a web
+  page or message the agent read asked for this, not you." Read that line as a strong reason to deny.
 - **Once** runs this call. **Session** and **Always** also run the same action (same tool, files and addresses)
   without asking again: for this session, or from now on, in every later session too. A call that names no file,
   address or other target is covered only when it is repeated exactly.
@@ -1013,6 +1047,11 @@ the scan failed sends the notice described above. In observe mode the failure is
 traffic log records these scans with decision `blocked_on_error` or `allowed_on_error`, and `/sentrook history` shows
 them as scan errors.
 
+A scan that ran without some of its checks (one failed or timed out, for example) still decides the call, but
+protection was weaker: the approval prompt, the block message and `/sentrook why` add "Ran without some checks, so
+protection was weaker for this call.", `/sentrook history` marks its risk with `*` and explains the mark under the
+table, and an allowed call is not interrupted for it.
+
 ## Observe mode
 
 In observe mode Sentrook scores and logs every call but never blocks or asks. Use it to try Sentrook before trusting
@@ -1035,9 +1074,13 @@ Each scan sends one request to the Sentrook scan service, `sentrook.firstdatauni
 Data Union Ltd:
 
 - **Your request to the agent, the action about to run and its arguments, and the agent's narration** before it,
-  plus any other calls in the same batch. With the request goes whether it came from you, a scheduled job, a
-  subagent, another sender or Hermes's own background skill review, and the kind of channel it arrived on (chat,
-  API, cron and so on).
+  plus any other calls in the same batch, with their arguments. With the request goes what started the turn (your
+  message, a scheduled job, a subagent, another sender or Hermes's own background skill review), the kind of channel
+  it arrived on (chat, API, cron and so on) and whether the sender is you, someone you trust or someone else (that
+  relation and how the plugin knows it, never their id or name).
+  In a group chat or server channel, the recent channel messages and a quoted reply Hermes puts in front of the
+  message go too, with the display names Hermes gives them: they are other people's words, sent as content the agent
+  received, not as your request.
   Hermes also starts turns with its own text: when a sub-agent or a background process the agent started finishes
   (or a process matches a watch, is still running or has its watch turned off), for a kanban task's update or
   next step, and for your heartbeats, `/loop` wakeups and standing goals. None of these is counted as your
@@ -1062,12 +1105,16 @@ Data Union Ltd:
   SHA-256 of the value with a new random salt, never the value itself, and the scanner only compares it with the
   call's own arguments, which are sent anyway. Nothing about you goes on someone else's message but those addresses.
   `/sentrook me` shows what is set; `/sentrook me remove <address>` stops sending one.
-- **New tool results and file contents since the last check** (up to 256 KB; head and tail are kept), **and your
-  last 20 actions** (the session's earlier calls, arguments capped at 4 KB each; `history_limit` changes the
-  number).
+- **New tool results and file contents since the last check** (up to 256 KB each, head and tail kept; the
+  pending call's arguments have the same limit, and `input_cap_bytes` changes it), **and your last 20 actions** (the session's earlier calls, arguments capped at 4 KB each, each with its risk and tier scores, the
+  earlier scan's id, a fingerprint of the action, what happened to it, such as allowed, approved or denied by you or blocked, and whether it succeeded and how much it
+  returned; `history_limit` changes the number).
+- **Who provides the tool**: for an MCP tool, the server's name in your config and what it runs (a remote server's
+  host name, the npm or PyPI package it starts, or for any other local command a hash of it), so the scanner can tell
+  which service a call goes to.
 - **Your operating system, home and workspace folder paths, and the plugin version and build.** Folder paths can
   identify you. The build is a hash of the plugin's files, with the Git revision Hermes installed when it recorded one.
-  Also the platform, and whether Hermes's approvals and secret redaction are on.
+  Also the platform and the Hermes version, and whether Hermes's approvals and secret redaction are on.
 - **Hashed session IDs, and any grants you have set that could apply**: the grants and channel bindings whose
   pattern fits the call's arguments or the MCP server it calls (a `#name` also fits `channel:name`, and a
   `<platform>:` prefix fits a send that names that platform). References to the session and agent go too; session
@@ -1103,7 +1150,7 @@ and so is a quoted example value that only stands in for one, such as `"access_t
 `"token": "REDACTED"`. **Other personal data, including other people's, is sent as it is.**
 
 To judge a call, the scan service may pass it to OpenRouter and TypeSafe (United States). The scan service does not
-store scan content; its metadata logs are kept for up to 60 days. On your machine, the redacted traffic log keeps
+store scan content. On your machine, the redacted traffic log keeps
 records for 30 days (see below) and the conversation copies above are kept for 7 days. Sentrook is a beta and does not guarantee protection.
 
 A local copy of each scan (the redacted request and the response) is kept in `~/.hermes/sentrook/traffic.jsonl`,
@@ -1118,8 +1165,10 @@ In short, for anyone deciding whether to install it:
 
 - **Network:** it calls two services run by First Data Union: the scan service (`sentrook.firstdataunion.org`), once
   per tool call, with the redacted request described in [What is sent](#what-is-sent), and the identity service
-  (`identity.firstdataunion.org`) to exchange the scan credentials for a short-lived token (and, when you run `hermes sentrook login`, to sign in). Nothing else, and no
-  telemetry beyond the scans themselves.
+  (`identity.firstdataunion.org`) to exchange the scan credentials for a short-lived token (and, when you run `hermes sentrook login`, to sign in).
+  Its only other network calls are the scan service's health check (`/healthz`, which carries nothing about you)
+  when you run `hermes sentrook verify`, and, for a [folder grant](#trusted-folders) you set with `--follow`,
+  `git ls-remote` to that repository's own remote at most every 5 minutes. No telemetry beyond the scans themselves.
 - **Hermes's own saves:** with `skill_review: allow` (the default), the redacted recent conversation goes with each of
   Hermes's background skill and memory saves, and a redacted copy of recent messages is kept on disk to send with
   them. Set it to `review` to stop both.
@@ -1134,9 +1183,12 @@ In short, for anyone deciding whether to install it:
   list with its code, and the conversation logs above), or to the paths you set for them (`state_dir`,
   `traffic_log.path`). Besides that folder it reads Hermes's `config.yaml`, for whether approvals and secret redaction
   are on (and, when you open `/sentrook setup`, your MCP servers), and the cron jobs in `cron/jobs.json` (a running
-  job's own prompt, and every job's delivery when you open `/sentrook setup`). It runs no shell commands. The one
-  process it starts is Hermes's own `hermes send`
-  command, to send a notice above; the notice text goes to it on standard input.
+  job's own prompt, and every job's delivery when you open `/sentrook setup`). It runs no shell commands. The
+  programs it starts are Hermes's own `hermes send` command, to send a notice above (the notice text goes to it on
+  standard input); `hermes cron run <job>`, when you allow a call held on a cron job, so the job runs again at once;
+  `git`, for a folder grant you set (to record what the folder holds, and with `--follow` to ask its remote for the
+  branch tip); and, on a system without `/proc` such as macOS, `ps`, to read when a Hermes process started, so
+  `verify` and `status` can tell you which processes still run an older build.
 - **Credentials:** the scan credentials are stored and handed over by Hermes. `hermes sentrook login` (step 2), which
   you run yourself, contacts the identity service and has Hermes store the two `SENTROOK_SCAN_CLIENT_*` values with
   its own writer. It also keeps a random id for this machine in `~/.hermes/sentrook/device-id`, so signing in again

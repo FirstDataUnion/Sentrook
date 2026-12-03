@@ -930,3 +930,22 @@ def test_a_listed_pattern_compiled_with_other_flags_is_searched_as_the_plain_reg
     assert linear_search._linear(re.compile(pattern, re.IGNORECASE)) is not None
     for flags in (re.IGNORECASE | re.MULTILINE, re.IGNORECASE | re.ASCII, 0):
         assert linear_search._linear(re.compile(pattern, flags)) is None
+
+
+@pytest.mark.parametrize(
+    "name, prefix, unit",
+    [
+        ("many plugin reads, each trimmed", "", "hermes sentrook why 2>&1 | head -1; "),
+        ("one plugin read through many filters", "hermes sentrook why", " | grep -v x"),
+    ],
+)
+def test_plugin_reads_and_their_filters_are_read_in_linear_time(name, prefix, unit, scaling):
+    """Parsed at every size (under the parse limit), so the read's output check runs."""
+
+    def make(d: int) -> dict:
+        return hx(_repeat(prefix, unit, size=(MAX_PARSE_CHARS - 100) // d))
+
+    assert len(command_of(make(1))) <= MAX_PARSE_CHARS
+    _, env = run(make(1))
+    assert env.floors == [], floor_reasons(env)
+    scaling.assert_linear(make, run, name)

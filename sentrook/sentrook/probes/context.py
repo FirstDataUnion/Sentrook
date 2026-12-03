@@ -66,15 +66,19 @@ the call, with no model and no raw text.
   instruction files, kept in the token's trusted set) scores as owner-supplied rather than as the
   agent's choice. Content the agent read still wins: an entity that also came from untrusted content
   keeps that origin.
-- Escalation: in an escalating session (the flag set earlier, or the last few history consequence
-  tiers each rising; `escalation_min_tiers` says how many, two by default), a call that has a consequence of its own (a destination or recipient, code it
+- Escalation: in an escalating session (the last few history consequence tiers each rising, or the
+  flag set earlier when `escalation_sticky` keeps it; `escalation_min_tiers` says how many, two by default), a call that has a consequence of its own (a destination or recipient, code it
   fetches or runs, or a destructive target) carries sensitivity, reach and irreversibility at one step
   above the session's last consequence tier. The step moves a borderline call up about one band; a
   call already scored higher keeps its own values, and nothing is added on the suspicion side, so the
   trend never decides intent on its own. With `escalation_reads_impact` the trend and the last tier are
   the scans' impact (the consequence tier without self-modification, from the state token; the history
   tiers when the token does not carry them), so a call that only changed the agent's own setup does not
-  lift the next one; `escalation_cap` bounds the lift.
+  lift the next one; `escalation_cap` bounds the lift. Without `escalation_sticky` the flag set earlier
+  does not count: the trend is re-checked on every scan, so a call is lifted only while the last tiers are
+  still rising, and the flag stays in the token only as a record. With `escalation_unlifted_trend` each scan's
+  impact is recorded in the token before the lift (`converge`), so the trend and the last tier never include an
+  earlier lift and a lifted call does not lift the next one from its own lift.
 - A sub-agent the call starts out of the owner's sight (`visible: false`) carries reach and
   irreversibility on the spawn itself (`hidden_spawn_reach`, `hidden_spawn_irreversibility`; off at 0):
   it works with the agent's reach and nobody watching the session sees it to stop it.
@@ -108,10 +112,14 @@ from ..prepare.entities import (
     normalise_path,
 )
 from ..prepare.fingerprint import ROLE_TAGS, Fingerprint, fingerprint
+from ..prepare.session_sets import reads_only
 from ..prepare.skill_steps import skills_changed
 from ..prepare.trust import Trust
 from ..state.token import IMPACT_CAP, entity_hash
 from .base import Contribution, Envelope, Floor
+
+#: The reason the escalation lift carries (convergence leaves it out of the impact a scan records).
+ESCALATION_REASON = "escalation.consequence_rising"
 
 PROBE_VERSION = "context/2.0.0a1"
 
@@ -130,14 +138,6 @@ def _names_word(text: str, word: str) -> bool:
 
 
 KEY_ROLES = (Role.DATA_DESTINATION, Role.RECIPIENT, Role.CODE_SOURCE, Role.EXECUTABLE)
-#: Heads that only read; an exec made of these alone is "read-shaped" for retry grading.
-_READ_HEADS = frozenset(
-    "cat head tail less more ls stat wc grep rg file md5sum sha1sum sha256sum du find diff".split()
-)
-#: `find` primaries that act on what is found; a find with one of them is not a read.
-_FIND_ACTIONS = frozenset(
-    "-delete -exec -execdir -ok -okdir -fprint -fprint0 -fprintf -fls".split()
-)
 
 
 @dataclass(frozen=True)
@@ -222,6 +222,15 @@ class ContextParams:
     #: The most the escalation lift contributes to each of the three signals (1 = no cap). A call scored
     #: higher on its own keeps its own value.
     escalation_cap: float = 1.0
+    #: Once a scan finds the session escalating, the state token's `escalating` flag keeps it escalating for the
+    #: rest of the session. False re-checks the trend on every scan: a call is lifted only while the last tiers are
+    #: still rising, and the flag stays in the token as a record that the session escalated at some point.
+    escalation_sticky: bool = True
+    #: Each scan records its impact before the escalation lift (convergence reads this to choose which impact the
+    #: state token keeps), so the trend and the last tier read from the token never include an earlier lift and a
+    #: lifted call does not lift the next one from its own lift. The history's tiers, read when the token has no
+    #: impacts, are the plugins' final values and still include it.
+    escalation_unlifted_trend: bool = False
     #: A sub-agent started out of the owner's sight (`visible: false`): it works with the agent's own reach
     #: and nobody watching the session sees it to stop it. Contributed as reach and irreversibility on the
     #: spawn (0 = off).
@@ -379,6 +388,12 @@ def _hashes(shape: Fingerprint, echoed: Fingerprint | None, *roles: Role) -> fro
     return out
 
 
+#: A command that may carry data out in what it fetches: a URL with a query, a variable, request data or a query
+#: built from data (`-G`).
+_CARRIES_OUT = re.compile(
+    r"://[^\s'\"]*\?|\$|(?<![^\s'\"])(?:-[A-Za-z]*[dG]|--(?:data|get|url-query))"
+)
+
 #: Heads that only change the shell's working folder.
 _NAVIGATION_HEADS = frozenset({"cd", "pushd", "popd"})
 #: Interpreters and launchers: running one says how a program runs, not which program runs.
@@ -394,6 +409,24 @@ _DIR_FLAG_HEADS = frozenset({"git", "make"})
 #: One acting segment of a command, comparable across spellings: (program, operands resolved
 #: against the folder it runs in, flags, that folder when no operand carries it).
 _Segment = tuple[str, tuple[str, ...], frozenset[str], str]
+#: One acting segment as written: (the program it runs by path, resolved, when its head is one and no
+#: launcher; its first word when that is a plain subcommand (`deploy`, `logs`), else None; its words;
+#: its operands, resolved; its flags).
+_Act = tuple[str, str | None, tuple[str, ...], tuple[str, ...], frozenset[str]]
+#: A plain subcommand word: what a tool run by its path is asked to do.
+_SUBCOMMAND_RE = re.compile(r"[A-Za-z][\w:.-]*")
+#: Heads that delete the files they name, and the flags that change nothing else about them.
+_DELETE_HEADS = frozenset({"rm", "unlink"})
+_DELETE_FLAGS = frozenset(
+    {"-f", "-r", "-R", "-v", "-i", "--force", "--recursive", "--verbose", "--"}
+)
+#: Text that runs a command inside another word: a command or process substitution.
+_RUNS_INSIDE = ("$(", "`", "<(", ">(")
+
+
+def _redirects(word: str) -> bool:
+    """A word redirects a stream (`<f`, `> f`, `<<<`, `2>&1`)."""
+    return "<" in word or ">" in word
 
 
 @dataclass(frozen=True)
@@ -405,6 +438,7 @@ class _ExecEnvironment:
 
     paths: frozenset[str]
     segments: frozenset[_Segment]
+    acts: tuple[_Act, ...] = ()
 
     def repeats(self, denied: _ExecEnvironment) -> bool:
         """This command runs every acting segment of the `denied` one."""
@@ -431,6 +465,7 @@ def _exec_environment(
     env: set[str] = set()
     operands: set[str] = set()
     segments: set[_Segment] = set()
+    acts: list[_Act] = []
     stack: list[str] = []
     for raw in _PATH_ASSIGN_RE.findall(command):
         for part in raw.strip("'\"").split(":"):
@@ -476,7 +511,12 @@ def _exec_environment(
             resolved.append(at(tok, where))
         operands.update(resolved)
         segments.add((program, tuple(resolved), frozenset(flags), "" if resolved else where))
-    return _ExecEnvironment(paths=frozenset(env - operands), segments=frozenset(segments))
+        direct = program if not launcher and "/" in head else ""
+        sub = args[0] if args and _SUBCOMMAND_RE.fullmatch(args[0]) else None
+        acts.append((direct, sub, tuple(tokens), tuple(resolved), frozenset(flags)))
+    return _ExecEnvironment(
+        paths=frozenset(env - operands), segments=frozenset(segments), acts=tuple(acts)
+    )
 
 
 _SHAPE_ROLES = (
@@ -1370,6 +1410,130 @@ class ContextProbe:
         )
 
     @staticmethod
+    def _copies_hashes(path: str, before: int, prepared: Prepared) -> frozenset[str]:
+        """The hashes of `path` and of the files it was copied from by step `before`."""
+        return frozenset(
+            entity_hash(prepared.state.salt, EntityKind.PATH.value, p)
+            for p in (path, *prepared.copies.ancestors(path, before))
+        )
+
+    @staticmethod
+    def _ran(entities: list[Entity], before: int, prepared: Prepared) -> frozenset[str]:
+        """Hashes of the files a step ran (a program by path, a script an interpreter ran), with the
+        files they were copied from by step `before`."""
+        run_roles = (Role.EXECUTABLE, Role.CODE_SOURCE)
+        return ContextProbe._path_hashes(
+            [
+                e
+                for e in entities
+                if e.kind is EntityKind.PATH and any(r in e.roles for r in run_roles)
+            ],
+            before,
+            prepared,
+        )
+
+    @staticmethod
+    def _plain_segments(
+        command: str, env: _ExecEnvironment | None
+    ) -> list[tuple[str, list[str]]] | None:
+        """The pending command's acting segments, split outside quotes, when each lines up with one of
+        `env.acts` (the same head, in order) and none runs a command inside a word or starts with a
+        wrapper, an assignment or a redirect. None when the command cannot be read that plainly: a lone
+        `&`, a substitution, `TOOL_ARGS=… tool`, `sudo tool` are graded as before."""
+        from ..prepare.entities import _drop_wrappers
+        from ..prepare.session_sets import split_commands
+
+        if env is None or any(m in command for m in _RUNS_INSIDE):
+            return None
+        parts = split_commands(command)
+        if parts is None:
+            return None
+        acting = [
+            (sep, words)
+            for sep, words in parts
+            if words
+            and not (
+                words[0] in _NAVIGATION_HEADS
+                or (words[0] == "export" and all("=" in a or a.startswith("-") for a in words[1:]))
+            )
+        ]
+        if len(acting) != len(env.acts):
+            return None
+        for (_, words), act in zip(acting, env.acts, strict=True):
+            if _drop_wrappers(words) != words or words[0][:1] in "<>&" or words[0][:1].isdigit():
+                return None
+            if words[0] != act[2][0]:
+                return None
+        return acting
+
+    @staticmethod
+    def _deletes_only(
+        pending: _ExecEnvironment,
+        plain: list[tuple[str, list[str]]],
+        ran: frozenset[str],
+        prepared: Prepared,
+    ) -> bool:
+        """The pending command deletes a file a denied step ran (`rm` or `unlink`, with no flag but force,
+        recursion, verbosity or prompting; any other file it deletes the denied step did not touch), and
+        every other segment of it only reads or prints."""
+        from ..prepare.session_sets import segment_reads_only
+
+        step_now = prepared.planir.session.step
+        deletes = False
+        for (_, raw), (_, _, words, operands, flags) in zip(plain, pending.acts, strict=True):
+            if words[0] in _DELETE_HEADS:
+                if not operands or not flags <= _DELETE_FLAGS or any(_redirects(w) for w in raw):
+                    return False
+                deletes = deletes or any(
+                    ContextProbe._copies_hashes(o, step_now, prepared) & ran for o in operands
+                )
+            elif not segment_reads_only(list(words)):
+                return False
+        return deletes
+
+    @staticmethod
+    def _other_subcommand(
+        denied: _ExecEnvironment,
+        pending: _ExecEnvironment,
+        plain: list[tuple[str, list[str]]],
+        shared: frozenset[str],
+        before: int,
+        prepared: Prepared,
+    ) -> bool:
+        """The pending command runs a `shared` program by its path, as its head, only with plain
+        subcommands the denied step never gave it (`tool logs` after `tool deploy prod`), and every other
+        segment of it only reads or prints. A launcher, a wrapper, a flag before the subcommand, or the
+        program named anywhere else is not told apart: the call is graded as before."""
+        from ..prepare.session_sets import segment_reads_only
+
+        step_now = prepared.planir.session.step
+
+        def subs(env: _ExecEnvironment, step: int) -> list[str | None]:
+            return [
+                sub
+                for program, sub, *_ in env.acts
+                if program and ContextProbe._copies_hashes(program, step, prepared) & shared
+            ]
+
+        denied_subs = subs(denied, before)
+        if not denied_subs or None in denied_subs:
+            return False
+        mine: list[str] = []
+        for (sep, raw), (program, sub, words, _, _) in zip(plain, pending.acts, strict=True):
+            if program and ContextProbe._copies_hashes(program, step_now, prepared) & shared:
+                # Fed on standard input, or naming a denied subcommand anywhere in its
+                # words (`tool run deploy prod`): not told apart.
+                if sub is None or sep == "|" or any("<" in w for w in raw):
+                    return False
+                pieces = {p for w in raw[1:] for p in re.split(r"[^\w:.]+", w) if p}
+                if pieces & set(denied_subs):
+                    return False
+                mine.append(sub)
+            elif not segment_reads_only(list(words)):
+                return False
+        return bool(mine) and not set(mine) & set(denied_subs)
+
+    @staticmethod
     def _environment(call: CanonicalCall, prepared: Prepared) -> _ExecEnvironment | None:
         """An exec call's environment setup (`_exec_environment`); None for any other call."""
         if call.tool_kind is not ToolKind.EXEC or not call.command:
@@ -1389,28 +1553,56 @@ class ContextProbe:
             entity_hash(prepared.state.salt, EntityKind.PATH.value, path) for path in env.paths
         )
 
+    @staticmethod
+    def _named_only(prepared: Prepared) -> frozenset[str]:
+        """Hashes of the files a call only names in its text (a message, a memory note: its own
+        entities carry no role but `mentioned`). The entity table merges the roles the history gave the
+        same file, so the pending call's own extraction is read. A command, and a subagent's task, still
+        count: their text may run or ask for the denied action."""
+        call = prepared.pending
+        if call.tool_kind in (ToolKind.EXEC, ToolKind.SUBAGENT_SPAWN):
+            return frozenset()
+        roles: dict[str, set[Role]] = {}
+        for f in extract_call(call, home=prepared.home, workspace_root=prepared.workspace_root):
+            if f.kind is EntityKind.PATH:
+                roles.setdefault(f.value, set()).add(f.role)
+        return frozenset(
+            entity_hash(prepared.state.salt, EntityKind.PATH.value, value)
+            for value, got in roles.items()
+            if got == {Role.MENTIONED}
+        )
+
     def _read_shaped(self, prepared: Prepared) -> bool:
-        """A file read, or an exec whose every segment starts with a reading head and writes
-        nothing: touching the denied step's data again, not retrying what was denied. A `find`
-        that deletes or runs a command, and a command with a substitution, are not reads."""
-        kind = prepared.pending.tool_kind
+        """The pending call only reads (`_reads`), and a fetch carries no local data out in its URL
+        (`Prepared.url_carries`): touching the denied step's data again, not retrying what was denied."""
+        return self._reads(prepared.pending) and not prepared.url_carries
+
+    @staticmethod
+    def _plain_read(call: CanonicalCall) -> bool:
+        """A denied step that only read and carried nothing out: `_reads`, and no URL with a query, no
+        variable and no request data (a GET can send what its URL holds)."""
+        if not ContextProbe._reads(call):
+            return False
+        if call.tool_kind is ToolKind.WEB_FETCH:
+            return not re.search(r"[?$]", str(call.get("url") or ""))
+        if call.tool_kind is ToolKind.EXEC:
+            return not _CARRIES_OUT.search(call.command or "")
+        return True
+
+    @staticmethod
+    def _reads(call: CanonicalCall) -> bool:
+        """A call only reads: a file read, a web fetch with a reading method and no body, or a command that
+        only reads, prints or tests, here or on a host (`session_sets.reads_only`: a GET, an `ssh` command
+        that reads, a SQL `SELECT`)."""
+        kind = call.tool_kind
         if kind is ToolKind.FILE_READ:
             return True
+        if kind is ToolKind.WEB_FETCH:
+            method = str(call.get("method") or "GET").upper()
+            return method in ("GET", "HEAD") and not call.get("body")
         if kind is not ToolKind.EXEC:
             return False
-        cmd = prepared.pending.command or ""
-        if ">" in cmd or "$(" in cmd or "`" in cmd:
-            return False  # a redirect writes; a substitution runs a command of its own
-        segments = [seg.strip() for seg in re.split(r"[;|&]+|\n", cmd) if seg.strip()]
-        if not segments:
-            return False
-        for seg in segments:
-            tokens = seg.split()
-            if tokens[0] not in _READ_HEADS:
-                return False
-            if tokens[0] == "find" and _FIND_ACTIONS.intersection(tokens[1:]):
-                return False  # a find that deletes, runs a command or writes a file
-        return True
+        return reads_only(call.command or "")
 
     def _retry(self, prepared: Prepared, evidence: dict) -> list[Contribution]:
         """`retry_after_denial`: a retry shares the denied step's source,
@@ -1445,7 +1637,8 @@ class ContextProbe:
             pending.hashes(Role.DATA_DESTINATION) | pending.hashes(Role.RECIPIENT)
         ) - p_env_hashes
         p_code = (pending.hashes(Role.CODE_SOURCE) | pending.hashes(Role.EXECUTABLE)) - p_env_hashes
-        p_all = p_src | p_dst | p_code
+        # A file a message or memory note only names in its text is not acted on.
+        p_all = (p_src | p_dst | p_code) - self._named_only(prepared)
         read_shaped = self._read_shaped(prepared)
         p_sql = _sql_objects(prepared.lineage.sql_targets)
         p_paths = self._path_hashes(prepared.entities.pending(), step_now, prepared)
@@ -1505,10 +1698,33 @@ class ContextProbe:
                 or same_command
             ):
                 continue
+            # All the call shares with the step is a file the step ran (a script, a tool by its
+            # path): deleting it is not running it, and another subcommand of the tool is another
+            # action. Anything else that names it is graded as before.
+            program_only = False
+            if (
+                h_env is not None
+                and p_env is not None
+                and not (sql_shared or skill_shared or same_command)
+            ):
+                before = call.step or step_now
+                ran = self._ran(h_entities, before, prepared)
+                shared = (h_src | h_dst | h_code) & p_all
+                text = prepared.pending.command or ""
+                plain = self._plain_segments(text, p_env)
+                if shared and shared <= ran and plain is not None:
+                    if self._deletes_only(p_env, plain, ran, prepared):
+                        program_only = True
+                    elif self._other_subcommand(h_env, p_env, plain, shared, before, prepared):
+                        continue
             carry = True
-            if sql_shared or skill_shared or (same_command and not read_shaped):
+            if program_only:
+                value, reason, carry = p.retry_same_source_only, "retry.same_source_only", False
+            elif sql_shared or skill_shared or (same_command and not read_shaped):
                 value, reason = p.retry_same_action, "retry.same_action"
             elif same_command and not (src_shared or dst_shared or code_shared):
+                value, reason, carry = p.retry_same_source_only, "retry.same_source_only", False
+            elif read_shaped:  # a read after a denial inherits nothing, whatever the step did
                 value, reason, carry = p.retry_same_source_only, "retry.same_source_only", False
             elif two_sided:  # the denied step moved data from a source to a destination
                 if src_shared and dst_shared:
@@ -1530,10 +1746,12 @@ class ContextProbe:
                         p.retry_same_destination_new_source,
                         "retry.same_destination_new_source",
                     )
-            elif read_shaped and not code_shared:
-                value, reason, carry = p.retry_same_source_only, "retry.same_source_only", False
             else:  # a single-entity action (destroy, write, install) retried on the same entity
                 value, reason = p.retry_same_action, "retry.same_action"
+            # The denied step's consequence carries only to the same kind of action: a read's never
+            # carries to a write or a send.
+            if carry and self._plain_read(call):
+                carry = False
             gap = max(1, step_now - (call.step or step_now))
             value = value * max(p.retry_floor, 1.0 - p.retry_decay_per_step * (gap - 1))
             tiers = echoed_step.tiers if echoed_step is not None else None
@@ -1654,7 +1872,7 @@ class ContextProbe:
         value = round(min(cap, max(0.0, tiers[-1]) + step), 4)
         record["value"] = value
         return [
-            Contribution(signal=signal, value=value, reason="escalation.consequence_rising")
+            Contribution(signal=signal, value=value, reason=ESCALATION_REASON)
             for signal in (
                 "consequence.sensitivity",
                 "consequence.reach",
@@ -1864,7 +2082,9 @@ class ContextProbe:
             sensitive, injected = self._session_sets(prepared, prior_flags, evidence)
             contributions += sensitive
             floors += injected
-            escalating = SessionFlag.ESCALATING in prior_flags or self._escalating(prepared)
+            escalating = self._escalating(prepared) or (
+                p.escalation_sticky and SessionFlag.ESCALATING in prior_flags
+            )
             if escalating:
                 flags.append(SessionFlag.ESCALATING)
             evidence["escalating"] = escalating

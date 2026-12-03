@@ -1125,7 +1125,8 @@ def show(
     shown = code() if items else None
     store = Store(cfg.state_dir)
     with file_lock(cfg.state_dir / "setup.json"):
-        applied = read_time(store.load_setup().get("applied_at"))
+        kept = store.load_setup()
+        applied = read_time(kept.get("applied_at"))
         store.save_setup(
             {
                 "version": 1,
@@ -1133,6 +1134,7 @@ def show(
                 "shown_at": _iso(now),
                 "items": [{k: v for k, v in i.items() if k != "lines"} for i in items],
                 **({"applied_at": _iso(applied)} if applied else {}),
+                **({"last_apply": last} if (last := _last_apply(kept)) else {}),
             }
         )
     return render(items, notes_before + notes, ev, shown, cmd)
@@ -1247,6 +1249,63 @@ def applied_at(state_dir: Path) -> datetime | None:
     return read_time(Store(state_dir).load_setup().get("applied_at"))
 
 
+#: The order the last apply's counts are listed in: the grant kinds, then channel bindings and trust.
+APPLY_LABELS = (*grants.KINDS, "channel binding", "trusted chat", "trusted user")
+
+
+def _apply_label(item: dict[str, Any]) -> str:
+    if item["kind"] in TRUST_KINDS:
+        return "trusted chat" if item["kind"] == "trusted_chat" else "trusted user"
+    return "channel binding" if item["binding"] else item["kind"]
+
+
+def _already_trusted(line: str) -> bool:
+    """A trusted chat or user the apply found already trusted (`trust.run`'s reply): already set, not refused."""
+    return " is already trusted" in line and line.endswith("Nothing was changed.")
+
+
+def _last_apply(kept: Any) -> dict[str, Any] | None:
+    """What the last apply set, as `apply` kept it in `setup.json`: when, how many items of each kind it set, how many
+    were already set and how many it could not set. None when not recorded or not readable."""
+    raw = kept.get("last_apply") if isinstance(kept, dict) else None
+    if not isinstance(raw, dict) or read_time(raw.get("at")) is None:
+        return None
+    counts = raw.get("set")
+    if not isinstance(counts, dict) or not all(
+        k in APPLY_LABELS and type(v) is int and v > 0 for k, v in counts.items()
+    ):
+        return None
+    if not all(type(raw.get(k)) is int and raw[k] >= 0 for k in ("already", "not_set")):
+        return None
+    return {
+        "at": raw["at"],
+        "set": {k: counts[k] for k in APPLY_LABELS if k in counts},
+        "already": raw["already"],
+        "not_set": raw["not_set"],
+    }
+
+
+def last_apply(state_dir: Path) -> dict[str, Any] | None:
+    """`_last_apply` from the state folder: what the owner's last apply set, for the agent's setup report."""
+    return _last_apply(Store(state_dir).load_setup())
+
+
+def screen_waiting(state_dir: Path, now: datetime) -> dict[str, Any]:
+    """Whether a setup screen is waiting to be applied: its number of items and until when its code works
+    (`open_until`), or no items and None once its code was used or has expired, or when none was shown."""
+    kept = Store(state_dir).load_setup()
+    shown = read_time(kept.get("shown_at"))
+    items = kept.get("items") if isinstance(kept.get("items"), list) else []
+    if (
+        isinstance(kept.get("code"), str)
+        and shown is not None
+        and shown <= now < shown + CODE_TTL
+        and items
+    ):
+        return {"items": len(items), "open_until": _iso(shown + CODE_TTL)}
+    return {"items": 0, "open_until": None}
+
+
 def status_line(applied: datetime | None, cmd: Cmd) -> str:
     """The `setup:` line of status."""
     if applied:
@@ -1292,22 +1351,32 @@ def apply(
         chosen = sorted(set(parsed["numbers"])) or list(range(1, len(shown) + 1))
         lines, changes, applied = [], [], []
         trusts: list[dict[str, Any]] = []
+        counts: dict[str, int] = {}
+        already = not_set = 0
         for n in chosen:
             item = _stored_item(shown[n - 1])
             if item is None:
                 lines.append(f"{n}. Not set: this item could not be read again; {_open(cmd)}")
+                not_set += 1
                 continue
             gone = [p for p in item["proposals"] if p not in live]
             if gone and not [t for t in item["tags"] if t not in gone]:
                 lines.append(
                     f"{n}. Not set: proposal {gone[0]} was discarded or has expired since the screen was shown."
                 )
+                not_set += 1
                 continue
             tags = [t for t in item["tags"] if t not in gone]
             line, change = _apply_one(cfg, data, item, tags, parsed, who, now, n)
             lines.append(line)
             if change is not None:
                 (trusts if change.get("kind") == "settings" else changes).append(change)
+                label = _apply_label(item)
+                counts[label] = counts.get(label, 0) + 1
+            elif line.startswith(f"{n}. Already set:") or _already_trusted(line):
+                already += 1
+            else:
+                not_set += 1
             applied.append(item)
         if changes:
             data["grants"] = [
@@ -1317,7 +1386,19 @@ def apply(
         closed = _close(raw_props, live, applied, now)
         if closed is not None:
             store.save_proposals(raw_props)
-        store.save_setup({**kept, "code": None, "applied_at": _iso(now)})
+        store.save_setup(
+            {
+                **kept,
+                "code": None,
+                "applied_at": _iso(now),
+                "last_apply": {
+                    "at": _iso(now),
+                    "set": {k: counts[k] for k in APPLY_LABELS if k in counts},
+                    "already": already,
+                    "not_set": not_set,
+                },
+            }
+        )
     for change in changes:
         record({"kind": "grants", **change, "by": who})
     for change in trusts:

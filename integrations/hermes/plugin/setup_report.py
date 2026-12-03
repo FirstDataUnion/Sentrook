@@ -320,6 +320,41 @@ def applied_text(at: str | None) -> str:
     return "not yet; the owner has never set items from the setup screen."
 
 
+def last_apply_text(last: dict[str, Any] | None, applied_at: str | None) -> str | None:
+    """What the owner's last apply from the setup screen set, by kind, so the agent reports only that; None when
+    the owner never applied."""
+    when = read_time(last["at"]) if last else None
+    if last is None or when is None:
+        if read_time(applied_at) is None:
+            return None
+        return (
+            "not recorded (applied before this plugin version kept it); the grants, bindings and trust below are "
+            "what is in force."
+        )
+    counts = last["set"]
+    total = sum(counts.values())
+    kinds = ", ".join(_n(counts[k], k) for k in setup.APPLY_LABELS if counts.get(k))
+    return (
+        f"{when.astimezone(UTC).strftime('%Y-%m-%d %H:%M')} UTC: set {total}{f' ({kinds})' if kinds else ''}; "
+        f"already set {last['already']}; not set {last['not_set']}. It set nothing else."
+    )
+
+
+def screen_text(screen: dict[str, Any]) -> str:
+    """Whether a setup screen is waiting for the owner to apply it."""
+    until = read_time(screen.get("open_until"))
+    if until is not None and screen.get("items"):
+        return (
+            f"{_n(screen['items'], 'item')}, not applied yet; its code works until "
+            f"{until.astimezone(UTC).strftime('%Y-%m-%d %H:%M')} UTC."
+        )
+    minutes = int(setup.CODE_TTL.total_seconds() // 60)
+    return (
+        f"none. A screen's code works once and for {minutes} minutes: to set anything more, the owner opens the "
+        "setup screen again for a new list and code."
+    )
+
+
 def gaps(state: dict[str, Any]) -> list[str]:
     out = []
     if not state["scan_ok"]:
@@ -397,6 +432,17 @@ def render(
         *(
             (f"- Setup done: {applied_text(state['setup_applied_at'])}",)
             if "setup_applied_at" in state
+            else ()
+        ),
+        *(
+            (f"- Last apply: {text}",)
+            if "setup_last_apply" in state
+            and (text := last_apply_text(state["setup_last_apply"], state.get("setup_applied_at")))
+            else ()
+        ),
+        *(
+            (f"- Setup screen waiting to apply: {screen_text(state['setup_screen'])}",)
+            if state.get("setup_screen") is not None
             else ()
         ),
         f"- Plugin {hold.inert(state['plugin_version'], 40)}, mode {state['mode']}: reviews at risk "

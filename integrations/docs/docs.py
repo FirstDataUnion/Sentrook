@@ -44,8 +44,11 @@ LISTING_DETAILS = {
         "there and keeps a random id for the machine in ~/.openclaw/sentrook/device-id. With skillReview: allow "
         "(default) the redacted conversation goes with OpenClaw's own background skill and memory saves and is kept "
         "redacted on disk for up to 7 days for that. Apart from those two lines, writes only its own folder "
-        "(~/.openclaw/sentrook); runs no "
-        "shell commands and starts no background processes; no telemetry beyond the scans."
+        "(~/.openclaw/sentrook). Its other network calls: the scan service's health check when the user runs "
+        "openclaw sentrook verify, and, for a folder grant the owner sets with --follow, git ls-remote to that "
+        "repository's own remote at most every 5 minutes; no telemetry beyond the scans. The programs it runs "
+        "are git, for folder grants the owner sets, and OpenClaw's own openclaw cron run, when the owner allows a "
+        "held cron call; it runs no shell commands and starts no background processes."
     ),
 }
 START = "<!-- disclosure: start (copied from integrations/docs/disclosure.md by docs.py sync; edit it there) -->"
@@ -131,12 +134,14 @@ WORDING_FILES = (
     "integrations/hermes/release/catalog-entry.yaml",
     "integrations/hermes/release/catalog-pr-add.md",
     "integrations/docs/disclosure.md",
+    # The plugin changelogs ship with the plugins (the Hermes mirror, the npm package).
+    "integrations/*/plugin/CHANGELOG.md",
 )
 
 #: Words that describe Sentrook changing by itself (including the phrase the setup skill used to tell the agent),
 #: and words that promise more than it does: redaction is best effort and leaves other personal data as it is.
 FLAGGED = re.compile(
-    r"learn\w*|improv\w*|smarter|on its own|once it knows"
+    r"learn\w*|improv\w*|smarter|on its own|once it knows|asks? less|gets? used to"
     r"|scrubb\w*|anonymi[sz]\w*|meticulous\w*|fail[- ]closed",
     re.I,
 )
@@ -154,6 +159,14 @@ ALLOWED = (
     "openclaw makes on its own",
     "hermes may approve a prompt on its own",
     "does not count as new on its own",
+    "on its own it was already redacted",
+    "each answer is matched on its own",
+    "is still scanned on its own",
+    # Asking less, said only as what the owner's grants and bindings do, or as what Sentrook does not do.
+    "does not make it ask less",
+    "it asks less about routine work only once the owner sets",
+    "make it ask less, so never say it will get used to",
+    "never tell the owner it will get used to",
 )
 
 

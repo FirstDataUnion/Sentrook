@@ -20,7 +20,7 @@ def test_the_disclosure_says_what_every_listing_must():
         "replaced with placeholders first",
         "including other people's, is sent as it is",
         "OpenRouter and TypeSafe (United States)",
-        "metadata logs are kept for up to 60 days",
+        "The scanner does not store scan content.",
     ):
         assert fact in plain, fact
     # The plugin's details sit between the shared part and the closing sentence.
@@ -57,7 +57,7 @@ def test_the_guides_say_what_is_sent():
             "best effort and can miss some",
             "Other personal data, including other people's, is sent as it is",
             "OpenRouter and TypeSafe (United States)",
-            "up to 60 days",
+            "does not store scan content",
         ):
             assert fact in sent, (rel, fact)
 
@@ -101,6 +101,8 @@ def test_the_shipped_text_never_says_sentrook_changes_by_itself():
         "Personal data is anonymised.",
         "Sentrook meticulously checks every call.",
         "Sentrook is fail-closed.",
+        "It asks less as it gets to know your work.",
+        "Approve a few calls and Sentrook gets used to them.",
     ],
 )
 def test_a_claim_that_sentrook_changes_by_itself_fails(text):
@@ -115,6 +117,8 @@ def test_a_claim_that_sentrook_changes_by_itself_fails(text):
         "After a turn, Hermes reviews what it learned and saves skills.",
         "OpenClaw saves skills and memory on its own (the Skill Workshop review).",
         "The owner sets grants with `/sentrook grant`; nothing else changes what Sentrook asks.",
+        "Approving the same kind of call again and again does not make it ask less.",
+        "It asks less about routine work only once the owner sets bindings and grants for it.",
     ],
 )
 def test_true_uses_pass(text):
