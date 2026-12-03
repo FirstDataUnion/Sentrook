@@ -139,6 +139,9 @@ read_shaped:
     - '\bpg_(?!(?:size_pretty|total_relation_size|relation_size|table_size|indexes_size|database_size|column_size|typeof|backend_pid|postmaster_start_time|is_in_recovery|has_role|get_\w+|current_\w+|encoding_to_char|client_encoding|tablespace_size)\b)\w+"?\s*\('
     # A function or table function that sends to or reads from another server.
     - '\b(?:net\.\w+|http_\w+|http|url|urlCluster|s3|s3Cluster|remote|remoteSecure|cluster|clusterAllReplicas|mysql|postgresql|mongodb|redis|jdbc|odbc|hdfs|azureBlobStorage|gcs|deltaLake|hudi|iceberg|openquery|utl_http\.\w+|utl_tcp\.\w+|utl_smtp\.\w+|httpuritype|load_file|sys_exec|sys_eval|xp_\w+)"?\s*\('
+    # Vendor packages and functions that reach outside the database (AWS RDS export and Lambda, Oracle network
+    # and LDAP packages, SQL Server trace and audit files, ClickHouse scripts, Snowflake system functions).
+    - '\b(?:aws_\w+|\w*_to_s3|utl_\w+|dbms_\w+|system\$\w+|fn_trace_gettable|fn_get_audit_file|fn_xe_\w+|executable(?:"?\s*\())'
   statement_write_patterns:
     - '["'']?\b(?:sql|statement|stmt|cypher|command)["'']?\s*[:=]\s*(?:["'']\s*)?(?!(?:select|show|explain|describe|desc|match|with)\b)\w'
     - '\b(?:insert|update|upsert|delete|detach|remove|merge|replace|truncate|drop|alter|create|grant|revoke|rename|copy|call|into|set|load|attach|kill|vacuum|reindex|cluster|program|execute)\b'
