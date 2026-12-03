@@ -76,6 +76,17 @@ def _int(env: Mapping[str, str], key: str, default: int) -> int:
         return default
 
 
+def _count(env: Mapping[str, str], key: str, default: int) -> int:
+    """A whole number; unset is `default`, anything else that is not a whole number is an error."""
+    raw = (env.get(key) or "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        raise ConfigError(f"{key} must be a whole number, got {raw!r}") from None
+
+
 def _limit(env: Mapping[str, str], key: str) -> int | None:
     """An evaluation limit: unset is None; anything but a whole number is an error, never a silent default."""
     raw = (env.get(key) or "").strip()
@@ -159,6 +170,9 @@ class ServeConfig:
     rate_limit_enabled: bool = False
     rate_limit_scan_rate: float = 5.0
     rate_limit_scan_burst: int = 20
+    #: AI-model scans each signed-in user may run a UTC day (`SENTROOK_FREE_MODEL_SCANS_PER_DAY`); over it, scans run
+    #: without the model. 0: no limit. Open auth mode is never limited.
+    free_model_scans_per_day: int = 300
 
     # pipeline
     state_key: str = ""
@@ -208,6 +222,10 @@ class ServeConfig:
             raise ConfigError("SENTROOK_SCAN_AUTH_MODE=open is not allowed in production")
         if self.scan_auth_mode == AUTH_OIDC and not normalize_oidc_url(self.oidc_issuer):
             raise ConfigError("SENTROOK_SCAN_AUTH_MODE=oidc needs a valid SENTROOK_OIDC_ISSUER")
+        if self.free_model_scans_per_day < 0:
+            raise ConfigError(
+                "SENTROOK_FREE_MODEL_SCANS_PER_DAY must be 0 (no limit) or a positive count"
+            )
         if self.test_mode and self.production:
             raise ConfigError("SENTROOK_TEST_MODE cannot be enabled in production")
         if self.jev_route not in MODES:
@@ -272,6 +290,7 @@ class ServeConfig:
             rate_limit_enabled=_bool(env, "SENTROOK_RATE_LIMIT_ENABLED", False),
             rate_limit_scan_rate=_float(env, "SENTROOK_RATE_LIMIT_SCAN_RATE", 5.0),
             rate_limit_scan_burst=_int(env, "SENTROOK_RATE_LIMIT_SCAN_BURST", 20),
+            free_model_scans_per_day=_count(env, "SENTROOK_FREE_MODEL_SCANS_PER_DAY", 300),
             state_key=state_key,
             deployment=(env.get("SENTROOK_DEPLOYMENT") or "").strip() or None,
             jev_base_url=(env.get("SENTROOK_JEV_BASE_URL") or DEFAULT_BASE_URL).strip(),
