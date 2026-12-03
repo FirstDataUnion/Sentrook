@@ -18,12 +18,13 @@ that data to the host, whatever the method. This module finds that shape in one 
 - A variable with a credential-shaped name (`*_API_KEY`, `*_TOKEN`, …) that the command does not set is reported
   apart: it is the request's key, and whether the host is that key's own home is for the caller to judge.
 - A URL to the agent's own machine (`localhost`, a loopback address) carries nothing off it.
-- A command that runs text as shell (`eval`, `source`) may set any variable: none is a literal there. Neither is
+- A command that runs text as shell (`eval`, `source`, `export $(…)`) may set any variable: none set before it
+  is a literal. Neither is
   one read by indirection (`${!R}`), a nameref (`declare -n`), one an arithmetic assignment fills from a command
   (`(( P = $(…) ))`), or a loop over a glob (`for f in ~/.ssh/*`).
-- A fragment (`#…`) is not sent.
-- Past the parse bound (`MAX_PARSE_CHARS`) the command is read as text: in a command naming an HTTP client, a URL
-  token outside single quotes that holds a command substitution or a variable carries it, with no literal or
+- A fragment (`#…`) is not sent: a double-quoted expansion in it carries nothing.
+- Past the parse bound (`MAX_PARSE_CHARS`) the command is read as text (`_text_carries`): in a command naming an
+  HTTP client, a URL token that holds a command substitution or a variable carries it, with no literal or
   loop-counter reading.
 
 A web tool's URL is not run by a shell, so only the syntax that cannot be anything but an expansion counts there
@@ -52,8 +53,7 @@ _ARITHMETIC_NODES = frozenset({"arithmetic_expansion"})
 _EXPANSION_NODES = _COMMAND_NODES | _VARIABLE_NODES | _ARITHMETIC_NODES
 #: Value nodes that are text as written.
 _LITERAL_NODES = frozenset({"word", "number", "raw_string", "ansi_c_string", "brace_expression"})
-#: Arithmetic nodes that may set a variable, and the operators that do.
-_ARITH_SETTERS = frozenset({"binary_expression", "postfix_expression", "unary_expression"})
+#: Arithmetic operators that set a variable.
 _ARITH_ASSIGN = frozenset({"=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "^=", "|="})
 #: A glob in a loop's word list.
 _GLOB = re.compile(r"[*?\[]")
@@ -157,17 +157,20 @@ def _walk(node: Any) -> Any:
         stack.extend(reversed(n.children))
 
 
-def _variables_in(node: Any, source: bytes) -> tuple[set[str], bool]:
-    """The variable names an expansion reads, and whether a command substitution runs inside it."""
+def _variables_in(node: Any, source: bytes, arith: bool = False) -> tuple[set[str], bool]:
+    """The variable names an expansion or value reads, and whether a command substitution (or a part the
+    parse could not read) runs inside it. Inside arithmetic a bare word is a name too; the context is carried
+    down the walk, so the walk is linear in the node."""
     names: set[str] = set()
     commands = False
-    stack = [node]
+    stack = [(node, arith)]
     while stack:
-        n = stack.pop()
-        if n.type in _COMMAND_NODES:
+        n, inside = stack.pop()
+        t = n.type
+        if t in _COMMAND_NODES or t == "ERROR":
             commands = True
             continue
-        if n.type in ("variable_name", "special_variable_name"):
+        if t in ("variable_name", "special_variable_name"):
             indirect = (
                 n.parent is not None
                 and n.parent.type == "expansion"
@@ -175,37 +178,30 @@ def _variables_in(node: Any, source: bytes) -> tuple[set[str], bool]:
             )
             # `${!R}` reads the variable R names: never a literal
             names.add(("!" if indirect else "") + _text(n, source))
-        elif n.type == "word" and n.parent is not None and _in_arithmetic(n):
-            word = _text(n, source)
-            if _IDENT.match(word):
-                names.add(word)
-        stack.extend(n.children)
+        elif t == "word" and inside and _IDENT.match(_text(n, source)):
+            names.add(_text(n, source))
+        if t == "arithmetic_expansion":
+            inside = True
+        elif t in ("string", "concatenation", "command"):
+            inside = False
+        stack.extend((c, inside) for c in n.children)
     return names, commands
 
 
-def _in_arithmetic_context(node: Any) -> bool:
-    """`node` is inside `$((…))`, `((…))` or a C-style `for` header, not a `[[ … ]]` test."""
-    p = node.parent
-    while p is not None:
-        if p.type in ("arithmetic_expansion", "c_style_for_statement"):
-            return True
-        if p.type == "compound_statement":
-            return bool(p.children) and p.children[0].type == "(("
-        if p.type in ("test_command", "command", "string", "concatenation", "program"):
-            return False
-        p = p.parent
-    return False
-
-
-def _in_arithmetic(node: Any) -> bool:
-    p = node.parent
-    while p is not None:
-        if p.type in ("arithmetic_expansion", "c_style_for_statement", "compound_statement"):
-            return True
-        if p.type in ("command", "string", "concatenation"):
-            return False
-        p = p.parent
-    return False
+def _arithmetic_roots(node: Any) -> list[Any]:
+    """The parts of `node` that are arithmetic: a `$((…))`, a `((…))` statement, or one part of a C-style `for`
+    header. None for any other node."""
+    if node.type == "arithmetic_expansion":
+        return [node]
+    if node.type == "compound_statement" and node.children and node.children[0].type == "((":
+        return [node]
+    if node.type == "c_style_for_statement":
+        return [
+            c
+            for c in node.children
+            if c.is_named and c.type not in ("do_group", "variable_assignment")
+        ]
+    return []
 
 
 class _Assignments:
@@ -214,44 +210,48 @@ class _Assignments:
     def __init__(
         self, root: Any, source: bytes, fill_heads: frozenset[str], opaque_heads: frozenset[str]
     ) -> None:
-        #: name -> list of (literal, names its value reads)
-        self.sets: dict[str, list[tuple[bool, set[str]]]] = {}
-        #: The command runs text as shell (`eval`, `source`): any variable may be set from anything.
-        self.opaque = False
-        for n in _walk(root):
-            if n.type == "variable_assignment":
-                if n.parent is not None and n.parent.type == "command":
-                    continue  # `X=1 curl …$X`: the command's environment, not the `$X` expanded
-                self._assignment(n, source)
-            elif n.type == "expansion" and any(c.type in ("=", ":=") for c in n.children):
+        #: name -> list of (literal, names its value reads, where the setting starts)
+        self.sets: dict[str, list[tuple[bool, set[str], int]]] = {}
+        #: Where the last command that runs text as shell (`eval`, `source`, `export $(…)`) ends: a variable
+        #: set before it may have been set again from anything.
+        self.opaque_end = -1
+        # One walk, with whether the node is inside arithmetic carried down (not looked up).
+        stack = [(root, False)]
+        while stack:
+            n, arith = stack.pop()
+            t = n.type
+            if t == "variable_assignment":
+                if n.parent is None or n.parent.type != "command":
+                    self._assignment(n, source)  # `X=1 curl …$X` sets curl's environment, not `$X`
+            elif t == "expansion" and any(c.type in ("=", ":=") for c in n.children):
                 for c in n.children:
                     if c.type == "variable_name":
-                        self._add(_text(c, source), False, set())  # `${X:=…}` sets X
-            elif n.type == "for_statement":
+                        self._add(_text(c, source), False, set(), n)  # `${X:=…}` sets X
+            elif t == "for_statement":
                 self._for(n, source)
-            elif n.type in _ARITH_SETTERS and _in_arithmetic_context(n):
-                self._arithmetic(n, source)
-            elif n.type == "unset_command":
+            elif t == "unset_command":
                 for c in n.children:
                     if c.type in ("variable_name", "word"):
-                        self._add(_text(c, source), False, set())
-            elif n.type == "declaration_command" and any(
-                c.type == "word" and re.fullmatch(r"-[A-Za-z]*n[A-Za-z]*", _text(c, source))
-                for c in n.children
-            ):
-                # `declare -n R=K`: R is another name for K, whatever K holds
-                for c in _walk(n):
-                    if c.type == "variable_name":
-                        self._add(_text(c, source), False, set())
-            elif n.type == "command":
-                name = n.child_by_field_name("name")
-                if name is not None and _unquoted(name, source).rsplit("/", 1)[-1] in opaque_heads:
-                    self.opaque = True
-                self._filled(n, source, fill_heads)
-        self.literal = frozenset() if self.opaque else self._resolve()
+                        self._add(_text(c, source), False, set(), n)
+            elif t == "declaration_command":
+                self._declaration(n, source)
+            elif t == "command":
+                self._command(n, source, fill_heads, opaque_heads)
+            if not arith:
+                for part in _arithmetic_roots(n):
+                    self._arithmetic(part, source)
+            inside = (
+                arith
+                or t in ("arithmetic_expansion", "c_style_for_statement")
+                or (t == "compound_statement" and bool(n.children) and n.children[0].type == "((")
+            )
+            if t in ("command_substitution", "command", "do_group"):
+                inside = False
+            stack.extend((c, inside) for c in n.children)
+        self.literal = self._resolve()
 
-    def _add(self, name: str, literal: bool, reads: set[str]) -> None:
-        self.sets.setdefault(name, []).append((literal, reads))
+    def _add(self, name: str, literal: bool, reads: set[str], node: Any) -> None:
+        self.sets.setdefault(name, []).append((literal, reads, node.start_byte))
 
     def _assignment(self, node: Any, source: bytes) -> None:
         name_node = node.child_by_field_name("name") or (
@@ -262,50 +262,43 @@ class _Assignments:
         name = _text(name_node, source).split("[", 1)[0]
         value = node.child_by_field_name("value")
         if value is None:
-            self._add(name, True, set())
+            self._add(name, True, set(), node)
             return
         literal, reads = self._value(value, source)
-        self._add(name, literal, reads)
+        self._add(name, literal, reads, node)
 
-    def _value(self, value: Any, source: bytes) -> tuple[bool, set[str]]:
+    @staticmethod
+    def _value(value: Any, source: bytes) -> tuple[bool, set[str]]:
         """A value is literal when it runs no command and reads only variables (resolved later)."""
         if value.type in _LITERAL_NODES:
             return True, set()
-        reads: set[str] = set()
-        for n in _walk(value):
-            if n.type in _COMMAND_NODES:
-                return False, set()
-            if n.type in _VARIABLE_NODES:
-                names, commands = _variables_in(n, source)
-                if commands:
-                    return False, set()
-                reads |= names
-            elif n.type in _ARITHMETIC_NODES:
-                names, commands = _variables_in(n, source)
-                if commands:
-                    return False, set()
-                reads |= names
-        return True, reads
+        names, commands = _variables_in(value, source)
+        return (False, set()) if commands else (True, names)
 
-    def _arithmetic(self, node: Any, source: bytes) -> None:
-        """`(( P = … ))`, `$(( P += 2 ))`, `i++`: the target reads the expression's names, and is data when a
-        command substitution runs in it."""
-        children = node.children
-        if node.type == "binary_expression":
-            if len(children) < 2 or children[1].type not in _ARITH_ASSIGN:
-                return
-            target = children[0]
-        else:
-            target = next((c for c in children if c.type in ("variable_name", "word")), None)
-            if target is None or not any(c.type in ("++", "--") for c in children):
-                return
-        name = _text(target, source)
-        if not _IDENT.match(name):
-            return
-        names, commands = _variables_in(node, source)
-        if any(c.type == "ERROR" for c in _walk(node)):
-            commands = True  # a part the parse could not read (`0x$(…)`)
-        self._add(name, not commands, set() if commands else names - {name})
+    def _arithmetic(self, root: Any, source: bytes) -> None:
+        """`(( P = … ))`, `$(( P += 2 ))`, `i++`: each target reads the names of the whole expression, and is
+        data when a command substitution runs in it. One walk per arithmetic root."""
+        names, commands = _variables_in(root, source, arith=True)
+        targets: list[tuple[str, Any]] = []
+        stack = [root]
+        while stack:
+            n = stack.pop()
+            if n.type in _COMMAND_NODES:
+                continue
+            children = n.children
+            if n.type == "binary_expression" and len(children) >= 2:
+                if children[1].type in _ARITH_ASSIGN:
+                    targets.append((_text(children[0], source), n))
+            elif n.type in ("postfix_expression", "unary_expression") and any(
+                c.type in ("++", "--") for c in children
+            ):
+                target = next((c for c in children if c.type in ("variable_name", "word")), None)
+                if target is not None:
+                    targets.append((_text(target, source), n))
+            stack.extend(children)
+        for name, n in targets:
+            if _IDENT.match(name):
+                self._add(name, not commands, set() if commands else names - {name}, n)
 
     def _for(self, node: Any, source: bytes) -> None:
         var = node.child_by_field_name("variable")
@@ -314,16 +307,16 @@ class _Assignments:
         name = _text(var, source)
         values = node.children_by_field_name("value")
         if not values:
-            self._add(name, False, set())  # `for x; do` iterates the arguments
+            self._add(name, False, set(), node)  # `for x; do` iterates the arguments
             return
         for v in values:
             if v.type in _COMMAND_NODES:
-                self._add(name, self._counter(v, source), set())
+                self._add(name, self._counter(v, source), set(), node)
             elif v.type in ("word", "concatenation") and _GLOB.search(_text(v, source)):
-                self._add(name, False, set())  # `for f in ~/.ssh/*`: file names
+                self._add(name, False, set(), node)  # `for f in ~/.ssh/*`: file names
             else:
                 literal, reads = self._value(v, source)
-                self._add(name, literal, reads)
+                self._add(name, literal, reads, node)
 
     @staticmethod
     def _counter(node: Any, source: bytes) -> bool:
@@ -338,21 +331,44 @@ class _Assignments:
         args = [c for c in cmd.children if c.start_byte != name.start_byte and c.is_named]
         return all(a.type in ("word", "number") for a in args)
 
-    def _filled(self, node: Any, source: bytes, fill_heads: frozenset[str]) -> None:
+    def _declaration(self, node: Any, source: bytes) -> None:
+        """`declare -n R=K`: R is another name for K, whatever K holds. `export $(cat .env)`: names the
+        command does not write out, set from anything."""
+        words = [c for c in node.children if c.is_named]
+        if any(
+            c.type == "word" and re.fullmatch(r"-[A-Za-z]*n[A-Za-z]*", _text(c, source))
+            for c in words
+        ):
+            for c in _walk(node):
+                if c.type == "variable_name":
+                    self._add(_text(c, source), False, set(), node)
+        if any(
+            c.type not in ("variable_assignment", "variable_name", "word", "number", "raw_string")
+            for c in words
+        ):
+            self.opaque_end = max(self.opaque_end, node.end_byte)
+
+    def _command(
+        self, node: Any, source: bytes, fill_heads: frozenset[str], opaque_heads: frozenset[str]
+    ) -> None:
         name = node.child_by_field_name("name")
         if name is None:
             return
-        head = _unquoted(name, source)
+        args = [c for c in node.children if c.is_named and c.start_byte != name.start_byte]
+        texts = [_unquoted(c, source) for c in args]
+        head, rest, _, _ = _strip_wrappers(_unquoted(name, source), texts)
+        head = head.rsplit("/", 1)[-1]
+        while head in ("command", "builtin") and rest:  # `command eval …`, `builtin source …`
+            head, rest = rest[0].rsplit("/", 1)[-1], rest[1:]
+        if head in opaque_heads:
+            self.opaque_end = max(self.opaque_end, node.end_byte)
         if head not in fill_heads:
             return
-        for c in node.children:
-            if c.start_byte == name.start_byte or not c.is_named:
-                continue
-            word = _unquoted(c, source)
+        for word in rest:
             if _IDENT.match(word):
-                self._add(word, False, set())
+                self._add(word, False, set(), node)
             elif head == "let" and (m := _LET_TARGET.match(word)):
-                self._add(m.group(1), False, set())
+                self._add(m.group(1), False, set(), node)
 
     def _resolve(self) -> frozenset[str]:
         """Names every one of whose settings is literal and reads only literal names, and that some chain of
@@ -367,7 +383,9 @@ class _Assignments:
         ready: list[str] = []
         bad: list[str] = []
         for n, sets in self.sets.items():
-            for lit, reads in sets:
+            if any(at < self.opaque_end for _, _, at in sets):
+                bad.append(n)  # set before text run as shell, which may set it again
+            for lit, reads, _ in sets:
                 for r in reads:
                     readers.setdefault(r, set()).add(n)
                 if not lit or any(r not in self.sets for r in reads):
@@ -443,12 +461,15 @@ def _host_and_carried(
         place.append(flat[: host_start + port.start(1)].count(_MARK))
     if host == _MARK:
         place.append(flat[:host_start].count(_MARK))
+    # A fragment is not sent, but only a double-quoted expansion stays in it: an unquoted one is split into
+    # words and may add another URL (`https://x/#$(printf ' https://y/?d=%s' …)`).
     fragment = flat.find("#", end)
-    sent = flat[:fragment].count(_MARK) if fragment >= 0 else len(exps)  # a fragment is not sent
+    sent = flat[:fragment].count(_MARK) if fragment >= 0 else len(exps)
     keep = [
         e
         for i, e in enumerate(exps)
-        if i < sent and (i not in place or not _names_a_place(e, source, assigned))
+        if (i < sent or e.parent is None or e.parent.type != "string")
+        and (i not in place or not _names_a_place(e, source, assigned))
     ]
     if _MARK in host:
         return "", keep
@@ -487,9 +508,11 @@ def _carry(host: str, exps: list[Any], source: bytes, assigned: _Assignments) ->
 
 def _url_operands(
     head: str, args: list[Any], source: bytes, short: frozenset[str], value_long: frozenset[str]
-) -> list[Any]:
-    """The arguments of a curl or wget command that are URLs: its operands and `--url`."""
+) -> tuple[list[Any], set[int]]:
+    """The arguments of a curl or wget command that are URLs (its operands and `--url`), and where the values
+    of its other options start."""
     out: list[Any] = []
+    values: set[int] = set()
     i = 0
     while i < len(args):
         text = _unquoted(args[i], source)
@@ -503,6 +526,8 @@ def _url_operands(
                     out.append(args[i])
                 elif i + 1 < len(args):
                     out.append(args[i + 1])
+            if not eq and opt in value_long and opt != "--url" and i + 1 < len(args):
+                values.add(args[i + 1].start_byte)
             i += 1 if eq or opt not in value_long else 2
             continue
         if text.startswith("-") and len(text) > 1:
@@ -511,25 +536,31 @@ def _url_operands(
                 if ch in short:
                     step = 1 if text[j + 2 :] else 2
                     break
+            if step == 2 and i + 1 < len(args):
+                values.add(args[i + 1].start_byte)
             i += step
             continue
         out.append(args[i])
         i += 1
-    return out
+    return out, values
 
 
 def _httpie_parts(
-    args: list[Any], source: bytes, values: frozenset[str]
-) -> tuple[Any | None, list[Any]]:
-    """An HTTPie command's URL and its `name==value` query items."""
+    args: list[Any], source: bytes, options: frozenset[str]
+) -> tuple[Any | None, list[Any], set[int]]:
+    """An HTTPie command's URL, its `name==value` query items, and where its options' values start."""
     url = None
     items: list[Any] = []
+    values: set[int] = set()
     i = 0
     while i < len(args):
         text = _unquoted(args[i], source)
         if text.startswith("-") and len(text) > 1:
             opt = text.partition("=")[0]
-            i += 2 if opt in values and "=" not in text else 1
+            takes = opt in options and "=" not in text
+            if takes and i + 1 < len(args):
+                values.add(args[i + 1].start_byte)
+            i += 2 if takes else 1
             continue
         if url is None:
             if text.upper() in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"):
@@ -539,7 +570,7 @@ def _httpie_parts(
         elif re.match(r"\A[^=:@]*==", text):
             items.append(args[i])
         i += 1
-    return url, items
+    return url, items, values
 
 
 @lru_cache(maxsize=64)
@@ -580,13 +611,14 @@ def shell_url_carries(command: str) -> tuple[UrlCarry, ...]:
             continue
         args = args[len(args) - len(rest) :]
         if head in opts.httpie:
-            url, items = _httpie_parts(args, source, opts.httpie_values)
+            url, items, values = _httpie_parts(args, source, opts.httpie_values)
             urls = [url] if url is not None else []
         else:
-            urls = _url_operands(head, args, source, opts.short[head], opts.long)
+            urls, values = _url_operands(head, args, source, opts.short[head], opts.long)
             items = []
-        # A word written as a URL is one, whatever option the reading above took it for.
-        seen = {u.start_byte for u in urls}
+        # A word written as a URL is one (`http --unknown v https://…` reads `v` as the URL), unless it is the
+        # value of an option known to take one (`-e`, `-x`).
+        seen = {u.start_byte for u in urls} | values
         urls += [
             a
             for a in args
@@ -609,85 +641,49 @@ def shell_url_carries(command: str) -> tuple[UrlCarry, ...]:
     return tuple(out)
 
 
-def _quote_states(command: str) -> bytearray:
-    """For each character: 1 inside single quotes, 2 inside double quotes, 0 outside. One pass; a backslash
-    outside single quotes escapes the next character."""
-    states = bytearray(len(command))
-    state, i = 0, 0
-    while i < len(command):
-        ch = command[i]
-        states[i] = state
-        if state != 1 and ch == "\\" and i + 1 < len(command):
-            states[i + 1] = state
-            i += 2
-            continue
-        if state == 0 and ch == "'":
-            state = 1
-            states[i] = 1
-        elif state == 1 and ch == "'":
-            state = 0
-        elif state == 0 and ch == '"':
-            state = 2
-            states[i] = 2
-        elif state == 2 and ch == '"':
-            state = 0
-        i += 1
-    return states
-
-
 def _text_carries(command: str, heads: frozenset[str]) -> tuple[UrlCarry, ...]:
-    """A command too long to parse, read as text: when it names an HTTP client, each `http(s)://` token
-    outside single quotes that holds a command substitution or a variable outside single quotes. A token ends
-    at a space or separator outside quotes, `$(…)` and backticks, or `_TEXT_SPAN` characters on."""
+    """A command too long to parse, read as text: when it names an HTTP client, each `http(s)://` token that
+    holds a command substitution or a variable. A token ends at a space or separator outside `$(…)` and
+    backticks, or `_TEXT_SPAN` characters on; quotes do not end it. Quoting is not tracked across the command
+    (a comment or heredoc may hold an odd quote): only a URL opened by an odd run of single quotes and closed
+    by one in the same token is text. A fragment is kept: unquoted, it may split into another URL."""
     client = re.compile(
         r"(?<![\w./-])(?:" + "|".join(map(re.escape, sorted(heads))) + r")(?![\w.-])"
     )
     if client.search(command) is None:
         return ()
-    states = _quote_states(command)
     out: list[UrlCarry] = []
     pos = 0
     while (m := _TEXT_URL.search(command, pos)) is not None:
         pos = m.end()
-        if states[m.start()] == 1:
-            continue
         depth, tick, i = 0, False, m.start()
         stop = min(len(command), m.start() + _TEXT_SPAN)
-        expansions: list[int] = []
         while i < stop:
             ch = command[i]
-            quoted = states[i] == 1
-            if not quoted and ch in "$`<":
-                expansions.append(i)
-            if not quoted and command.startswith("$(", i):
+            if command.startswith("$(", i):
                 depth += 1
                 i += 2
                 continue
             if ch == ")" and depth:
                 depth -= 1
-            elif ch == "`" and not quoted:
+            elif ch == "`":
                 tick = not tick
-            elif not depth and not tick and not states[i] and (ch.isspace() or ch in ";|&<>"):
+            elif not depth and not tick and (ch.isspace() or ch in ";|&<>"):
                 break
             i += 1
         pos = max(pos, i)  # a URL inside this token is part of it
         token = command[m.end() : i]
+        quotes = len(command[: m.start()]) - len(command[: m.start()].rstrip("'"))
+        if quotes % 2 and token.endswith("'") and "'" not in token[:-1]:
+            continue  # `'https://…$(x)'`: text
         cut = re.search(r"[/?#]", token)
         authority_end = cut.start() if cut else len(token)
         host_start = token.rfind("@", 0, authority_end) + 1
         host = re.sub(r":(?:[0-9]*|\$\{?\w+\}?)\Z", "", token[host_start:authority_end])
         place = re.fullmatch(r"\$\{?[A-Za-z_]\w*\}?", host) is not None
-        fragment = token.find("#", authority_end)
-        first = m.end() + (authority_end if place else 0)
-        last = m.end() + (fragment if fragment >= 0 else len(token))
-        commands, names = False, set()
-        for j in expansions:
-            if not first <= j < last:
-                continue
-            if command.startswith(("$(", "<("), j) or command[j] == "`":
-                commands = True
-            elif v := _TEXT_VARIABLE.match(command, j):
-                names.add(v.group(1))
+        tail = token[authority_end:] if place else token
+        commands = "$(" in tail or "`" in tail or "<(" in tail
+        names = {v.group(1) for v in _TEXT_VARIABLE.finditer(tail)}
         if not commands and not names:
             continue
         host = "" if "$" in host or "`" in host else host.lower().strip("'\"").rstrip(".")

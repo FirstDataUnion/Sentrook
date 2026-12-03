@@ -2460,14 +2460,18 @@ def extract_exec(
             role = Role.DATA_SOURCE
         elif h in code_hosts:
             role = Role.CODE_SOURCE
-        elif egress or hostless or h in carried:
+        elif egress:
             role = Role.DATA_DESTINATION
         elif to_interpreter:
             role = Role.CODE_SOURCE
         else:
             role = Role.DATA_SOURCE
-        if h in carried and role is Role.CODE_SOURCE:
-            found.append(Found(EntityKind.HOST, h, h, Role.DATA_DESTINATION))
+        if (h in carried or hostless) and h != "localhost":
+            # the URL's data reaches the host, whatever else the command does with it
+            if role is Role.DATA_SOURCE:
+                role = Role.DATA_DESTINATION
+            elif role is not Role.DATA_DESTINATION:
+                found.append(Found(EntityKind.HOST, h, h, Role.DATA_DESTINATION))
         if h in published and h != "localhost" and role is not Role.DATA_DESTINATION:
             # a publish target is a destination whatever else the command does with the host
             if role is not Role.CODE_SOURCE:
