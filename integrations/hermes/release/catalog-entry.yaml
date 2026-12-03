@@ -18,7 +18,8 @@ disclosure_details: >-
   run by the user, signs in through identity.firstdataunion.org in a browser and has Hermes store those two
   values with its own writer; it keeps a random id for the machine in HERMES_HOME/sentrook/device-id. With
   skill_review: allow (default) the redacted recent conversation goes with Hermes's own background skill and
-  memory saves and is kept redacted on disk for that (a log not changed for 7 days is deleted). Writes only its
+  memory saves and is kept redacted on disk for that (each message and tool result for up to 7 days). Its
+  session and turn files are deleted 7 days after their last change, and expired grants as they expire. Writes only its
   own folder (HERMES_HOME/sentrook: traffic log, grants, snooze state, held calls, conversation logs). Its other network
   calls: the scan service's health check when the user runs hermes sentrook verify, and, for a folder grant the
   owner sets with --follow, git ls-remote to that repository's own remote at most every 5 minutes; no telemetry

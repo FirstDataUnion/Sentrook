@@ -1007,6 +1007,34 @@ function spansOf(text: string): Array<[number, number, string]> {
  */
 export const KEY_LINE_BREAKS = /(?<!\\)\\+[rnt]|\s+/g;
 
+/**
+ * How deep `Redactor.value` reads objects and arrays before it checks the rest (`tooDeep`). A rest that passes is walked
+ * on with the same rules; one that fails is replaced by `TOO_DEEP`. Nothing is ever sent as it is. The Hermes plugin
+ * keeps the same limits (shared fixture `redact-deep`).
+ */
+export const MAX_WALK_DEPTH = 32;
+/** How many further levels a rest past `MAX_WALK_DEPTH` may nest and still be walked. */
+export const EXTRA_DEPTH = 100;
+/** What stands in for a rest nested deeper than that, or one that holds the same object twice. */
+export const TOO_DEEP = "[sentrook: nested too deep to send]";
+
+/**
+ * Whether `value` nests more than `EXTRA_DEPTH` levels or holds the same object twice (or itself). Checked without
+ * recursion, so a value of any depth is turned away in time linear in its size.
+ */
+export function tooDeep(value: object): boolean {
+  const seen = new Set<object>();
+  const stack: Array<[unknown, number]> = [[value, 0]];
+  while (stack.length) {
+    const [v, d] = stack.pop()!;
+    if (!v || typeof v !== "object") continue;
+    if (d > EXTRA_DEPTH || seen.has(v)) return true;
+    seen.add(v);
+    for (const c of Array.isArray(v) ? v : Object.values(v)) stack.push([c, d + 1]);
+  }
+  return false;
+}
+
 export function createRedactor(level: RedactionLevel, salt: string): Redactor {
   const ref = (value: string) => createHmac("sha256", salt).update(value).digest("hex").slice(0, 4);
   // A private key is hashed without its line breaks, plain or escaped, so a key keeps its placeholder
@@ -1029,7 +1057,10 @@ export function createRedactor(level: RedactionLevel, salt: string): Redactor {
 
   const walk = (value: unknown, depth: number): unknown => {
     if (typeof value === "string") return redactString(value);
-    if (!value || typeof value !== "object" || depth > 32) return value;
+    if (!value || typeof value !== "object") return value;
+    // A rest too deep to walk (or one that refers to itself) is replaced, never sent as it is.
+    if (depth > MAX_WALK_DEPTH && level === "off") return value;
+    if (depth === MAX_WALK_DEPTH + 1 && tooDeep(value)) return TOO_DEEP;
     if (Array.isArray(value)) return value.map((v) => walk(v, depth + 1));
     const out: Record<string, unknown> = {};
     const obj = value as Record<string, unknown>;

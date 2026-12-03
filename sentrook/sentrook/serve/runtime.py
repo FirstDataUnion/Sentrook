@@ -1,4 +1,5 @@
-"""Builds the scanner from a `ServeConfig`: the Jev client behind the configured base URL, the oracle
+"""Builds the scanner from a `ServeConfig`: the Jev client behind the configured base URL (none without a key, so
+no model call is made), the oracle
 client (Rookery over HTTP when configured, otherwise the null oracle), the convergence parameter set
 and, in test mode only, the ablation list. One runtime per process; every request reuses it."""
 
@@ -23,11 +24,15 @@ from ..jev.routing import (
 from ..jev.secondary import ChatCompletionsClient, SecondaryConfig
 from ..oracle.client import HttpOracle, NullOracle, OracleClient
 from ..scan import ALL_PROBES, Scanner, ScannerConfig, steps_from_csv
-from .config import ServeConfig
+from .config import ConfigError, ServeConfig
+from .free_limit import FreeModelLimit
 from .metrics import init_jev_calls, record_jev_call
 from .rate_limit import MemoryTokenBucketLimiter
 
 logger = logging.getLogger("sentrook.serve")
+
+#: Why the AI model is off (`ScannerConfig.model_off`): no key is configured for it.
+MODEL_OFF_NO_KEY = "no_key"
 
 
 @dataclass
@@ -36,6 +41,8 @@ class ServeRuntime:
     scanner: Scanner
     jev_health: JevHealth
     limiter: MemoryTokenBucketLimiter = field(default_factory=MemoryTokenBucketLimiter)
+    #: The free daily limit on AI-model scans per signed-in user; None when `free_model_scans_per_day` is 0.
+    free_limit: FreeModelLimit | None = None
 
     @classmethod
     def build(
@@ -57,16 +64,26 @@ class ServeRuntime:
             call_question_set=config.jev_call_question_set,
             selfedit_question_set=config.jev_selfedit_question_set or None,
         )
+        # Without a key the service makes no model call at all: the Jev probes are off and every scan is degraded.
+        # A route mode that tries the primary first would send the call unauthenticated, so it refuses to start.
+        model_off = (
+            MODEL_OFF_NO_KEY
+            if decider is None and not config.jev_api_key and config.jev_route != MODE_SECONDARY
+            else None
+        )
+        if model_off and config.jev_route != MODE_PRIMARY:
+            raise ConfigError(
+                f"SENTROOK_JEV_ROUTE={config.jev_route} calls the primary first and needs SENTROOK_JEV_API_KEY; "
+                f"set it, or use SENTROOK_JEV_ROUTE={MODE_SECONDARY}"
+            )
+        if model_off:
+            logger.warning(
+                "SENTROOK_JEV_API_KEY is not set; Jev probes are off (no model call is made) and every scan is "
+                "degraded"
+            )
+            return cls._assemble(config, jev, None, oracle, model_off=model_off)
         if decider is None:
             decider = DecisionsClient(jev)
-            if (
-                not config.jev_api_key
-                and config.jev_route != MODE_SECONDARY
-                and config.jev_base_url.rstrip("/") == JevConfig().base_url.rstrip("/")
-            ):
-                logger.warning(
-                    "SENTROOK_JEV_API_KEY is not set; Jev probes will fail and scans will be degraded"
-                )
         if config.jev_route != MODE_PRIMARY and secondary is None:
             assert config.jev_secondary_base_url and config.jev_secondary_model
             secondary = ChatCompletionsClient(
@@ -101,6 +118,21 @@ class ServeRuntime:
             key_configured=bool(config.jev_api_key) or config.jev_route == MODE_SECONDARY
         )
         decider = TrackedDecider(decider, jev_health)
+        return cls._assemble(config, jev, decider, oracle, jev_health=jev_health)
+
+    @classmethod
+    def _assemble(
+        cls,
+        config: ServeConfig,
+        jev: JevConfig,
+        decider: Decider | None,
+        oracle: OracleClient | None,
+        *,
+        jev_health: JevHealth | None = None,
+        model_off: str | None = None,
+    ) -> ServeRuntime:
+        if jev_health is None:
+            jev_health = JevHealth(key_configured=False)
         if oracle is None:
             oracle = (
                 HttpOracle(config.oracle_url, config.oracle_api_key)
@@ -113,6 +145,7 @@ class ServeRuntime:
                 token_key=config.state_key,
                 jev=jev,
                 decider=decider,
+                model_off=model_off,
                 oracle=oracle,
                 params=params,
                 probes_enabled=steps_from_csv(
@@ -125,7 +158,12 @@ class ServeRuntime:
                 context_limits=config.context_limits,
             )
         )
-        return cls(config=config, scanner=scanner, jev_health=jev_health)
+        free_limit = (
+            FreeModelLimit(config.free_model_scans_per_day, config.state_key)
+            if config.free_model_scans_per_day > 0
+            else None
+        )
+        return cls(config=config, scanner=scanner, jev_health=jev_health, free_limit=free_limit)
 
     def health_payload(self) -> dict:
         cfg = self.config
@@ -140,6 +178,7 @@ class ServeRuntime:
                 "model": cfg.jev_model,
                 "key_configured": bool(cfg.jev_api_key),
                 **self.jev_health.snapshot(),
+                **({"state": "off"} if self.scanner.config.model_off else {}),
                 "question_sets": {
                     "exposure": self.scanner.jev_question_sets["exposure"].name,
                     "call": self.scanner.jev_question_sets["call"].name,
@@ -161,6 +200,7 @@ class ServeRuntime:
                     else {}
                 ),
             },
+            "free_limit": {"model_scans_per_day": cfg.free_model_scans_per_day or None},
             "oracle": self.scanner.config.oracle.name if self.scanner.config.oracle else "null",
             "convergence": self.scanner.config.params.name,
             "probes_enabled": list(self.scanner.config.probes_enabled),
