@@ -59,6 +59,7 @@ import {
 import { capHeadTail, createRedactor } from "./redact.ts";
 import { postScan, type ScanOk } from "./scanClient.ts";
 import { invalidEndpointEffect, type ScanFailure, scanErrorToHookResult } from "./scanErrorPolicy.ts";
+import * as freeLimit from "./freeLimit.ts";
 import * as scanFailure from "./scanFailureNotice.ts";
 import * as consent from "./consent.ts";
 import { fullStatusFor, ownerCommand, type OwnerContext, senderRef } from "./owner.ts";
@@ -1467,6 +1468,13 @@ const plugin = {
         }
       }
 
+      // The scanner's free daily limit: the day's count is kept for the status, and the owner is told once a day when
+      // scans run without the AI model because of it. The call's outcome never depends on it.
+      if (result.ok) {
+        const told = freeLimitNotice(cfg, result.response);
+        if (told && notice === null) notice = told;
+      }
+
       // A declared exec is a self-edit only when the scanner read it as one (it writes into the run's store).
       const scannedSelfEdit =
         selfEditBlock !== null && (execStore === null || (result.ok && selfEdit.scannedAsSelfEdit(result.response)));
@@ -1909,6 +1917,42 @@ const plugin = {
             consent.release(cfg.stateDir, clientId);
           } catch (err) {
             api.logger.warn(`${LOG} could not reopen the consent notice: ${String(err)}`);
+          }
+        }),
+      );
+      return { status: "queued", target: target.channel };
+    }
+
+    /**
+     * Keeps the day's count of checks with the AI model from a response that carries one, and tells the owner, once
+     * per UTC day, when a scan ran without the model because the free daily limit is used up (`freeLimit.ts`).
+     * Returns what the scan record says about the notice, or null when there is nothing to say. Never throws.
+     */
+    function freeLimitNotice(cfg: PluginConfig, resp: ScanOk["response"]): Json | null {
+      const usage = freeLimit.usageOf(resp);
+      if (!usage) return null;
+      const target = store.loadNotify();
+      const outbound = outboundOf();
+      let tell = false;
+      try {
+        tell = freeLimit.keep(cfg.stateDir, resp, !!target && !!outbound?.loadAdapter);
+      } catch (err) {
+        if (!(err instanceof hold.LockTimeoutError)) api.logger.warn(`${LOG} could not keep the free-limit count: ${String(err)}`);
+        return null;
+      }
+      if (usage.off !== freeLimit.LIMIT_REACHED) return null;
+      if (!target) return { status: "unsent", target: null, reason: hold.NOTIFY_UNSET };
+      if (!outbound?.loadAdapter) return { status: "unsent", target: null, reason: "this OpenClaw has no outbound adapters for plugins" };
+      if (!tell) return null;
+      hold.track(
+        hold.deliver(outbound, hostConfig(), target, freeLimit.noticeText(usage)).then((why) => {
+          if (!why) return;
+          api.logger.warn(`${LOG} free-limit notice not delivered: ${why}`);
+          // Not delivered: the next scan over the limit announces it instead.
+          try {
+            freeLimit.release(cfg.stateDir, usage.resets_at);
+          } catch (err) {
+            api.logger.warn(`${LOG} could not reopen the free-limit notice: ${String(err)}`);
           }
         }),
       );
