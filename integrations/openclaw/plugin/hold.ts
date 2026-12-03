@@ -1172,6 +1172,7 @@ export function whyText(
   id: string,
   cmd: grants.Cmd = (sub) => `/sentrook-${sub}`,
   showCall = true,
+  trustHint: ((sessionRef: string) => string | null) | null = null,
 ): string {
   let rid: string | null = null;
   for (const r of recordsBackward(log)) {
@@ -1205,6 +1206,12 @@ export function whyText(
     }
   } else {
     lines.push("hold: answered or expired");
+  }
+  // the trust hint for the hold's own session (`trustHints.sessionLine`), when there is one
+  const sref = (found[0] as Entry)?.planir?.session?.session_ref;
+  if (trustHint && typeof sref === "string" && sref) {
+    const hint = trustHint(sref);
+    if (hint) lines.push(hint);
   }
   return lines.join("\n");
 }

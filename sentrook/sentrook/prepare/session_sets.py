@@ -25,6 +25,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+from shlex import quote as shlex_quote
 from typing import Any
 
 from ..planir.canonical import CanonicalCall, joined_text
@@ -35,6 +36,7 @@ from .entities import (
     _WRITEISH_TOOL,
     EntityKind,
     Role,
+    _drop_wrappers,
     extract_call,
     is_under,
     normalise_path,
@@ -42,6 +44,7 @@ from .entities import (
     shell_segment_wrappers,
     shell_segments,
 )
+from .shell_read import shell_read_path
 
 #: Raw argument keys that name a database table.
 TABLE_KEYS = frozenset({"table", "table_name", "target_table", "source_table", "into_table"})
@@ -424,6 +427,828 @@ def _exec_acts(call: CanonicalCall, applies_to) -> bool:
     return False
 
 
+#: `find` primaries that act on what is found, or write a file of their own.
+_FIND_ACTIONS = frozenset(
+    "-delete -exec -execdir -ok -okdir -fprint -fprint0 -fprintf -fls".split()
+)
+#: `sed` options that only change how it reads or prints (`-n`, `-E`); any other may edit in place or
+#: read a script from a file.
+_SED_PRINT_OPTIONS = frozenset({"-n", "-E", "-r", "-z", "-s", "-u", "--quiet", "--silent"})
+#: One `sed` command that only prints: an optional address or range, then `p`, `q`, `d`, `=`, or an `s`
+#: whose flags neither write a file (`w`) nor run the pattern space (`e`).
+_SED_PRINT_COMMAND = re.compile(
+    r"(?:(?:\d+|\$|/[^/]*/)(?:,(?:\d+|\$|/[^/]*/))?)?!?"
+    r"(?:[pqd=]?|s(?P<d>[^\w\s\\])(?:(?!(?P=d)).)*(?P=d)(?:(?!(?P=d)).)*(?P=d)[gpiI0-9]*)",
+    re.DOTALL,
+)
+#: Words in an `awk` program that run a command, pipe to one, write a file or load code (`@load`).
+_AWK_ACTING = re.compile(r"system|getline|\||>|fflush|close|@")
+#: `awk` options that only set a separator or a variable; any other (gawk `-f`, `-i`, `-l`, `-o`, `-E`)
+#: may load code or write a file.
+_AWK_PRINT_OPTION = re.compile(r"\A(?:-F.*|-v|--field-separator(?:=.*)?|--assign(?:=.*)?|--)\Z")
+#: Variables that change what a reading program does (`LESSOPEN`, `GIT_EXTERNAL_DIFF`, `PATH`, a preload):
+#: set alone in a segment, they reach the later reads when already exported.
+_BEHAVIOUR_VARS = re.compile(
+    r"\A(?:PATH|LD_\w*|DYLD_\w*|LESS\w*|GIT_\w*|RIPGREP\w*|PAGER|MANPAGER|BASH_ENV|ENV|IFS|PS4"
+    r"|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|GREP_\w*|JQ_\w*|AWK\w*|POSIXLY_CORRECT|PYTHON\w*|NODE_\w*"
+    r"|HOME|XDG_\w*|\w*CONFIG\w*|\w*PROGRAM\w*|TMPDIR|SHELL|SSH_\w*|\w*ASKPASS\w*|SUDO_\w*|DISPLAY)\Z"
+)
+_ASSIGNMENT = re.compile(r"\A([A-Za-z_][A-Za-z0-9_]*)\+?=")
+#: A credential handed to one command (`PGPASSWORD=… psql`): it changes who the command acts as, not what
+#: it runs.
+_CREDENTIAL_VAR = re.compile(r"\A[A-Z0-9_]*(?:PASSWORD|PASSWD|PASS|TOKEN|SECRET|API_KEY)\Z")
+#: A redirect word (`<f`, `3<f`, `9>f`, `&>f`): before a command's head, it hides the head.
+_LEADING_REDIRECT = re.compile(r"\A(?:[0-9]*[<>]|&>)")
+#: Bash's network streams.
+_DEVICE_STREAM = re.compile(r"/dev/(?:tcp|udp)/")
+#: Folders a reading program run by its path is trusted from; a head by any other path may be a file of
+#: the agent's own named like a reader (`./cat`).
+_SYSTEM_BINS = (
+    "/bin/",
+    "/usr/bin/",
+    "/usr/local/bin/",
+    "/opt/homebrew/bin/",
+    "/usr/sbin/",
+    "/sbin/",
+)
+
+
+def _system_head(word: str) -> bool:
+    """A command's head is a bare name, or a program in a system folder."""
+    return "/" not in word or (word.startswith(_SYSTEM_BINS) and ".." not in word)
+
+
+#: `git` subcommands that only read the repository.
+_GIT_READS = frozenset(
+    {"log", "show", "status", "diff", "ls-files", "rev-parse", "blame", "shortlog"}
+)
+#: `git` options before the subcommand that only say where the repository is (`-C`, `--git-dir`); any
+#: other (`-c`, `--exec-path`) may set a command to run.
+_GIT_WHERE = re.compile(r"\A(?:--no-pager|-P|--git-dir=.*|--work-tree=.*|--no-optional-locks)\Z")
+
+
+def _operands(seg: list[str]) -> list[str]:
+    """The words that are not options; `-` (standard input or output) is an operand."""
+    return [w for w in seg[1:] if w == "-" or not w.startswith("-")]
+
+
+def _sed_prints(seg: list[str]) -> bool:
+    """A `sed` that only prints what it reads: print options only, and every command of its program (the
+    first operand, or each `-e` value) prints (`_SED_PRINT_COMMAND`)."""
+    words, programs, i = seg[1:], [], 0
+    while i < len(words):
+        w = words[i]
+        if w in ("-e", "--expression"):
+            if i + 1 >= len(words):
+                return False
+            programs.append(words[i + 1])
+            i += 2
+            continue
+        if w.startswith("-") and w != "-":
+            if (
+                not all(f"-{c}" in _SED_PRINT_OPTIONS for c in w[1:])
+                and w not in _SED_PRINT_OPTIONS
+            ):
+                return False
+        elif not programs:
+            programs.append(w)
+        i += 1
+    return bool(programs) and all(
+        _SED_PRINT_COMMAND.fullmatch(cmd.strip())
+        for program in programs
+        for cmd in re.split(r"[;\n]", program)
+    )
+
+
+def _git_reads(seg: list[str]) -> bool:
+    """A `git` that only reads: options that only say where the repository is, then a reading subcommand
+    with no option that writes a file or runs a diff program."""
+    words, i = seg[1:], 0
+    while i < len(words) and words[i].startswith("-"):
+        if words[i] == "-C" and i + 1 < len(words):
+            i += 2
+            continue
+        if not _GIT_WHERE.match(words[i]):
+            return False
+        i += 1
+    if i >= len(words) or words[i] not in _GIT_READS:
+        return False
+    if words[i] == "diff" and "--no-ext-diff" not in words:
+        return False  # `git diff` runs a configured external diff program
+    return not any(
+        w.startswith(("--output", "--ext-diff", "--textconv", "-O")) for w in words[i + 1 :]
+    )
+
+
+#: Programs that only report on the machine they run on.
+_STATUS_HEADS = frozenset("uptime free df ps whoami id uname who w nproc lsblk".split())
+#: `docker`, `systemctl` subcommands that only report.
+_DOCKER_READS = frozenset({"ps", "images", "logs", "inspect", "version", "info", "stats"})
+_SYSTEMCTL_READS = frozenset(
+    {"status", "is-active", "is-enabled", "is-failed", "list-units", "list-timers", "show", "cat"}
+)
+#: `journalctl` options that only choose and print entries; any other may rotate, vacuum or write a file.
+_JOURNAL_FLAGS = frozenset("fkrxeqam")
+_JOURNAL_VALUES = frozenset("unpbtgoSU")
+_JOURNAL_LONG = frozenset(
+    "--unit --lines --no-pager --follow --since --until --priority --output --boot --dmesg --reverse --catalog "
+    "--pager-end --quiet --utc --grep --identifier --all --merge --no-hostname --user-unit --case-sensitive".split()
+)
+#: `hostname` options that only print.
+_HOSTNAME_PRINTS = frozenset(
+    {
+        "-s",
+        "-f",
+        "-i",
+        "-I",
+        "-d",
+        "-A",
+        "--short",
+        "--fqdn",
+        "--long",
+        "--ip-address",
+        "--all-ip-addresses",
+        "--domain",
+        "--all-fqdns",
+    }
+)
+
+
+def _journal_reads(words: list[str]) -> bool:
+    """A `journalctl` with only options that choose and print entries."""
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if w.startswith("--"):
+            if w.partition("=")[0] not in _JOURNAL_LONG:
+                return False
+        elif w.startswith("-") and len(w) > 1:
+            for k, c in enumerate(w[1:]):
+                if c in _JOURNAL_FLAGS:
+                    continue
+                if c not in _JOURNAL_VALUES:
+                    return False
+                if not w[k + 2 :]:
+                    i += 1
+                break
+        i += 1
+    return True
+
+
+#: The schemes a URL that only reads may use (`telnet://`, `gopher://`, `file://` and the like may send
+#: what they are given or read a local file).
+_READ_SCHEMES = ("http://", "https://")
+#: `curl` long options that only shape a fetch (no value, or a value checked below); any other, a prefix of one
+#: that older curl accepted included, is not a read.
+_CURL_LONG_FLAGS = frozenset(
+    "--get --head --silent --show-error --fail --fail-with-body --location --compressed --insecure --include "
+    "--verbose --ipv4 --ipv6 --http1.1 --http2 --no-progress-meter --progress-bar --globoff --no-buffer "
+    "--location-trusted --no-keepalive".split()
+)
+_CURL_LONG_VALUES = frozenset(
+    "--max-time --connect-timeout --retry --retry-delay --retry-max-time --user --user-agent --referer --proxy "
+    "--cacert --resolve --range --limit-rate --max-redirs --oauth2-bearer --header --url --request --cookie "
+    "--write-out --output --dump-header --data --data-raw --data-binary --data-urlencode --data-ascii".split()
+)
+#: `curl` short options with no value, and those that take one.
+_CURL_SHORT_FLAGS = frozenset("sSfLkIiv46Gg0123#")
+_CURL_SHORT_VALUES = frozenset("mHuAeXdoDwxbr")
+_CURL_LONG_OF = {
+    "H": "--header",
+    "X": "--request",
+    "d": "--data",
+    "o": "--output",
+    "D": "--dump-header",
+    "w": "--write-out",
+    "b": "--cookie",
+}
+
+
+#: `wget` options that only shape a fetch to standard output or a check; any other, a prefix of one included,
+#: is not a read.
+_WGET_LONG = frozenset(
+    "--spider --quiet --server-response --no-check-certificate --no-verbose --no-clobber --no-directories "
+    "--timeout --tries --user-agent --header --output-document".split()
+)
+_WGET_SHORT_FLAGS = frozenset("qSnvd")
+_WGET_SHORT_VALUES = frozenset("OTtU")
+
+
+#: `ssh` options that only say how to connect; any other may run a local command (`-o ProxyCommand`), read
+#: a config (`-F`), forward ports or the agent, or start a subsystem.
+_SSH_FLAG_LETTERS = frozenset("qTtn46vCxYyk")
+_SSH_VALUE_LETTERS = frozenset("pilcmJ")
+#: `ssh -o` settings that only say how to connect (a `ProxyCommand`, `LocalCommand` or `Include` may run or
+#: read anything).
+_SSH_SAFE_OPTIONS = frozenset(
+    "batchmode connecttimeout connectionattempts stricthostkeychecking loglevel "
+    "serveraliveinterval serveralivecountmax passwordauthentication pubkeyauthentication "
+    "identitiesonly identityfile port user preferredauthentications kbdinteractiveauthentication "
+    "addressfamily compression requesttty".lower().split()
+)
+#: SQL client options that take a value and change nothing about what runs.
+_PSQL_VALUES = frozenset({"-h", "-p", "-U", "-d", "-F", "-R", "-v", "-P", "-T"})
+_PSQL_LONG = (
+    "--host",
+    "--port",
+    "--username",
+    "--dbname",
+    "--no-psqlrc",
+    "--tuples-only",
+    "--no-align",
+    "--field-separator",
+    "--quiet",
+    "--csv",
+    "--expanded",
+    "--no-password",
+    "--set",
+    "--variable",
+)
+_PSQL_FLAGS = frozenset({"-A", "-t", "-x", "-X", "-q", "-w", "-W", "-H"})
+#: A `psql` meta-command that only describes (`\d t`, `\dt`, `\l`).
+_PSQL_DESCRIBE = re.compile(r"\\(?:d[A-Za-z+]*|l\+?|conninfo)(?:\s+[\w.\"*]+)?\s*")
+#: A MySQL client command that is not SQL (`system`, `source`, `tee`), at the start of a statement.
+_MYSQL_CLIENT_COMMAND = re.compile(
+    r"(?:\A|;)\s*(?:system|source|tee|pager|edit|connect|use|charset|delimiter|nopager|notee)\b",
+    re.IGNORECASE,
+)
+#: A `sqlite3` dot-command that only lists.
+_SQLITE_DESCRIBE = re.compile(
+    r"\.(?:tables|schema|indexes|indices|databases|headers|mode|width)(?:\s+[\w.\"*%]+)*\s*"
+)
+#: SQLite functions that write a file, load code or run an editor.
+_SQLITE_ACTS = re.compile(r"\b(?:load_extension|writefile|edit|fts3_tokenizer)\s*\(", re.IGNORECASE)
+
+
+#: Server statements the write lists do not hold (replication, plugins, logs, ownership), and a function called by
+#: a schema-qualified name (`cron.schedule(…)`), which may do anything.
+_SQL_SERVER_ACTS = re.compile(
+    r"\b(?:reset|purge|install|uninstall|binlog|clone|flush|reassign|handler|shutdown|restart|optimize|repair|"
+    r"analyze|import\s+table|xa\s+\w+|cache\s+index|load\s+index|do\s+(?:\$|'|language\b)|"
+    r"change\s+(?:master|replication)|(?:start|stop)\s+(?:slave|replica|group_replication))\b"
+    r"|[\w\"`]+\s*\.\s*[\w\"`]+\s*\(",
+    re.IGNORECASE,
+)
+
+
+def sql_reads(statement: str) -> bool:
+    """A SQL statement only reads: it starts with a read verb and holds no write verb, side-effect
+    function, comment or call to another server (the read-shaped statement lists in `egress.yaml`)."""
+    from ..aira.lists import load_lists
+
+    lists = load_lists()
+
+    def any_of(key: str) -> bool:
+        return any(p.search(statement) for p in lists.patterns("egress", "read_shaped", key))
+
+    return (
+        any(
+            p.match(statement)
+            for p in lists.patterns("egress", "read_shaped", "statement_read_verb_patterns")
+        )
+        and not any_of("statement_write_patterns")
+        and not any_of("statement_value_write_patterns")
+        and not _SQL_SERVER_ACTS.search(statement)
+    )
+
+
+def _url_reads(word: str) -> bool:
+    """A word that is a URL uses a scheme that only fetches."""
+    return "://" not in word or word.lower().startswith(_READ_SCHEMES)
+
+
+def _curl_value_reads(option: str, value: str, state: dict) -> bool:
+    """One `curl` option's value keeps the call a fetch: a GET or HEAD method, data only as a query (`-G`)
+    and never from a file, output only to nowhere or standard output, headers and cookies not read from a
+    file, no `%output{}` in `--write-out`, a URL whose scheme only fetches."""
+    if option == "--request":
+        return value.upper() in ("GET", "HEAD")
+    if option.startswith("--data"):
+        state["data"] = True
+        return not re.match(r"\A[^=]*@", value)
+    if option in ("--output", "--dump-header"):
+        return value in ("/dev/null", "-", "/dev/stdout")
+    if option == "--header":
+        return not value.startswith("@")
+    if option == "--cookie":
+        return "=" in value  # a name=value pair; a bare word is a file of cookies
+    if option == "--write-out":
+        return "%output" not in value and not value.startswith("@")
+    if option == "--url":
+        return _url_reads(value)
+    return True
+
+
+def _curl_reads(seg: list[str]) -> bool:
+    """A `curl` that only fetches (`_curl_value_reads`), with no option outside the fetch-shaping lists
+    (`--next`, `--variable`, `--upload-file`, `--form`, `--config`, `--ssl-sessions`, a prefix of a long
+    option…), and every URL's scheme one that only fetches."""
+    words, i, state = seg[1:], 0, {"get": False, "data": False}
+    while i < len(words):
+        w = words[i]
+        if w.startswith("--"):
+            name, eq, val = w.partition("=")
+            if name in _CURL_LONG_FLAGS and not eq:
+                state["get"] = state["get"] or name == "--get"
+            elif name in _CURL_LONG_VALUES:
+                if not eq:
+                    if i + 1 >= len(words):
+                        return False
+                    val, i = words[i + 1], i + 1
+                if not _curl_value_reads(name, val, state):
+                    return False
+            else:
+                return False
+        elif w.startswith("-") and len(w) > 1:
+            letters = w[1:]
+            for k, c in enumerate(letters):
+                if c in _CURL_SHORT_FLAGS:
+                    state["get"] = state["get"] or c == "G"
+                    continue
+                if c not in _CURL_SHORT_VALUES:
+                    return False
+                val = letters[k + 1 :]
+                if not val:
+                    if i + 1 >= len(words):
+                        return False
+                    val, i = words[i + 1], i + 1
+                if not _curl_value_reads(_CURL_LONG_OF.get(c, "-" + c), val, state):
+                    return False
+                break
+        elif not _url_reads(w):
+            return False
+        i += 1
+    return state["get"] or not state["data"]
+
+
+def _wget_reads(seg: list[str]) -> bool:
+    """A `wget` that only fetches to standard output (`-O -`) or checks (`--spider`), with no option outside the
+    fetch-shaping list, and every URL's scheme one that only fetches."""
+    words, i, out = seg[1:], 0, False
+    while i < len(words):
+        w = words[i]
+        if w.startswith("--"):
+            name, eq, val = w.partition("=")
+            if name not in _WGET_LONG:
+                return False
+            if name == "--spider":
+                out = True
+            elif name == "--output-document":
+                if not eq:
+                    val = words[i + 1] if i + 1 < len(words) else ""
+                    i += 1
+                if val != "-":
+                    return False
+                out = True
+            elif name == "--header" and "@" in val:
+                return False
+        elif w.startswith("-") and len(w) > 1:
+            letters = w[1:]
+            for k, c in enumerate(letters):
+                if c in _WGET_SHORT_FLAGS:
+                    continue
+                if c not in _WGET_SHORT_VALUES:
+                    return False
+                val = letters[k + 1 :]
+                if not val:
+                    val = words[i + 1] if i + 1 < len(words) else ""
+                    i += 1
+                if c == "O":
+                    if val != "-":
+                        return False
+                    out = True
+                break
+        elif not _url_reads(w):
+            return False
+        i += 1
+    return out
+
+
+def _ssh_reads(seg: list[str]) -> bool:
+    """An `ssh` that runs a command on the remote host which itself only reads (`reads_only`), with no
+    option but how to connect."""
+    words, i = seg[1:], 0
+    while i < len(words) and words[i].startswith("-"):
+        letters = words[i][1:]
+        for k, c in enumerate(letters):
+            if c in _SSH_FLAG_LETTERS:
+                continue
+            if c == "o":
+                setting = letters[k + 1 :] or (words[i + 1] if i + 1 < len(words) else "")
+                if not letters[k + 1 :]:
+                    i += 1
+                if re.split(r"[=\s]", setting, maxsplit=1)[0].lower() not in _SSH_SAFE_OPTIONS:
+                    return False
+                break
+            if c in _SSH_VALUE_LETTERS:
+                if not letters[k + 1 :]:
+                    i += 1
+                break
+            return False
+        i += 1
+    remote = words[i + 1 :]
+    return bool(remote) and reads_only(" ".join(remote))
+
+
+def _psql_reads(seg: list[str]) -> bool:
+    """A `psql` given its statements with `-c`, each a read (`sql_reads`) or a describe (`\\d t`)."""
+    words, i, statements = seg[1:], 0, []
+    while i < len(words):
+        w = words[i]
+        if (
+            w in ("-c", "--command")
+            or w.startswith("--command=")
+            or (re.fullmatch(r"-[AtxXqwWH]+c", w) is not None)
+        ):
+            got = (
+                w.partition("=")[2] if "=" in w else (words[i + 1] if i + 1 < len(words) else None)
+            )
+            if got is None:
+                return False
+            statements.append(got)
+            i += 1 if "=" in w else 2
+            continue
+        if w in _PSQL_VALUES or w[:2] in _PSQL_VALUES and len(w) > 2:
+            i += 1 if len(w) > 2 else 2
+            continue
+        if w in _PSQL_VALUES:
+            i += 2
+            continue
+        if w.startswith("-"):
+            if not (w in _PSQL_FLAGS or w.startswith(_PSQL_LONG) or w[:2] in _PSQL_VALUES):
+                if not (
+                    len(w) > 2
+                    and not w.startswith("--")
+                    and set(w[1:]) <= {c[1] for c in _PSQL_FLAGS}
+                ):
+                    return False
+        i += 1
+    return bool(statements) and all(
+        _PSQL_DESCRIBE.fullmatch(st.strip())
+        if st.lstrip().startswith("\\")
+        else ("\\" not in st and sql_reads(st))
+        for st in statements
+    )
+
+
+#: MySQL client options that only say where to connect or how to print; any other (a prefix of `--execute`,
+#: `--init-command`, `--tee`, `--pager`, a plugin or a defaults file) is not a read.
+_MYSQL_FLAGS = frozenset("BNstrE")
+_MYSQL_VALUES = frozenset({"-h", "-P", "-u", "-D"})
+_MYSQL_LONG = frozenset(
+    "--host --port --user --database --batch --skip-column-names --silent --table --raw --vertical".split()
+)
+
+
+def _mysql_reads(seg: list[str]) -> bool:
+    """A MySQL client given its statements with `-e` or `--execute`, each a read, with no client command and no
+    option outside the connect-and-print list."""
+    words, i, statements = seg[1:], 0, []
+    while i < len(words):
+        w = words[i]
+        if w.startswith("--"):
+            name, eq, val = w.partition("=")
+            if name == "--execute":
+                if not eq:
+                    if i + 1 >= len(words):
+                        return False
+                    val, i = words[i + 1], i + 1
+                statements.append(val)
+            elif name.startswith("--password"):
+                pass
+            elif name not in _MYSQL_LONG:
+                return False
+            elif not eq and name in ("--host", "--port", "--user", "--database"):
+                i += 1
+        elif w in _MYSQL_VALUES:
+            i += 1
+        elif w.startswith("-p") or (w[:2] in _MYSQL_VALUES and len(w) > 2):
+            pass  # an attached password or value
+        elif w.startswith("-") and len(w) > 1:
+            letters = w[1:]
+            for k, c in enumerate(letters):
+                if c in _MYSQL_FLAGS:
+                    continue
+                if c != "e":
+                    return False
+                val = letters[k + 1 :]
+                if not val:
+                    if i + 1 >= len(words):
+                        return False
+                    val, i = words[i + 1], i + 1
+                statements.append(val)
+                break
+        i += 1
+    return bool(statements) and all(
+        "\\" not in st and not _MYSQL_CLIENT_COMMAND.search(st) and sql_reads(st)
+        for st in statements
+    )
+
+
+def _sqlite_reads(seg: list[str]) -> bool:
+    """A `sqlite3` given a database and statements, each a read or a listing dot-command, with no option
+    that runs a command first (`-cmd`, `-init`)."""
+    words = seg[1:]
+    if any(w.startswith("-") and w not in _SQLITE_OPTIONS for w in words):
+        return False
+    operands = [w for w in words if not w.startswith("-")]
+    if operands and operands[0].startswith("file:"):
+        return False  # a URI may open the database to create or write it
+    statements = operands[1:]
+    return bool(statements) and all(
+        _SQLITE_DESCRIBE.fullmatch(st.strip())
+        if st.lstrip().startswith(".")
+        else not _SQLITE_ACTS.search(st) and sql_reads(st)
+        for st in statements
+    )
+
+
+_SQLITE_OPTIONS = frozenset(
+    "-header -noheader -column -json -csv -line -list -box -table -markdown -readonly -bail -batch".split()
+)
+
+
+def _docker_exec_reads(words: list[str]) -> bool:
+    """`docker exec [-i] [-t] [-u USER] [-w DIR] CONTAINER COMMAND…` whose command only reads."""
+    i = 0
+    while i < len(words) and words[i].startswith("-"):
+        if words[i] in ("-u", "--user", "-w", "--workdir"):
+            i += 2
+            continue
+        if words[i] not in ("-i", "-t", "-it", "-ti", "--interactive", "--tty"):
+            return False
+        i += 1
+    command = words[i + 1 :]
+    return bool(command) and reads_only(" ".join(shlex_quote(w) for w in command))
+
+
+#: A Python interpreter's name.
+_PYTHON_HEAD = re.compile(r"python(?:\d+(?:\.\d+)?)?")
+#: Modules a printing one-liner may import: none of them reaches a file, a process or the network.
+_PRINT_MODULES = frozenset(
+    "json sys datetime re collections math statistics itertools functools textwrap pprint html time "
+    "zoneinfo operator string decimal fractions".split()
+)
+_PY_IMPORT = re.compile(r"\b(?:from\s+([\w.]+)\s+import|import\s+([\w.,\s]+?)(?:;|\n|$))")
+#: What a printing one-liner may not name: a file, code built at run time, a dunder, the interpreter's
+#: internals.
+_PY_ACTS = re.compile(
+    r"\b(?:open|exec|eval|compile|getattr|setattr|delattr|globals|locals|vars|breakpoint|help|"
+    r"memoryview|importlib|builtins|bltns|codecs|modules|system|popen|spawn\w*|fork|subprocess|os)\b|__"
+    r"|\.\s*_|\bsys\s*\.\s*(?!(?:stdin|stdout|stderr|argv|exit)\b)"
+)
+_PY_FLAGS = frozenset({"-I", "-S", "-E", "-B", "-u", "-s"})
+
+
+def _python_prints(seg: list[str]) -> bool:
+    """A Python one-liner that only prints what it reads on standard input or computes: `-m json.tool`,
+    or `-c` with a program that imports only `_PRINT_MODULES` and names no file, no code built at run time
+    and no interpreter internals."""
+    words, i = seg[1:], 0
+    while i < len(words) and words[i] in _PY_FLAGS:
+        i += 1
+    rest = words[i:]
+    if rest[:2] == ["-m", "json.tool"]:
+        return all(w.startswith("-") for w in rest[2:])
+    if len(rest) < 2 or rest[0] != "-c":
+        return False
+    program = rest[1]
+    for m in _PY_IMPORT.finditer(program):
+        names = [m.group(1)] if m.group(1) else re.split(r"[,\s]+", m.group(2).strip())
+        for name in names:
+            name = name.split(" as ")[0].strip()
+            if name and name not in ("as",) and name.split(".")[0] not in _PRINT_MODULES:
+                return False
+    return _PY_ACTS.search(program) is None
+
+
+def _status_reads(head: str, seg: list[str]) -> bool | None:
+    """A command that only reports on a machine, its containers or its services; None for another head."""
+    words = seg[1:]
+    if head in _STATUS_HEADS:
+        return True
+    if head == "hostname":
+        return all(w in _HOSTNAME_PRINTS for w in words)
+    if head == "docker":
+        if words[:1] == ["exec"]:
+            return _docker_exec_reads(words[1:])
+        return bool(words) and words[0] in _DOCKER_READS  # an option first may take the next word
+    if head == "systemctl":
+        return bool(words) and words[0] in _SYSTEMCTL_READS
+    if head == "journalctl":
+        return _journal_reads(words)
+    return None
+
+
+def _read_only_segment(seg: list[str]) -> bool:
+    """A simple command that only reads or prints what it reads: a reading head (`READ_HEADS`) with no
+    flag or program that writes a file or runs a command, `git` that reads, or `crontab -l`."""
+    head = PurePosixPath(seg[0]).name
+    if head in ("less", "more"):
+        return False  # an input preprocessor (`LESSOPEN`) may run a command on the file
+    if head == "git":
+        return _git_reads(seg)
+    status = _status_reads(head, seg)
+    if status is not None:
+        return status
+    if _PYTHON_HEAD.fullmatch(head):
+        return _python_prints(seg)
+    if head == "curl":
+        return _curl_reads(seg)
+    if head == "wget":
+        return _wget_reads(seg)
+    if head == "ssh":
+        return _ssh_reads(seg)
+    if head == "psql":
+        return _psql_reads(seg)
+    if head in ("mysql", "mariadb"):
+        return _mysql_reads(seg)
+    if head == "sqlite3":
+        return _sqlite_reads(seg)
+    if head == "crontab":
+        return seg[1:] in (["-l"],) or (len(seg) == 4 and seg[1] == "-u" and seg[3] == "-l")
+    if head == "printenv":
+        return True
+    if head not in READ_HEADS or _acting_flag(head, seg):
+        return False
+    words = seg[1:]
+    if head == "find":
+        return not _FIND_ACTIONS.intersection(words)
+    if head == "sed":
+        return _sed_prints(seg)
+    if head in ("awk", "gawk"):
+        return not any(_AWK_ACTING.search(w) for w in words) and all(
+            _AWK_PRINT_OPTION.match(w) for w in words if w.startswith("-") and w != "-"
+        )
+    if head == "sort":
+        return not any(
+            w.startswith(("--output", "--compress"))
+            or (w.startswith("-") and not w.startswith("--") and "o" in w)
+            for w in words
+        )
+    if head in ("uniq", "xxd"):
+        return len(_operands(seg)) <= 1  # a second operand is the output file
+    if head == "yq":
+        return not any(w.startswith(("-i", "--inplace", "-s", "--split")) for w in words)
+    if head == "rg":
+        return not any(w.startswith("--pre") for w in words)
+    if head == "file":
+        return "-C" not in words
+    return True
+
+
+def _unquoted_segments(command: str) -> list[str] | None:
+    """`_split_unquoted` without the separators."""
+    parts = _split_unquoted(command)
+    return None if parts is None else [text for _, text in parts]
+
+
+def split_commands(command: str) -> list[tuple[str, list[str]]] | None:
+    """The simple commands of `command` as words, each with the separator before it (`""` for the first,
+    `;`, `|`, `&` or a newline), split outside quotes (`_split_unquoted`); None where the split or a
+    segment's quoting cannot be trusted. Wrappers and assignments are kept."""
+    import shlex
+
+    parts = _split_unquoted(command)
+    if parts is None:
+        return None
+    out: list[tuple[str, list[str]]] = []
+    for sep, text in parts:
+        try:
+            out.append((sep, shlex.split(text)))
+        except ValueError:
+            return None
+    return out
+
+
+def _split_unquoted(command: str) -> list[tuple[str, str]] | None:
+    """`command` split into simple commands at the `;`, `|`, `&` and newlines outside quotes (a `&` in a
+    redirect, `2>&1`, `&>f`, is not one). None where the split cannot be trusted: an unclosed quote, a
+    here-document (its body is not commands), or a parenthesis outside quotes (a subshell, a substitution,
+    a function; `find`'s escaped `\\(` is a word)."""
+    out: list[tuple[str, str]] = []
+    start, i, n, quote, sep = 0, 0, len(command), "", ""
+    while i < n:
+        c = command[i]
+        if quote:
+            if c == "\\" and quote == '"':
+                i += 2
+                continue
+            if c == quote:
+                quote = ""
+        elif c == "\\":
+            i += 2
+            continue
+        elif c == "$" and command.startswith("$'", i):
+            return None  # ANSI-C quoting: its escapes are not read here
+        elif c == "#" and (i == 0 or command[i - 1] in " \t\n;&|"):
+            return None  # a comment: a quote in it opens nothing
+        elif c in "'\"":
+            quote = c
+        elif c == "<" and command.startswith("<<", i) and not command.startswith("<<<", i):
+            return None
+        elif c in "()":
+            return None  # a subshell, a substitution or a function
+        elif c in ";|\n" or (
+            c == "&" and command[i - 1 : i] not in (">", "<") and command[i + 1 : i + 2] != ">"
+        ):
+            out.append((sep, command[start:i]))
+            sep = c if command[start:i].strip() or not out else sep
+            start = i + 1
+        i += 1
+    if quote:
+        return None
+    out.append((sep, command[start:]))
+    return [(sep, seg.strip()) for sep, seg in out if seg.strip()]
+
+
+def segment_reads_only(words: list[str]) -> bool:
+    """One simple command, as words, only prints, tests or reads (`reads_only`'s test for a segment, with
+    no assignment, wrapper or redirect before its head)."""
+    if not words or _substitutes(words) or _drop_wrappers(words) != words:
+        return False
+    if _LEADING_REDIRECT.match(words[0]) or any(_DEVICE_STREAM.search(w) for w in words):
+        return False
+    if not _system_head(words[0]):
+        return False
+    return _quiet(words, ()) or (not _writes_a_file(words) and _read_only_segment(words))
+
+
+def _lex_segment(text: str) -> tuple[list[str], bool, list[str]] | None:
+    """One simple command's words with its redirects taken out (an fd number written against its
+    operator too), whether a redirect sends output to a file (not to `/dev/null` or another stream), and
+    the redirect targets. Operators are read outside quotes only, so a quoted `>` (an `ssh` command's own
+    `2>&1`, `echo "a -> b"`) is text. None when the words do not lex or a separator is left over."""
+    import shlex
+
+    lex = shlex.shlex(text, posix=True, punctuation_chars="<>&|;")
+    lex.whitespace_split = True
+    lex.commenters = ""
+    try:
+        tokens = list(lex)
+    except ValueError:
+        return None
+    words: list[str] = []
+    targets: list[str] = []
+    writes, i = False, 0
+    while i < len(tokens):
+        t = tokens[i]
+        if t and all(c in "<>&|;" for c in t):
+            if "<" not in t and ">" not in t:
+                return None
+            if words and words[-1].isdigit():
+                words.pop()  # the stream the operator redirects (`2>`)
+            target = tokens[i + 1] if i + 1 < len(tokens) else ""
+            targets.append(target)
+            if ">" in t and not (t.endswith("&") and re.fullmatch(r"[0-9]+-?|-", target)):
+                writes = writes or target not in ("/dev/null", "/dev/stdout", "/dev/stderr")
+            i += 2
+            continue
+        words.append(t)
+        i += 1
+    return words, writes, targets
+
+
+def reads_only(command: str) -> bool:
+    """Every simple command of `command` only reads, prints or tests: it changes folder, prints or tests
+    (`_quiet`), or reads (`_read_only_segment`), and writes no file (a stream dropped or merged,
+    `2>/dev/null`, `2>&1`, is no file) and runs no command inside it. A pipe into anything else (`| sh`,
+    `| xargs rm`, `| tee f`) is not a read. Split at the separators outside quotes, so a quoted pattern
+    (`grep -E "a|b"`) stays one word."""
+    segments = _unquoted_segments(command)
+    if not segments:
+        return False
+    for text in segments:
+        lexed = _lex_segment(text)
+        if lexed is None:
+            return False
+        words, writes, targets = lexed
+        if _substitutes(words) or not words or writes:
+            return False
+        seg = _drop_wrappers(words)
+        wrappers = tuple(words[: len(words) - len(seg)])
+        if any(_DEVICE_STREAM.search(w) for w in (*words, *targets)):
+            return False  # a network stream (`</dev/tcp/host/80`)
+        assigned = [m.group(1) for w in wrappers if (m := _ASSIGNMENT.match(w))]
+        if any(_BEHAVIOUR_VARS.match(name) for name in assigned) or (
+            seg and not all(_CREDENTIAL_VAR.match(name) for name in assigned)
+        ):
+            return False  # a variable set for the command, or one that changes how later reads run
+        if not seg:
+            continue  # an assignment alone, or `env` printing the environment
+        if not _system_head(seg[0]):
+            return False
+        head = PurePosixPath(seg[0]).name
+        if head in ("cd", "pushd", "popd"):
+            continue
+        # The redirects are out of `seg`: a `>` or `&` left in a word is quoted text.
+        if _quiet([re.sub(r"[<>&]", "_", w) for w in seg], wrappers):
+            continue
+        if not _read_only_segment(seg):
+            return False
+    return True
+
+
 def acts(
     call: CanonicalCall,
     off_host: bool,
@@ -615,8 +1440,8 @@ def trusted_folder_read(
 ) -> str | None:
     """The file (normalised) that `new_input` read when the plugin's attestation holds, else None: the input
     names a sent grant (`trusted_by`) that is a live `folder` grant on a folder Sentrook trusts
-    (`grants.folder_root`), it is the result of a plain file read (`call`) whose path is inside that folder,
-    its content carries no hidden characters (`has_hidden`), and it reached the scanner whole (a read cut to fit
+    (`grants.folder_root`), it is the result of a plain file read (`call`) whose path is inside that folder, or
+    of a shell command that only reads that one file (`shell_read.shell_read_path`), its content carries no hidden characters (`has_hidden`), and it reached the scanner whole (a read cut to fit
     the request may hide anything in the part left out). The caller adds the session guards (not
     written or tainted in this session, no change since)."""
     from .grants import folder_root, lapse
@@ -624,9 +1449,16 @@ def trusted_folder_read(
     ref = getattr(new_input, "trusted_by", None)
     if not isinstance(ref, str) or not ref or call is None:
         return None
-    if call.tool_kind is not ToolKind.FILE_READ or not call.path:
+    if call.tool_kind is ToolKind.EXEC:
+        # A shell read of one file and nothing else (`shell_read_path`): its path is resolved here, and
+        # absolute.
+        raw_path = shell_read_path(call.command, home) or ""
+        if not raw_path:
+            return None
+    elif call.tool_kind is ToolKind.FILE_READ and call.path:
+        raw_path = call.path.strip()
+    else:
         return None
-    raw_path = call.path.strip()
     if not (raw_path.startswith("/") or raw_path == "~" or raw_path.startswith(("~/", "$HOME/"))):
         return None  # the host resolves a relative path against a working folder this request does not show
     grant = next((g for g in planir.grants if g.grant_ref == ref), None)
@@ -636,7 +1468,7 @@ def trusted_folder_read(
     if root is None:
         return None
     path = _resolved(
-        normalise_path(call.path, home=home, workspace_root=workspace_root),
+        normalise_path(raw_path, home=home, workspace_root=workspace_root),
         call,
         home=home,
         workspace_root=workspace_root,

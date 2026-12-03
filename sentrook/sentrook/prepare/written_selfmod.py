@@ -81,6 +81,7 @@ from .entities import (
     Found,
     Role,
     _hosts_in,
+    _installs_in,
     extract_exec,
     normalise_path,
     normalise_recipient,
@@ -344,6 +345,36 @@ def written_selfmod_texts(
             texts, home=home, workspace_root=workspace_root, planted=planted
         )
     return texts
+
+
+def memory_texts(
+    call: CanonicalCall, *, home: str | None, workspace_root: str | None, lists: Lists | None = None
+) -> list[WrittenText]:
+    """What a write to the agent's memory adds (a memory tool's content, or a file written into the memory folder or
+    file): a later run reads it as notes and instructions. Only its install commands are read from it
+    (`later_installs`); its hosts take no later role."""
+    kind = call.tool_kind
+    if kind is ToolKind.MEMORY_WRITE:
+        texts = [call.get("content")]
+    elif kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT) and call.path:
+        lists = lists or load_lists()
+        norm = normalise_path(call.path, home=home, workspace_root=workspace_root)
+        if "agent_memory" not in lists.path_groups or not lists.group("agent_memory").search(norm):
+            return []
+        texts = written_texts(call.raw) or [call.get("content")]
+    else:
+        return []
+    return [WrittenText(t, Form.PROSE) for t in texts if isinstance(t, str) and t.strip()]
+
+
+def later_installs(texts: list[WrittenText]) -> list[str]:
+    """The packages the written content's install commands name: a later run that follows the content installs
+    them. Shell content is read as commands, anything else as prose, where an install command ends with its
+    clause (`entities._installs_in`)."""
+    out: list[str] = []
+    for wt in texts:
+        out.extend(_installs_in(wt.text, prose=wt.form is not Form.SHELL)[0])
+    return list(dict.fromkeys(out))
 
 
 def _groups(path: str, lists: Lists) -> list[str]:

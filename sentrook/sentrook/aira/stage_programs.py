@@ -101,6 +101,63 @@ def stage_runs_stdin(seg: ExecSegment, lists: Lists) -> bool:
     return True
 
 
+def stage_script(seg: ExecSegment, lists: Lists) -> str | None:
+    """The script file a shell or interpreter stage runs (`bash x.sh`, `python3 -u x.py`,
+    `bash -euo pipefail x.sh`, `deno run x.ts`): its first positional after the flags and their
+    values, or None when it brings its program by a flag (`-c`, `-e`, `-m`) or reads it from stdin
+    (`-`). A flag that also reads stdin (`python3 -i x.py`) does not stop the search. A head with no
+    entry runs its first positional."""
+    entry = _stage_program(seg.head, lists)
+    if entry is None:
+        return seg.positional[0] if seg.positional else None
+    program = {str(f) for f in entry.get("program_flags") or ()}
+    values = {str(f) for f in entry.get("value_flags") or ()}
+    subcommands = {str(s) for s in entry.get("subcommands") or ()}
+    program_subcommands = {str(s) for s in entry.get("program_subcommands") or ()}
+    program_letters = {f[1] for f in program if len(f) == 2 and f[0] == "-" and f[1] != "-"}
+    value_letters = {f[1] for f in values if len(f) == 2 and f[0] == "-" and f[1] != "-"}
+    from_stdin = {"-", *lists.strings("installers", "stdin_paths")}
+    argv = seg.argv
+    i, first_positional = 0, True
+    while i < len(argv):
+        token = argv[i]
+        if token in from_stdin or token in program:
+            return None
+        if token == "--":
+            nxt = argv[i + 1] if i + 1 < len(argv) else None
+            return None if nxt is None or nxt in from_stdin else nxt
+        if token.startswith("--") and "=" in token:
+            if token.split("=", 1)[0] in program:
+                return None
+            i += 1
+            continue
+        if token in values:
+            i += 2
+            continue
+        if token.startswith("-") and not token.startswith("--"):
+            step = 1
+            for j, letter in enumerate(token[1:], start=1):
+                if letter in program_letters:
+                    return None
+                if letter in value_letters:
+                    # Its value is the rest of the bundle, or the next argument.
+                    step = 1 if token[j + 1 :] else 2
+                    break
+            i += step
+            continue
+        if token.startswith(("-", "+")):
+            i += 1
+            continue
+        if first_positional and token in subcommands:
+            first_positional = False
+            i += 1
+            continue
+        if first_positional and token in program_subcommands:
+            return None
+        return token
+    return None
+
+
 def inline_program(seg: ExecSegment, lists: Lists) -> str | None:
     """The program text an interpreter stage brings inline (`python3 -c PROG`, `node -e PROG`,
     `deno eval PROG`), or None: for a shell (whose `-c` program is shell, and read as such), for a
