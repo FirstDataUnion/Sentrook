@@ -591,11 +591,11 @@ def _local_target(
 
 def _socket_host(target: str, lists: Lists) -> str | None:
     """The host a write-redirect target connects to when it is a socket path (`/dev/tcp/HOST/PORT`,
-    `socket_redirect_patterns`), else None."""
+    `socket_redirect_patterns`): empty when the path does not say, None when it is no socket."""
     for rx in lists.patterns("egress", "socket_redirect_patterns"):
         m = _search(rx, target)
         if m is not None:
-            return m.group("host")
+            return m.group("host") or ""
     return None
 
 

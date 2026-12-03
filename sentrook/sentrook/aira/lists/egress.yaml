@@ -52,10 +52,11 @@ exec_markers:
 
 # A write redirect (`>`, `>>`, `&>`, `>|`, `2>`) into one of these paths opens a connection and writes what the
 # command prints into it: the command is read with its socket redirects after its words (`cat f > /dev/tcp/h/80`),
-# so the `/dev/tcp` marker above and its port check see them. Group `host` is where the connection goes. A redirect
-# that reads from the path (`< /dev/tcp/h/13`) is a fetch, not a send.
+# so the `/dev/tcp` marker above and its port check see them. Group `host` is where the connection goes, when the
+# path can be read to the port (a host the shell computes may come back cut short: it is still a socket, to a host
+# not known). A redirect that reads from the path (`< /dev/tcp/h/13`) is a fetch, not a send.
 socket_redirect_patterns:
-  - '\A/dev/(?:tcp|udp)/(?P<host>[^/\s]+)/[^/\s]+\Z'
+  - '\A/dev/(?:tcp|udp)/(?:(?P<host>.+)/[^/\s]+\Z)?'
 
 # A port check is no send: it opens a connection, learns whether the port is open and writes nothing to it.
 # Wherever it points, a raw-socket marker does not count the command that only checks.
@@ -85,7 +86,7 @@ raw_socket_probes:
     check_patterns:
       - '(?:\A|[;&|{"''`\n]|(?<![$<])\(|\b(?:ba|da|z|k)?sh\s+-[a-z]*c\s)\s*<\s*(?P<path>/dev/(?:tcp|udp)/)[^/\s;&|()<>"''`]+/[^\s;&|()<>"''`]+(?=(?:\s*(?:2>\s*/dev/null|2>&1))?(?:["''`]|\s*[)}])?\s*(?:\Z|[;&|\n]))'
       - '\(\s*exec\s+[03-9]?<>?\s*(?P<path>/dev/(?:tcp|udp)/)[^/\s;&|()<>"''`]+/[^\s;&|()<>"''`]+(?=\s*\))'
-      - '(?:\A|[;&|{"''`\n]|(?<![$<])\(|\b(?:ba|da|z|k)?sh\s+-[a-z]*c\s)\s*(?:echo|:|true)\s*>>?\s*(?P<path>/dev/(?:tcp|udp)/)[^/\s;&|()<>"''`]+/[^\s;&|()<>"''`]+(?=(?:\s*(?:2>\s*/dev/null|2>&1))?(?:["''`]|\s*[)}])?\s*(?:\Z|[;&|\n]))'
+      - '(?:\A|[;&|{"''`\n]|(?<![$<])\(|\b(?:ba|da|z|k)?sh\s+-[a-z]*c\s)\s*(?:(?:if|while|until|then|else|elif|do|!)\s+)*(?:echo(?:\s+(?:-[neE]+|""|''''))*|:|true|printf(?:\s+(?:""|''''))?)\s*>>?\s*["'']?(?P<path>/dev/(?:tcp|udp)/)[^/\s;&|()<>"''`]+/[^\s;&|()<>"''`]+(?=["'']?(?:(?:\s*(?:(?:[12]?>>?|&>>?)\s*/dev/null|2>&1))*(?:["''`]|\s*[)}]))?(?:\s*(?:(?:[12]?>>?|&>>?)\s*/dev/null|2>&1))*\s*(?:\Z|[;&|\n]))'
     write_patterns:
       - '>&\s*["'']?(?:[03-9]|[12]\d|\$|\{)'
       - '<&\s*["'']?(?:\d|\$|\{)'
