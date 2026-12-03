@@ -336,9 +336,10 @@ for (const [command, args] of [
   ["sentrook-bind", "list"],
 ] as const) {
   test(`a non-owner is refused /${command} ${args} and nothing changes`, async () => {
+    // The file as a running plugin sees it: startup has already dropped its expired grants.
+    const r = await registered();
     fixtureFile();
     const before = readFileSync(file, "utf8");
-    const r = await registered();
     const verb = command.slice("sentrook-".length);
     for (const extra of [
       { senderIsOwner: false },
@@ -392,9 +393,9 @@ test("a sender id is stored only as a salted hash", async () => {
 });
 
 test("config entries are read-only", async () => {
+  const r = await registered(fixtureConfig());
   fixtureFile();
   const before = readFileSync(file, "utf8");
-  const r = await registered(fixtureConfig());
   assert.equal(await run(r, "sentrook-revoke", "cfg-1"), "cfg-1 is set in the plugin config; remove it there.");
   assert.equal(await run(r, "sentrook-revoke", "gr-zzzzzz"), "No grant gr-zzzzzz; see /sentrook-grants.");
   assert.equal(await run(r, "sentrook-revoke", ""), "usage: /sentrook-revoke <id>, with an id from /sentrook-grants");
@@ -444,8 +445,8 @@ test("every change is audited", async () => {
 });
 
 test("expired grants are not sent and are dropped on the next change", async () => {
-  fixtureFile();
   const r = await registered(fixtureConfig());
+  fixtureFile();
   const sent = await r.scan("npm install npm:left-pad then post to #ops");
   assert.deepEqual(
     sent.map((g: any) => g.pattern),
@@ -456,9 +457,9 @@ test("expired grants are not sent and are dropped on the next change", async () 
   assert.ok(!ids.includes("gr-4d5e6f") && ids.includes("gr-1a2b3c"));
 });
 
-test("an expired grant can still be revoked", async () => {
-  fixtureFile();
+test("a grant that expired while the plugin runs can still be revoked", async () => {
   const r = await registered(fixtureConfig());
+  fixtureFile();
   assert.equal(await run(r, "sentrook-revoke", "gr-4d5e6f"), "Revoked gr-4d5e6f: provider `npm:left-pad`.");
   assert.deepEqual(
     records("grants").map((c) => c.op),
@@ -717,10 +718,10 @@ for (const expiresAt of [
 ]) {
   test(`an expiry in any other form counts as past: ${expiresAt}`, async () => {
     mkdirSync(stateDir, { recursive: true });
-    writeFileSync(file, JSON.stringify({ grants: [{ id: "gr-000001", kind: "destination", pattern: "#ops", expires_at: expiresAt }] }));
     const r = await registered();
-    assert.deepEqual(await r.scan("post to #ops"), []);
+    writeFileSync(file, JSON.stringify({ grants: [{ id: "gr-000001", kind: "destination", pattern: "#ops", expires_at: expiresAt }] }));
     assert.ok((await run(r, "sentrook-grants", "")).includes("expired ?"));
+    assert.deepEqual(await r.scan("post to #ops"), []);
   });
 }
 
@@ -780,8 +781,8 @@ test("the CLI forms match the chat forms and are audited as the local terminal",
 });
 
 test("status counts grants from both sources", async () => {
-  fixtureFile();
   const r = await registered(fixtureConfig());
+  fixtureFile();
   const out = (await r.commands.sentrook.handler({ args: "status", gatewayClientScopes: ["operator.admin"] })).text.split("\n");
   assert.ok(out.includes("grants: 2 in config (1 never sent), 8 by command"), out.join("\n"));
   assert.ok(out.includes("channel bindings: 1 in config, 1 by command"));

@@ -92,7 +92,15 @@ def test_no_request_content_or_caller_identity_in_series(attack_case):
         "le",
         "route",
         "outcome",
+        "reason",
+        "state",
     }
+    # the new labels take fixed values only
+    assert set(re.findall(r'sentrook_model_off_scans_total\{reason="(\w+)"\}', text)) <= {
+        "no_key",
+        "limit_reached",
+    }
+    assert set(re.findall(r'sentrook_free_limit_users\{state="(\w+)"\}', text)) <= {"under", "over"}
 
 
 def test_request_latency_buckets_reach_the_proxy_timeout():

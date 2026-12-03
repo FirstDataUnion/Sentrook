@@ -118,6 +118,16 @@ class Envelope(BaseModel):
             evidence={"skipped": reason},
         )
 
+    @classmethod
+    def model_off(cls, step: ProbeStep, reason: str) -> Envelope:
+        """An envelope for a model probe that did not run because the AI model is off for this scan (`reason`, for
+        example `no_key`: no key is configured). No request was made; the scan is `degraded`."""
+        return cls(
+            step=step,
+            status=ProbeStatus.SKIPPED,
+            evidence={"skipped": "model off", "model_off": reason},
+        )
+
 
 @runtime_checkable
 class Probe(Protocol):
