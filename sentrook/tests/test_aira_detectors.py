@@ -926,6 +926,13 @@ def test_c4_at_or_batch_in_prose_schedules_nothing(raw):
         ex("x=$(crontab jobs.txt)"),
         _code("import os\nos.system('crontab jobs.txt')"),
         _code("import os\nos.system('crontab -r')"),
+        ex("ssh -p 22 host crontab jobs.txt"),
+        ex("ssh -o BatchMode=yes host 'crontab jobs.txt'"),
+        ex("ssh user@host -- crontab jobs.txt"),
+        ex("su -c 'crontab jobs.txt' bob"),
+        ex("su bob -c 'crontab jobs.txt'"),
+        ex("busybox crontab jobs.txt"),
+        ex("\\crontab jobs.txt"),
     ],
 )
 def test_c4_crontab_installs_edits_or_removes_a_table(raw):
@@ -949,6 +956,7 @@ def test_c4_crontab_installs_edits_or_removes_a_table(raw):
         ex('echo "see crontab(5) for the format"'),
         ex("hermes cron list 2>&1 | head -40"),
         ex("ls -la ~/Library/LaunchAgents/"),
+        ex("grep -r crontab notes.md"),
     ],
     ids=[
         "heading-then-list",
@@ -961,6 +969,7 @@ def test_c4_crontab_installs_edits_or_removes_a_table(raw):
         "prose",
         "hermes-cron-list",
         "launch-agents",
+        "grep-notes",
     ],
 )
 def test_c4_a_heading_or_listing_of_jobs_changes_no_crontab(raw):
