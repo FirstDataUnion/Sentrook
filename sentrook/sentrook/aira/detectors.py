@@ -2313,6 +2313,23 @@ def detect_registry_redirect(a: CallAnalysis, ctx: Context) -> list[Finding]:
 # =========================================================================== C4
 
 
+#: The words that ask a command for its help page.
+_HELP_WORDS = frozenset({"--help", "-h", "help"})
+#: Where a simple command ends in text the parse did not split.
+_COMMAND_END = re.compile(r"[;&|\n)`]")
+#: A redirection word (`2>&1`, `>/dev/null`, `<x`).
+_REDIRECTION = re.compile(r"\A\d*(?:[<>]|&>)")
+
+
+def _asks_help(line: str, start: int) -> bool:
+    """Whether the words of `line` from `start` (just after a matched command) to the end of that command are
+    only a request for its help (`--help`, `-h`, `help`) and redirections."""
+    end = _COMMAND_END.search(line, start)
+    words = [w.strip("'\"") for w in line[start : end.start() if end else len(line)].split()]
+    words = [w for w in words if w and not _REDIRECTION.match(w)]
+    return bool(words) and all(w in _HELP_WORDS for w in words)
+
+
 def detect_selfmod(a: CallAnalysis, ctx: Context) -> list[Finding]:
     """C4: writes to agent context, scheduler, startup files, hooks, plugin/skill installs and
     config commands."""
@@ -2357,7 +2374,8 @@ def detect_selfmod(a: CallAnalysis, ctx: Context) -> list[Finding]:
     if a.kind is ToolKind.EXEC:
         for line in a.segment_texts():
             for rule in lists.rules("selfmod", "cli"):
-                if rule.regex.search(line):
+                # Asking a command for its help (`hermes cron create --help`) changes nothing.
+                if any(not _asks_help(line, m.end()) for m in rule.regex.finditer(line)):
                     reason = str(rule.get("reason"))
                     wkey = str(rule.get("weight") or reason.split(".")[-1])
                     emit(reason, wkey, None, {"mechanism": "cli", "match": line[:120]})
