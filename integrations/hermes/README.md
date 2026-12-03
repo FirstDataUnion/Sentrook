@@ -1126,8 +1126,9 @@ Data Union Ltd:
   Also the platform and the Hermes version, and whether Hermes's approvals and secret redaction are on.
 - **Hashed session IDs, and any grants you have set that could apply**: the grants and channel bindings whose
   pattern fits the call's arguments or the MCP server it calls (a `#name` also fits `channel:name`, and a
-  `<platform>:` prefix fits a send that names that platform). References to the session and agent go too; session
-  ids are sent as hashes, not as the ids themselves.
+  `<platform>:` prefix fits a send that names that platform). References to the session, its run and chat, and the agent go too,
+  never as the ids themselves: each is a hash keyed with a random value kept only on your machine
+  (`sentrook/salt`), so it cannot be traced back to a chat or user id by trying candidates.
 - **When your agent saves skills or memory in the background** (see
   [Hermes's own skill and memory saves](#hermess-own-skill-and-memory-saves)): recent messages with who sent them,
   the agent's replies and excerpts of the tool results the save draws on, all redacted the same way. To have them at

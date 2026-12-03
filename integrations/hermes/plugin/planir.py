@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import hmac
 import json
 import os
 import platform as _platform
@@ -58,13 +59,23 @@ TOOL_KIND = {
 
 
 def _h(s: Any) -> str:
+    """A plain SHA-256 cut to 12 hex characters, for what is not an id of a person, chat, session or run."""
     return hashlib.sha256(str(s).encode()).hexdigest()[:12]
 
 
-def session_ref(sid: str) -> str:
+def id_hash(salt: str, value: Any) -> str:
+    """An id's ref as a scan sends it: HMAC-SHA256 keyed with the install's salt, cut to 12 hex characters.
+    Without the salt a ref cannot be traced back by trying candidate ids (a chat's session key holds the peer's
+    id). The OpenClaw plugin computes the same (shared fixture `integrations/fixtures/id-refs`)."""
+    return hmac.new(
+        ("sentrook id v1|" + salt).encode(), str(value).encode(), hashlib.sha256
+    ).hexdigest()[:12]
+
+
+def session_ref(sid: str, salt: str) -> str:
     """A session's `session_ref`: what a scan of it sends, and what snoozes and session grants are
     bound to."""
-    return f"s_{_h(sid)}"
+    return f"s_{id_hash(salt, sid)}"
 
 
 # Hermes's process-control tool (`process_manage`; older versions name it `process`). Writing to, closing or
@@ -535,6 +546,7 @@ def build_planir(
     kw: dict[str, Any],
     cfg: PluginConfig,
     redactor: Redactor,
+    salt: str,
     sid: str,
     sess: dict[str, Any],
     turn: dict[str, Any],
@@ -691,7 +703,7 @@ def build_planir(
     planir = {
         "planir_version": "2.0",
         "request_id": str(uuid.uuid4()),
-        "run_ref": f"r_{_h(turn_id or sid)}",
+        "run_ref": f"r_{id_hash(salt, turn_id or sid)}",
         "sent_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "scan_kind": "pending_call",
         "origin": "live",
@@ -710,11 +722,11 @@ def build_planir(
             },
         },
         "session": {
-            "session_ref": session_ref(sid),
-            "routing_key": f"h_{_h(routing)}" if routing else None,
-            "agent_ref": "a_main",
+            "session_ref": session_ref(sid, salt),
+            "routing_key": f"h_{id_hash(salt, routing)}" if routing else None,
+            "agent_ref": f"a_{id_hash(salt, 'main')}",
             "agent_role": "subagent" if is_sub else "main",
-            "parent_session_ref": f"s_{_h(parent)}" if parent else None,
+            "parent_session_ref": session_ref(parent, salt) if parent else None,
             "turn": request_turn_no if request_turn_no is not None else max(1, len(sess["turns"])),
             "step": step,
             "state": sess["token"],

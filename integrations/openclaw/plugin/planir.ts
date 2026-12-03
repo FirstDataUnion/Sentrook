@@ -6,7 +6,7 @@
  * batch's sibling calls) by `sessionKey`, the subagent parent by the spawn hooks.
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { homedir, platform as osPlatform } from "node:os";
 
 import {
@@ -124,10 +124,19 @@ export function unwrapToolCall(params: unknown): { tool: string; arguments: Reco
   return { tool: CATALOG_ID.exec(selector)?.[1] ?? selector, arguments: args };
 }
 
-export const hash12 =(s: string) => createHash("sha256").update(s).digest("hex").slice(0, 12);
+/** A plain SHA-256 cut to 12 hex characters, for what is not an id of a person, chat, session or run. */
+export const hash12 = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 12);
+
+/**
+ * An id's ref as a scan sends it: HMAC-SHA256 keyed with the install's salt, cut to 12 hex characters. Without the salt
+ * a ref cannot be traced back by trying candidate ids (a chat's session key holds the peer's id). The Hermes plugin
+ * computes the same (shared fixture `integrations/fixtures/id-refs`).
+ */
+export const idHash = (salt: string, id: string) =>
+  createHmac("sha256", `sentrook id v1|${salt}`).update(id, "utf8").digest("hex").slice(0, 12);
 
 /** A session's `session_ref`: what a scan of it sends, and what snoozes and session grants are bound to. */
-export const sessionRef = (sid: string) => `s_${hash12(sid)}`;
+export const sessionRef = (sid: string, salt: string) => `s_${idHash(salt, sid)}`;
 
 function normaliseTransport(t: unknown): string | null {
   if (typeof t !== "string" || !t) return null;
@@ -855,6 +864,8 @@ export interface BuildInput {
   hostConfig: any;
   cfg: PluginConfig;
   redactor: Redactor;
+  /** The install's salt (`Store.salt`): every id ref the scan sends is keyed with it (`idHash`). */
+  salt: string;
   event: {
     toolName: string;
     params?: Record<string, unknown>;
@@ -1034,7 +1045,7 @@ export function buildPlanir(b: BuildInput): Built {
   const planir = {
     planir_version: "2.0",
     request_id: randomUUID(),
-    run_ref: runId ? `r_${hash12(runId)}` : `r_${hash12(b.sid)}`,
+    run_ref: `r_${idHash(b.salt, runId || b.sid)}`,
     sent_at: new Date().toISOString(),
     scan_kind: "pending_call",
     origin: "live",
@@ -1048,11 +1059,11 @@ export function buildPlanir(b: BuildInput): Built {
       policy: { exec_mode, approval_gating, result_masking: true },
     },
     session: {
-      session_ref: sessionRef(b.sid),
-      routing_key: sessionKey ? `h_${hash12(sessionKey)}` : null,
-      agent_ref: `a_${ctx.agentId ?? "main"}`,
+      session_ref: sessionRef(b.sid, b.salt),
+      routing_key: sessionKey ? `h_${idHash(b.salt, sessionKey)}` : null,
+      agent_ref: `a_${idHash(b.salt, ctx.agentId ?? "main")}`,
       agent_role: isSub ? "subagent" : "main",
-      parent_session_ref: parent ? `h_${hash12(parent)}` : null,
+      parent_session_ref: parent ? `h_${idHash(b.salt, parent)}` : null,
       turn,
       step,
       state: sess.token,
