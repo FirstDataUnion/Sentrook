@@ -2133,20 +2133,33 @@ def _text_fetch_to_shell(text: str, ctx: Context) -> re.Match[str] | None:
     command when its text parses as a pipeline, so a stage that brings its own program is silent
     here too; one that does not parse still counts. A match outside quotes is read to the end of
     its shell command (newlines inside quotes included, so a multi-line `python3 -c "…"` program
-    is whole); a match inside a quoted or heredoc program is read to the end of its line."""
+    is whole); a match inside a quoted or heredoc program is read to the end of its command, at
+    the latest its line or the closing quote. Each command is read once: a later match inside a
+    command already read and found silent is too."""
     quoted = _quoted_spans(text)
     opens = [o for o, _ in quoted]
     for rx in ctx.lists.patterns("installers", "fetch_to_shell_patterns"):
         covered = -1  # the end of the last command a silent parse read
+        quoted_covered = -1  # the same, inside quotes
         for m in _finditer(rx, text):
             start = m.start()
             k = bisect.bisect_right(opens, start) - 1
             if k >= 0 and start < quoted[k][1]:
-                line_end = text.find("\n", start)
+                if start < quoted_covered:
+                    continue
+                line_end = text.find("\n", start, quoted[k][1])
+                stop = quoted[k][1] if line_end < 0 else line_end
+                # Inside double quotes the program's own quotes are escaped (`bash -c "… -c \"…\""`):
+                # they are its quotes, and it is read with them unescaped.
+                double = text[quoted[k][0]] == '"'
+                end = _command_end(text, start, stop, escaped_quotes=double)
+                cut = text[start:end]
                 shape = derive_exec_shape(
-                    text[start : line_end if line_end >= 0 else None], ctx.lists.path_groups
+                    _DOUBLE_QUOTE_ESCAPE.sub(r"\1", cut) if double else cut,
+                    ctx.lists.path_groups,
                 )
                 if shape.parse_ok and shape.pipelines and _fetch_to_shell(shape, ctx) is None:
+                    quoted_covered = end
                     continue
                 return m
             if start < covered:
@@ -2163,6 +2176,10 @@ def _text_fetch_to_shell(text: str, ctx: Context) -> re.Match[str] | None:
                 continue
             return m
     return None
+
+
+#: What a backslash escapes inside double quotes.
+_DOUBLE_QUOTE_ESCAPE = re.compile(r'\\([\\"$`])')
 
 
 def _quoted_spans(text: str) -> list[tuple[int, int]]:
@@ -2192,17 +2209,22 @@ def _quoted_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _command_end(text: str, start: int) -> int:
+def _command_end(
+    text: str, start: int, stop: int | None = None, *, escaped_quotes: bool = False
+) -> int:
     """The end of the shell command that starts at `start` (outside quotes): the first newline,
-    `;`, `&&` or `||` outside quotes, or the end of the text."""
+    `;`, `&&` or `||` outside quotes, or `stop` (the end of the text by default). With
+    `escaped_quotes` (a program inside double quotes) `\\"` is a double quote of the program."""
     quote = ""
-    i, n = start, len(text)
+    i, n = start, len(text) if stop is None else stop
     while i < n:
         c = text[i]
         if quote == "'":
             if c == "'":
                 quote = ""
         elif c == "\\":
+            if escaped_quotes and text.startswith('"', i + 1):
+                quote = "" if quote == '"' else '"'
             i += 2
             continue
         elif quote:
