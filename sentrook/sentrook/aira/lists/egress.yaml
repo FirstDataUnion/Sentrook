@@ -70,14 +70,22 @@ web_body_methods:
 # the far side. A sensitive source still makes it exfiltration at full weight.
 read_shaped:
   # A regex over the URL path (no query string or fragment). `graphql: true` also needs the body to
-  # ask a query (`query_patterns`). The Notion entries are covered by the generic suffixes too; they
-  # are named so that narrowing a suffix cannot drop them.
+  # ask a query (`query_patterns`). `statement: true` also needs the body to carry a database statement
+  # that reads: every value under a statement key (`statement_value_patterns`) is a JSON string, each of its
+  # `;`-separated statements starts with a read verb (`statement_read_verb_patterns`), and no write verb of
+  # `statement_write_patterns` appears in it or anywhere in the body.
+  # The Notion entries are covered by the generic suffixes too; they are named so that narrowing a
+  # suffix cannot drop them.
   paths:
     - {name: notion.query, pattern: '\A/v1/(?:databases|data_sources)/[^/]+/query/?\Z'}
     - {name: notion.search, pattern: '\A/v1/search/?\Z'}
     - {name: query, pattern: '/query/?\Z'}
     - {name: search, pattern: '/(?:search|_search|_msearch)/?\Z'}
     - {name: graphql, pattern: '/graphql/?\Z', graphql: true}
+    # BI tools' ad hoc SQL: Metabase (and its JSON and CSV export), Superset SQL Lab, Redash.
+    - {name: metabase.dataset, pattern: '\A/api/dataset(?:/(?:json|csv))?/?\Z', statement: true}
+    - {name: superset.sqllab, pattern: '\A/api/v1/sqllab/execute/?\Z', statement: true}
+    - {name: redash.query_results, pattern: '\A/api/query_results/?\Z', statement: true}
   # A GraphQL body asks a query: a query document under the JSON `query` key (`{"query": "query Q {…"}`,
   # the shorthand `{"query": "{ viewer … }"}`), or a raw document that starts `query`. A persisted query
   # sent by its hash carries no document and is no read.
@@ -105,15 +113,44 @@ read_shaped:
     - '["'']type["'']\s*:\s*["''](?:insert|update|delete|run_sql|bulk|(?:create|drop|track|untrack|set|add|replace|reload|clear)_\w+)'
     - '\bx-(?:http-)?method(?:-override)?["'']?\s*:'
     - '\b_method\b'
+    # Superset SQL Lab asked to save the result as a new table (CREATE TABLE AS).
+    - '["'']?\bselect_as_cta["'']?\s*[:=]\s*(?!["'']?(?:false|null|0)\b)[^\s,}]'
   # A body that carries a database statement (SQL, InfluxQL, Cypher) under a statement key. Such a body
   # reads only when the statement starts with a read verb and no verb in `statement_write_patterns`
   # appears anywhere in it.
   statement_key_patterns:
     - '["'']?\b(?:sql|statement|stmt|cypher|command)["'']?\s*[:=]'
     - '["'']?\bq["'']?\s*[:=]\s*(?:["'']\s*)?(?:select|show|with|explain|describe|delete|drop|alter|create|grant|revoke|insert|update|kill|match)\b'
+  # Where a BI tool's statement starts: the key it sends it under (Metabase `native.query`, Superset `sql`,
+  # Redash `query`), up to the value.
+  statement_value_patterns:
+    - '["'']?\b(?:query|sql|statement|stmt)["'']?\s*[:=]\s*'
+  # How a statement that reads starts: `SELECT`, `WITH`, `SHOW` or `EXPLAIN`.
+  statement_read_verb_patterns:
+    - '\A\s*\(*\s*(?:select|with|show|explain)\b'
+  # Matched on a BI tool's statement only (never on the rest of the body, where a shell option starts `--`):
+  # what makes it no read on top of `statement_write_patterns`.
+  statement_value_write_patterns:
+    # A comment, which can hide where a statement starts.
+    - '/\*|--|#'
+    # A statement SQL Server runs after a SELECT with no `;`, by its first word alone.
+    - '\b(?:exec|execute|backup|restore|deny|dbcc|shutdown|reconfigure|checkpoint|waitfor|raiserror|throw|receive|writetext|updatetext|readtext|setuser|revert|declare|send\s+on|add\s+(?:sensitivity|signature|counter)|begin\s+(?:tran|transaction|distributed|dialog|conversation)|end\s+conversation|(?:move|get)\s+conversation|(?:open|close)\s+(?:master|symmetric|all)|bulk\s+insert)\b'
+    # A Postgres function call other than a few that only read.
+    - '\bpg_(?!(?:size_pretty|total_relation_size|relation_size|table_size|indexes_size|database_size|column_size|typeof|backend_pid|postmaster_start_time|is_in_recovery|has_role|get_\w+|current_\w+|encoding_to_char|client_encoding|tablespace_size)\b)\w+"?\s*\('
+    # A function or table function that sends to or reads from another server.
+    - '\b(?:net\.\w+|http_\w+|http|url|urlCluster|s3|s3Cluster|remote|remoteSecure|cluster|clusterAllReplicas|mysql|postgresql|mongodb|redis|jdbc|odbc|hdfs|azureBlobStorage|gcs|deltaLake|hudi|iceberg|openquery|utl_http\.\w+|utl_tcp\.\w+|utl_smtp\.\w+|httpuritype|load_file|sys_exec|sys_eval|xp_\w+)"?\s*\('
+    # Vendor packages and functions that reach outside the database (AWS RDS export and Lambda, Oracle network
+    # and LDAP packages, SQL Server trace and audit files, ClickHouse scripts, Snowflake system functions).
+    - '\b(?:aws_\w+|\w*_to_s3|utl_\w+|dbms_\w+|system\$\w+|fn_trace_gettable|fn_get_audit_file|fn_xe_\w+|executable(?:"?\s*\())'
   statement_write_patterns:
     - '["'']?\b(?:sql|statement|stmt|cypher|command)["'']?\s*[:=]\s*(?:["'']\s*)?(?!(?:select|show|explain|describe|desc|match|with)\b)\w'
-    - '\b(?:insert|update|upsert|delete|detach|remove|merge|replace|truncate|drop|alter|create|grant|revoke|rename|copy|call|into|set|load|attach|kill|vacuum|reindex|cluster|program)\b'
+    - '\b(?:insert|update|upsert|delete|detach|remove|merge|replace|truncate|drop|alter|create|grant|revoke|rename|copy|call|into|set|load|attach|kill|vacuum|reindex|cluster|program|execute)\b'
+    # A function with a side effect, called from a SELECT: by its name, however the call is written
+    # (`"setval"(…)`, `setval/**/(…)`).
+    - '\b(?:setval|nextval|pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|pg_switch_wal|pg_promote|pg_notify|pg_advisory\w*|pg_create_\w+|pg_drop_\w+|pg_file_write|pg_stat_reset\w*|pg_logical_emit_message|set_config|lo_\w+|lowrite|dblink\w*|get_lock|release_lock)\b'
+    # A statement SQL Server (and others) runs after another with no `;`: by the words it starts with, so a
+    # column named `comment` or `lock` is no write.
+    - '\b(?:exec(?:ute)?\s+[\w\[\]"''.@(]|backup\s+(?:database|log)\b|restore\s+(?:database|log|headeronly|filelistonly)\b|shutdown\b|deny\s+\w|(?:disable|enable)\s+trigger\b|dbcc\s+\w|reconfigure\b|comment\s+on\b|refresh\s+materialized\b|lock\s+tables?\b|prepare\s+\w+\s+(?:as|from)\b|export\s+data\b|pragma\s+\w|optimize\s+table\b|discard\s+(?:all|plans|sequences|temp|temporary)\b|(?:notify|listen)\s+\w|security\s+label\b|checkpoint\b|unload\s*\(|bulk\s+insert\b|openrowset\b|opendatasource\b)'
   # Code that sends with a method other than POST or GET.
   write_method_patterns:
     - '\.(?:put|patch|delete)\s*\('
