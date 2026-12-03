@@ -1104,6 +1104,7 @@ test("a deep value is redacted in linear time", () => {
     (v) => rd.value(v),
     "redacting a deep value",
   );
+});
 
 /** Shared with the Hermes plugin's tests (`integrations/fixtures/redact-unicode`); values are built at run time. */
 const UNICODE_BODY = "Q7XK2M9PLZ4WN8RT" + "B3VC6YJ1HD5GF0SA" + "E2UQ7XK2M9PL";
