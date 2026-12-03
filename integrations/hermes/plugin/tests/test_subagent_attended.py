@@ -12,6 +12,7 @@ import pytest
 
 import plugin
 from plugin import hold, passes
+from plugin.tests.conftest import TEST_SALT
 
 from .test_hold import held_call_harness, holds, resolutions
 from .test_hold import slash as _slash
@@ -185,7 +186,9 @@ def test_a_prompt_nobody_answers_or_hermes_cannot_show_falls_back_to_a_hold_for_
     [res] = resolutions(h)
     assert res["decision"] == "held" and res["hold"]["id"]
     [entry] = holds(h)
-    assert entry["source"] == passes.source_of("subagent", plugin.planir.session_ref("P1"))
+    assert entry["source"] == passes.source_of(
+        "subagent", plugin.planir.session_ref("P1", TEST_SALT)
+    )
     assert entry["where"].startswith("subagent run, parent session ")
     assert len(notices(h)) == 1, "the owner is told, as for any hold"
     assert history_of(h, "sub-P1-1")[-1]["decision"] == "held"
@@ -251,7 +254,9 @@ def test_a_subagent_of_a_parent_where_nobody_can_answer_its_prompt_is_held(h, pl
     assert out == HELD and rec["decision"] == "held"
     assert "parent_chat" not in rec
     [entry] = holds(h)
-    assert entry["source"] == passes.source_of("subagent", plugin.planir.session_ref("P1"))
+    assert entry["source"] == passes.source_of(
+        "subagent", plugin.planir.session_ref("P1", TEST_SALT)
+    )
 
 
 def test_a_subagent_whose_parent_the_plugin_never_saw_is_held(h):

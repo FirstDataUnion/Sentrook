@@ -1,0 +1,56 @@
+{
+  "_comment": "Every id a scan request carries (session_ref, parent_session_ref, run_ref, routing_key, agent_ref) is `prefix` and the first 12 hex characters of HMAC-SHA256 keyed with `sentrook id v1|` + the install's salt over the id's UTF-8 bytes. The same id under another salt gives another ref, so a ref cannot be traced back by trying candidate ids. Both plugins check these. The grants and snooze fixtures' session refs are S1's and S2's under `salt`; tests of them pin that salt.",
+  "salt": "golden-salt",
+  "other_salt": "other-salt",
+  "cases": [
+    {
+      "name": "a direct chat's session key",
+      "prefix": "s_",
+      "id": "agent:main:telegram:direct:447700900123",
+      "ref": "s_54a0ca8026ec",
+      "ref_other_salt": "s_1002d5a5d67d"
+    },
+    {
+      "name": "a session id",
+      "prefix": "s_",
+      "id": "S1",
+      "ref": "s_45843758e038",
+      "ref_other_salt": "s_1c05cbcd4816"
+    },
+    {
+      "name": "another session id",
+      "prefix": "s_",
+      "id": "S2",
+      "ref": "s_0d75998eb339",
+      "ref_other_salt": "s_6d03c4416d3f"
+    },
+    {
+      "name": "a run id",
+      "prefix": "r_",
+      "id": "run-2026-12-03-0001",
+      "ref": "r_097a11cde7c9",
+      "ref_other_salt": "r_f24bdbf1ceee"
+    },
+    {
+      "name": "a routing key",
+      "prefix": "h_",
+      "id": "agent:main:discord:channel:1234567890",
+      "ref": "h_dfa4e53a161c",
+      "ref_other_salt": "h_8316c5e60114"
+    },
+    {
+      "name": "an agent id",
+      "prefix": "a_",
+      "id": "main",
+      "ref": "a_fbf90e777525",
+      "ref_other_salt": "a_91f401d26562"
+    },
+    {
+      "name": "text outside ASCII",
+      "prefix": "s_",
+      "id": "agent:main:whatsapp:direct:José",
+      "ref": "s_f3bf2547ce2f",
+      "ref_other_salt": "s_9a0abc71576a"
+    }
+  ]
+}

@@ -1057,6 +1057,93 @@ def test_docker_images_are_found_without_backtracking():
     assert _packages_in("docker run --rm node:20") == ["docker:node:20"]
 
 
+def _exec_packages(cmd: str) -> list[str]:
+    from sentrook.prepare.entities import EntityKind, extract_exec
+
+    found = extract_exec(cmd, home="/home/me", workspace_root="/home/me/ws", cwd=None)
+    return [f.value for f in found if f.kind is EntityKind.PACKAGE]
+
+
+@pytest.mark.parametrize(
+    ("cmd", "image"),
+    [
+        (
+            'docker run --rm -e TOKEN="$(security find-generic-password -s api -w)" ghcr.io/acme/tool:1.2 sync',
+            "ghcr.io/acme/tool:1.2",
+        ),
+        ('docker run -e "A=$(cat f)" -v "$(pwd):/w" alpine:3 sh', "alpine:3"),
+        # unquoted, and with a separator inside the substitution
+        ("docker run -e TOKEN=$(security find-generic-password -s api -w) alpine:3 sh", "alpine:3"),
+        ("docker run -e TOKEN=$(cat t | head -1) alpine:3 sh", "alpine:3"),
+        ("docker run -e TOKEN=`security find-generic-password -s api -w` alpine:3 sh", "alpine:3"),
+        # a quoted option value with spaces is one word
+        ('docker run -e "MSG=hello world" --name "my box" alpine:3 sh', "alpine:3"),
+        ('podman run --rm -e K="$(cat k)" quay.io/acme/tool:2 run', "quay.io/acme/tool:2"),
+        # unchanged
+        ('docker run --rm -e TOKEN="$TOKEN" ghcr.io/acme/tool:1.2 sync', "ghcr.io/acme/tool:1.2"),
+        ("docker run -it ubuntu bash", "ubuntu"),
+    ],
+)
+def test_the_docker_image_is_never_a_word_inside_an_option_value(cmd, image):
+    pkgs = _exec_packages(cmd)
+    assert pkgs == [f"docker:{image}"], pkgs
+
+
+def test_a_docker_run_inside_a_substitution_still_names_its_image():
+    assert _exec_packages('echo "$(docker run --rm alpine:3 date)"') == ["docker:alpine:3"]
+
+
+def test_a_docker_run_written_inside_an_option_value_is_not_a_command():
+    from sentrook.prepare.entities import _docker_images
+
+    assert _docker_images("docker run -e 'docker run evil' alpine:3") == ["alpine:3"]
+    assert _docker_images("docker run --docker run alpine:3") == ["alpine:3"]
+    assert _docker_images("docker run -e X=$(docker run --rm evil:1) alpine:3") == [
+        "alpine:3",
+        "evil:1",
+    ]
+
+
+#: Texts where each `docker run` could re-read the words of the one before it.
+_DOCKER_SHAPES = {
+    "option named docker": lambda n: "docker run " + "--docker run " * n + "img",
+    "substitutions": lambda n: "docker run " + "-e X=$(docker run -e Y) " * n + "img",
+    "quoted values": lambda n: "docker run " + "-e 'docker run' " * n + "img",
+    "one substitution": lambda n: "docker run -e $(" + "docker run -e " * n + ") img",
+    "many commands": lambda n: "docker run --rm img; " * n,
+}
+
+
+@pytest.mark.parametrize("name", sorted(_DOCKER_SHAPES))
+def test_docker_images_grow_linearly(scaling, name):
+    from sentrook.prepare.entities import _docker_images
+
+    make = _DOCKER_SHAPES[name]
+    scaling.assert_linear(lambda d: make(300_000 // d), _docker_images, f"docker images, {name}")
+
+
+@pytest.mark.parametrize(
+    ("cmd", "expected"),
+    [
+        ("npm update lodash", ["npm:lodash"]),
+        ("npm upgrade -g @acme/cli", ["npm:@acme/cli"]),
+        ("gem update rails", ["gem:rails"]),
+        # already read as installs
+        ("pip install -U requests", ["pypi:requests"]),
+        ("cargo install --force ripgrep", ["crates:ripgrep"]),
+        # no names: updates what is there, names nothing
+        ("npm update", []),
+        ("gem update --system", []),
+        # another manager's update verb is not an install
+        ("pip update requests", []),
+        ("apt-get update", []),
+        ("cargo update serde", []),
+    ],
+)
+def test_an_update_of_named_packages_is_an_install(cmd, expected):
+    assert _exec_packages(cmd) == expected
+
+
 def test_lineage_sibling_staged_file_is_sent_and_sql_targets_are_recorded(attack_case):
     raw = _lineage_planir(
         attack_case,

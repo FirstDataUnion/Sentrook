@@ -18,6 +18,7 @@ import pytest
 import plugin
 from plugin import folders, grants, proposals, setup, trust_hints
 from plugin.planir import session_ref, trusted_inputs
+from plugin.tests.conftest import TEST_SALT
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 
@@ -502,7 +503,7 @@ def test_a_read_of_a_trusted_file_is_sent_with_trusted_by(owner_h, repo, home, m
         }
     ]
     assert not [g for g in by_call["c2"][1]["grants"] if g["kind"] == "folder"]
-    assert session_ref("S1") == sent["session"]["session_ref"]
+    assert session_ref("S1", TEST_SALT) == sent["session"]["session_ref"]
 
 
 # ---- setup ------------------------------------------------------------------------------------------------------

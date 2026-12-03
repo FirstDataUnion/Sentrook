@@ -25,13 +25,17 @@ from pathlib import Path
 from typing import Any
 
 from ..enums import ScanStatus
+from ..response.models import AiModel, Response
 from ..scan import ScanOptions
 from .auth import verify_scan_auth, www_authenticate
 from .config import AUTH_OPEN, ServeConfig
+from .free_limit import Allowance
 from .metrics import (
     CONTENT_TYPE,
     endpoint_label,
     exposition,
+    record_free_limit_reached,
+    record_free_limit_users,
     record_http,
     record_jev,
     record_scan,
@@ -40,6 +44,8 @@ from .rate_limit import check_request, rate_limit_headers
 from .runtime import ServeRuntime
 
 logger = logging.getLogger("sentrook.serve")
+#: `AiModel.off` for a scan over the caller's free daily limit.
+MODEL_OFF_LIMIT_REACHED = "limit_reached"
 MAX_BODY_BYTES = 4 * 1024 * 1024
 TESTNEST_PATH = "/testnest/scan"
 # What a log line may name: fixed strings from code, never the client's own text.
@@ -135,6 +141,7 @@ def make_handler(runtime: ServeRuntime) -> type[BaseHTTPRequestHandler]:
 
         def _begin(self) -> None:
             self._started = time.perf_counter()
+            self._caller: str | None = None
             self._path = self.path.split("?", 1)[0].rstrip("/") or "/"
 
         def _drain(self) -> None:
@@ -188,6 +195,10 @@ def make_handler(runtime: ServeRuntime) -> type[BaseHTTPRequestHandler]:
                 rate=config.rate_limit_scan_rate,
                 burst=config.rate_limit_scan_burst,
             )
+            # The signed-in user, for the free daily limit; open mode and a token without a caller id have none.
+            self._caller = (
+                (result.caller_id or "").strip() or None if result.method == "oidc" else None
+            )
             if decision is not None and not decision.allowed:
                 self._drain()
                 self._write(
@@ -207,6 +218,7 @@ def make_handler(runtime: ServeRuntime) -> type[BaseHTTPRequestHandler]:
                 record_jev(
                     runtime.jev_health.snapshot(), key_configured=runtime.jev_health.key_configured
                 )
+                record_free_limit_users(runtime.free_limit.users() if runtime.free_limit else None)
                 self._write(200, exposition(), content_type=CONTENT_TYPE)
             else:
                 self._write(
@@ -231,7 +243,27 @@ def make_handler(runtime: ServeRuntime) -> type[BaseHTTPRequestHandler]:
             body = self._read_json()
             if body is None:
                 return
-            result = runtime.scanner.scan(body, ScanOptions(deployment=config.deployment))
+            allowance: list[Allowance] = []
+            limit, caller = runtime.free_limit, self._caller
+
+            def model_gate() -> str | None:
+                # asked once, just before the model would be: counts this scan, or turns the model off
+                assert limit is not None and caller is not None
+                got = limit.take(caller)
+                allowance.append(got)
+                if got.reached_now:
+                    record_free_limit_reached()
+                return None if got.allowed else MODEL_OFF_LIMIT_REACHED
+
+            result = runtime.scanner.scan(
+                body,
+                ScanOptions(
+                    deployment=config.deployment,
+                    model_gate=model_gate if limit is not None and caller is not None else None,
+                ),
+            )
+            if allowance:
+                _add_usage(result.response, allowance[0])
             record_scan(result.response)
             status = 422 if result.response.status is ScanStatus.ERROR else 200
             self._write(status, result.response.model_dump(mode="json"))
@@ -270,6 +302,15 @@ def make_handler(runtime: ServeRuntime) -> type[BaseHTTPRequestHandler]:
             )
 
     return Handler
+
+
+def _add_usage(response: Response, allowance: Allowance) -> None:
+    """The caller's count for the day on the response (`Response.ai_model`), next to why the model was off, if it was."""
+    use = response.ai_model or AiModel()
+    use.scans_today = allowance.scans
+    use.daily_limit = allowance.limit
+    use.resets_at = allowance.resets_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    response.ai_model = use
 
 
 class _MetadataOnlyHTTPServer(ThreadingHTTPServer):

@@ -82,6 +82,28 @@ JEV_KEY_CONFIGURED = Gauge(
     "sentrook_jev_key_configured", "1 when a Jev API key is configured, else 0", registry=REGISTRY
 )
 
+MODEL_OFF_SCANS = PromCounter(
+    "sentrook_model_off_scans_total",
+    "Scans that ran without the AI model, so nothing was sent to the model provider, by reason: no_key (the "
+    "service has no model key), limit_reached (the caller's free daily limit is used up)",
+    ["reason"],
+    registry=REGISTRY,
+)
+for _reason in ("no_key", "limit_reached"):
+    MODEL_OFF_SCANS.labels(reason=_reason)
+FREE_LIMIT_REACHED = PromCounter(
+    "sentrook_free_limit_reached",
+    "Users who used up their free daily limit of AI-model scans: one per user per UTC day, at their first scan over it",
+    registry=REGISTRY,
+)
+FREE_LIMIT_USERS = Gauge(
+    "sentrook_free_limit_users",
+    "Users with AI-model scans this UTC day in this process, by state: over (a scan ran without the model because "
+    "of the free daily limit) or under",
+    ["state"],
+    registry=REGISTRY,
+)
+
 
 def endpoint_label(path: str) -> str:
     return path if path in _KNOWN_ENDPOINTS else "other"
@@ -98,6 +120,8 @@ def record_scan(response: Response) -> None:
         SCAN_ENFORCED.labels(enforced=response.enforced.value).inc()
     if response.risk is not None:
         SCAN_RISK.observe(float(response.risk))
+    if response.ai_model is not None and response.ai_model.off:
+        MODEL_OFF_SCANS.labels(reason=response.ai_model.off).inc()
     for probe in response.metadata.probes:
         PROBE_STATUS.labels(step=probe.step, status=probe.status.value).inc()
         if probe.latency_ms is not None:
@@ -109,6 +133,16 @@ def record_jev(snapshot: dict[str, Any], *, key_configured: bool) -> None:
     JEV_FAILING.set(1 if snapshot.get("state") == "failing" else 0)
     JEV_CONSECUTIVE_FAILURES.set(snapshot.get("consecutive_failures") or 0)
     JEV_KEY_CONFIGURED.set(1 if key_configured else 0)
+
+
+def record_free_limit_reached() -> None:
+    FREE_LIMIT_REACHED.inc()
+
+
+def record_free_limit_users(users: dict[str, int] | None) -> None:
+    """Copy the users tracked today into the gauge; called on each scrape. None: no limit is configured."""
+    for state in ("under", "over"):
+        FREE_LIMIT_USERS.labels(state=state).set((users or {}).get(state, 0))
 
 
 def record_jev_call(route: str, outcome: str) -> None:

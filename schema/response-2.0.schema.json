@@ -1,5 +1,71 @@
 {
   "$defs": {
+    "AiModel": {
+      "additionalProperties": true,
+      "description": "Whether the AI model ran for this scan and, for a caller with a free daily limit, how much of it is used.",
+      "properties": {
+        "daily_limit": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The caller's free daily limit of scans with the AI model",
+          "title": "Daily Limit"
+        },
+        "off": {
+          "anyOf": [
+            {
+              "enum": [
+                "no_key",
+                "limit_reached"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Why the AI model did not run, so nothing was sent to the model provider: `no_key`, the scan service has no key for it; `limit_reached`, the caller's free daily limit is used up. The scan is `degraded`. Null when the model ran",
+          "title": "Off"
+        },
+        "resets_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When the daily count starts again (the next 00:00 UTC), as `YYYY-MM-DDTHH:MM:SSZ`",
+          "title": "Resets At"
+        },
+        "scans_today": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The caller's scans with the AI model this UTC day, this one included when it used the model",
+          "title": "Scans Today"
+        }
+      },
+      "title": "AiModel",
+      "type": "object"
+    },
     "ConfidenceTier": {
       "additionalProperties": true,
       "description": "How much to trust the other two tiers. Higher is better.",
@@ -863,6 +929,18 @@
       "default": null,
       "description": "Echoed back by the plugin in history; opaque to it",
       "title": "Action Fingerprint"
+    },
+    "ai_model": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AiModel"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "When the AI model was off for this scan, or the caller has a free daily limit: why, and the day's count; absent otherwise"
     },
     "approval_fingerprint": {
       "anyOf": [
