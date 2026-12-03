@@ -601,3 +601,76 @@ def test_default_shape_is_fail_closed() -> None:
     s = ExecShape()
     assert s.parse_ok is False and s.inline_eval is False and s.substitution is False
     assert s.heads == s.wrappers == s.sinks == s.segments == s.pipelines == []
+
+
+@pytest.mark.parametrize(
+    "command, top",
+    [
+        ("a", [True]),
+        ("a; b && c || d & e", [True, True, True, True, True]),
+        ("a 2>&1 | b | c > /tmp/x", [True, True, True]),
+        ("a > /tmp/x && b", [True, True]),
+        # Inside something whose pipe or redirect the command does not carry.
+        ("while x; do a; done | b", [False, False, False]),
+        ("until x; do a; done > /tmp/y", [False, False]),
+        ("for i in 1; do a; done", [False]),
+        ("if x; then a; fi", [False, False]),
+        ("f() { a; }; f | b", [False, True, True]),
+        ("{ a; b; } > /tmp/x", [False, False]),
+        ("(a)", [False]),
+        ("! a", [False]),
+        ("echo $(a)", [True, False]),
+        ("a | { b; }", [False, False]),
+    ],
+)
+def test_segments_say_whether_the_shell_runs_them_directly(command: str, top: list[bool]) -> None:
+    assert [s.top_level for s in shape(command).segments] == top
+
+
+@pytest.mark.parametrize(
+    "command, changes",
+    [
+        ("a; b | c", False),
+        ("X=1 a", False),
+        ("cd /tmp && a", False),
+        ("f() { a; }; b", True),
+        ("function f { a; }", True),
+        ("alias h=x", True),
+        ("export X=1; a", True),
+        ("PATH=/tmp:$PATH; a", True),
+        ("x=$(a)", True),
+        ("unset -f h", True),
+        ("eval x", True),
+        (". ./x", True),
+        ("source x", True),
+        ("exec > /tmp/x", True),
+        ("exec a", False),
+        ("builtin source x", True),
+        ("set -o pipefail; a", False),
+        ("printf -v PATH x", True),
+        ("printf '%s' x", False),
+        ("read PATH <<< x", True),
+        ("e\\val x", True),
+        ('e""val x', True),
+        ("$'eval' x", True),
+        ("ex\\ec > /tmp/x", True),
+    ],
+)
+def test_the_shape_says_when_a_command_changes_its_shells_state(
+    command: str, changes: bool
+) -> None:
+    assert shape(command).shell_state is changes
+
+
+@pytest.mark.parametrize(
+    "command, bare",
+    [
+        ("head", True),
+        ("./head", False),
+        ("/usr/bin/head", False),
+        ("h\\ead", False),
+        ('"head"', False),
+    ],
+)
+def test_segments_say_whether_the_head_is_a_bare_name(command: str, bare: bool) -> None:
+    assert shape(command).segments[0].head_bare is bare

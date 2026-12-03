@@ -615,6 +615,71 @@ def test_a_provider_pattern_is_taken_as_sentrook_takes_it(c):
     assert cfg.unsent_grants == ({} if c["ok"] else {0: "too broad"})
 
 
+HOST_FORMS = json.loads((FIXTURES / "host-forms.json").read_text())
+
+
+def host_form_refusal(c):
+    if c["refusal"] == "too_broad":
+        fx = DESTINATION_PATTERNS if c["kind"] == "destination" else PROVIDER_PATTERNS
+        return fx["refusal"].format(pattern=c["typed"])
+    return HOST_FORMS["refusals"][c["refusal"]].format(
+        typed=f"`{c['typed']}`", write=f"`{c.get('write', '')}`"
+    )
+
+
+@pytest.mark.parametrize("c", HOST_FORMS["cases"], ids=lambda c: f"{c['kind']} {c['typed']}")
+def test_a_grant_written_as_a_url_or_with_a_port_is_stored_as_its_host(c, tmp_path):
+    """Shared with the OpenClaw plugin's tests: Sentrook reads a call's host without its scheme or port, so
+    the grant command stores the host alone and says so, or refuses a pattern whose host alone would cover
+    more than was written."""
+    rest = f"{c['kind']} {c['typed']} --persistent"
+    parsed = grants.parse_grant(rest, CMD)
+    reply, record = grants.add_grant(tmp_path, rest, S1, {}, NOW, CMD)
+    if "refusal" in c:
+        assert parsed == host_form_refusal(c)
+        assert reply.startswith(host_form_refusal(c) + "\n") and record is None
+        return
+    stored = c.get("stored", c["typed"])
+    assert parsed == {"kind": c["kind"], "pattern": stored, "scope": "persistent"}
+    assert record["entry"]["pattern"] == stored
+    note = HOST_FORMS["notes"][c["kind"]].format(stored=f"`{stored}`")
+    if "stored" in c:
+        assert reply.endswith(f"(persistent). {note}")
+    else:
+        assert reply.endswith("(persistent).")
+
+
+@pytest.mark.parametrize("c", HOST_FORMS["cases"], ids=lambda c: f"{c['kind']} {c['typed']}")
+def test_a_grant_already_set_with_a_port_is_sent_as_its_host(c):
+    """A grant in the config or the grants file is sent as the grant command would store it; one it would
+    refuse is sent as written (it covers nothing), or not at all when it is too broad."""
+    raw = {"kind": c["kind"], "pattern": c["typed"]}
+    cfg = resolve_config({"grants": [raw]}, {})
+    data = {"grants": [{"id": "gr-000001", **raw, "scope": "persistent"}], "bindings": []}
+    sent = grants.effective(resolve_config({}, {}), data, NOW, S1)
+    if c.get("refusal") == "too_broad":
+        assert cfg.unsent_grants == {0: "too broad"}
+        return
+    want = c.get("stored", c["typed"])
+    assert cfg.unsent_grants == {} and cfg.grants[0]["pattern"] == want
+    assert [g["pattern"] for g in sent] == [want]
+
+
+def test_a_port_grant_in_the_file_is_listed_and_sent_for_a_call_to_its_host(term):
+    term.file.parent.mkdir(parents=True, exist_ok=True)
+    entry = {
+        "id": "gr-000001",
+        "kind": "destination",
+        "pattern": "homeassistant.home.arpa:8123",
+        "scope": "persistent",
+    }
+    term.file.write_text(json.dumps({"grants": [entry]}))
+    sent = grants.effective(resolve_config({}, {}), grants.load(term.file.parent), NOW, S1)
+    args = json.dumps({"command": "curl http://homeassistant.home.arpa:8123/api/states"})
+    assert [g["pattern"] for g in relevant_grants(sent, args)] == ["homeassistant.home.arpa"]
+    assert "`homeassistant.home.arpa`" in slash(term, "grants")
+
+
 def test_a_too_broad_provider_grant_already_in_the_file_is_listed_and_never_sent(term):
     term.file.parent.mkdir(parents=True, exist_ok=True)
     entry = {
