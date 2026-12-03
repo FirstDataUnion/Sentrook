@@ -30,6 +30,7 @@ from . import (
     consent,
     conversation,
     folders,
+    free_limit,
     grants,
     history,
     hold,
@@ -670,13 +671,16 @@ def _scan_one(
         kw=kw,
         cfg=cfg,
         redactor=redactor,
+        salt=store.salt(),
         sid=sid,
         sess=sess,
         turn=turn,
         facts=facts,
         env=env,
         host_cfg=host_cfg,
-        grants=grants.effective(cfg, store.load_grants(), datetime.now(UTC), session_ref(sid)),
+        grants=grants.effective(
+            cfg, store.load_grants(), datetime.now(UTC), session_ref(sid, store.salt())
+        ),
         self_edit=self_edit,
         # The background review's calls serve the owner's last request, not a turn of their own.
         request_turn=last_request if skill_review.in_background_review() else None,
@@ -1153,6 +1157,13 @@ def _scan_one(
                     notice = _scan_failure_notice(cfg, built, result)
         entry["decision"] = "blocked_on_error" if directive else "allowed_on_error"
 
+    # The scanner's free daily limit: the day's count is kept for the status, and the owner is told once a day when
+    # scans run without the AI model because of it. The call's outcome never depends on it.
+    if result.ok:
+        told = _free_limit_notice(cfg, result.response)
+        if told is not None and notice is None:
+            notice = told
+
     sess["history"].append(entry)
     store.save_session(sid, sess, cfg.history_limit * 2)
 
@@ -1240,6 +1251,11 @@ def _own_tool(tool_name: str) -> bool:
     return getattr(entry, "handler", None) is handler
 
 
+def _session_ref_here(sid: str) -> str:
+    """The session's `session_ref` under this install's salt, for a handler with no store at hand."""
+    return session_ref(sid, _state(_load()[0])[0].salt())
+
+
 def _unchecked_key(sid: str, args: Any) -> str:
     return sid + "\n" + json.dumps(proposals.check(args), sort_keys=True, default=str)
 
@@ -1256,7 +1272,7 @@ def _tool_refused(
         traffic.write(
             {
                 "kind": _TOOL_RECORD[tool],
-                "session_ref": session_ref(sid),
+                "session_ref": _session_ref_here(sid),
                 "outcome": "refused",
                 "reason": reason,
                 **({"items": _items_asked(args)} if tool == proposals.TOOL else {}),
@@ -1286,6 +1302,7 @@ def _own_tool_gate(kw: dict[str, Any]) -> dict[str, Any] | None:
                 kw=kw,
                 cfg=cfg,
                 redactor=Redactor("standard", store.salt()),
+                salt=store.salt(),
                 sid=sid,
                 sess=sess,
                 turn=turn,
@@ -1362,7 +1379,7 @@ def report_handler(
         traffic.write(
             {
                 "kind": "setup_report",
-                "session_ref": session_ref(sid),
+                "session_ref": _session_ref_here(sid),
                 "outcome": "answered",
                 "days": days,
             }
@@ -1390,7 +1407,7 @@ def propose_handler(
             return setup_report.REFUSAL
         checked = proposals.check(args)
         unchecked = _proposal_unchecked.pop(_unchecked_key(sid, args), True)
-        ref = session_ref(sid)
+        ref = _session_ref_here(sid)
         text, logged = proposals.propose(
             cfg.state_dir, checked, ref, datetime.now(UTC), commands.CMD, unchecked=unchecked
         )
@@ -2228,6 +2245,37 @@ def _scan_failure_notice(
     return {"status": "queued", "target": hold.target_label(target)}
 
 
+def _free_limit_notice(cfg: PluginConfig, resp: dict[str, Any]) -> dict[str, Any] | None:
+    """Keeps the day's count of checks with the AI model from a response that carries one, and tells the owner, once
+    per UTC day, when a scan ran without the model because the free daily limit is used up (`free_limit`). Returns
+    what the scan record says about the notice, or None when there is nothing to say. Never raises."""
+    usage = free_limit.usage_of(resp)
+    if usage is None:
+        return None
+    target, why = _notice_target(cfg)
+    try:
+        tell = free_limit.keep(cfg.state_dir, resp, can_tell=bool(target))
+    except LockTimeout:
+        return None
+    except Exception as exc:  # noqa: BLE001 - the call's outcome stands, the count is just not kept
+        logger.warning("sentrook could not keep the free-limit count: %s", exc)
+        return None
+    if usage["off"] != free_limit.LIMIT_REACHED:
+        return None
+    if not target:
+        return {"status": "unsent", "target": None, "reason": why}
+    if not tell:
+        return None
+    # Not delivered: the next scan over the limit announces it instead.
+    _deliver(
+        cfg,
+        target,
+        free_limit.notice_text(usage),
+        on_fail=lambda: free_limit.release(cfg.state_dir, usage["resets_at"]),
+    )
+    return {"status": "queued", "target": hold.target_label(target)}
+
+
 def _consent_notice(cfg: PluginConfig, client_id: str) -> dict[str, Any]:
     """Tells the owner, once for these credentials, that the identity service refuses them because consent was
     withdrawn. Kept in the state folder, so a restart does not send it again; `hermes sentrook login` resets it.
@@ -2493,7 +2541,7 @@ def on_post_approval_response(**kw: Any) -> None:
         remembered = (
             _remember(cfg, traffic, review, answer_key)
             if approved and choice in _ALWAYS and not review.get("on_error")
-            else _remember(cfg, traffic, review, answer_key, session=session_ref(sid))
+            else _remember(cfg, traffic, review, answer_key, session=session_ref(sid, store.salt()))
             if approved and choice in _SESSION and not review.get("on_error")
             else None
         )
@@ -2623,7 +2671,9 @@ def _trusted_folder(
     path, shown = read
     live = [
         (g["_id"], g["pattern"])
-        for g in grants.effective(cfg, store.load_grants(), datetime.now(UTC), session_ref(sid))
+        for g in grants.effective(
+            cfg, store.load_grants(), datetime.now(UTC), session_ref(sid, store.salt())
+        )
         if g.get("kind") == "folder" and isinstance(g.get("_id"), str)
     ]
     if not live:
@@ -2852,6 +2902,8 @@ def register(ctx: Any) -> None:
     ep = cfg.endpoints
     try:
         _capturing(cfg, _state(cfg)[0])
+        # Local retention: old session, turn and conversation files and entries, expired grants (`Store.prune`).
+        _state(cfg)[0].prune(force=True)
     except Exception as exc:  # noqa: BLE001
         logger.warning("sentrook state not readable at startup: %s", exc)
 

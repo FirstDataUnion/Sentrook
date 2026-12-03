@@ -487,6 +487,16 @@ class Prepared:
             if c.step is not None and by_step[c.step].decision.value in denied
         ]
 
+    def refused_before_this_turn(self, step: int | None) -> bool:
+        """History step `step` was refused (the owner denied it or the scanner blocked it) in an earlier turn than
+        this request's: the request is a newer message than the refusal, not carried from an earlier turn."""
+        h = next((h for h in self.planir.history if h.step == step), None)
+        if h is None or h.decision not in (Decision.DENIED_BY_USER, Decision.BLOCKED):
+            return False
+        if self.planir.request.carried_from_turn is not None:
+            return False
+        return h.turn < self.planir.session.turn
+
     def unanswered_review(self, step: int | None) -> bool:
         """History step `step` was sent to review and nobody answered it: the review timed out (or is held), or
         the host's own review loop denied it unseen (`blocked` with `decided_by: review_loop`). A retry of such
