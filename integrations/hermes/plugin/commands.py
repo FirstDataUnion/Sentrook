@@ -36,11 +36,14 @@ from typing import Any
 
 from . import (
     always_allow,
+    auth,
     build,
+    chat_login,
     free_limit,
     grants,
     history,
     hold,
+    login,
     owner_hint,
     owner_settings,
     passes,
@@ -97,12 +100,64 @@ class Subcommand:
     viewer: bool = False
 
 
-def _sign_in_route(env: dict[str, str]) -> str:
-    """How to sign in: the login command, or under `plugins.isolation: host` (no `hermes sentrook` command line)
-    the manual route."""
-    if skill_review.host_isolated(env):
+def _sign_in_route(env: dict[str, str] | None) -> str:
+    """How to sign in: `/sentrook login` in a direct message or the login command, or under `plugins.isolation: host`
+    (no `hermes sentrook` command line) `/sentrook login` where Hermes's writer can be reached, and the manual route."""
+    route = login.sign_in_route(env)
+    if route == "chat":
+        return "send /sentrook login to the bot in a direct message, or set them in Hermes by hand, see the install guide"
+    if route == "by_hand":
         return "set them in Hermes by hand, see the install guide"
-    return "run hermes sentrook login on the Hermes machine"
+    return "send /sentrook login to the bot in a direct message, or run hermes sentrook login on the Hermes machine"
+
+
+def _credentials_line(missing: list[str], env: dict[str, str] | None, state_dir: Path) -> str:
+    """Whether Sentrook is signed in, and with which FIDU account when the sign-in named one."""
+    if missing:
+        return f"missing {' and '.join(missing)} ({_sign_in_route(env)})"
+    # Named only for the credentials in use: not ones set by hand since, or stored but not loaded yet.
+    account = login.load_account(state_dir, auth.get_secret(auth.CLIENT_ID_VAR))
+    if account is None:
+        return "present"
+    return f"present, FIDU account {account['account']} (signed in {account['signed_in_at'][:10]})"
+
+
+#: The sign-in's network, clock and host name for `/sentrook login`; a test replaces it.
+LOGIN_DEPS: Callable[[], login.LoginDeps] = login.LoginDeps
+
+
+def run_login(
+    rest: str,
+    settings: dict[str, Any],
+    env: dict[str, str] | None = None,
+    who: Who | None = None,
+    chat: dict[str, str] | None = None,
+    send: SendNotice | None = None,
+) -> str:
+    """`/sentrook login [cancel]` (`chat_login`): the link goes in the reply; once it is approved, a message to the
+    owner's direct message, where the command came from one (none on the machine itself)."""
+    if who is None:
+        return refusal("login")
+    cfg = resolve_config(settings, env)
+    target = chat_login.dm_target(chat, who)
+    tell = None
+    if target and send is not None:
+        state_dir = cfg.state_dir
+
+        def tell(text: str) -> None:
+            send(target, text, state_dir=state_dir)
+
+    log = _log(cfg)
+    return chat_login.chat_login(
+        rest,
+        chat_login.ChatLoginRun(
+            settings=settings,
+            env=env,
+            deps=LOGIN_DEPS(),
+            tell=tell,
+            record=lambda record: log.write({**record, "by": who}),
+        ),
+    )
 
 
 #: Where the owner sees what the short status leaves out.
@@ -157,10 +212,8 @@ def run_status(
             f"review at: {cfg.review_at:g}, block at: {cfg.block_at:g}",
             f"on scan error: {cfg.on_scan_error}",
             f"scan host: {scan or f'invalid ({ep.scan.reason})'}",
-            "credentials: "
-            + (
-                f"missing {' and '.join(missing)} ({_sign_in_route(env)})" if missing else "present"
-            ),
+            "credentials: " + _credentials_line(missing, env, cfg.state_dir),
+            *filter(None, [chat_login.status_line(cfg.state_dir, datetime.now(UTC))]),
             "traffic log: " + (f"on, {cfg.traffic_log_path}" if cfg.traffic_log_enabled else "off"),
             f"grants: {grant_count}",
             *trust_hints.status_lines(
@@ -591,6 +644,16 @@ COMMANDS: dict[str, Subcommand] = {
         "thresholds, scan host, credentials present, traffic log, grants, snooze, held calls, skill review",
         run_status,
         viewer=True,
+    ),
+    "login": Subcommand(
+        "sign in with your FIDU account from your own direct message to the bot: the reply gives a link and a code "
+        "to approve on any device, and Sentrook says in that chat when it is connected, naming the account that "
+        "approved it; no restart is needed; cancel stops a sign-in that is waiting (on the machine: hermes sentrook "
+        "login)",
+        run_login,
+        args="[cancel]",
+        owner_only=True,
+        chat=True,
     ),
     "history": Subcommand(
         f"last n scans (default {history.HISTORY_DEFAULT}, at most {history.HISTORY_MAX}): "

@@ -50,7 +50,8 @@ openclaw plugins enable sentrook && openclaw gateway restart
 
 From now until you sign in (next step), Sentrook cannot check any call. With the default `onScanError: review`, it asks you
 about each tool call where you can answer and blocks it where nobody can (cron jobs, for example); it never lets a
-call through unasked. Each prompt and block tells the agent, and you, to run `openclaw sentrook login`.
+call through unasked. Each prompt and block tells the agent, and you, to send `/sentrook-login` to the agent in a
+direct message or run `openclaw sentrook login`.
 
 ## 3. Sign in
 
@@ -76,7 +77,30 @@ runs the checks from step 4. There is nothing to copy.
 - If you withdraw consent on the FIDU portal, the identity service stops accepting this machine's credentials. A token
   already issued keeps working until it expires; after that no call is scanned, and you get one
   notice saying so (see [When the scan service fails](#when-the-scan-service-fails)). Run `openclaw sentrook login`
-  again to reconnect.
+  (or send `/sentrook-login`, below) again to reconnect.
+
+### Sign in from a chat
+
+If you talk to OpenClaw only from a chat app and have no terminal on the gateway machine, send `/sentrook-login` to
+the agent in a direct message (or in the Control UI). The reply gives the same link and code; approve as above.
+Sentrook saves the credentials to `~/.openclaw/.env` and uses them at once, with no gateway restart, then says in the
+same chat that it is connected, naming the FIDU account that approved it when the identity service gives one
+(masked, such as `m…@example.com`). `/sentrook status` shows that account too, after either way of signing in, as
+long as those are the credentials the gateway uses (not after you set others by hand, or while a sign-in on the
+machine waits for a gateway restart).
+
+- Only you can use it (OpenClaw's owner check, as for the other owner commands), and only in your direct message or
+  the Control UI: in a group or channel room it is refused, so the link never reaches a room. Cron jobs, heartbeats,
+  subagents and the agent cannot run it, and if you stop being the owner before you approve, nothing is saved.
+- One sign-in waits at a time: sending it again shows the same link. `/sentrook-login cancel` stops it; a code that
+  expires stops it too, and nothing is saved. A cancel that arrives while the identity service is already answering
+  cannot stop it: if you had approved, the identity service has replaced this machine's earlier credentials, so
+  Sentrook keeps the new ones and says so.
+- In the Control UI Sentrook cannot send a message afterwards: `/sentrook status` shows a sign-in that is waiting
+  and, for a day, how the last one ended if it did not connect.
+- If the credentials are set somewhere that wins over `.env`, it says where and starts no sign-in, as the command does.
+  If the gateway still uses credentials from `.env` that `openclaw sentrook login` has since replaced, it says to
+  restart the gateway instead.
 
 ### Set the credentials by hand instead
 
@@ -113,8 +137,8 @@ Every line should start with `ok`, and `policy` should show `mode=enforce`:
 
 | Failing line | Fix |
 | --- | --- |
-| `credentials` | Not signed in: run `openclaw sentrook login` (step 3), then restart the gateway. |
-| `token mint` | The credentials were revoked or are wrong: run `openclaw sentrook login` again, then restart the gateway. |
+| `credentials` | Not signed in: run `openclaw sentrook login` (step 3), then restart the gateway, or send `/sentrook-login` to the agent in a direct message. |
+| `token mint` | The credentials were revoked or are wrong: run `openclaw sentrook login` again, then restart the gateway, or send `/sentrook-login` to the agent in a direct message. |
 | `scan URL`, `OIDC issuer`, `Rookery URL` | A custom endpoint is set that the plugin refuses (see [Settings](#settings)). Remove it. |
 | `scanner health` | The scan service is unreachable from this machine. Check outbound HTTPS to `sentrook.firstdataunion.org`. |
 | `settings` | A setting in `plugins.entries.sentrook.config` that Sentrook cannot read as written: a misspelt key, a value of the wrong type or out of range. The line names each one and what is used instead; fix them (see [Settings](#settings)). |
@@ -531,6 +555,7 @@ command line as `openclaw sentrook <verb>`.
 | --- | --- |
 | `/sentrook status` | Plugin version, mode, thresholds, scan host, whether credentials are set, whether setup is done (you have set items from `/sentrook-setup`), today's checks with the AI model against the [free daily limit](#what-is-sent), held calls (and the one held most often), where notices go, passes and denials, OpenClaw's own saves by outcome, and any settings Sentrook cannot read. That is for you outside a room; anyone else, and anyone in a group or channel room, gets a short form: version, mode and whether the scanner is set up (see below) |
 | `/sentrook help` | Lists the commands |
+| `/sentrook-login [cancel]` | Sign in from your direct message with the agent or the Control UI (see [Sign in from a chat](#sign-in-from-a-chat)); refused in a group or channel room. `cancel` stops a sign-in that is waiting. Chat only: on the command line, `openclaw sentrook login` |
 | `/sentrook-history [n]` | The last n scans (default 10) |
 | `/sentrook-why [request_id\|last]` | One scan in detail: the call itself (secrets masked, long text cut; unless `hideToolCalls` is on), what your grants lowered and which parts of the score no grant covers, and the grants that would allow it next time; with the id from a held-call notice, also the hold, the answers it offers and the command of any grant Sentrook suggests |
 | `/sentrook-report [request_id\|last]` | Send us a scan that looks wrong, stripped on your machine and shown to you before you confirm (see [Report a wrong scan](#report-a-wrong-scan)) |
@@ -1069,14 +1094,14 @@ seconds), cannot be reached, or rate-limits the scan. The call is then not scann
   approve; a prompt nobody answers denies the call after 5 minutes (`approval.interactiveTimeoutMs`).
 
 **No credentials** (you have not signed in, or a setting is missing) means no scan request is sent at all, not even
-one without a token: the calls are handled as above, and the prompt and the agent's message say to run
-`openclaw sentrook login`.
+one without a token: the calls are handled as above, and the prompt and the agent's message say to send
+`/sentrook-login` in a direct message or run `openclaw sentrook login`.
 
 **Consent withdrawn:** when you withdraw consent on the FIDU portal, the identity service refuses this machine's
 credentials and Sentrook cannot scan. Calls are handled as for any credential problem (asked where attended, blocked
 on unattended runs, and blocked with `allow` too); the prompt and the agent's message say consent was withdrawn.
 Instead of the per-job notices above you get one notice through the channel you chose with `/sentrook-notify here`,
-in observe mode too: it says scans stopped and that you can run `openclaw sentrook login` to connect again, switch to
+in observe mode too: it says scans stopped and that you can send `/sentrook-login` or run `openclaw sentrook login` to connect again, switch to
 observe mode, or uninstall. It is sent once for these credentials, also across restarts; signing in again (or setting
 new credentials) resets it. The traffic log records it as the scan's `notice`.
 
@@ -1233,7 +1258,7 @@ In short, for anyone deciding whether to install it:
 - **Network:** it calls two services run by First Data Union: the scan service (`sentrook.firstdataunion.org`), once per
   tool call, with the redacted request described in [What is sent](#what-is-sent), and the identity service
   (`identity.firstdataunion.org`) to exchange the scan credentials for a short-lived token (and, when you run `openclaw
-  sentrook login`, to sign in). Its other network calls are the scan service's health check (`/healthz`, which carries
+  sentrook login` or send `/sentrook-login`, to sign in). Its other network calls are the scan service's health check (`/healthz`, which carries
   nothing about you) when you run `openclaw sentrook verify`, and, for a [folder grant](#trusted-folders) you set with
   `--follow`, `git ls-remote` to that repository's own remote at most every 5 minutes. Unless you run
   `/sentrook-feedback off`, it also sends daily usage statistics to the scan service's feedback address, with a weekly
@@ -1250,7 +1275,8 @@ In short, for anyone deciding whether to install it:
   are never asked about: a reviewed one is let through, saved as a Skill Workshop draft or held, and a notice tells
   you ([Background skill and memory saves](#background-skill-and-memory-saves)). If you withdraw consent on the FIDU
   portal it sends you one notice saying scans stopped. Turning a save into a draft is the only change it makes to a
-  call; those notices are the only messages it sends.
+  call. After you send `/sentrook-login` in a direct message, it tells you in that chat when the sign-in completes or
+  fails. Those are the only messages it sends.
 - **Files:** it writes only to its own folder, `~/.openclaw/sentrook/` (the traffic log, grants and bindings set by
   command, snooze state, held calls, passes and denials and their lock files, the notice target, when each job or run last had a notice with a quiet period, whether the consent-withdrawn notice was sent, and
   the conversations above), or to the paths you set for them (`stateDir`,
@@ -1265,8 +1291,10 @@ In short, for anyone deciding whether to install it:
   `openclaw cron run <job>`, when you allow a call held on a cron job, so the job runs again at once.
 - **Credentials:** `openclaw sentrook login` (step 3), which you run yourself, contacts the identity service and
   writes the two `SENTROOK_SCAN_CLIENT_*` lines to `~/.openclaw/.env` (mode 600), replacing earlier ones and leaving
-  every other line as it was. It also keeps a random id for this machine in `~/.openclaw/sentrook/device-id`, so
-  signing in again replaces this machine's credentials instead of adding new ones. The plugin reads `~/.openclaw/.env` itself, at each scan and command, whether or not the references are set: it
+  every other line as it was; `/sentrook-login`, which you send in your direct message with the agent, does the same
+  from the running gateway. It also keeps a random id for this machine in `~/.openclaw/sentrook/device-id`, so
+  signing in again replaces this machine's credentials instead of adding new ones, and the masked FIDU account that
+  approved the sign-in, when the identity service gives one, in `~/.openclaw/sentrook/account.json`. The plugin reads `~/.openclaw/.env` itself, at each scan and command, whether or not the references are set: it
   uses only its own `SENTROOK_*` entries from it, and only where its config and OpenClaw's environment do not already
   set them (the credentials, and settings such as `SENTROOK_MODE`). It reads no other credential file.
 - **Turning it down or off:** [observe mode](#observe-mode) scores and logs without ever blocking or asking, and

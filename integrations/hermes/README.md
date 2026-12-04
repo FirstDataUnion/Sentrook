@@ -33,7 +33,8 @@ hermes plugins install FirstDataUnion/Sentrook-hermes --enable
 
 From now until you sign in (next step), Sentrook cannot check any call. With the default `on_scan_error: review`, it asks you
 about each tool call where you can answer and blocks it where nobody can (cron jobs, for example); it never lets a
-call through unasked. Each prompt and block tells the agent, and you, to run `hermes sentrook login`.
+call through unasked. Each prompt and block tells the agent, and you, to send `/sentrook login` to the bot in a
+direct message or run `hermes sentrook login`.
 
 ## 2. Sign in
 
@@ -62,11 +63,35 @@ If you don't run the gateway as a service, restart Hermes the way you normally s
 - If you withdraw consent on the FIDU portal, the identity service stops accepting this machine's credentials. A token
   already issued keeps working until it expires; after that no call is scanned, and you get one
   notice saying so (see [When the scan service fails](#when-the-scan-service-fails)). Run `hermes sentrook login`
-  again to reconnect.
+  (or send `/sentrook login`, below) again to reconnect.
+
+### Sign in from a chat
+
+If you talk to Hermes only from a chat app and have no terminal on its machine, send `/sentrook login` to the bot in
+a direct message. The reply gives the same link and code; approve as above. Sentrook has Hermes store the credentials
+with its own writer and uses them at once, with no restart, then says in the same chat that it is connected, naming
+the FIDU account that approved it when the identity service gives one (masked, such as `m…@example.com`).
+`/sentrook status` shows that account too, after either way of signing in, as long as those are the credentials in
+use (not after you set others by hand).
+
+- Only you can use it, and only in your direct message with the bot: in a group chat or server channel it is refused,
+  so the link never reaches a room. Cron jobs, sub-agents, webhooks, the API server and the agent cannot run it.
+- One sign-in waits at a time: sending it again shows the same link. `/sentrook login cancel` stops it; a code that
+  expires stops it too, and nothing is stored. A cancel that arrives while the identity service is already answering
+  cannot stop it: if you had approved, the identity service has replaced this machine's earlier credentials, so
+  Sentrook keeps the new ones and says so.
+- In `hermes chat` or the desktop app it works as well, but Sentrook cannot send there: `/sentrook status` shows a
+  sign-in that is waiting and, for a day, how the last one ended if it did not connect.
+- With `plugins.isolation: host`, Hermes's writer stores the credentials from the plugin host, where the plugin reads
+  them, and the cards and the agent name `/sentrook login` first. Where Hermes cannot store them from a chat, the
+  reply says so: set them by hand (below).
+- On a gateway that serves several profiles, a command run for a profile other than the gateway's own is refused:
+  run `hermes sentrook login` for that profile instead.
 
 ### Set the credentials by hand instead
 
-With `plugins.isolation: host` there is no `hermes sentrook` command, so set them by hand (or if you prefer to):
+With `plugins.isolation: host` there is no `hermes sentrook` command, so send `/sentrook login` (above) or set them
+by hand (or if you prefer to):
 
 1. Sign in at <https://identity.firstdataunion.org>, open the **Sentrook** tab and click **Create Credentials**.
    Copy the **Client ID** and **Client Secret** somewhere private; the secret will not be shown again, and it is a
@@ -93,8 +118,8 @@ Every line should start with `ok`, and `policy` should show `mode=enforce`:
 
 | Failing line | Fix |
 | --- | --- |
-| `credentials` | Not signed in: run `hermes sentrook login` (step 2), then restart Hermes. |
-| `token mint` | The credentials were revoked or are wrong: run `hermes sentrook login` again, then restart Hermes. |
+| `credentials` | Not signed in: run `hermes sentrook login` (step 2), then restart Hermes, or send `/sentrook login` to the bot in a direct message. |
+| `token mint` | The credentials were revoked or are wrong: run `hermes sentrook login` again, then restart Hermes, or send `/sentrook login` to the bot in a direct message. |
 | `scan URL`, `OIDC issuer`, `Rookery URL` | A custom endpoint is set that the plugin refuses (see [Settings](#settings)). Remove it. |
 | `scanner health` | The scan service is unreachable from this machine. Check outbound HTTPS to `sentrook.firstdataunion.org`. |
 | `running build` | A Hermes process that was running when you installed or updated the plugin still runs the old plugin (the line names it). Restart it: hermes-serve (the desktop app's backend), the gateway and the dashboard. See [Updating](#updating). |
@@ -399,12 +424,13 @@ Restart after editing.
 
 In a chat with the agent (gateway platforms, and interactive `hermes chat`) type `/sentrook <command>`. Hermes
 answers it without sending it to the model. On the command line the same commands are `hermes sentrook <command>`
-(all but `help`), plus `verify`. There is no session on the command line, so `hermes sentrook snooze` needs `--all`
+(all but `help`), plus `verify`; `hermes sentrook login` there is the terminal sign-in of step 2. There is no session on the command line, so `hermes sentrook snooze` needs `--all`
 and `hermes sentrook grant` needs `--persistent` or `--session <ref>`.
 
 | Command | What it does |
 | --- | --- |
 | `status` | Plugin version and running build (and `restart needed` when a Hermes process still runs an older one), mode, thresholds, scan host, whether credentials are set, traffic log, grants, whether setup is done (you have set items from `/sentrook setup`), snooze, today's checks with the AI model against the [free daily limit](#what-is-sent), where notices go, attended platforms, held calls (and the one held most often), passes and denials, and how many of Hermes's own skill and memory saves were allowed, blocked or held. That is for you in a direct message or on the machine; anyone else, and anyone in a group chat or server channel, gets a short form: version, mode and whether the scanner is set up (see below) |
+| `login [cancel]` | Sign in from your direct message with the bot (see [Sign in from a chat](#sign-in-from-a-chat)); refused in a group chat or server channel. `cancel` stops a sign-in that is waiting |
 | `history [n]` | The last n scans (default 10) |
 | `why [request_id\|last]` | One scan in detail: the call itself (secrets masked, long text cut; unless `hide_tool_calls` is on) and the grants that would allow it next time; with the id from a held-call notice, also the hold, the answers it offers and the command of any grant Sentrook suggests |
 | `report [request_id\|last]` | Send us a scan that looks wrong, stripped on your machine and shown to you before you confirm (see [Report a wrong scan](#report-a-wrong-scan)) |
@@ -1070,14 +1096,14 @@ seconds), cannot be reached, or rate-limits the scan. The call is then not scann
   `unsent`.
 
 **No credentials** (you have not signed in, or a setting is missing) means no scan request is sent at all, not even
-one without a token: the calls are handled as above, and the prompt and the agent's message say to run
-`hermes sentrook login`.
+one without a token: the calls are handled as above, and the prompt and the agent's message say to send
+`/sentrook login` in a direct message or run `hermes sentrook login`.
 
 **Consent withdrawn:** when you withdraw consent on the FIDU portal, the identity service refuses this machine's
 credentials and Sentrook cannot scan. Calls are handled as for any credential problem (asked where attended, blocked
 on unattended runs, and blocked with `allow` too); the prompt and the agent's message say consent was withdrawn.
 Instead of the per-job notices above you get one notice, wherever notices go and in observe mode too: it says scans
-stopped and that you can run `hermes sentrook login` to connect again, switch to observe mode, or uninstall. It is
+stopped and that you can send `/sentrook login` or run `hermes sentrook login` to connect again, switch to observe mode, or uninstall. It is
 sent once for these credentials, also across restarts; signing in again (or setting new credentials) resets it. The
 traffic log records it as the scan's `notice`.
 
@@ -1248,7 +1274,7 @@ In short, for anyone deciding whether to install it:
 - **Network:** it calls two services run by First Data Union: the scan service (`sentrook.firstdataunion.org`), once per
   tool call, with the redacted request described in [What is sent](#what-is-sent), and the identity service
   (`identity.firstdataunion.org`) to exchange the scan credentials for a short-lived token (and, when you run `hermes
-  sentrook login`, to sign in). Its other network calls are the scan service's health check (`/healthz`, which carries
+  sentrook login` or send `/sentrook login`, to sign in). Its other network calls are the scan service's health check (`/healthz`, which carries
   nothing about you) when you run `hermes sentrook verify`, and, for a [folder grant](#trusted-folders) you set with
   `--follow`, `git ls-remote` to that repository's own remote at most every 5 minutes. Unless you run `/sentrook
   feedback off`, it also sends daily usage statistics to the scan service's feedback address, with a weekly install
@@ -1262,7 +1288,8 @@ In short, for anyone deciding whether to install it:
   call on your behalf. Where nobody can answer a prompt (cron, webhooks, the API server) a review holds the call and
   sends you one notice in the chat or home channel you set, with Hermes's own `hermes send`, and a call blocked because the scan
   failed sends you one notice per job (per session for other runs) every 6 hours at most. If you withdraw consent on
-  the FIDU portal it sends you one notice saying scans stopped. Those notices are the only messages it sends.
+  the FIDU portal it sends you one notice saying scans stopped. After you send `/sentrook login` in a direct message,
+  it tells you in that chat when the sign-in completes or fails. Those are the only messages it sends.
 - **Files:** it writes only to its own folder in Hermes's home (`~/.hermes/sentrook/`, `/opt/data/sentrook/` in Docker:
   the traffic log, grants, snooze state, held calls, passes and denials, where notices go, the attended platforms
   and the trusted chats and users you added, when each job last had a scan-failure notice, whether the consent-withdrawn notice was sent, the agent's setup proposals and the last `/sentrook setup`
@@ -1277,8 +1304,10 @@ In short, for anyone deciding whether to install it:
   `verify` and `status` can tell you which processes still run an older build.
 - **Credentials:** the scan credentials are stored and handed over by Hermes. `hermes sentrook login` (step 2), which
   you run yourself, contacts the identity service and has Hermes store the two `SENTROOK_SCAN_CLIENT_*` values with
-  its own writer. It also keeps a random id for this machine in `~/.hermes/sentrook/device-id`, so signing in again
-  replaces this machine's credentials instead of adding new ones. The plugin never reads `.env`, `auth.json` or any
+  its own writer; `/sentrook login`, which you send in your direct message with the bot, does the same from the
+  running gateway. It also keeps a random id for this machine in `~/.hermes/sentrook/device-id`, so signing in again
+  replaces this machine's credentials instead of adding new ones, and the masked FIDU account that approved the
+  sign-in, when the identity service gives one, in `~/.hermes/sentrook/account.json`. The plugin never reads `.env`, `auth.json` or any
   other credential file.
 - **Turning it down or off:** [observe mode](#observe-mode) scores and logs without ever blocking or asking, and
   `hermes plugins disable sentrook` stops it sending anything.

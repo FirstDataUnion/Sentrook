@@ -369,10 +369,10 @@ export const ERROR_CAUSES = {
   config: "Sentrook's settings are missing or wrong. This is a setup problem, not a security finding.",
   auth: "Sentrook could not sign in to its scan service. This is a setup problem, not a security finding.",
   unreachable: "Its scan service did not answer.",
-  not_signed_in: "Sentrook isn't signed in yet. Run on the gateway machine: openclaw sentrook login",
-  sign_in_rejected: "Sentrook's sign-in was revoked or is wrong. Run on the gateway machine: openclaw sentrook login",
+  not_signed_in: "Sentrook isn't signed in yet. Send /sentrook-login to the agent in a direct message, or run on the gateway machine: openclaw sentrook login",
+  sign_in_rejected: "Sentrook's sign-in was revoked or is wrong. Send /sentrook-login to the agent in a direct message, or run on the gateway machine: openclaw sentrook login",
   consent_withdrawn:
-    "Consent for Sentrook was withdrawn on the FIDU portal. Run on the gateway machine: openclaw sentrook login",
+    "Consent for Sentrook was withdrawn on the FIDU portal. Send /sentrook-login to the agent in a direct message, or run on the gateway machine: openclaw sentrook login",
 } as const;
 export type ErrorCause = keyof typeof ERROR_CAUSES;
 /**

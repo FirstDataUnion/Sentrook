@@ -47,8 +47,8 @@ still needs doing and never start "Just installed" on your own: follow it only w
 2. **Check that it works.** Run `hermes sentrook verify` (you may run it, and `hermes sentrook status`). Wait for it to finish; do not stop it early. Every line
    should start with `ok` and the policy should say `mode=enforce`. Explain any `FAIL` line in one sentence and send the owner to the
    install guide's "Check the setup" table; never ask for the scan credentials or handle them yourself. If Sentrook
-   is not signed in, the owner runs `hermes sentrook login` in a terminal on this machine; never run it yourself (Sentrook
-   blocks it). After any install or update of the plugin, every Hermes process that was already running keeps the old plugin until it restarts: the owner restarts hermes-serve (the desktop app's backend), the gateway and the dashboard. Until they do, `verify` fails its `running build` line and `/sentrook status` says `restart needed`.
+   is not signed in, the owner sends `/sentrook login` to you in a direct message (never in a group or channel), or runs
+   `hermes sentrook login` in a terminal on this machine; never run either yourself (Sentrook blocks it). After any install or update of the plugin, every Hermes process that was already running keeps the old plugin until it restarts: the owner restarts hermes-serve (the desktop app's backend), the gateway and the dashboard. Until they do, `verify` fails its `running build` line and `/sentrook status` says `restart needed`.
 
    If `hermes sentrook status` or the setup report says setup mode is on, a new install's first hour is running: until it
    ends, a call on the owner's own message that Sentrook would ask about goes through and is logged, and blocks still
@@ -306,7 +306,7 @@ a direct message. Sentrook refuses these commands in a group, from the owner too
 
 ## What you never do
 
-- Never run `/sentrook grant`, `/sentrook revoke`, `/sentrook bind`, `/sentrook snooze`, `/sentrook allow`, `/sentrook deny`, `/sentrook dismiss`, `/sentrook approve`, `/sentrook passes revoke`, `/sentrook notify`, `/sentrook attended add`, `/sentrook attended remove`, `/sentrook trust-chat add`, `/sentrook trust-chat remove`, `/sentrook trust-user add`, `/sentrook trust-user remove`, `/sentrook me add`, `/sentrook me remove`, `/sentrook setup apply`, `/sentrook feedback on`, `/sentrook feedback off`, `/sentrook feedback forget`, `/sentrook report send`, or their `hermes sentrook` forms. Only the owner runs them.
+- Never run `/sentrook login`, `/sentrook grant`, `/sentrook revoke`, `/sentrook bind`, `/sentrook snooze`, `/sentrook allow`, `/sentrook deny`, `/sentrook dismiss`, `/sentrook approve`, `/sentrook passes revoke`, `/sentrook notify`, `/sentrook attended add`, `/sentrook attended remove`, `/sentrook trust-chat add`, `/sentrook trust-chat remove`, `/sentrook trust-user add`, `/sentrook trust-user remove`, `/sentrook me add`, `/sentrook me remove`, `/sentrook setup apply`, `/sentrook feedback on`, `/sentrook feedback off`, `/sentrook feedback forget`, `/sentrook report send`, or their `hermes sentrook` forms. Only the owner runs them.
 - Of the `hermes sentrook` commands, run only `hermes sentrook verify` and `hermes sentrook status`. Sentrook blocks every other one,
   even one that only reads, such as `hermes sentrook grants`: for what is set, call the `sentrook_setup_report` tool.
 - Never edit Sentrook's settings (`plugins.entries.sentrook` in Hermes's `config.yaml`) or its folder (`sentrook/` in the Hermes home, such as `~/.hermes/sentrook/`), and never disable, remove or

@@ -1,5 +1,5 @@
 {
-  "_comment": "Consent texts both plugins must give, word for word. `signed_in` is printed after `{cmd} sentrook login` stores the credentials, one sentence per line: the `{terms}` line is `terms_line` (with `terms_line_dated` when a date is given) only when the identity service's answer gives a `terms_version` (and `terms_accepted_at`), and is left out otherwise; {links} is the privacy policy URL and the terms URL, joined by ` and `; {stop} is the host's command that stops all scans and {feedback} its feedback command (`hosts`). `withdrawn_notice` is the one owner notice sent when the identity service refuses the scan credentials because consent was withdrawn (`token_error`): {reconnect} and {observe} are the host's. `rendered` is each host's text with no terms version. Hermes under `plugins.isolation: host` has no command line and sends `reconnect_by_hand` instead, with {observe} filled.",
+  "_comment": "Consent texts both plugins must give, word for word. `signed_in` is printed after `{cmd} sentrook login` stores the credentials, one sentence per line: the `{terms}` line is `terms_line` (with `terms_line_dated` when a date is given) only when the identity service's answer gives a `terms_version` (and `terms_accepted_at`), and is left out otherwise; {links} is the privacy policy URL and the terms URL, joined by ` and `; {stop} is the host's command that stops all scans and {feedback} its feedback command (`hosts`). `withdrawn_notice` is the one owner notice sent when the identity service refuses the scan credentials because consent was withdrawn (`token_error`): {reconnect} and {observe} are the host's. `rendered` is each host's text with no terms version. Hermes under `plugins.isolation: host` has no command line and sends `reconnect_by_hand` instead, with {observe} filled, or `reconnect_in_chat` where Hermes's `.env` writer can be reached from the plugin host.",
   "issuer": "https://identity.firstdataunion.org",
   "token_error": {
     "status": 401,
@@ -31,7 +31,8 @@
       "reconnect": "hermes sentrook login",
       "observe": "hermes config set plugins.entries.sentrook.settings.mode observe && hermes gateway restart",
       "feedback": "/sentrook feedback",
-      "reconnect_by_hand": "Sentrook consent withdrawn: scans stopped. Set new credentials in Hermes (see the install guide) to connect again, or switch to observe mode, or uninstall. Observe mode: {observe}"
+      "reconnect_by_hand": "Sentrook consent withdrawn: scans stopped. Set new credentials in Hermes (see the install guide) to connect again, or switch to observe mode, or uninstall. Observe mode: {observe}",
+      "reconnect_in_chat": "Sentrook consent withdrawn: scans stopped. Send /sentrook login to the bot in a direct message (or set new credentials in Hermes, see the install guide) to connect again, or switch to observe mode, or uninstall. Observe mode: {observe}"
     },
     "openclaw": {
       "stop": "openclaw plugins disable sentrook && openclaw gateway restart",

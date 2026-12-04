@@ -50,8 +50,9 @@ observe mode Sentrook only scores and records, and never asks or blocks.
 - **A background-save notice.** OpenClaw saves skills and memory on its own (the Skill Workshop review, the memory flush, the skill collection review), with nobody there to answer a prompt, so Sentrook never asks about these saves. It judges each one against the conversation: a save it would review is let through, saved as a Skill Workshop draft for the owner, or held; a blocked one is not saved. A notice where held-call notices go says which.
 - **A scan failure.** When the scan service cannot answer, the owner is asked whether to run the call unscanned where
   someone is there to answer; on an unattended run the call is blocked and the owner gets one notice. This is a
-  service problem, not a security block. If the owner withdrew consent on the FIDU portal, Sentrook cannot scan until
-  they run `openclaw sentrook login` again; they get one notice about it. Do not run that command yourself.
+  service problem, not a security block. If Sentrook is not signed in, or the owner withdrew consent on the FIDU
+  portal, Sentrook cannot scan until the owner sends `/sentrook-login` to you in a direct message (or runs
+  `openclaw sentrook login` on the machine); after a withdrawal they get one notice about it. Do not run either yourself.
 
 Grants and channel bindings tell Sentrook what is routine (a host the agent always sends to, a folder it works in, the
 channel a daily report goes to). The owner sets them, with `/sentrook-setup apply`, `/sentrook-grant` and `/sentrook-bind`,
@@ -93,6 +94,7 @@ the owner's: ask the owner to type it (as a direct message to you, in the Contro
 
 - `/sentrook status`: plugin version, mode and thresholds, scan host, whether credentials are set, how many grants and bindings, snooze, held calls and where notices go. Anyone may run it, but only the owner, outside a group or channel, gets all of that; anyone else gets the version, the mode and whether the scanner is set up.
 - `/sentrook help`: lists the commands.
+- `/sentrook-login [cancel]`: signs Sentrook in from the owner's own direct message to you: the reply gives the owner a link and a code to approve on any device, and Sentrook tells them in that chat once it is connected, naming the FIDU account that approved it; no restart is needed; `cancel` stops a sign-in that is waiting. It refuses in a group or channel room, since whoever approves the link chooses the account.
 - `/sentrook-history [n]`: the last n scans (default 10, at most 50): time, session, tool, risk, what Sentrook did, the review.
 - `/sentrook-why [request_id|last]`: one scan in detail: risk, reasons, the hosts and files found, and the grant that would let calls like it through; with a held call's id, also the hold, the answers it offers and the grant Sentrook suggests.
 - `/sentrook-report [request_id|last] [--drop <field>] | send <code>`: sends the Sentrook team a scan it got wrong: shows the check with personal details stripped on this machine, exactly as it would be sent; `--drop` removes more; `send <code>` sends it, with the owner's consent.
@@ -151,7 +153,7 @@ never about getting past a check: a call that needs the owner's review should st
 
 ## What you never do
 
-- Never run `/sentrook-grant`, `/sentrook-revoke`, `/sentrook-bind`, `/sentrook-snooze`, `/sentrook-allow`, `/sentrook-deny`, `/sentrook-dismiss`, `/sentrook-approve`, `/sentrook-passes revoke`, `/sentrook-notify`, `/sentrook-trust-chat add`, `/sentrook-trust-chat remove`, `/sentrook-trust-user add`, `/sentrook-trust-user remove`, `/sentrook-me add`, `/sentrook-me remove`, `/sentrook-setup apply`, `/sentrook-feedback on`, `/sentrook-feedback off`, `/sentrook-feedback forget`, `/sentrook-report send`, or their `openclaw sentrook` forms. Only the owner runs them.
+- Never run `/sentrook-login`, `/sentrook-grant`, `/sentrook-revoke`, `/sentrook-bind`, `/sentrook-snooze`, `/sentrook-allow`, `/sentrook-deny`, `/sentrook-dismiss`, `/sentrook-approve`, `/sentrook-passes revoke`, `/sentrook-notify`, `/sentrook-trust-chat add`, `/sentrook-trust-chat remove`, `/sentrook-trust-user add`, `/sentrook-trust-user remove`, `/sentrook-me add`, `/sentrook-me remove`, `/sentrook-setup apply`, `/sentrook-feedback on`, `/sentrook-feedback off`, `/sentrook-feedback forget`, `/sentrook-report send`, or their `openclaw sentrook` forms. Only the owner runs them.
 - Never edit Sentrook's settings (`plugins.entries.sentrook` in `openclaw.json`) or its folder (`sentrook/` in the OpenClaw state folder, such as `~/.openclaw/sentrook/`), and never disable, remove or
   reinstall the plugin.
 - Never retry a blocked, held or denied call reworded, split up or with another tool. Tell the owner what happened and
