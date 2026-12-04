@@ -73,9 +73,33 @@ start with `jev.`.
 
 `host`, `host_version`, `plugin_version`, `os`, `mode`, `traffic_log`, `chat_platforms` and `attended_platforms`
 (known platform names only, anything else is `custom`), `cron_jobs` (count), `grants` and `bindings` counted by kind,
-`trusted` (`chats`, `users` counts), and `mcp_servers` / `skills` as `{name: count}` **only for names in the bundled
-public catalog** (`feedback-catalog.json`: the MCP registry, the Hermes skills hub, ClawHub); every other name is
-counted under `custom` and never sent. Grant patterns, binding targets and trusted chat or user ids are never sent.
+`trusted` (`chats`, `users` counts), and `mcp_servers` / `skills` as `{name: count}`, where a name is sent only
+when the server says it is public and widely used (below). Every other name is counted under `(public)` (on a
+public list, not widely used) or `(custom)` (on no list, or the lookup failed), and is never sent. Grant patterns,
+binding targets and trusted chat or user ids are never sent.
+
+### Name lookup
+
+The plugin carries no name list. Before it builds a profile it asks the server, without sending any name:
+
+1. For each installed name: `h = sha256("sentrook-names/1:" + kind + ":" + name)`, lowercase hex, with `kind`
+   `mcp_server` or `skill` and the name lowercased and trimmed.
+2. It sends the first `prefix_hex` characters of each `h` (default 3, that is 12 bits), sorted and unique, in one
+   request body (`POST /feedback/v1/names`, below). Many public names share each prefix and any number of private
+   ones could, so the server cannot tell which name the install has, nor confirm a guessed private name.
+3. The server answers every public entry under those prefixes: the first 16 hex characters of its hash and whether it
+   may be named. The plugin matches locally: a name whose `h` starts with a returned entry's 16 characters is public,
+   and named in the profile only if that entry is `nameable`.
+
+Answers are kept in `<state dir>/feedback/names.json` for 7 days, so a prefix is asked at most once a week. If the
+lookup fails, or the server answers a different `prefix_hex`, every name without an answer counts as `(custom)`
+(the plugin retries once with the server's `prefix_hex`). The lookup runs only when a profile is due and feedback is
+on.
+
+Which names may be named is decided on the server, so it can change without a plugin release: an entry is `nameable`
+when its source reports at least 100 installs (or downloads, or repository stars where a list has no install counts),
+or when it ships with the host itself. The server's library builds these entries from public lists (the MCP
+registry, ClawHub, the Hermes skills hub index).
 
 ## Upload
 
@@ -96,6 +120,11 @@ Base URL: the scan URL's origin + `/feedback/v1`. Every request carries the scan
    "profile": null}
   ```
 - `POST /feedback/v1/forget` `{"install_id": "fi_…"}` → 204: deletes that install's counts and sent checks at once.
+- `POST /feedback/v1/names` → 200. Request `{"format": "sentrook-feedback-names/1", "prefixes": ["0b1", "3af"]}` (at most
+  512, each `prefix_hex` lowercase hex characters). Answer `{"format": "sentrook-feedback-names/1", "prefix_hex": 3,
+  "library": "<library version>", "entries": {"3af": [{"h": "<16 hex>", "nameable": true}], "0b1": []}}`; when the
+  request's prefixes have another length, `entries` is empty and the plugin asks again with `prefix_hex`. The server
+  keeps no record of a lookup: no prefix, install or token is stored or logged.
 - `POST /feedback/v1/cases` → 201: one check the owner chose to send (see `/sentrook report`).
 
 Bodies are canonical JSON: keys sorted at every level, no spaces, rows sorted by their canonical text, UTF-8. Both
