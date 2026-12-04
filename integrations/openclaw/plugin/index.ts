@@ -45,6 +45,8 @@ import { reviewCard } from "./card.ts";
 import { blockReason, decide, describe as describeCall, severity, tiersOf, unattendedView, type Verdict } from "./decision.ts";
 import {
   buildPlanir,
+  chatKindOfTurn,
+  groupChatOfKey,
   heartbeatEventsOf,
   hostLabels,
   PLUGIN_VERSION,
@@ -67,6 +69,7 @@ import * as selfEdit from "./selfEdit.ts";
 import * as setup from "./setup.ts";
 import * as proposals from "./proposals.ts";
 import * as setupReport from "./setupReport.ts";
+import * as setupWindow from "./setupWindow.ts";
 import * as snooze from "./snooze.ts";
 import { type HistoryEntry, type JobRunLink, type RunContext, type Session, Store } from "./store.ts";
 import { feedbackFor } from "./feedbackHost.ts";
@@ -371,6 +374,12 @@ const plugin = {
         api.logger.warn(`${LOG} dashboard unavailable: ${String(err)}`);
       }
     }
+    /** After an owner command (a notice target set, the setup screen applied): end the setup window if setup is done. */
+    const withSetupCheck = async (reply: string | Promise<string>): Promise<string> => {
+      const text = await reply;
+      safely("setup window", () => checkSetupDone(new Date()));
+      return text;
+    };
     // `/sentrook-history`, `/sentrook-why`, the grants commands and the rest: owner only, never in a group or channel
     // room, audited in the traffic log.
     for (const [verb, sub] of Object.entries(OWNER_SUBCOMMANDS)) {
@@ -382,7 +391,7 @@ const plugin = {
               verb,
               description: sub.description,
               handler: async (ctx, gate) => ({
-                text: await sub.run(
+                text: await withSetupCheck(sub.run(
                   {
                     pluginConfig: api.pluginConfig ?? {},
                     env: process.env,
@@ -410,7 +419,7 @@ const plugin = {
                     },
                   },
                   (ctx.args ?? "").trim(),
-                ),
+                )),
               }),
             },
             { traffic, salt: () => store.salt() },
@@ -455,7 +464,7 @@ const plugin = {
       const items = params && typeof params === "object" ? (params as any).items : undefined;
       return { items: Array.isArray(items) ? items.length : 0 };
     };
-    const reportText = (days: number, now: Date): string => {
+    const reportState = (now: Date): { cfg: PluginConfig; state: setupReport.ReportState } => {
       const { cfg, env } = loadConfig();
       const target = store.loadNotify();
       let shadowed: string[] = [];
@@ -497,7 +506,27 @@ const plugin = {
             return null;
           }
         })(),
+        setup_window: setupWindow.statusText(store.loadSnooze(), now),
       };
+      return { cfg, state };
+    };
+    /**
+     * End the setup window once setup is complete (setupWindow.ts): checked when the report runs, after an owner
+     * command, and on the owner's own turn while the window is on.
+     */
+    const checkSetupDone = (now: Date, known?: { cfg: PluginConfig; state: setupReport.ReportState }): void => {
+      const stateDir = (known?.cfg ?? loadConfig().cfg).stateDir;
+      if (setupWindow.until(store.loadSnooze(), now) === null) return;
+      const { state } = known ?? reportState(now);
+      if (setupWindow.complete(state) && setupWindow.end(stateDir, now)) {
+        api.logger.info(`${LOG} setup is complete: setup mode ended`);
+        if (known) known.state.setup_window = null;
+      }
+    };
+    const reportText = (days: number, now: Date): string => {
+      const known = reportState(now);
+      safely("setup window", () => checkSetupDone(now, known));
+      const { cfg, state } = known;
       const force = setup.inForce(cfg, grants.load(cfg.stateDir), now);
       const log = cfg.trafficLog.enabled ? cfg.trafficLog.path : null;
       const ev = setup.readEvidence(log, cfg.reviewAt, now, days * 86_400_000);
@@ -795,8 +824,69 @@ const plugin = {
         if (!store.loadRun(runId).prompt) patch.prompt = event?.prompt;
         if (ctx?.trigger === "heartbeat") patch.heartbeatEvents = heartbeatEventsOf(event?.messages);
         remember(runId, ctx, patch);
+        if (event?.senderIsOwner === true) safely("setup window turn", () => noteOwnerTurn(ctx, runId));
       }),
     );
+
+    // ---- the setup window's start and end lines (setupWindow.ts), added to the agent's reply to the owner ----------
+    /** The owner's latest turns while a line may be due, newest last. */
+    const ownerTurns: setupWindow.OwnerTurn[] = [];
+    /** A line is due: the window is on and its start was not shown, or it ended (not by the owner) unshown. */
+    const lineDue = (now: Date): boolean => {
+      const m = setupWindow.load(store.dir);
+      if (!m?.started_at) return false;
+      const phase = setupWindow.phase(m, store.loadSnooze(), now);
+      if (phase === "off" && !m.end_shown) {
+        // the owner ended it with snooze off and was told so there
+        setupWindow.markShown(store.dir, "start");
+        setupWindow.markShown(store.dir, "end");
+        return false;
+      }
+      return phase === "live" ? !m.start_shown : phase !== "none" && !m.end_shown;
+    };
+    const noteOwnerTurn = (ctx: any, runId: string | undefined): void => {
+      const now = new Date();
+      if (setupWindow.until(store.loadSnooze(), now) !== null) checkSetupDone(now);
+      if (!lineDue(now)) return;
+      const channel = ctx?.channelId ?? ctx?.messageProvider ?? null;
+      const kind = chatKindOfTurn(ctx?.sessionKey, typeof channel === "string" ? channel : null, hostConfig());
+      const room = groupChatOfKey(ctx?.sessionKey, hostConfig());
+      const senderId = ctx?.senderId ?? store.loadRun(runId).messageSender?.id;
+      const turn = setupWindow.ownerTurnOf(ctx, senderId, kind, room?.id ?? null, now.getTime());
+      if (!turn) return;
+      const i = ownerTurns.findIndex((t) => t.sessionKey === turn.sessionKey && t.peer === turn.peer);
+      if (i >= 0) ownerTurns.splice(i, 1);
+      ownerTurns.push(turn);
+      if (ownerTurns.length > 20) ownerTurns.shift();
+    };
+    api.on("message_sending", (event: any, ctx: any) => {
+      let out: { content: string } | undefined;
+      safely("setup window line", () => {
+        if (!ownerTurns.length || typeof event?.content !== "string") return;
+        const now = new Date();
+        const turn = [...ownerTurns].reverse().find((t) => setupWindow.answers(t, ctx, event, now.getTime()));
+        if (!turn) return;
+        const routes = (() => {
+          try {
+            return approvalRoutes(hostConfig()) ?? [];
+          } catch {
+            return [];
+          }
+        })();
+        const line = setupWindow.lineFor(setupWindow.load(store.dir), store.loadSnooze(), now, turn.direct, {
+          route: routes.find((r) => r.app === turn.channel) ?? null,
+          noticeMissing: !store.loadNotify(),
+          cmd: CMD,
+        });
+        if (!line) {
+          ownerTurns.splice(ownerTurns.indexOf(turn), 1);
+          return;
+        }
+        setupWindow.markShown(store.dir, line.which);
+        out = { content: setupWindow.withLine(event.content, line.text) };
+      });
+      return out;
+    });
     for (const hook of ["agent_turn_prepare", "before_model_resolve", "message_received"]) {
       api.on(hook, (event: any, ctx: any) =>
         safely(hook, () => {
@@ -1206,6 +1296,8 @@ const plugin = {
       let verdict: Verdict | null = null;
       let onError = false;
       let snoozed = false;
+      /** The setup window, not a snooze the owner set, let the review through (setupWindow.ts). */
+      let setupSnoozed = false;
       /** What the scan record says about a notice other than a hold's (a scan failure, a background save). */
       let notice: Json | null = null;
       let relaxed = false;
@@ -1261,6 +1353,10 @@ const plugin = {
       };
       if (result.ok) {
         const resp = result.response;
+        // A new install's first successful scan starts the setup window, once (setupWindow.ts).
+        safely("setup window", () => {
+          if (setupWindow.enabled(env) && setupWindow.begin(cfg.stateDir, new Date())) api.logger.info(`${LOG} setup mode on for an hour`);
+        });
         // An exec the scanner read as a save into the run's store is one of the run's saves: never asked about, and
         // held or blocked as a file save is (it carries no content a draft could keep).
         if (!bgSave && runKind && execStore && selfEdit.scannedAsSelfEdit(resp)) {
@@ -1310,9 +1406,11 @@ const plugin = {
           !unattended &&
           snooze.ownTurn(built.planir) &&
           snooze.applies(resp, cfg.blockAt) &&
-          snooze.active(store.loadSnooze(), built.planir.session.session_ref, new Date())
+          ((data, now) =>
+            snooze.active(data, built.planir.session.session_ref, now) ||
+            (setupSnoozed = setupWindow.until(data, now) !== null))(store.loadSnooze(), new Date())
         ) {
-          // The owner snoozed reviews for this session: scanned and logged, not asked.
+          // The owner snoozed reviews for this session, or the setup window is on: scanned and logged, not asked.
           entry.decision = "allowed";
           snoozed = true;
         } else if (
@@ -1518,6 +1616,7 @@ const plugin = {
         decision: entry.decision,
         ...(built.group ? { group: groupRecord(built.group) } : {}),
         ...(snoozed ? { snoozed: true } : {}),
+        ...(snoozed && setupSnoozed ? { snooze_scope: "setup" } : {}),
         ...(relaxed ? { relaxed: true } : {}),
         ...(strong ? { relaxed_strong: true } : {}),
         ...(lenient ? { lenient: true } : {}),

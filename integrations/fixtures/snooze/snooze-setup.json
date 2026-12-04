@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "snoozes": [
+    {
+      "scope": "session",
+      "session_ref": "s_45843758e038",
+      "set_at": "2026-10-29T11:30:00Z",
+      "expires_at": "2026-10-29T12:30:00Z",
+      "set_by": {"basis": ["host_allowlist_dm"], "platform": "telegram", "sender_ref": "u_0123456789abcdef"}
+    },
+    {
+      "scope": "setup",
+      "set_at": "2026-10-29T11:45:00Z",
+      "expires_at": "2026-10-29T12:45:00Z",
+      "set_by": {"basis": ["setup_window"], "platform": "", "sender_ref": null}
+    }
+  ]
+}

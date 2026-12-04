@@ -52,13 +52,19 @@ Do this every time this skill says to call a setup tool. Only if the catalog doe
 ## Just installed
 
 1. **Where you are talking.** If this chat is a chat app (Telegram, Discord, Slack, WhatsApp and so on) and not
-   the Control UI (`openclaw dashboard`) or the terminal (`openclaw tui`) on the machine, say once, in one or two sentences, that setup goes best there: until step 4 shows that approval cards reach this chat app, a step Sentrook asks about here is refused, which could leave you both stuck; once they do, cards work here as anywhere. Give the
+   the Control UI (`openclaw dashboard`) or the terminal (`openclaw tui`) on the machine, say once, in one or two sentences, that setup goes best there: until step 4 shows that approval cards reach this chat app, a step Sentrook asks about here is refused, which could leave you both stuck; once they do, cards work here as anywhere. If the owner works with you from a server channel or group, also say: OpenClaw counts their messages there as theirs only when `commands.ownerAllowFrom` names their account on that app, which OpenClaw fills when they approve their first pairing in a direct message; until then setup mode and a snooze do not cover their messages there, so they send you one direct message and approve the pairing, or set it in a terminal on this machine with `openclaw config set commands.ownerAllowFrom '["<app>:<their user id>"]'` (read it first with `openclaw config get commands.ownerAllowFrom`). Give the
    command to open it, then carry on here if the owner prefers.
 2. **Check that it works.** Run `openclaw sentrook verify` (you may run it, and `openclaw sentrook status`). OpenClaw's plugin commands are often slow to start (half a minute or more on a small machine), and the exec tool hands back a `Command still running` handle after 10 seconds, so give the exec call `yieldMs: 60000`. A `Command still running` answer is not a failure: wait for it with `process` (`poll`, that session, `timeout` 60000) until it exits, then read what it printed. Only if it has still not finished after two minutes, tell the owner that this is a common OpenClaw slowness, not a fault in Sentrook, and ask them to run it in a terminal on this machine and send you what it prints. Every line
    should start with `ok` and the policy should say `mode=enforce`. Explain any `FAIL` line in one sentence and send the owner to the
    install guide's "Check the setup" table; never ask for the scan credentials or handle them yourself. If Sentrook
    is not signed in, the owner runs `openclaw sentrook login` in a terminal on this machine; never run it yourself (Sentrook
    blocks it). After any install or update of the plugin, the running gateway keeps the old plugin until it restarts: the owner restarts it.
+
+   If `openclaw sentrook status` or the setup report says setup mode is on, a new install's first hour is running: until it
+   ends, a call on the owner's own message that Sentrook would ask about goes through and is logged, and blocks still
+   stop. It ends by itself once setup is complete (signed in, not in observe mode, a notice target set, approval cards
+   reaching the owner), or with `/sentrook-snooze off`. If the owner asks, say that in a sentence; never call it Sentrook
+   being off, and do not wait for it to end before carrying on.
 3. **Notices, before anything else is set.** Ask the owner to send `/sentrook-notify here`
    as a direct message to you in the chat app where they want to hear about held calls (not in a group or channel,
    where Sentrook refuses it, and not here, if this is the terminal or app). Do this first, even if the rest of setup waits: a scheduled job whose calls

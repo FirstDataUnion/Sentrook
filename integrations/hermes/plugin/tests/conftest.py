@@ -81,6 +81,13 @@ class FakeScanner:
 
 
 @pytest.fixture(autouse=True)
+def no_setup_window(monkeypatch):
+    """A new install's first successful scan starts the setup window (`setup_window`), which would snooze the owner's
+    reviews in every test's fresh state folder: off unless a test turns it on (`monkeypatch.setenv(ENV, "on")`)."""
+    monkeypatch.setenv("SENTROOK_SETUP_WINDOW", "off")
+
+
+@pytest.fixture(autouse=True)
 def notice_route(monkeypatch):
     """How this Hermes process can send the owner's notices, under test control: by default a send_message tool is
     registered and there is no `hermes send`, so notices go through `ctx.dispatch_tool` as they always have. A test

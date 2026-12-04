@@ -96,17 +96,17 @@ hermes-plugin-test:
 plugin-planir-check:
 	mkdir -p tmp
 	rm -f tmp/openclaw-planirs.json
-	cd $(OPENCLAW_PLUGIN) && SENTROOK_PLANIR_DUMP=$(CURDIR)/tmp/openclaw-planirs.json \
+	cd $(OPENCLAW_PLUGIN) && SENTROOK_SETUP_WINDOW=off SENTROOK_PLANIR_DUMP=$(CURDIR)/tmp/openclaw-planirs.json \
 		node --experimental-strip-types --test --test-name-pattern="allow, block|tool_call wrapper is not scanned|must declare|Code Mode cell|own shipped skill" index.test.ts
-	cd $(OPENCLAW_PLUGIN) && SENTROOK_PLANIR_DUMP=$(CURDIR)/tmp/openclaw-planirs.json \
+	cd $(OPENCLAW_PLUGIN) && SENTROOK_SETUP_WINDOW=off SENTROOK_PLANIR_DUMP=$(CURDIR)/tmp/openclaw-planirs.json \
 		node --experimental-strip-types --test --test-concurrency=1 --test-name-pattern="goes to the next scan" \
 		setupReport.test.ts proposals.test.ts
-	cd $(OPENCLAW_PLUGIN) && SENTROOK_PLANIR_DUMP=$(CURDIR)/tmp/openclaw-planirs.json \
+	cd $(OPENCLAW_PLUGIN) && SENTROOK_SETUP_WINDOW=off SENTROOK_PLANIR_DUMP=$(CURDIR)/tmp/openclaw-planirs.json \
 		node --experimental-strip-types --test --test-name-pattern="trusted_by" folders.test.ts
-	cd $(OPENCLAW_PLUGIN) && SENTROOK_PLANIR_DUMP=$(CURDIR)/tmp/openclaw-planirs.json \
+	cd $(OPENCLAW_PLUGIN) && SENTROOK_SETUP_WINDOW=off SENTROOK_PLANIR_DUMP=$(CURDIR)/tmp/openclaw-planirs.json \
 		node --experimental-strip-types --test --test-name-pattern="golden: owner" ownerHint.test.ts
 	rm -rf tmp/hermes-planirs tmp/hermes-planirs.json
-	SENTROOK_PLANIR_DUMP_DIR=$(CURDIR)/tmp/hermes-planirs uv run python -m pytest -q \
+	SENTROOK_SETUP_WINDOW=off SENTROOK_PLANIR_DUMP_DIR=$(CURDIR)/tmp/hermes-planirs uv run python -m pytest -q \
 		integrations/hermes/plugin/tests/test_plugin.py integrations/hermes/plugin/tests/test_setup_report.py \
 		integrations/hermes/plugin/tests/test_proposals.py integrations/hermes/plugin/tests/test_owner_hint.py -k episode
 	uv run python -c "import glob, json; from sentrook.planir.models import PlanIR; \

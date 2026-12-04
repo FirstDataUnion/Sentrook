@@ -1,0 +1,3 @@
+Snooze: on in this session until 2026-10-29 12:30 UTC (30m left)
+Setup mode: on until 2026-10-29 12:45 UTC (45m left). A review of your own message is allowed and logged; blocks, enforced reviews, anyone else's messages and unattended runs are as without it. It ends when setup is complete, or with snooze off.
+A snoozed review of your own message is allowed and logged; anyone else's still asks. In beta, a block in a chat you attend asks you instead, with a warning; a change to Sentrook itself stays blocked, and enforced reviews and unattended runs are never snoozed.

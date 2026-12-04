@@ -186,6 +186,8 @@ export interface ReportState {
   setup_last_apply?: setup.LastApply | null;
   /** The setup screen waiting to be applied (`setup.screenWaiting`). Undefined or null: not read. */
   setup_screen?: { items: number; open_until: string | null } | null;
+  /** The setup window while it is on (`setupWindow.statusText`), or null. Undefined: not read. */
+  setup_window?: string | null;
 }
 
 export interface ApprovalRoute {
@@ -364,6 +366,13 @@ export function render(
     ...(state.setup_screen ? [`- Setup screen waiting to apply: ${screenText(state.setup_screen)}`] : []),
     `- Plugin ${inert(state.plugin_version, 40)}, mode ${state.mode}: reviews at risk ${state.review_at}, ` +
       `blocks at ${state.block_at}.`,
+    ...(state.setup_window
+      ? [
+          `- Setup mode: ${state.setup_window}. Reviews of the owner's own messages are allowed and logged until ` +
+            "then; it ends early once nothing below is missing for setup (credentials, mode, notice target, " +
+            "approval cards).",
+        ]
+      : []),
     "- Notices of held calls: " +
       (notice.target
         ? `${inert(notice.target, 80)} (set by ${inert(notice.source, 60)}).`

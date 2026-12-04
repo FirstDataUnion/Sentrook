@@ -447,6 +447,15 @@ def render(
         ),
         f"- Plugin {hold.inert(state['plugin_version'], 40)}, mode {state['mode']}: reviews at risk "
         f"{state['review_at']:g}, blocks at {state['block_at']:g}.",
+        *(
+            (
+                f"- Setup mode: {state['setup_window']}. Reviews of the owner's own messages are allowed and "
+                "logged until then; it ends early once nothing below is missing for setup (credentials, mode, "
+                "notice target, approval cards).",
+            )
+            if state.get("setup_window")
+            else ()
+        ),
         "- Notices of held calls: "
         + (
             f"{hold.inert(notice['target'], 80)} (set by {hold.inert(notice['source'], 60)})."

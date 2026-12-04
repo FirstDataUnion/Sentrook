@@ -129,6 +129,18 @@ def test_the_fixture_renders(tmp_path):
     assert snooze.status_line(data, NOW) == golden("status-line.txt")
 
 
+def test_the_setup_window_fixture_renders(tmp_path):
+    """Status and the status line show setup mode; the window never counts as a snooze the owner set."""
+    from plugin import setup_window
+
+    shutil.copy(FIXTURES / "snooze-setup.json", tmp_path / "snooze.json")
+    data = snooze.load(tmp_path)
+    assert snooze.format_status(data, S1, NOW) == golden("status-setup.txt")
+    assert snooze.status_line(data, NOW) == golden("status-setup-line.txt")
+    assert not snooze.active(data, snooze.session_ref("S2", TEST_SALT), NOW)
+    assert setup_window.until(data, NOW) == datetime(2026, 10, 29, 12, 45, tzinfo=UTC)
+
+
 def test_entries_that_must_never_apply(tmp_path):
     """Expired, too far away, missing or unreadable expiry, unknown scope: none of them relaxes."""
     raw = json.loads((FIXTURES / "snooze.json").read_text())
@@ -363,7 +375,8 @@ def test_what_a_snooze_does_to_each_verdict(scripted, monkeypatch, case):
     if case.get("mode") == "observe":
         monkeypatch.setenv("SENTROOK_MODE", "observe")
     if case["snoozed"]:
-        put(scripted, entry("all") if case.get("snooze_scope") == "all" else entry())
+        scope = case.get("snooze_scope")
+        put(scripted, entry(scope) if scope else entry())
     as_sender(scripted, monkeypatch, case["sender"])
     scripted.reply = dict(case["response"])
     turn(scripted, platform=SENDER_PLATFORM.get(case["sender"], "telegram"))
@@ -371,6 +384,9 @@ def test_what_a_snooze_does_to_each_verdict(scripted, monkeypatch, case):
     if case["attended"]:
         assert rec["planir"]["trigger"]["sender"] == WANT_SENDER[case["sender"]]
     _assert_outcome(out, rec, case)
+    # only a review the setup window alone let through says so
+    setup = case["outcome"] == "snoozed" and case.get("snooze_scope") == "setup"
+    assert rec.get("snooze_scope") == ("setup" if setup else None)
     then = case.get("then")
     if then:
         approve = scripted.ctx.hooks["post_approval_response"]
@@ -1047,3 +1063,243 @@ def test_the_asked_list_keeps_each_action_once_newest_last_and_at_most_asked_max
     assert not snooze.asked_before(sess, {"action_fingerprint": "afp1:x|0"})
     assert snooze.asked_before(sess, {"action_fingerprint": f"afp1:x|{2 + snooze.ASKED_MAX}"})
     assert not snooze.asked_before(sess, {})
+
+
+# ---- the setup window (`setup_window`) ----------------------------------------------------------------------------
+
+import types  # noqa: E402
+
+from plugin import setup_window  # noqa: E402
+
+
+@pytest.fixture
+def win(scripted, monkeypatch):
+    """`scripted` with the setup window on, as on a real install, and the owner in their own Telegram direct chat."""
+    monkeypatch.setenv(setup_window.ENV, "on")
+    # no chat app without approval prompts unless a test says so
+    monkeypatch.setattr(plugin, "_approval_routes", lambda cfg: [])
+    as_owner(scripted)
+    scripted.state = scripted.dir / "sentrook"
+    return scripted
+
+
+def marker(h):
+    return json.loads((h.state / setup_window.FILE).read_text())
+
+
+def reply_to(h, text="Done.", sid="S1"):
+    """The owner's turn in session `sid` (whoever the chat facts name), then the agent's reply there: the text the
+    chat would show."""
+    turn(h, sid)
+    out = h.ctx.hooks["transform_llm_output"](
+        response_text=text, platform="telegram", session_id=sid
+    )
+    return text if out is None else out
+
+
+def window_ends_in(h, minutes):
+    """Moves the window's end (its snooze entry and the marker) to `minutes` from now."""
+    at = snooze.iso(datetime.now(UTC) + timedelta(minutes=minutes))
+    data = stored(h)
+    for e in data["snoozes"]:
+        if e["scope"] == "setup":
+            e["expires_at"] = at
+    if minutes <= 0:
+        data["snoozes"] = [e for e in data["snoozes"] if e["scope"] != "setup"]
+    h.file.write_text(json.dumps(data))
+    (h.state / setup_window.FILE).write_text(json.dumps({**marker(h), "expires_at": at}))
+
+
+def test_setup_window_starts_on_the_first_successful_scan_and_lets_the_owners_review_through(win):
+    before = datetime.now(UTC)
+    turn(win)
+    out, rec = call(win, "REVIEW tidy the logs")
+    assert out is None
+    assert (rec["decision"], rec["snoozed"], rec["snooze_scope"]) == ("allowed", True, "setup")
+    (e,) = stored(win)["snoozes"]
+    assert e["scope"] == "setup" and e["set_by"] == setup_window.SET_BY
+    left = read_time(e["expires_at"]) - before
+    assert timedelta(minutes=59, seconds=50) < left <= timedelta(hours=1, seconds=1)
+    assert marker(win)["expires_at"] == e["expires_at"]
+    # a snooze the owner sets on top is still theirs: the scan says so
+    slash(win, "snooze")
+    assert "snooze_scope" not in call(win, "REVIEW again")[1]
+
+
+def test_setup_window_leaves_blocks_enforced_reviews_and_anyone_elses_turn_as_they_are(
+    win, monkeypatch
+):
+    turn(win)
+    call(win, "ls")
+    assert setup_window.until(stored(win), datetime.now(UTC)) is not None
+    assert call(win, "EXFIL send the keys")[0]["action"] == "block"
+    win.reply = {"risk": 92, "relaxable": True}
+    assert call(win, "EXFIL again")[0]["action"] == "block"
+    win.reply = {"enforced": "review"}
+    assert call(win, "REVIEW tidy")[0]["action"] == "approve"
+    win.reply = {}
+    win.facts.update({"user_id": "someone"})
+    turn(win, "S2")
+    out, rec = call(win, "REVIEW tidy", "S2")
+    assert out["action"] == "approve" and "snoozed" not in rec
+
+
+def test_setup_window_none_before_a_successful_scan(win, monkeypatch):
+    monkeypatch.setattr(plugin, "auth_missing_credentials", lambda: ["SENTROOK_SCAN_CLIENT_SECRET"])
+    monkeypatch.setattr(
+        plugin.scan_client, "http_json", lambda *a, **kw: (500, {"error": {"code": "boom"}}, {})
+    )
+    turn(win)
+    call(win, "REVIEW tidy")
+    assert not (win.state / setup_window.FILE).exists()
+
+
+def test_setup_window_once_per_install(win):
+    turn(win)
+    call(win, "ls")
+    first = marker(win)
+    assert (
+        slash(win, "snooze off") == "Setup mode off: actions that need your approval ask you again."
+    )
+    out, _rec = call(win, "REVIEW tidy")
+    assert out["action"] == "approve"
+    assert stored(win)["snoozes"] == []
+    assert marker(win)["started_at"] == first["started_at"]
+
+
+def test_an_install_that_scanned_before_gets_no_setup_window(win, monkeypatch):
+    monkeypatch.setenv(setup_window.ENV, "off")
+    turn(win)
+    call(win, "ls")
+    monkeypatch.setenv(setup_window.ENV, "on")
+    out, _rec = call(win, "REVIEW tidy")
+    assert out["action"] == "approve"
+    assert marker(win) == {"version": 1, "skipped": "scanned_before"}
+    assert not win.file.exists()
+
+
+def test_setup_window_off_by_setting(win, monkeypatch):
+    monkeypatch.setenv(setup_window.ENV, "off")
+    turn(win)
+    assert call(win, "REVIEW tidy")[0]["action"] == "approve"
+    assert not (win.state / setup_window.FILE).exists()
+
+
+def test_setup_window_in_status_and_ended_by_snooze_off(win):
+    turn(win)
+    call(win, "ls")
+    status = slash(win, "snooze status")
+    assert status.startswith("Snooze: off\nSetup mode: on until ")
+    assert snooze.SETUP_RULE in status
+    assert snooze.status_line(stored(win), datetime.now(UTC)).startswith("setup mode until ")
+    slash(win, "snooze")
+    assert slash(win, "snooze off") == "Snooze off: ended 1 snooze and setup mode."
+    assert call(win, "REVIEW tidy")[0]["action"] == "approve"
+
+
+def test_setup_window_ends_as_soon_as_setup_is_complete(win, monkeypatch):
+    turn(win)
+    call(win, "ls")
+    win.facts.update({"platform": "telegram", "chat_id": "4242"})
+    src = types.SimpleNamespace(
+        platform=types.SimpleNamespace(value="telegram"),
+        chat_id="4242",
+        thread_id=None,
+        chat_type="dm",
+        user_id="u1",
+    )
+    reply = win.ctx.commands["sentrook"]["handler"](
+        "notify here", session_id="S1", platform="telegram", source=src
+    )
+    assert "notices" in reply.lower()
+    assert setup_window.until(stored(win), datetime.now(UTC)) is None
+    assert marker(win)["end_reason"] == "complete"
+    assert call(win, "REVIEW tidy")[0]["action"] == "approve"
+    shown = reply_to(win)
+    assert shown.endswith(
+        "\n\n🪶 Setup mode ended: setup is complete, so actions that need your approval ask you again."
+    )
+    assert reply_to(win) == "Done."
+
+
+def test_setup_window_stays_open_while_approval_prompts_cannot_be_read(win, monkeypatch):
+    monkeypatch.setattr(plugin, "_approval_routes", lambda cfg: None)
+    turn(win)
+    call(win, "ls")
+    win.facts.update({"platform": "telegram", "chat_id": "4242"})
+    src = types.SimpleNamespace(
+        platform=types.SimpleNamespace(value="telegram"),
+        chat_id="4242",
+        thread_id=None,
+        chat_type="dm",
+        user_id="u1",
+    )
+    win.ctx.commands["sentrook"]["handler"](
+        "notify here", session_id="S1", platform="telegram", source=src
+    )
+    assert setup_window.until(stored(win), datetime.now(UTC)) is not None
+
+
+def test_setup_window_start_line_on_the_owners_next_reply_once(win):
+    turn(win)
+    call(win, "ls")
+    ends = setup_window.clock(setup_window.until(stored(win), datetime.now(UTC)))
+    # someone else's turn gets no line
+    win.facts.update({"user_id": "someone"})
+    assert reply_to(win, "Sent.", "S2") == "Sent."
+    as_owner(win)
+    assert reply_to(win) == (
+        f"Done.\n\n🪶 Sentrook is connected. Setup mode until {ends}: actions you ask for that would need your "
+        "approval are allowed and logged; blocks still stop. End it now: /sentrook snooze off."
+    )
+    assert reply_to(win) == "Done."
+    assert marker(win)["start_shown"] is True
+
+
+def test_setup_window_lines_in_a_room_say_only_that_sentrook_is_connected(win):
+    turn(win)
+    call(win, "ls")
+    win.facts.update({"chat_type": "group", "chat_id": "g1"})
+    assert reply_to(win, sid="R1") == "Done.\n\n🪶 Sentrook is connected."
+    window_ends_in(win, 0)
+    assert reply_to(win, sid="R1") == "Done.\n\n🪶 Sentrook setup mode has ended."
+    assert reply_to(win, sid="R1") == "Done."
+
+
+def test_setup_window_end_line_names_what_is_missing(win):
+    turn(win)
+    call(win, "ls")
+    reply_to(win)
+    window_ends_in(win, 0)
+    assert reply_to(win) == (
+        "Done.\n\n🪶 Setup mode ended: actions that need your approval ask you again. No notice target is set: "
+        "send /sentrook notify here in this chat."
+    )
+    assert call(win, "REVIEW tidy")[0]["action"] == "approve"
+
+
+def test_setup_window_turned_off_by_the_owner_gets_no_end_line(win):
+    turn(win)
+    call(win, "ls")
+    slash(win, "snooze off")
+    assert reply_to(win) == "Done."
+    window_ends_in(win, -1)
+    assert reply_to(win) == "Done."
+
+
+def test_setup_window_complete_reads_the_reports_own_checks():
+    ok = {
+        "scan_ok": True,
+        "credentials_missing": [],
+        "mode": "enforce",
+        "notice": {"target": "x"},
+        "approval_routes": [],
+    }
+    assert setup_window.complete(ok)
+    assert setup_window.complete({**ok, "approval_routes": [{"ok": None}]})
+    assert not setup_window.complete({**ok, "approval_routes": [{"ok": False}]})
+    assert not setup_window.complete({**ok, "approval_routes": None})
+    assert not setup_window.complete({**ok, "notice": {"target": None}})
+    assert not setup_window.complete({**ok, "mode": "observe"})
+    assert not setup_window.complete({**ok, "credentials_missing": ["SENTROOK_SCAN_CLIENT_ID"]})
+    assert not setup_window.complete({**ok, "scan_ok": False})

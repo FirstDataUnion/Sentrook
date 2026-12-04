@@ -120,6 +120,24 @@ lowered (or that they changed nothing) and which parts of the score no grant cov
 
 If the history is empty, the agent has not made a tool call since the restart.
 
+### Setup mode
+
+A new install starts in setup mode at its first successful scan, for one hour, so the setup conversation is not
+stopped by approval prompts that cannot reach you yet. While it is on, a call on your own message that Sentrook would
+ask about is allowed and logged instead (`snoozed`, with `snooze_scope: "setup"` in the traffic log). Blocks still
+stop, and so do reviews the scanner enforces; calls on anyone else's message, cron jobs, subagents, background runs and
+Hermes's own skill and memory saves are as without it. It works like a snooze on every session, so
+`/sentrook snooze status` and `/sentrook status` show it and `/sentrook snooze off` ends it at once.
+
+It ends early once setup is complete: signed in, not in observe mode, a [notice target](#where-notices-go) set, and
+approval prompts reaching you on every platform Sentrook can check. The first reply the agent gives you after it
+starts, and the first after it ends, carry one line from Sentrook: in your own direct message, how long it lasts and
+how to end it, then what is still missing for that platform; in a group chat or server channel, only that Sentrook is
+connected or that setup mode ended.
+
+It comes once per install: signing in again starts no second one, and an install that has scanned before (an
+update) gets none. Set `SENTROOK_SETUP_WINDOW=off` in the environment Hermes runs in to start without it.
+
 ## 5. Tell Sentrook what is normal for you
 
 First, tell Sentrook where to reach you. When a scheduled job or another run nobody watches tries something
