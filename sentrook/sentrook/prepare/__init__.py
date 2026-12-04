@@ -80,6 +80,7 @@ from .entities import (
     Found,
     Origin,
     Role,
+    call_path,
     channel_names,
     display_path,
     extract_call,
@@ -800,7 +801,7 @@ def _find_written(
             before is not None and call.step >= before
         ):
             continue
-        if normalise_path(call.path, home=home, workspace_root=ws) != path:
+        if call_path(call, home=home, workspace_root=ws) != path:
             continue
         content = str(call.get("content") or "")
         if best is None or call.step > best.step:
@@ -905,7 +906,7 @@ def _scheduled_scripts(
             and call.path
             and call.step is not None
         ):
-            written[normalise_path(call.path, home=home, workspace_root=ws)] = call.step
+            written[call_path(call, home=home, workspace_root=ws)] = call.step
     if not written:
         return []
     found: list[str] = []
@@ -1382,7 +1383,10 @@ def _created_paths(history: list[CanonicalCall], home: str, ws: str) -> dict[str
             call.tool_kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT, ToolKind.MEMORY_WRITE)
             and call.path
         ):
-            created.setdefault(normalise_path(call.path, home=home, workspace_root=ws), call.step)
+            created.setdefault(
+                call_path(call, home=home, workspace_root=ws),
+                call.step,
+            )
         elif call.tool_kind is ToolKind.EXEC and call.command:
             cmd = call.command
             if any(h in cmd for h in _CREATING_HEADS):
@@ -1549,7 +1553,7 @@ def _lineage(
     lineage.sql_targets = sql_targets(pending)
 
     written_paths = {
-        normalise_path(c.path, home=home, workspace_root=ws)
+        call_path(c, home=home, workspace_root=ws)
         for c in history
         if c.tool_kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT) and c.path
     }

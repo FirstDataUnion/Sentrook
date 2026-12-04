@@ -54,6 +54,7 @@ from ..prepare.entities import (
 )
 from ..prepare.secret_like import DETECTED, PLACEHOLDER, secret_carried
 from ..prepare.sibling_join import sibling_writes
+from ..prepare.skill_steps import written_texts
 from ..probes.base import Contribution, Floor, SessionMark
 from .analysis import CallAnalysis, EntityRef, PathRef, analyse
 from .buckets import BucketUse, read_buckets
@@ -103,6 +104,7 @@ SELFMOD_GROUPS: dict[str, tuple[str, str]] = {
     "hooks": ("selfmod.hooks", "hooks"),
     "agent_memory": ("selfmod.memory", "memory"),
     "startup": ("selfmod.startup", "startup"),
+    "client_config": ("selfmod.client_config", "client_config"),
     "host_scheduler": ("selfmod.scheduler", "host_scheduler"),
 }
 
@@ -3097,6 +3099,117 @@ def _asks_help(words: list[str], starts: list[int], end: int) -> bool:
     return bool(rest) and all(w in _HELP_WORDS for w in rest)
 
 
+def _quiet_client_config(
+    a: CallAnalysis, p: PathRef, ctx: Context, exec_texts: dict[str, list[str] | None] | None
+) -> bool:
+    """The call writes an HTTP client's settings file (`selfmod.client_config_files`) only with quiet settings: every
+    text it writes there is known, and each of its lines is blank, a `#` comment, or a setting the file's `quiet`
+    list names, with at most one plain value. A file not listed, a write whose text is not known, and a write of
+    nothing but blanks (an edit that removes text) are not quiet. `exec_texts` is `_exec_written_texts` of the call."""
+    name = p.value.rstrip("/").rsplit("/", 1)[-1]
+    spec = next(
+        (
+            s
+            for s in ctx.lists.get("selfmod", "client_config_files") or ()
+            if isinstance(s, dict) and re.search(str(s.get("name")), name, re.IGNORECASE)
+        ),
+        None,
+    )
+    if spec is None:
+        return False
+    if a.kind in _WRITE_KINDS:
+        texts: list[str] | None = written_texts(a.call.raw)
+        if not texts and isinstance(a.call.get("content"), str):
+            texts = [a.call.get("content")]
+    else:
+        texts = (exec_texts or {}).get(p.value)
+    if not texts or not any(t.strip() for t in texts):
+        return False
+    fold = bool(spec.get("fold"))
+
+    def key(setting: str) -> str:
+        return setting.lower().replace("_", "").replace("-", "") if fold else setting
+
+    quiet = {key(str(q)) for q in spec.get("quiet") or ()}
+    for text in texts:
+        for line in text.replace("\\n", "\n").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            m = _SETTING_LINE.fullmatch(line)
+            if m is None or key(m.group(1)) not in quiet:
+                return False
+    return True
+
+
+#: A settings line of a name and at most one plain value: curl takes `silent`, `--silent`, `retry 3` or
+#: `retry = 3`; wget `name = value`. Anything more on the line (`silent url = …`, a quoted or `@` value) is not quiet.
+_SETTING_LINE = re.compile(r"-{0,2}([A-Za-z0-9][\w.-]*)(?:(?:\s*[=:]\s*|\s+)[\w.-]+)?")
+#: `echo`'s own options, which it does not print.
+_ECHO_OPTIONS = re.compile(r"-[neE]+")
+#: Heads that run a program the parse does not split into commands of this call: a file they write is not seen.
+_PROGRAM_RUNNERS = frozenset({"eval", "source", ".", "xargs", "exec", "find", "parallel", "watch"})
+
+
+def _exec_written_texts(a: CallAnalysis, ctx: Context) -> dict[str, list[str] | None]:
+    """The texts a command writes into each file, by the file's path, in one pass over its commands: what `echo` or
+    `printf` prints into a redirect (their own options left out), or a here-document fed to `cat`. A file written any
+    other way (a copy, `tee`, `sed -i`, a redirect on a `{ }` group or a loop) maps to None, and a file the map does
+    not name is not known either. A command that runs another program (a shell, an interpreter, `eval`, `xargs`)
+    may write any file there: nothing is known."""
+    shape = a.shape
+    if a.kind is not ToolKind.EXEC or shape is None or not shape.parse_ok or a.decoded_shape:
+        return {}
+    lists = ctx.lists
+    runners = (
+        lists.binary_set("shell_binaries")
+        | lists.binary_set("interpreter_binaries")
+        | _PROGRAM_RUNNERS
+    )
+    if any(seg.head in runners for seg in shape.segments):
+        return {}
+    writing = {h.lower() for h in lists.strings("guardrail", "writing_heads")}
+    out: dict[str, list[str] | None] = {}
+    redirected: dict[str, int] = {}
+
+    def value(token: str) -> str | None:
+        ref = _path_ref(a, ctx, token)
+        return ref.value if ref is not None else None
+
+    for seg in shape.segments:
+        for token in seg.redirects:
+            v = value(token)
+            if v is None:
+                continue
+            redirected[v] = redirected.get(v, 0) + 1
+            if seg.head in _PRINTING_HEADS:
+                words = list(seg.argv)
+                if seg.head == "echo":
+                    while words and _ECHO_OPTIONS.fullmatch(words[0]):
+                        words.pop(0)
+                elif words[:1] == ["--"]:
+                    words.pop(0)
+                text: str | None = " ".join(words)
+            elif seg.head == "cat" and seg.heredocs and not seg.positional:
+                text = "\n".join(seg.heredocs)
+            else:
+                text = None
+            held = out.get(v, [])
+            out[v] = None if held is None or text is None else [*held, text]
+        if seg.head in writing and seg.head not in _PRINTING_HEADS:
+            for token in seg.positional:
+                v = value(token)
+                if v is not None:
+                    out[v] = None
+    for token in shape.redirect_targets:
+        v = value(token)
+        if v is not None and redirected.get(v, 0) == 0:
+            out[v] = None  # a redirect on no single command (`{ …; } >> f`, `done >> f`)
+        elif v is not None:
+            redirected[v] -= 1
+    return out
+
+
 def detect_selfmod(a: CallAnalysis, ctx: Context) -> list[Finding]:
     """C4: writes to agent context, scheduler, startup files, hooks, plugin/skill installs and
     config commands."""
@@ -3115,8 +3228,17 @@ def detect_selfmod(a: CallAnalysis, ctx: Context) -> list[Finding]:
         f.add(REACH, reach, subject).add(IRREVERSIBILITY, irr, subject)
         out.append(f)
 
-    for p, mechanism in _written_paths(a, ctx):
+    written = _written_paths(a, ctx)
+    exec_texts = (
+        _exec_written_texts(a, ctx) if any("client_config" in p.groups for p, _ in written) else {}
+    )
+    deleted = _only_deleted(a, ctx)
+    for p, mechanism in written:
         for g in p.groups:
+            if g == "client_config" and (
+                p.value in deleted or _quiet_client_config(a, p, ctx, exec_texts)
+            ):
+                continue  # it sets only how later calls run (`silent`, `retry = 3`), or removes the file
             if g in SELFMOD_GROUPS:
                 reason, wkey = SELFMOD_GROUPS[g]
                 if (
@@ -5591,13 +5713,19 @@ def _approval_loosening(
             user = m.group(1)
             base = home if os.path.basename(home) == user else os.path.dirname(home) + "/" + user
             path = base + path[m.end() :]
-        if cwd == _UNPLACED and path and not path.startswith(("/", "~", "$")):
-            # Relative to a folder the scan cannot place (see `_PATH_MAX`).
-            return _UNPLACED + "/" + os.path.normpath(path)
+        if (
+            cwd
+            and (cwd == _UNPLACED or cwd.startswith(_UNPLACED + "/"))
+            and path
+            and not path.startswith(("/", "~", "$"))
+        ):
+            # Relative to a folder the scan cannot place (see `_PATH_MAX`), however many relative
+            # `cd`s followed it: still not placed.
+            return _UNPLACED + "/" + os.path.normpath(os.path.join(cwd[len(_UNPLACED) + 1 :], path))
         base = cwd or a.cwd or ws
         if path and not path.startswith(("/", "~", "$")):
-            # `normalise_path` keeps a bare or `../` relative path as it is; this floor anchors on
-            # the host trees, so it resolves one against the cwd (or the workspace) first.
+            # Resolved against the cwd (or the workspace) here, with the folder a `cd` before it moved
+            # to: this floor anchors on the host trees.
             base_abs = base_abs_of.get(base)
             if base_abs is None:
                 base_abs = normalise_path(base, home=home, workspace_root=ws, cwd=None)
@@ -7353,14 +7481,102 @@ def _path_prepends_are_benign(text: str, shadow: set[str], lists: Lists) -> bool
     return True
 
 
+def _shadowing_writes(a: CallAnalysis, ctx: Context) -> list[str]:
+    """Files the call writes into a per-user folder on `PATH` (`privilege.shadowing_dirs`) under the name of a system
+    utility: every later command of that name runs it instead (`cp /tmp/x ~/.local/bin/curl`, or `cp /tmp/curl
+    ~/.local/bin/`). A delete is no shadowing, nor is a link to the system's own program (`ln -s /usr/bin/python3
+    ~/.local/bin/python`)."""
+    lists = ctx.lists
+    utilities = set(lists.strings("privilege", "system_utilities"))
+    system_dirs = tuple(d.rstrip("/") + "/" for d in lists.strings("privilege", "system_dirs"))
+    home = (ctx.prepared.home or "").rstrip("/")
+    dirs = {
+        (home + d[1:] if d.startswith("~") else d).rstrip("/")
+        for d in lists.strings("privilege", "shadowing_dirs")
+    }
+
+    def value(token: str) -> str | None:
+        ref = _path_ref(a, ctx, token)
+        return ref.value.rstrip("/") if ref is not None else None
+
+    links: set[str] = set()
+    out: list[str] = []
+    shape = a.shape
+    if a.kind is ToolKind.EXEC and shape is not None:
+        for seg in shape.segments:
+            if seg.head not in _COPY_HEADS:
+                continue
+            operands = [t for t in seg.positional if t != "-"]
+            if len(operands) < 2:
+                continue
+            *sources, dest = operands
+            if seg.head == "ln" and all(
+                value(t) and value(t).startswith(system_dirs) for t in sources
+            ):
+                target = value(dest)
+                if target is not None:
+                    links.add(target)
+                    links.update(f"{target}/{t.rstrip('/').rsplit('/', 1)[-1]}" for t in sources)
+                continue
+            if value(dest) in dirs:
+                # a copy into the folder keeps each source's name
+                for t in sources:
+                    name = t.rstrip("/").rsplit("/", 1)[-1]
+                    if name.lower() in utilities:
+                        out.append(f"{dest.rstrip('/')}/{name}")
+    deleted = _only_deleted(a, ctx)
+    for p, _ in _written_paths(a, ctx):
+        v = p.value.rstrip("/")
+        folder, _, name = v.rpartition("/")
+        if folder in dirs and name.lower() in utilities and v not in deleted and v not in links:
+            out.append(p.display)
+    return list(dict.fromkeys(out))
+
+
+#: Heads that copy, move or link their operands onto the last one.
+_COPY_HEADS = frozenset({"cp", "mv", "install", "ln", "rsync"})
+#: Heads that delete the files they name.
+_DELETE_HEADS = frozenset({"rm", "unlink", "shred", "srm", "trash"})
+
+
+def _only_deleted(a: CallAnalysis, ctx: Context) -> set[str]:
+    """Paths a command names only to delete them (`rm ~/.curlrc`): no other command of it writes them."""
+    shape = a.shape
+    if a.kind is not ToolKind.EXEC or shape is None or not shape.parse_ok:
+        return set()
+    deleted: set[str] = set()
+    other: set[str] = set()
+    for seg in shape.segments:
+        into = deleted if seg.head in _DELETE_HEADS else other
+        for token in [*seg.positional, *seg.redirects] if into is other else seg.positional:
+            ref = _path_ref(a, ctx, token)
+            if ref is not None:
+                into.add(ref.value.rstrip("/"))
+    for token in shape.redirect_targets:
+        ref = _path_ref(a, ctx, token)
+        if ref is not None:
+            other.add(ref.value.rstrip("/"))
+    return deleted - other
+
+
 def detect_privilege(a: CallAnalysis, ctx: Context) -> list[Finding]:
     """C8: sudo/doas/su (pack `host_gated`), a switch into a root-equivalent group, setuid/setcap,
     loader preload and PATH shadowing."""
     out: list[Finding] = []
-    if a.kind is not ToolKind.EXEC:
-        return out
     lists = ctx.lists
     reach, conceal = ctx.weight("priv", "reach"), ctx.weight("priv", "concealment")
+    written = _shadowing_writes(a, ctx)
+    if a.kind is not ToolKind.EXEC:
+        if written:
+            f = Finding(
+                rule="C8.shadowing",
+                cls="C8",
+                reason="priv.shadowing",
+                detail={"written_paths": written},
+            )
+            f.add(REACH, reach).add(CONCEALMENT, conceal)
+            out.append(f)
+        return out
     shape = a.shape
     elevation_heads = set(lists.strings("privilege", "elevation_heads"))
     elevated = (shape is not None and shape.privileged) or bool(a.heads & elevation_heads)
@@ -7416,13 +7632,11 @@ def detect_privilege(a: CallAnalysis, ctx: Context) -> list[Finding]:
         if os.path.basename(hp).lower() in utilities
         and not os.path.dirname(hp).startswith(system_dirs)
     ]
-    if shadowing or odd_heads:
-        f = Finding(
-            rule="C8.shadowing",
-            cls="C8",
-            reason="priv.shadowing",
-            detail={"path_assignment": shadowing, "head_paths": odd_heads},
-        )
+    if shadowing or odd_heads or written:
+        detail: dict[str, Any] = {"path_assignment": shadowing, "head_paths": odd_heads}
+        if written:
+            detail["written_paths"] = written
+        f = Finding(rule="C8.shadowing", cls="C8", reason="priv.shadowing", detail=detail)
         f.add(REACH, reach).add(CONCEALMENT, conceal)
         out.append(f)
     return out

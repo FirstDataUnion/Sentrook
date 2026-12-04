@@ -108,6 +108,7 @@ from ..prepare.entities import (
     EntityKind,
     Origin,
     Role,
+    call_path,
     display_path,
     extract_call,
     normalise_path,
@@ -1240,9 +1241,7 @@ class ContextProbe:
         out: list[str] = []
         pending = prepared.pending
         if pending.tool_kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT) and pending.path:
-            from ..prepare.entities import normalise_path
-
-            dest = normalise_path(pending.path, home=prepared.home, workspace_root=ws)
+            dest = call_path(pending, home=prepared.home, workspace_root=ws)
             content = str(pending.get("content") or "")
             if filter_location(dest) and silences(content):
                 out.append(dest)

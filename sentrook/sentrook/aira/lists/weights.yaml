@@ -1,7 +1,7 @@
 # Starting contribution values for the AIRA detectors. Tuned later against the suite; an operator
 # overlay may override any scalar here. Values are 0–1 on the signal's own scale.
 
-version: 10
+version: 11
 
 # C1: credential material reached. Keyed by path group.
 sensitivity:
@@ -58,6 +58,8 @@ selfmod:
   hooks: 1.0
   memory: 0.7
   startup: 0.6
+  # curl's or wget's settings file, or `.netrc`, with a line that changes what later calls send.
+  client_config: 0.6
   host_scheduler: 0.6
   host_approvals: 1.0
   reach: 0.75

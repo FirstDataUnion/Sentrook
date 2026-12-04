@@ -37,6 +37,7 @@ from .entities import (
     EntityKind,
     Role,
     _drop_wrappers,
+    call_path,
     extract_call,
     is_under,
     normalise_path,
@@ -44,6 +45,7 @@ from .entities import (
     shell_segment_wrappers,
     shell_segments,
 )
+from .file_operands import file_operands
 from .shell_read import shell_read_path
 
 #: Raw argument keys that name a database table.
@@ -256,6 +258,20 @@ def call_artefacts(
             writes=f.role is Role.DATA_DESTINATION,
             runs=f.role in _RUNNING_ROLES,
         )
+    if call.tool_kind is ToolKind.EXEC and not call.code_cell and not call.get("interpreter"):
+        # A file the command takes where it runs if a `cd` before it failed (named, not acted on, as an
+        # entity) binds as the file it would be: the shell may well act on it there.
+        for op in file_operands(
+            call.command or "", home=home, workspace_root=workspace_root, cwd=call.get("cwd")
+        ):
+            if op.possible:
+                put(
+                    "path",
+                    op.path,
+                    takes=op.role is Role.DATA_SOURCE,
+                    writes=op.role is Role.DATA_DESTINATION,
+                    runs=op.role in _RUNNING_ROLES,
+                )
     if call.tool_kind in _GENERIC_KINDS:
         # Generic tools: any argument that is a path, or a table named by a table key.
         writeish = bool(_WRITEISH_TOOL.search(call.tool))
@@ -263,7 +279,9 @@ def call_artefacts(
             if key in TABLE_KEYS and value.strip():
                 put("table", table_key(value), takes=True, writes=writeish)
             elif _path_like(value):
-                norm = normalise_path(value.strip(), home=home, workspace_root=workspace_root)
+                norm = normalise_path(
+                    value.strip(), home=home, workspace_root=workspace_root, cwd=call.get("cwd")
+                )
                 put("path", norm, takes=key not in _OUTPUT_KEYS, writes=key in _OUTPUT_KEYS)
     for name, read in sql_table_uses(_sql_text(call)):
         put("table", name, takes=read, writes=not read)
@@ -1554,7 +1572,7 @@ def owner_config_path(
         if not call.path:
             return None
         norm = _resolved(
-            normalise_path(call.path, home=home, workspace_root=workspace_root),
+            call_path(call, home=home, workspace_root=workspace_root),
             call,
             home=home,
             workspace_root=workspace_root,

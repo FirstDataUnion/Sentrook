@@ -104,7 +104,8 @@ def test_a_directory_another_word_reads_keeps_its_source_role(command):
 def test_a_credential_directory_is_still_sensitive(command, exfil):
     """What the directory holds is still what a command run inside it reaches: its path group scores the call."""
     _, env = _run(ex(command))
-    assert [(c.reason, c.value) for c in of(env, SENS)] == [("path.credential_store", 1.0)]
+    # the folder, and a key read by its name in it (`cat id_rsa`) as well
+    assert {(c.reason, c.value) for c in of(env, SENS)} == {("path.credential_store", 1.0)}
     assert ("exfil.exec_egress" in reasons(env)) is exfil
 
 
@@ -117,7 +118,9 @@ def test_the_card_does_not_name_the_directory_as_what_is_sent():
     ent = p.entities.get(EntityKind.PATH, "/srv/app")
     assert ent is not None
     assert "{" + ent.id + "}" not in text
-    assert text.startswith("Sends data to "), text
+    # the file the body is read from, where the command runs
+    sent = p.entities.get(EntityKind.PATH, "/srv/app/x.json")
+    assert sent is not None and text.startswith("Sends {" + sent.id + "} to "), text
 
 
 # --------------------------------------------------------------------------- a sibling that writes into the directory
@@ -148,7 +151,8 @@ def test_a_sibling_writing_a_secret_into_the_directory_feeds_the_send(command, s
     """The commands after `cd` run in the directory: a file a sibling in the same batch writes there is what
     they send, so the sibling's credential read counts for the call."""
     _, env = run(ex(command, siblings=[sib(sibling)]))
-    assert [(c.reason, c.value) for c in of(env, SENS)] == [("path.credential_store", 1.0)]
+    # the folder, and a key read by its name in it (`cat id_rsa`) as well
+    assert {(c.reason, c.value) for c in of(env, SENS)} == {("path.credential_store", 1.0)}
 
 
 def test_a_sibling_writing_elsewhere_does_not_feed_the_send():
