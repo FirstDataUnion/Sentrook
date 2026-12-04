@@ -137,7 +137,8 @@ export function usedBefore(stateDir: string, opts: { trafficLog?: string | null 
   if (kept && (kept.applied_at || kept.last_apply)) return true;
   const notify = readJson(path.join(stateDir, "notify.json"));
   if (notify?.target) return true;
-  if (opts.trafficLog && existsSync(opts.trafficLog)) {
+  if (opts.trafficLog) {
+    // opened directly, not checked first: a missing or unreadable log says nothing
     try {
       const fd = openSync(opts.trafficLog, "r");
       try {
@@ -193,7 +194,8 @@ const started = (now: Date, ends: Date): Marker => ({
 export function begin(stateDir: string, now: Date, opts: { observe?: boolean; trafficLog?: string | null } = {}): Date | null {
   const file = path.join(stateDir, FILE);
   const ends = new Date(now.getTime() + WINDOW_MS);
-  if (existsSync(file)) {
+  // A marker that is there already: only a new install waiting out observe mode can still start.
+  const claimWaiting = (): Date | null => {
     if (opts.observe || load(stateDir)?.waiting !== "observe") return null;
     const claimed = update(stateDir, (m) => {
       if (m.waiting !== "observe" || m.started_at) return false;
@@ -202,7 +204,8 @@ export function begin(stateDir: string, now: Date, opts: { observe?: boolean; tr
       return true;
     });
     return claimed ? addEntry(stateDir, now, ends) : null;
-  }
+  };
+  if (load(stateDir) !== null) return claimWaiting();
   const earlier = usedBefore(stateDir, opts);
   const marker: Marker = earlier
     ? { version: 1, skipped: "used_before" }
@@ -212,8 +215,9 @@ export function begin(stateDir: string, now: Date, opts: { observe?: boolean; tr
   let fd: number;
   try {
     fd = openSync(file, "wx", 0o600);
-  } catch {
-    return null;
+  } catch (err) {
+    // there already (another process, or one this process could not read): it decides, not this scan
+    return (err as NodeJS.ErrnoException)?.code === "EEXIST" ? claimWaiting() : null;
   }
   try {
     writeSync(fd, JSON.stringify(marker));
