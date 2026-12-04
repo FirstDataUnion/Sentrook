@@ -132,8 +132,9 @@ background runs and Hermes's own skill and memory saves are as without it. It wo
 so `/sentrook snooze status` and `/sentrook status` show it and `/sentrook snooze off` ends it at once.
 
 It ends early once setup is complete: signed in, not in observe mode, a [notice target](#where-notices-go) set, and
-approval prompts known to reach you on every platform that is on. A platform Sentrook cannot check keeps it to its
-hour. The agent's replies to you carry one line from Sentrook when it starts and when it ends: in your own direct
+approval prompts known to reach you on every chat platform that is on. A chat platform Sentrook cannot check (Feishu
+before its card callback is set up included) keeps it to its hour; webhooks, the API server and unattended runs, where
+nobody answers prompts, do not count unless you listed them as attended. The agent's replies to you carry one line from Sentrook when it starts and when it ends: in your own direct
 message, how long it lasts and how to end it, then what is still missing for that platform; in a group chat or server
 channel, only that Sentrook is connected or that setup mode ended, and the details follow in your direct message.
 

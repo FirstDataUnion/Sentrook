@@ -1256,6 +1256,12 @@ test("setup window: complete reads the setup report's own checks", () => {
   assert.equal(setupWindow.complete(ok), true);
   assert.equal(setupWindow.complete({ ...ok, approval_routes: [{ ok: true }] }), true);
   assert.equal(setupWindow.complete({ ...ok, approval_routes: [{ ok: null }] }), false, "an app Sentrook cannot check keeps the window to its hour");
+  // a route where nobody is expected to approve is left out; every other must be known to work
+  const nobody = { app: "webhook", ok: null };
+  const skip = (app: string) => app === "webhook";
+  assert.equal(setupWindow.complete({ ...ok, approval_routes: [nobody, { app: "telegram", ok: true }] }, skip), true);
+  assert.equal(setupWindow.complete({ ...ok, approval_routes: [nobody, { app: "matrix", ok: null }] }, skip), false);
+  assert.equal(setupWindow.complete({ ...ok, approval_routes: [nobody] }), false, "without the rule, an unknown route holds it");
   assert.equal(setupWindow.complete({ ...ok, approval_routes: [{ ok: false }] }), false);
   assert.equal(setupWindow.complete({ ...ok, approval_routes: null }), false);
   assert.equal(setupWindow.complete({ ...ok, notice: { target: null } }), false);

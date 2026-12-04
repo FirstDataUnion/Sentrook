@@ -610,7 +610,11 @@ def _check_setup_done(
         if setup_window.until(_state(cfg)[0].load_snooze(), now) is None:
             return
         known = state if state is not None else _report_state(cfg, env, now)
-        if setup_window.complete(known) and setup_window.end(cfg.state_dir, now):
+        attended = owner_settings.attended_of(cfg)
+        done = setup_window.complete(
+            known, no_approver=lambda app: setup_report.nobody_approves(app, attended)
+        )
+        if done and setup_window.end(cfg.state_dir, now):
             logger.info("sentrook setup is complete: setup mode ended")
             known["setup_window"] = None
     except Exception as exc:  # noqa: BLE001

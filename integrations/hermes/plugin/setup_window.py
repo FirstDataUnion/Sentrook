@@ -250,9 +250,11 @@ def phase(m: dict[str, Any] | None, data: dict[str, Any] | None, now: datetime) 
     return "unknown" if ends is not None and now < ends else "expired"
 
 
-def complete(s: dict[str, Any]) -> bool:
+def complete(s: dict[str, Any], no_approver: Callable[[str], bool] = lambda app: False) -> bool:
     """Setup is complete: signed in with valid scan settings, not in observe mode, a notice target set, and approval
-    prompts known to reach the owner on every platform on (one Sentrook cannot check keeps the window to its hour)."""
+    prompts known to reach the owner on every chat platform on (one Sentrook cannot check, Feishu before its card
+    callback included, keeps the window to its hour). `no_approver`: a platform where nobody is expected to approve
+    (`setup_report.nobody_approves`: webhooks, the API server, unattended runs), whose route is left out."""
     routes = s.get("approval_routes")
     return (
         bool(s.get("scan_ok"))
@@ -260,7 +262,7 @@ def complete(s: dict[str, Any]) -> bool:
         and s.get("mode") != "observe"
         and bool((s.get("notice") or {}).get("target"))
         and isinstance(routes, list)
-        and all(r.get("ok") is True for r in routes)
+        and all(r.get("ok") is True or no_approver(str(r.get("app") or "")) for r in routes)
     )
 
 

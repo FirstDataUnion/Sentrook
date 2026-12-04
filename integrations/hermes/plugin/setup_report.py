@@ -106,6 +106,17 @@ def days_of(args: Any) -> int:
 
 # ---- approval cards in chat apps ----------------------------------------------------------------------------------
 
+
+def nobody_approves(
+    platform: str, attended_platforms: frozenset[str] | set[str] = frozenset()
+) -> bool:
+    """Nobody is expected to answer an approval prompt on this platform: the API server, webhooks and unattended runs,
+    unless the owner listed it as attended. A review there is held for the owner instead."""
+    return (
+        platform in NON_CHAT_PLATFORMS or platform in UNATTENDED_PLATFORMS
+    ) and platform not in attended_platforms
+
+
 _BUTTONS = (
     "Hermes shows the approval buttons in the chat itself; nothing to set up. Only accounts on the platform's "
     "allowed users can press them."
@@ -122,6 +133,7 @@ def approval_routes(
     tell. `ok` as in the OpenClaw report: never false here, since no Hermes setting turns the buttons off."""
     out: list[dict[str, Any]] = []
     for p in sorted({str(c) for c in connected if c}):
+        nobody = nobody_approves(p, attended_platforms)
         if p == "feishu":
             out.append(
                 {
@@ -130,7 +142,7 @@ def approval_routes(
                     "text": "the app needs its card callback set up first (Hermes's Feishu guide).",
                 }
             )
-        elif (p in NON_CHAT_PLATFORMS or p in UNATTENDED_PLATFORMS) and p not in attended_platforms:
+        elif nobody:
             out.append(
                 {
                     "app": p,

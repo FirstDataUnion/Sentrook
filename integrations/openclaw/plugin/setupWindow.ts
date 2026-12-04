@@ -256,21 +256,23 @@ export interface SetupState {
   credentials_missing: string[];
   mode: string;
   notice: { target: string | null };
-  approval_routes?: Array<{ ok: boolean | null }> | null;
+  approval_routes?: Array<{ app?: string; ok: boolean | null }> | null;
 }
 
 /**
  * Setup is complete: signed in with valid scan settings, not in observe mode, a notice target set, and approval cards
  * known to reach the owner in every chat app on (one Sentrook cannot check keeps the window to its hour).
+ * `noApprover`: a route where nobody is expected to approve, left out. OpenClaw's report lists chat apps only, so
+ * the plugin passes none; the Hermes plugin leaves out its webhooks, API server and unattended runs.
  */
-export function complete(s: SetupState): boolean {
+export function complete(s: SetupState, noApprover: (app: string) => boolean = () => false): boolean {
   return (
     s.scan_ok &&
     s.credentials_missing.length === 0 &&
     s.mode !== "observe" &&
     !!s.notice.target &&
     Array.isArray(s.approval_routes) &&
-    s.approval_routes.every((r) => r.ok === true)
+    s.approval_routes.every((r) => r.ok === true || noApprover(String(r.app ?? "")))
   );
 }
 

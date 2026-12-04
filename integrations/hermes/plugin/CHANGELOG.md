@@ -13,7 +13,8 @@ since the version the catalog pins.
   you were already asked about with a snooze's warning, anyone else's messages, email, SMS, IRC and ntfy, cron jobs,
   sub-agents, webhooks, background runs and Hermes's own saves are unchanged. It ends after the hour, with
   `/sentrook snooze off`, or as soon as setup is complete (signed in, not in observe mode, a notice target set,
-  approval prompts known to reach you on every platform that is on). The agent's replies to you carry one line from
+  approval prompts known to reach you on every chat platform that is on; webhooks, the API server and unattended runs
+  do not count). The agent's replies to you carry one line from
   Sentrook when it starts and when it ends: in your direct message what it does, until when and what is still
   missing; in a group or channel only that Sentrook is connected or that setup mode ended, with the details following
   in your direct message. `/sentrook status`, `/sentrook snooze status` and the setup report show it. It comes once

@@ -1071,6 +1071,8 @@ import types  # noqa: E402
 
 from plugin import setup_window  # noqa: E402
 
+REAL_APPROVAL_ROUTES = plugin._approval_routes
+
 
 @pytest.fixture
 def win(scripted, monkeypatch):
@@ -1469,6 +1471,42 @@ def test_setup_window_turned_off_by_the_owner_gets_no_end_line(win):
     assert reply_to(win) == "Done."
 
 
+@pytest.mark.parametrize(
+    ("connected", "attended", "ends"),
+    [
+        # nobody is expected to approve on webhooks, the API server, cron or sub-agents: they hold nothing open
+        (["telegram", "webhook", "api_server"], [], True),
+        (["discord", "cron", "subagent"], [], True),
+        # every chat platform must be known to reach the owner
+        (["telegram", "feishu"], [], False),
+        (["telegram", "somechat"], [], False),
+        # a platform the owner says they attend is a chat like any other: it reaches them or holds the window
+        (["telegram", "api_server"], ["api_server"], True),
+    ],
+)
+def test_setup_window_complete_leaves_out_platforms_where_nobody_approves(
+    win, monkeypatch, connected, attended, ends
+):
+    monkeypatch.setattr(plugin.hold, "connected_platforms_or_none", lambda: list(connected))
+    monkeypatch.setattr(plugin, "_approval_routes", REAL_APPROVAL_ROUTES)
+    for p in attended:
+        slash(win, f"attended add {p} --confirm")
+    turn(win)
+    call(win, "ls")
+    win.facts.update({"platform": "telegram", "chat_id": "4242"})
+    src = types.SimpleNamespace(
+        platform=types.SimpleNamespace(value="telegram"),
+        chat_id="4242",
+        thread_id=None,
+        chat_type="dm",
+        user_id="u1",
+    )
+    win.ctx.commands["sentrook"]["handler"](
+        "notify here", session_id="S1", platform="telegram", source=src
+    )
+    assert (setup_window.until(stored(win), datetime.now(UTC)) is None) is ends
+
+
 def test_setup_window_complete_reads_the_reports_own_checks():
     ok = {
         "scan_ok": True,
@@ -1481,6 +1519,17 @@ def test_setup_window_complete_reads_the_reports_own_checks():
     assert setup_window.complete({**ok, "approval_routes": [{"ok": True}]})
     # a chat app Sentrook cannot check keeps the window to its hour
     assert not setup_window.complete({**ok, "approval_routes": [{"ok": None}]})
+    # a route where nobody is expected to approve is left out; every other must be known to work
+    nobody = {"app": "webhook", "ok": None}
+    assert setup_window.complete(
+        {**ok, "approval_routes": [nobody, {"app": "telegram", "ok": True}]},
+        no_approver=lambda app: app == "webhook",
+    )
+    assert not setup_window.complete(
+        {**ok, "approval_routes": [nobody, {"app": "feishu", "ok": None}]},
+        no_approver=lambda app: app == "webhook",
+    )
+    assert not setup_window.complete({**ok, "approval_routes": [nobody]})
     assert not setup_window.complete({**ok, "approval_routes": [{"ok": False}]})
     assert not setup_window.complete({**ok, "approval_routes": None})
     assert not setup_window.complete({**ok, "notice": {"target": None}})
