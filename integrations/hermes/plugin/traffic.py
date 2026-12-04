@@ -1,5 +1,6 @@
 """Local traffic log: one JSON line per scan (the redacted PlanIR as sent and the response or failure)
-and one per review resolution, joined by `request_id`. Nothing here is sent anywhere by the plugin.
+and one per review resolution, joined by `request_id`. The log itself is never sent. Each record is also shown
+to `on_record` (feedback mode's counter, `feedback.py`), whether or not the log is kept.
 Created 0600 and rotated to `<path>.1` past `max_bytes`. A write cut off mid-line (a crash, a full disk)
 leaves the file without a final newline; the next record then starts with one, so it lands on its own line.
 
@@ -47,17 +48,24 @@ class TrafficLog:
         max_bytes: int,
         enabled: bool,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        on_record: Callable[[dict[str, Any], datetime], None] | None = None,
     ) -> None:
         self.path = Path(path)
         self.max_bytes = max_bytes
         self.enabled = enabled
         self._now = now
         self._lock = threading.Lock()
+        self._on_record = on_record
 
     def write(self, record: dict[str, Any]) -> None:
+        now = self._now()
+        if self._on_record is not None:
+            try:
+                self._on_record(record, now)
+            except Exception as exc:  # noqa: BLE001 - counting must never stop the log or the scan
+                logger.warning("feedback count failed: %s", exc)
         if not self.enabled:
             return
-        now = self._now()
         line = json.dumps(
             {"ts": now.isoformat(timespec="milliseconds"), **record},
             ensure_ascii=False,

@@ -76,8 +76,9 @@ test("the guide lists every OpenClaw command", () => {
 test("the rules forbid every owner command that changes what Sentrook allows", () => {
   for (const rel of Object.values(FILES)) {
     const text = read(rel);
-    // every owner command but the ones that only show something, the revoke under passes and the apply under setup
-    const shows = new Set(["history", "why", "report", "grants", "passes", "setup"]);
+    // every owner command but the ones that only show something, the revoke under passes, the apply under setup and
+    // the changes under feedback
+    const shows = new Set(["history", "why", "report", "grants", "passes", "setup", "feedback"]);
     for (const verb of Object.keys(OWNER_SUBCOMMANDS).filter((v) => !shows.has(v))) {
       // a command that lists too is forbidden by its changes (`/sentrook-trust-chat add`)
       const forbidden = text.includes(`\`/sentrook-${verb}\``) || text.includes(`\`/sentrook-${verb} add\``);
@@ -85,6 +86,9 @@ test("the rules forbid every owner command that changes what Sentrook allows", (
     }
     assert.ok(text.includes("`/sentrook-passes revoke`"), `${rel} forbids /sentrook-passes revoke`);
     assert.ok(text.includes("`/sentrook-setup apply`"), `${rel} forbids /sentrook-setup apply`);
+    for (const v of ["on", "off", "forget"]) {
+      assert.ok(text.includes(`\`/sentrook-feedback ${v}\``), `${rel} forbids /sentrook-feedback ${v}`);
+    }
   }
 });
 

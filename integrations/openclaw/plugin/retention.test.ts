@@ -78,20 +78,25 @@ test("an unreadable grants file is left as it is", () => {
   assert.equal(readFileSync(path.join(dir, "grants.json"), "utf8"), "{not json");
 });
 
-test("a write prunes at most once an hour per process; the session it writes stays", () => {
+test("a write prunes at most once an hour per process; the session it writes stays", (t) => {
+  // A write reads the clock itself: hold it still, so the hour counts from a known time however slow the run.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const now = Date.now();
   const dir = stateDir();
   const store = new Store(dir);
-  const now = Date.now();
   plant(path.join(dir, "runs", "old-1.json"), 8 * 24, now);
   store.saveSession("S1", store.loadSession("S1"), 10);
   assert.equal(existsSync(path.join(dir, "runs", "old-1.json")), false);
   assert.equal(existsSync(path.join(dir, "sessions", "S1.json")), true);
   plant(path.join(dir, "assistant", "old-2.json"), 8 * 24, now);
+  t.mock.timers.tick(PRUNE_EVERY_MS - 1);
   store.mergeRun("r1", { trigger: "x" });
   assert.equal(existsSync(path.join(dir, "assistant", "old-2.json")), true, "within the hour: not pruned again");
-  store.prune(now + PRUNE_EVERY_MS + 1);
-  assert.equal(existsSync(path.join(dir, "assistant", "old-2.json")), false);
+  t.mock.timers.tick(2);
+  store.mergeRun("r2", { trigger: "x" });
+  assert.equal(existsSync(path.join(dir, "assistant", "old-2.json")), false, "an hour on: the next write prunes");
   assert.equal(existsSync(path.join(dir, "runs", "r1.json")), true);
+  assert.equal(existsSync(path.join(dir, "runs", "r2.json")), true);
 });
 
 test("a clock that steps back does not hold the next prune back", () => {

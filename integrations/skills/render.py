@@ -129,6 +129,13 @@ SUMMARIES: dict[str, tuple[str, str]] = {
         "grants Sentrook suggested on reviews the owner approved), each described by Sentrook; the owner sets them "
         "with `apply` and the code the list ends with",
     ),
+    "feedback": (
+        "[show|on|off|forget]",
+        "feedback mode: once a day the plugin sends usage counts (which checks fired and how the owner answered, "
+        "never requests, arguments, messages, names or file content); `show` prints the next upload exactly as it "
+        "will be sent; `off` stops counting and sending; `forget` deletes the local counts and what the server holds "
+        "for this install",
+    ),
 }
 
 HOSTS: dict[str, dict] = {
@@ -158,6 +165,7 @@ HOSTS: dict[str, dict] = {
             "trust-user",
             "me",
             "setup",
+            "feedback",
         ),
         #: Where a command's arguments or summary differ from the shared `SUMMARIES` on this host.
         "summaries": {
@@ -198,6 +206,9 @@ HOSTS: dict[str, dict] = {
             "me add",
             "me remove",
             "setup apply",
+            "feedback on",
+            "feedback off",
+            "feedback forget",
         ),
         "values": {
             "host": "Hermes",
@@ -326,6 +337,7 @@ HOSTS: dict[str, dict] = {
             "trust-user",
             "me",
             "setup",
+            "feedback",
         ),
         "open": ("status", "help"),
         "owner_spelling": "/sentrook-{}",
@@ -347,6 +359,9 @@ HOSTS: dict[str, dict] = {
             "me add",
             "me remove",
             "setup apply",
+            "feedback on",
+            "feedback off",
+            "feedback forget",
         ),
         "values": {
             "host": "OpenClaw",

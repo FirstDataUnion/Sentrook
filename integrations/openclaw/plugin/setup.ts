@@ -1059,7 +1059,14 @@ export interface Sources {
 }
 
 /** Builds the screen, keeps its items with a new code (`setup.json`), and returns its text. */
-export function showScreen(cfg: PluginConfig, now: Date, cmd: Cmd, src: Sources, beforeWrite: () => void): string {
+export function showScreen(
+  cfg: PluginConfig,
+  now: Date,
+  cmd: Cmd,
+  src: Sources,
+  beforeWrite: () => void,
+  record: RecordFn = () => {},
+): string {
   const data = grants.load(cfg.stateDir);
   if (data === null) return `The grants file ${path.join(cfg.stateDir, "grants.json")} could not be read; fix or remove it first.`;
   const ev = readEvidence(cfg.trafficLog.enabled ? cfg.trafficLog.path : null, cfg.reviewAt, now);
@@ -1090,6 +1097,9 @@ export function showScreen(cfg: PluginConfig, now: Date, cmd: Cmd, src: Sources,
       ...(last ? { last_apply: last } : {}),
     });
   });
+  // Counts only, for feedback mode's setup funnel: items Sentrook suggested, and items the agent proposed.
+  const agent = items.filter((i) => i.proposals.length > 0).length;
+  record({ kind: "setup", op: "open", items_sentrook: items.length - agent, items_agent: agent });
   return render(items, [...before, ...notes], ev, code, cmd);
 }
 
@@ -1536,7 +1546,7 @@ export function run(
   const space = trimmed.search(/\s/);
   const verb = (space < 0 ? trimmed : trimmed.slice(0, space)).toLowerCase();
   const more = space < 0 ? "" : trimmed.slice(space + 1);
-  if (!verb) return showScreen(cfg, now, cmd, src, beforeWrite);
+  if (!verb) return showScreen(cfg, now, cmd, src, beforeWrite, record);
   if (verb === "apply") return apply(cfg, more, by, now, cmd, record, beforeWrite, src.hostVersion);
   if (verb === "discard") return discard(cfg, more, by, now, cmd, record, beforeWrite);
   return usage(cmd);
