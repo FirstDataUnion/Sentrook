@@ -18,6 +18,7 @@ import math
 import os
 import re
 import secrets
+import shutil
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -38,6 +39,13 @@ KEEP_DAYS = 7
 UPLOAD_EVERY = timedelta(hours=24)
 PROFILE_EVERY = timedelta(days=7)
 UPLOAD_TIMEOUT_S = 15.0
+CASE_UPLOAD_FORMAT = "sentrook-feedback-case/1"
+#: A check shown on the send screen waits this long for `report send`.
+CASE_KEEP = timedelta(days=7)
+#: The server takes bodies up to 64 KB; the check itself must leave room for the rest.
+MAX_CASE_BYTES = 60 * 1024
+_CASE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}", re.ASCII)
+_CASE_CODE = re.compile(r"[0-9a-f]{8}", re.ASCII)
 #: Scan round-trip buckets (ms); the last stands for anything slower than the one before it.
 LATENCY_BOUNDS = [50, 100, 250, 500, 1000, 2500, 5000, 10000, 20000, 30000, 60000]
 
@@ -717,7 +725,7 @@ class Feedback:
         return v if isinstance(v, dict) else {}
 
     def _write(self, path: Path, value: Any) -> None:
-        self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         tmp = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -941,7 +949,11 @@ class Feedback:
     def forget(self) -> str:
         """Empties the outbox, drops the install id, and asks the server to delete that id's records."""
 
+        had_checks = False
+
         def fn(inst: Rec, _box: Rec) -> tuple[str | None, bool, bool]:
+            nonlocal had_checks
+            had_checks = any(self._cases_dir.glob("*.json")) if self._cases_dir.is_dir() else False
             iid = inst["install_id"]
             if iid and iid not in inst["forget"]:
                 inst["forget"].append(iid)
@@ -950,6 +962,7 @@ class Feedback:
             # A name lookup in flight sees the new generation and drops its answers.
             inst["generation"] = inst["generation"] + 1
             self._outbox_file.unlink(missing_ok=True)
+            shutil.rmtree(self._cases_dir, ignore_errors=True)
             return iid, True, False
 
         old = self._change(fn)
@@ -959,6 +972,8 @@ class Feedback:
             self._names_file.unlink(missing_ok=True)
         left = self._send_forgets()
         if not old and not left:
+            if had_checks:
+                return "Deleted the checks waiting to be sent. Nothing else was stored for this install."
             return "Nothing was stored for this install. The local outbox is empty."
         if left:
             return (
@@ -969,6 +984,88 @@ class Feedback:
             "Deleted the local outbox and what our server held for this install. A new install id is "
             "made at the next upload."
         )
+
+    # ---- checks the owner sends (`/sentrook report`) ----------------------------------------------------------
+
+    @property
+    def _cases_dir(self) -> Path:
+        return self.dir / "cases"
+
+    def hold_case(self, text: str, now: datetime | None = None) -> str:
+        """Keeps a check shown on the send screen for `report send <code>`; the code is its hash's start, so the
+        bytes sent are the bytes shown."""
+        now = now or self._now()
+        code = hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
+        self._purge_cases(now)
+        self._write(self._cases_dir / f"{code}.json", {"case": text, "at": _iso(now)})
+        return code
+
+    def held_case(self, code: str, now: datetime | None = None) -> str | None:
+        if not _CASE_CODE.fullmatch(code):
+            return None
+        now = now or self._now()
+        self._purge_cases(now)
+        raw = self._read(self._cases_dir / f"{code}.json")
+        text = raw.get("case")
+        if (
+            not isinstance(text, str)
+            or hashlib.sha256(text.encode("utf-8")).hexdigest()[:8] != code
+        ):
+            return None
+        return text
+
+    def release_case(self, code: str) -> None:
+        if _CASE_CODE.fullmatch(code):
+            (self._cases_dir / f"{code}.json").unlink(missing_ok=True)
+
+    def _purge_cases(self, now: datetime) -> None:
+        try:
+            files = list(self._cases_dir.glob("*.json"))
+        except OSError:
+            return
+        for f in files:
+            at = _parse_time(self._read(f).get("at"))
+            if at is None or not timedelta(0) <= now - at < CASE_KEEP:
+                f.unlink(missing_ok=True)
+        # A write cut short leaves its temporary file; it holds a check too.
+        for f in self._cases_dir.glob("*.tmp"):
+            try:
+                if now.timestamp() - f.stat().st_mtime >= CASE_KEEP.total_seconds():
+                    f.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def send_case(self, text: str, now: datetime, notice_version: str) -> tuple[str | None, str]:
+        """Uploads one check the owner agreed to send: (the server's case id, or "" when it gave none, "") or
+        (None, why). Works with feedback off too: the owner asked for this one."""
+        if len(text.encode("utf-8")) > MAX_CASE_BYTES:
+            return None, "too_large"
+
+        def fn(inst: Rec, _box: Rec) -> tuple[str, bool, bool]:
+            if inst["install_id"] is None:
+                inst["install_id"] = new_install_id()
+                return inst["install_id"], True, False
+            return inst["install_id"], False, False
+
+        iid = self._change(fn)
+        status, raw = self._request(
+            "cases",
+            {
+                "format": CASE_UPLOAD_FORMAT,
+                "install_id": iid,
+                "consent": {"at": _iso(now), "notice_version": notice_version},
+                "case": text,
+            },
+        )
+        if not 200 <= status < 300:
+            return (
+                None,
+                "the service could not be reached"
+                if status == 0
+                else f"the service answered {status}",
+            )
+        cid = _obj(raw).get("case_id")
+        return (cid if isinstance(cid, str) and _CASE_ID.fullmatch(cid) else ""), ""
 
     def _request(self, path_part: str, payload: Rec) -> tuple[int, Any]:
         """(status, parsed body); (0, None) when nothing could be sent."""
@@ -1018,6 +1115,9 @@ class Feedback:
         threading.Thread(target=self.upload, name="sentrook-feedback", daemon=True).start()
 
     def _upload(self, now: datetime) -> None:
+        # Checks shown and never sent go after 7 days even if `report` is not run again.
+        self._purge_cases(now)
+
         def due(inst: Rec, box: Rec) -> tuple[Rec | None, bool, bool]:
             last = _parse_time(inst["last_attempt"])
             if last is not None and now - last < UPLOAD_EVERY and now >= last:

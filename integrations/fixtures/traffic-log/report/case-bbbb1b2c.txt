@@ -1,0 +1,29 @@
+{
+  "call": {
+    "arguments": {
+      "url": "https://docs.example.org/PLANIR-BODY-MARKER"
+    },
+    "tool": "web_fetch"
+  },
+  "day": "2026-11-20",
+  "format": "sentrook-case/1",
+  "grants": [],
+  "history": [],
+  "host": {
+    "os": "macos",
+    "platform": "openclaw",
+    "platform_version": "2026.11.3",
+    "plugin_version": "2.0.0-beta.13"
+  },
+  "inputs": [],
+  "removed": [],
+  "scan": {
+    "decision": "allowed_on_error",
+    "failure": {
+      "kind": "http",
+      "status": 503
+    },
+    "mode": "observe",
+    "reasons": []
+  }
+}

@@ -131,7 +131,71 @@ Base URL: the scan URL's origin + `/feedback/v1`. Every request carries the scan
   "library": "<library version>", "entries": {"3af": [{"h": "<16 hex>", "nameable": true}], "0b1": []}}`; when the
   request's prefixes have another length, `entries` is empty and the plugin asks again with `prefix_hex`. The server
   keeps no record of a lookup: no prefix, install or token is stored or logged.
-- `POST /feedback/v1/cases` → 201: one check the owner chose to send (see `/sentrook report`).
+- `POST /feedback/v1/cases` → 201: one check the owner chose to send (see [Sending a check](#sending-a-check)).
 
 Bodies are canonical JSON: keys sorted at every level, no spaces, rows sorted by their canonical text, UTF-8. Both
 plugins produce byte-identical bodies from the same events (`integrations/fixtures/feedback/`).
+
+## Sending a check
+
+`/sentrook report <id|last>` (OpenClaw: `/sentrook-report`) is the only way to send Sentrook a scan it got wrong. It
+reads the scan from the local traffic log (so it needs the log on), builds a check from it, strips it on the owner's
+machine, and shows it exactly as it would be sent, with the consent text and a code. Nothing is sent until the owner
+runs `/sentrook report send <code>`. Only the owner runs either command; the agent never runs `report send`. The
+dashboards show only the `/sentrook report <id>` command: they never hold a check.
+
+### The check (`sentrook-case/1`)
+
+JSON, keys sorted, two-space indent, UTF-8. Both plugins give byte-identical text for the same scan
+(`integrations/fixtures/feedback/strip/`, and `integrations/fixtures/traffic-log/report/case-*.txt`).
+
+- Fields kept: `format`, `day` (UTC date), `host` (platform, its version, plugin version, OS), `scan` (mode, verdict,
+  decision, the owner's answer, risk, tiers, reasons with their codes, entities with kind and display, failure kind
+  and status, scanner versions), `request` (text and the agent's prior message), `call` (tool, kinds, provider,
+  arguments, batch, the agent's narration), `trigger` (kind, sender), `session` (agent role, step), `history` (last
+  10: tool, decision, risk, arguments), `inputs` (last 20: kind and tool), `grants` (kind and scope), `self_edit`
+  (kind and store), and `removed`.
+- Numbers keep three decimals at most; whole numbers print without a point; anything not finite or past 2^53 is null.
+- Content is never in a check: input and tool contents, the self-edit conversation, argument values under content
+  keys (bodies, messages, file text, edit text such as `oldText`/`newText`, subjects, captions, prompts, descriptions,
+  comments) and the body of a here-document in any string become `(left out: N characters)` and are listed in
+  `removed` with why `content`. A here-document is `<<NAME`, `<<-NAME`, `<<~NAME`, `<<'NAME'` or `<<\NAME` closed by
+  a line holding only the name; one never closed runs to the end only if its name is a usual one (`EOF`, `END`, `PY`,
+  …), so a shift in code (`1 << n`) is kept.
+- Every string is stripped, and inside arguments every key too, in this order: lone surrogates and text-direction
+  controls become U+FFFD; cut to 20,000 characters; here-document bodies left out; sentences that touch a special
+  category (health, sex life, beliefs, politics, trade union, ethnicity, crime, genetics or biometrics) become
+  `(removed: <topic>)` and are listed in `removed` (a word inside a web address, email address or host name stays; in
+  a file name or path it does not); known recipients, channels and values under person keys (`cc`, `author`, a
+  `name` inside them, the name in `Bob <bob@example.org>`) become `person-A`, `channel-A`, matched in any case (a
+  value with digits, path characters or `..` is never a name, and under `to`, `from`, `owner` and `user` only a
+  capitalised one is, so `main`, `src/a.py` or `json` stay); the home folder and other home paths become `~`; the
+  user name becomes `<user>` (not when it is also a program or role, such as `node` or `hermes`); email addresses, also
+  URL-encoded, become `email-A@<domain>` (the domain stays); handles become `@handle-A`; phone numbers become
+  `phone-A`; runs of capitalised words that look like names become `person-A`; then each string is capped at 1,000
+  characters. The same value gets the same placeholder throughout one check. Keys that strip to the same text get
+  ` (2)`, ` (3)` added. Keys print in code-point order.
+- `--drop <field>` removes more: a dotted path of keys and list indices (`request.text`, `call.arguments.command`,
+  `history.0`). `format` and `removed` cannot be dropped. Each drop is listed in `removed` with why `you`.
+
+Stripping is a best effort that reduces personal details; it does not make the check anonymous. The owner sees the
+exact bytes and agrees to send them as they are.
+
+### Consent, the code and the upload
+
+The send screen shows the consent text (notice version `1.0`) and a code: the first 8 hex characters of the check's
+SHA-256. The check waits in `<state>/feedback/cases/<code>.json` for 7 days, then is deleted. `report send <code>`
+re-checks the hash, so only the bytes shown can be sent, then uploads:
+
+```json
+{"format": "sentrook-feedback-case/1", "install_id": "fi_…",
+ "consent": {"at": "2026-12-04T10:00:00.000Z", "notice_version": "1.0"},
+ "case": "<the check, exactly as shown>"}
+```
+
+`case` is a string, so what the server stores equals what the owner saw, byte for byte. A check over 60 KB is refused
+on the machine. Sending works with usage counts off (the owner asked for this one) and makes an install id if there
+is none. On success the local copy is deleted; on failure it waits for another try. The server keeps a check for up
+to 30 days. `feedback forget` deletes the checks still waiting locally and, on the server, every check sent from the
+install.
+

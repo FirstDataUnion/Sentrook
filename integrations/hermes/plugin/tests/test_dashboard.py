@@ -288,17 +288,10 @@ def test_build_model_adds_the_report_panel_only_when_asked(tmp_path):
     m = dashboard.build_model(cfg, dashboard.query_of({"n": "10"}), report_ref="aaaa1b2c")
     found = report.find(tmp_path / "traffic.jsonl", history.parse_ref("aaaa1b2c"))
     assert m["report"] == report.model(found, dashboard.CMD)
-    assert m["report"]["full_commands"] == [
-        "/sentrook report aaaa1b2c --save",
-        "/sentrook report aaaa1b2c --full",
-    ]
-    assert not any(
-        marker in json.dumps(_without_calls(m))
-        for marker in ("PLANIR-BODY-MARKER", "PRIVATE-PATH-MARKER")
-    )
-    assert m["report"]["summary"] == (REPORT_FIXTURES / "summary-aaaa1b2c.txt").read_text().rstrip(
-        "\n"
-    )
+    assert m["report"] == {
+        "id": "aaaa1b2c-0000-4000-8000-00000000000a",
+        "command": "/sentrook report aaaa1b2c",
+    }
     for ref in ("abcdef12", "last", "../etc"):
         got = dashboard.build_model(cfg, dashboard.query_of({}), report_ref=ref)["report"]
         assert got == {"id": ref, "missing": True}, ref

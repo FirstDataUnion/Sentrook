@@ -11,7 +11,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { withFileLock } from "./store.ts";
@@ -26,6 +26,13 @@ export const KEEP_DAYS = 7;
 export const UPLOAD_EVERY_MS = 24 * 3600 * 1000;
 export const PROFILE_EVERY_MS = 7 * 24 * 3600 * 1000;
 export const UPLOAD_TIMEOUT_MS = 15_000;
+export const CASE_UPLOAD_FORMAT = "sentrook-feedback-case/1";
+/** A check shown on the send screen waits this long for `report send`. */
+export const CASE_KEEP_MS = 7 * 24 * 3600 * 1000;
+/** The server takes bodies up to 64 KB; the check itself must leave room for the rest. */
+export const MAX_CASE_BYTES = 60 * 1024;
+const CASE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const CASE_CODE = /^[0-9a-f]{8}$/;
 /** Scan round-trip buckets (ms); the last stands for anything slower than the one before it. */
 export const LATENCY_BOUNDS = [50, 100, 250, 500, 1000, 2500, 5000, 10000, 20000, 30000, 60000];
 
@@ -654,7 +661,7 @@ export class Feedback {
   }
 
   private write(file: string, value: unknown): void {
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
     writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 });
     renameSync(tmp, file);
@@ -868,7 +875,13 @@ export class Feedback {
 
   /** Empties the outbox, drops the install id, and asks the server to delete its records for that id. */
   async forget(): Promise<string> {
+    let hadChecks = false;
     const old = this.change((inst) => {
+      try {
+        hadChecks = readdirSync(this.casesDir).some((f) => f.endsWith(".json"));
+      } catch {
+        hadChecks = false;
+      }
       const id = inst.install_id;
       if (id && !inst.forget.includes(id)) inst.forget.push(id);
       inst.install_id = null;
@@ -876,16 +889,107 @@ export class Feedback {
       // A name lookup in flight sees the new generation and drops its answers.
       inst.generation += 1;
       rmSync(this.outboxFile, { force: true });
+      rmSync(this.casesDir, { recursive: true, force: true });
       return [id, true, false];
     });
     // Under the names lock, after the generation is raised: a merge that checked the old generation has finished
     // writing, and any later one sees the new generation.
     withFileLock(this.namesFile, () => rmSync(this.namesFile, { force: true }));
     const left = await this.sendForgets();
-    if (!old && !left) return "Nothing was stored for this install. The local outbox is empty.";
+    if (!old && !left) {
+      return hadChecks
+        ? "Deleted the checks waiting to be sent. Nothing else was stored for this install."
+        : "Nothing was stored for this install. The local outbox is empty.";
+    }
     return left
       ? "Deleted the local outbox. The server could not be reached, so the request to delete what it holds for this install will be sent again with the next upload."
       : "Deleted the local outbox and what our server held for this install. A new install id is made at the next upload.";
+  }
+
+  // ---- checks the owner sends (`/sentrook-report`) -----------------------------------------------------------------
+
+  private get casesDir(): string {
+    return path.join(this.dir, "cases");
+  }
+
+  /** Keeps a check shown on the send screen for `report send <code>`; the code is its hash's start, so the bytes sent are the bytes shown. */
+  holdCase(text: string, now: Date = this.now()): string {
+    const code = createHash("sha256").update(text, "utf8").digest("hex").slice(0, 8);
+    this.purgeCases(now);
+    this.write(path.join(this.casesDir, `${code}.json`), { case: text, at: now.toISOString() });
+    return code;
+  }
+
+  heldCase(code: string, now: Date = this.now()): string | null {
+    if (!CASE_CODE.test(code)) return null;
+    this.purgeCases(now);
+    const raw = this.read<Rec>(path.join(this.casesDir, `${code}.json`), {});
+    const text = raw.case;
+    if (typeof text !== "string" || createHash("sha256").update(text, "utf8").digest("hex").slice(0, 8) !== code) return null;
+    return text;
+  }
+
+  releaseCase(code: string): void {
+    if (CASE_CODE.test(code)) rmSync(path.join(this.casesDir, `${code}.json`), { force: true });
+  }
+
+  private purgeCases(now: Date): void {
+    let files: string[];
+    try {
+      files = readdirSync(this.casesDir).filter((f) => f.endsWith(".json"));
+    } catch {
+      return;
+    }
+    for (const f of files) {
+      const file = path.join(this.casesDir, f);
+      const at = Date.parse(String(this.read<Rec>(file, {}).at));
+      const age = now.getTime() - at;
+      if (!Number.isFinite(at) || age < 0 || age >= CASE_KEEP_MS) rmSync(file, { force: true });
+    }
+    // A write cut short leaves its temporary file; it holds a check too.
+    let tmps: string[] = [];
+    try {
+      tmps = readdirSync(this.casesDir).filter((x) => x.endsWith(".tmp"));
+    } catch {
+      // A forget removed the folder meanwhile.
+    }
+    for (const f of tmps) {
+      const file = path.join(this.casesDir, f);
+      try {
+        if (now.getTime() - statSync(file).mtimeMs >= CASE_KEEP_MS) rmSync(file, { force: true });
+      } catch {
+        // Gone already.
+      }
+    }
+  }
+
+  /**
+   * Uploads one check the owner agreed to send: the server's case id ("" when it gave none), or null with why. Works
+   * with feedback off too: the owner asked for this one.
+   */
+  async sendCase(text: string, now: Date, noticeVersion: string): Promise<{ caseId: string | null; why: string }> {
+    if (Buffer.byteLength(text, "utf8") > MAX_CASE_BYTES) return { caseId: null, why: "too_large" };
+    const id = this.change((inst) => {
+      if (inst.install_id) return [inst.install_id, false, false];
+      inst.install_id = newInstallId();
+      return [inst.install_id, true, false];
+    });
+    const res = await this.request("cases", {
+      format: CASE_UPLOAD_FORMAT,
+      install_id: id,
+      consent: { at: now.toISOString(), notice_version: noticeVersion },
+      case: text,
+    });
+    if (!res) return { caseId: null, why: "the service could not be reached" };
+    if (res.status < 200 || res.status >= 300) return { caseId: null, why: `the service answered ${res.status}` };
+    let caseId = "";
+    try {
+      const body = (await res.json()) as Rec;
+      if (body && typeof body.case_id === "string" && CASE_ID.test(body.case_id)) caseId = body.case_id;
+    } catch {
+      caseId = "";
+    }
+    return { caseId, why: "" };
   }
 
   private async post(pathPart: string, payload: Rec): Promise<boolean> {
@@ -942,6 +1046,8 @@ export class Feedback {
   }
 
   private async upload(now: Date): Promise<void> {
+    // Checks shown and never sent go after 7 days even if `report` is not run again.
+    this.purgeCases(now);
     const due = this.change((inst, box) => {
       const last = inst.last_attempt ? Date.parse(inst.last_attempt) : NaN;
       if (Number.isFinite(last) && now.getTime() - last < UPLOAD_EVERY_MS && now.getTime() >= last) return [null, false, false];

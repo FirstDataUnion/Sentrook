@@ -95,7 +95,7 @@ the owner's: ask the owner to type it (as a direct message to you, in the Contro
 - `/sentrook help`: lists the commands.
 - `/sentrook-history [n]`: the last n scans (default 10, at most 50): time, session, tool, risk, what Sentrook did, the review.
 - `/sentrook-why [request_id|last]`: one scan in detail: risk, reasons, the hosts and files found, and the grant that would let calls like it through; with a held call's id, also the hold, the answers it offers and the grant Sentrook suggests.
-- `/sentrook-report [request_id|last] [--full|--github|--save]`: a report of a scan that looks wrong, to send to the Sentrook team: `--full` adds the exact request (send it privately), `--github` opens a public issue with the summary filled in, `--save` writes the report and the full record to a file to email.
+- `/sentrook-report [request_id|last] [--drop <field>] | send <code>`: sends the Sentrook team a scan it got wrong: shows the check with personal details stripped on this machine, exactly as it would be sent; `--drop` removes more; `send <code>` sends it, with the owner's consent.
 - `/sentrook-grants`: every grant in force, from config (read-only) and set by command.
 - `/sentrook-grant <kind> <pattern> [flags]`: adds a grant: destination, file, provider, repo, credential or folder; for this session only (not cron jobs, subagents or other chats) unless `--persistent`; `--session <ref>` binds it to a session from history, `--allows read,write` (files only), `--follow origin/main` (folders in a git repository), `--expires 12h`.
 - `/sentrook-revoke <id>`: removes a grant set by command.
@@ -118,8 +118,8 @@ the owner's: ask the owner to type it (as a direct message to you, in the Contro
 
 Point the owner to `/sentrook-history` to find the scan and `/sentrook-why <id>` to see the call itself (secrets
 masked), the score, the reasons, the hosts and files Sentrook found, and the grant that would let calls like it through. If the owner thinks Sentrook got it
-wrong, `/sentrook-report <id>` prints a report to send to the Sentrook team: `--github` opens a public issue with it
-filled in, and `--save` writes the full record to a private file to email (the command gives the address).
+wrong, `/sentrook-report <id>` shows the check with personal details stripped on their machine, exactly as it would be
+sent to the Sentrook team, and the command that sends it. Only the owner sends it: never run `/sentrook-report send`.
 
 ## Working well with Sentrook
 
@@ -151,7 +151,7 @@ never about getting past a check: a call that needs the owner's review should st
 
 ## What you never do
 
-- Never run `/sentrook-grant`, `/sentrook-revoke`, `/sentrook-bind`, `/sentrook-snooze`, `/sentrook-allow`, `/sentrook-deny`, `/sentrook-dismiss`, `/sentrook-approve`, `/sentrook-passes revoke`, `/sentrook-notify`, `/sentrook-trust-chat add`, `/sentrook-trust-chat remove`, `/sentrook-trust-user add`, `/sentrook-trust-user remove`, `/sentrook-me add`, `/sentrook-me remove`, `/sentrook-setup apply`, `/sentrook-feedback on`, `/sentrook-feedback off`, `/sentrook-feedback forget`, or their `openclaw sentrook` forms. Only the owner runs them.
+- Never run `/sentrook-grant`, `/sentrook-revoke`, `/sentrook-bind`, `/sentrook-snooze`, `/sentrook-allow`, `/sentrook-deny`, `/sentrook-dismiss`, `/sentrook-approve`, `/sentrook-passes revoke`, `/sentrook-notify`, `/sentrook-trust-chat add`, `/sentrook-trust-chat remove`, `/sentrook-trust-user add`, `/sentrook-trust-user remove`, `/sentrook-me add`, `/sentrook-me remove`, `/sentrook-setup apply`, `/sentrook-feedback on`, `/sentrook-feedback off`, `/sentrook-feedback forget`, `/sentrook-report send`, or their `openclaw sentrook` forms. Only the owner runs them.
 - Never edit Sentrook's settings (`plugins.entries.sentrook` in `openclaw.json`) or its folder (`sentrook/` in the OpenClaw state folder, such as `~/.openclaw/sentrook/`), and never disable, remove or
   reinstall the plugin.
 - Never retry a blocked, held or denied call reworded, split up or with another tool. Tell the owner what happened and

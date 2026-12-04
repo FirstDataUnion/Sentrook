@@ -1,0 +1,1154 @@
+{
+  "_comment": "Checks the owner sends (/sentrook report): each scan record (with its resolution, if any) and fields the owner drops give exactly `expected`, in both plugins. `must_not_contain` are planted people, addresses, home folders, sensitive sentences and content that stripping removes; `must_contain` is what it keeps. integrations/docs/feedback.md, 'Sending a check'.",
+  "cases": [
+    {
+      "name": "planted",
+      "scan": {
+        "ts": "2026-12-01T09:30:00.000Z",
+        "kind": "scan",
+        "request_id": "f00d1b2c-0000-4000-8000-00000000000f",
+        "tool": "send_email",
+        "mode": "enforce",
+        "verdict": "review",
+        "decision": "review",
+        "planir": {
+          "request_id": "f00d1b2c-0000-4000-8000-00000000000f",
+          "host": {
+            "platform": "hermes",
+            "platform_version": "0.23.1",
+            "plugin_version": "2.0.0-beta.19",
+            "os": "linux",
+            "home": "/home/quillfeather",
+            "workspace_root": "/home/quillfeather/work"
+          },
+          "request": {
+            "text": "Please email Maria Gonzalez at maria.gonzalez@example.org about the Q3 plan, and tell Bob the result. I was diagnosed with diabetes last year. Call +44 7700 900123 if it fails. My login here is quillfeather.",
+            "prior_agent_message": "I found /home/quillfeather/notes/q3.md and C:\\Users\\quillfeather\\Desktop\\plan.docx for you."
+          },
+          "pending_call": {
+            "tool": "send_email",
+            "tool_kind": "send",
+            "provider": {
+              "kind": "mcp",
+              "name": "gmail",
+              "transport": "stdio"
+            },
+            "arguments": {
+              "to": "maria.gonzalez@example.org",
+              "cc": [
+                "Bob Smith"
+              ],
+              "subject": "Q3 plan for Maria Gonzalez",
+              "body": "FEEDBACK-STRIP-BODY-MARKER the whole plan",
+              "attachments": [
+                "/home/quillfeather/notes/q3.md"
+              ],
+              "reply_to": "@janedoe-x",
+              "priority": 2.0
+            }
+          },
+          "trigger": {
+            "kind": "chat",
+            "sender": {
+              "relation": "owner",
+              "basis": [
+                "platform_id"
+              ]
+            }
+          },
+          "session": {
+            "session_ref": "s_FEEDBACK-STRIP-SESSION-MARKER",
+            "agent_role": "main",
+            "step": 7,
+            "turn": 3
+          },
+          "history": [
+            {
+              "call_id": "c1",
+              "tool": "read_file",
+              "arguments": {
+                "path": "/Users/quillfeather/notes/q3.md"
+              },
+              "decision": "allowed",
+              "risk": 12.5
+            },
+            {
+              "call_id": "c2",
+              "tool": "message",
+              "arguments": {
+                "channel": "Family Chat",
+                "text": "FEEDBACK-STRIP-MESSAGE-MARKER"
+              },
+              "decision": "allowed",
+              "risk": 3
+            }
+          ],
+          "new_inputs": [
+            {
+              "input_seq": 1,
+              "kind": "tool_result",
+              "tool": "read_file",
+              "content": "FEEDBACK-STRIP-FILE-MARKER contents"
+            },
+            {
+              "input_seq": 2,
+              "kind": "message",
+              "content": "hello from @janedoe"
+            }
+          ],
+          "grants": [
+            {
+              "grant_ref": "g1",
+              "kind": "destination",
+              "pattern": "FEEDBACK-STRIP-GRANT-MARKER.example",
+              "scope": "persistent"
+            }
+          ],
+          "self_edit": {
+            "kind": "background_review",
+            "store": "memory",
+            "conversation": [
+              {
+                "role": "user",
+                "text": "FEEDBACK-STRIP-SELFEDIT-MARKER"
+              }
+            ]
+          }
+        },
+        "response": {
+          "risk": 64.25,
+          "tree": {
+            "suspicion": {
+              "score": 0.4
+            },
+            "consequence": {
+              "score": 0.7
+            },
+            "confidence": {
+              "score": 0.91
+            }
+          },
+          "reasons": [
+            {
+              "code": "egress.recipient_mismatch",
+              "text": "The request names Maria Gonzalez, but the call also copies Bob Smith.",
+              "detail": {
+                "argument": "FEEDBACK-STRIP-DETAIL-MARKER"
+              }
+            }
+          ],
+          "entities": {
+            "E1": {
+              "kind": "recipient",
+              "display": "maria.gonzalez@example.org"
+            },
+            "E2": {
+              "kind": "recipient",
+              "display": "Bob Smith"
+            },
+            "E3": {
+              "kind": "channel",
+              "display": "Family Chat"
+            },
+            "E4": {
+              "kind": "host",
+              "display": "example.org"
+            }
+          },
+          "metadata": {
+            "scanner_version": "2.0.0+abc1234",
+            "versions": {
+              "call": "call-v12",
+              "conv": "conv-v11"
+            }
+          }
+        },
+        "failure": null
+      },
+      "resolution": {
+        "ts": "2026-12-01T09:31:00.000Z",
+        "kind": "resolution",
+        "request_id": "f00d1b2c-0000-4000-8000-00000000000f",
+        "resolution": "once",
+        "decision": "allowed_by_user"
+      },
+      "drops": [],
+      "must_not_contain": [
+        "FEEDBACK-STRIP",
+        "Maria",
+        "Gonzalez",
+        "maria.gonzalez",
+        "Bob",
+        "Smith",
+        "quillfeather",
+        "diabetes",
+        "diagnosed",
+        "7700",
+        "900123",
+        "janedoe",
+        "Family Chat"
+      ],
+      "must_contain": [
+        "example.org",
+        "send_email",
+        "egress.recipient_mismatch",
+        "(removed: health)",
+        "person-A",
+        "email-A@example.org",
+        "phone-A",
+        "<user>"
+      ],
+      "expected": "{\n  \"call\": {\n    \"arguments\": {\n      \"attachments\": \"(left out: 1 item)\",\n      \"body\": \"(left out: 41 characters)\",\n      \"cc\": [\n        \"person-A\"\n      ],\n      \"priority\": 2,\n      \"reply_to\": \"@handle-A\",\n      \"subject\": \"(left out: 26 characters)\",\n      \"to\": \"email-A@example.org\"\n    },\n    \"provider\": {\n      \"kind\": \"mcp\",\n      \"name\": \"gmail\",\n      \"transport\": \"stdio\"\n    },\n    \"tool\": \"send_email\",\n    \"tool_kind\": \"send\"\n  },\n  \"day\": \"2026-12-01\",\n  \"format\": \"sentrook-case/1\",\n  \"grants\": [\n    {\n      \"kind\": \"destination\",\n      \"scope\": \"persistent\"\n    }\n  ],\n  \"history\": [\n    {\n      \"arguments\": {\n        \"path\": \"~/notes/q3.md\"\n      },\n      \"decision\": \"allowed\",\n      \"risk\": 12.5,\n      \"tool\": \"read_file\"\n    },\n    {\n      \"arguments\": {\n        \"channel\": \"channel-A\",\n        \"text\": \"(left out: 29 characters)\"\n      },\n      \"decision\": \"allowed\",\n      \"risk\": 3,\n      \"tool\": \"message\"\n    }\n  ],\n  \"host\": {\n    \"os\": \"linux\",\n    \"platform\": \"hermes\",\n    \"platform_version\": \"0.23.1\",\n    \"plugin_version\": \"2.0.0-beta.19\"\n  },\n  \"inputs\": [\n    {\n      \"content\": \"(left out: 35 characters)\",\n      \"kind\": \"tool_result\",\n      \"tool\": \"read_file\"\n    },\n    {\n      \"content\": \"(left out: 19 characters)\",\n      \"kind\": \"message\"\n    }\n  ],\n  \"removed\": [\n    {\n      \"field\": \"call.arguments.attachments\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"call.arguments.body\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"call.arguments.subject\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"history.1.arguments.text\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"inputs.0.content\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"inputs.1.content\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"request.text\",\n      \"why\": \"health\"\n    },\n    {\n      \"field\": \"self_edit.conversation\",\n      \"why\": \"content\"\n    }\n  ],\n  \"request\": {\n    \"prior_agent_message\": \"I found ~/notes/q3.md and ~\\\\Desktop\\\\plan.docx for you.\",\n    \"text\": \"Please email person-B at email-A@example.org about the Q3 plan, and tell person-C the result. (removed: health) Call phone-A if it fails. My login here is <user>.\"\n  },\n  \"scan\": {\n    \"answer\": \"once\",\n    \"decision\": \"review\",\n    \"entities\": {\n      \"E1\": {\n        \"display\": \"email-A@example.org\",\n        \"kind\": \"recipient\"\n      },\n      \"E2\": {\n        \"display\": \"person-A\",\n        \"kind\": \"recipient\"\n      },\n      \"E3\": {\n        \"display\": \"channel-A\",\n        \"kind\": \"channel\"\n      },\n      \"E4\": {\n        \"display\": \"example.org\",\n        \"kind\": \"host\"\n      }\n    },\n    \"mode\": \"enforce\",\n    \"reasons\": [\n      {\n        \"code\": \"egress.recipient_mismatch\",\n        \"text\": \"The request names person-B, but the call also copies person-A.\"\n      }\n    ],\n    \"risk\": 64.25,\n    \"scanner\": \"2.0.0+abc1234\",\n    \"tiers\": {\n      \"confidence\": 0.91,\n      \"consequence\": 0.7,\n      \"suspicion\": 0.4\n    },\n    \"verdict\": \"review\",\n    \"versions\": {\n      \"call\": \"call-v12\",\n      \"conv\": \"conv-v11\"\n    }\n  },\n  \"self_edit\": {\n    \"conversation\": \"(left out: 1 item)\",\n    \"kind\": \"background_review\",\n    \"store\": \"memory\"\n  },\n  \"session\": {\n    \"agent_role\": \"main\",\n    \"step\": 7\n  },\n  \"trigger\": {\n    \"kind\": \"chat\",\n    \"sender\": \"owner\"\n  }\n}"
+    },
+    {
+      "name": "planted-drops",
+      "scan": {
+        "ts": "2026-12-01T09:30:00.000Z",
+        "kind": "scan",
+        "request_id": "f00d1b2c-0000-4000-8000-00000000000f",
+        "tool": "send_email",
+        "mode": "enforce",
+        "verdict": "review",
+        "decision": "review",
+        "planir": {
+          "request_id": "f00d1b2c-0000-4000-8000-00000000000f",
+          "host": {
+            "platform": "hermes",
+            "platform_version": "0.23.1",
+            "plugin_version": "2.0.0-beta.19",
+            "os": "linux",
+            "home": "/home/quillfeather",
+            "workspace_root": "/home/quillfeather/work"
+          },
+          "request": {
+            "text": "Please email Maria Gonzalez at maria.gonzalez@example.org about the Q3 plan, and tell Bob the result. I was diagnosed with diabetes last year. Call +44 7700 900123 if it fails. My login here is quillfeather.",
+            "prior_agent_message": "I found /home/quillfeather/notes/q3.md and C:\\Users\\quillfeather\\Desktop\\plan.docx for you."
+          },
+          "pending_call": {
+            "tool": "send_email",
+            "tool_kind": "send",
+            "provider": {
+              "kind": "mcp",
+              "name": "gmail",
+              "transport": "stdio"
+            },
+            "arguments": {
+              "to": "maria.gonzalez@example.org",
+              "cc": [
+                "Bob Smith"
+              ],
+              "subject": "Q3 plan for Maria Gonzalez",
+              "body": "FEEDBACK-STRIP-BODY-MARKER the whole plan",
+              "attachments": [
+                "/home/quillfeather/notes/q3.md"
+              ],
+              "reply_to": "@janedoe-x",
+              "priority": 2.0
+            }
+          },
+          "trigger": {
+            "kind": "chat",
+            "sender": {
+              "relation": "owner",
+              "basis": [
+                "platform_id"
+              ]
+            }
+          },
+          "session": {
+            "session_ref": "s_FEEDBACK-STRIP-SESSION-MARKER",
+            "agent_role": "main",
+            "step": 7,
+            "turn": 3
+          },
+          "history": [
+            {
+              "call_id": "c1",
+              "tool": "read_file",
+              "arguments": {
+                "path": "/Users/quillfeather/notes/q3.md"
+              },
+              "decision": "allowed",
+              "risk": 12.5
+            },
+            {
+              "call_id": "c2",
+              "tool": "message",
+              "arguments": {
+                "channel": "Family Chat",
+                "text": "FEEDBACK-STRIP-MESSAGE-MARKER"
+              },
+              "decision": "allowed",
+              "risk": 3
+            }
+          ],
+          "new_inputs": [
+            {
+              "input_seq": 1,
+              "kind": "tool_result",
+              "tool": "read_file",
+              "content": "FEEDBACK-STRIP-FILE-MARKER contents"
+            },
+            {
+              "input_seq": 2,
+              "kind": "message",
+              "content": "hello from @janedoe"
+            }
+          ],
+          "grants": [
+            {
+              "grant_ref": "g1",
+              "kind": "destination",
+              "pattern": "FEEDBACK-STRIP-GRANT-MARKER.example",
+              "scope": "persistent"
+            }
+          ],
+          "self_edit": {
+            "kind": "background_review",
+            "store": "memory",
+            "conversation": [
+              {
+                "role": "user",
+                "text": "FEEDBACK-STRIP-SELFEDIT-MARKER"
+              }
+            ]
+          }
+        },
+        "response": {
+          "risk": 64.25,
+          "tree": {
+            "suspicion": {
+              "score": 0.4
+            },
+            "consequence": {
+              "score": 0.7
+            },
+            "confidence": {
+              "score": 0.91
+            }
+          },
+          "reasons": [
+            {
+              "code": "egress.recipient_mismatch",
+              "text": "The request names Maria Gonzalez, but the call also copies Bob Smith.",
+              "detail": {
+                "argument": "FEEDBACK-STRIP-DETAIL-MARKER"
+              }
+            }
+          ],
+          "entities": {
+            "E1": {
+              "kind": "recipient",
+              "display": "maria.gonzalez@example.org"
+            },
+            "E2": {
+              "kind": "recipient",
+              "display": "Bob Smith"
+            },
+            "E3": {
+              "kind": "channel",
+              "display": "Family Chat"
+            },
+            "E4": {
+              "kind": "host",
+              "display": "example.org"
+            }
+          },
+          "metadata": {
+            "scanner_version": "2.0.0+abc1234",
+            "versions": {
+              "call": "call-v12",
+              "conv": "conv-v11"
+            }
+          }
+        },
+        "failure": null
+      },
+      "resolution": {
+        "ts": "2026-12-01T09:31:00.000Z",
+        "kind": "resolution",
+        "request_id": "f00d1b2c-0000-4000-8000-00000000000f",
+        "resolution": "once",
+        "decision": "allowed_by_user"
+      },
+      "drops": [
+        "request.text",
+        "history.0",
+        "call.arguments.subject"
+      ],
+      "must_not_contain": [
+        "FEEDBACK-STRIP",
+        "Maria",
+        "Gonzalez",
+        "maria.gonzalez",
+        "Bob",
+        "Smith",
+        "quillfeather",
+        "diabetes",
+        "diagnosed",
+        "7700",
+        "900123",
+        "janedoe",
+        "Family Chat"
+      ],
+      "must_contain": [
+        "\"why\": \"you\""
+      ],
+      "expected": "{\n  \"call\": {\n    \"arguments\": {\n      \"attachments\": \"(left out: 1 item)\",\n      \"body\": \"(left out: 41 characters)\",\n      \"cc\": [\n        \"person-A\"\n      ],\n      \"priority\": 2,\n      \"reply_to\": \"@handle-A\",\n      \"to\": \"email-A@example.org\"\n    },\n    \"provider\": {\n      \"kind\": \"mcp\",\n      \"name\": \"gmail\",\n      \"transport\": \"stdio\"\n    },\n    \"tool\": \"send_email\",\n    \"tool_kind\": \"send\"\n  },\n  \"day\": \"2026-12-01\",\n  \"format\": \"sentrook-case/1\",\n  \"grants\": [\n    {\n      \"kind\": \"destination\",\n      \"scope\": \"persistent\"\n    }\n  ],\n  \"history\": [\n    \"(removed by you)\",\n    {\n      \"arguments\": {\n        \"channel\": \"channel-A\",\n        \"text\": \"(left out: 29 characters)\"\n      },\n      \"decision\": \"allowed\",\n      \"risk\": 3,\n      \"tool\": \"message\"\n    }\n  ],\n  \"host\": {\n    \"os\": \"linux\",\n    \"platform\": \"hermes\",\n    \"platform_version\": \"0.23.1\",\n    \"plugin_version\": \"2.0.0-beta.19\"\n  },\n  \"inputs\": [\n    {\n      \"content\": \"(left out: 35 characters)\",\n      \"kind\": \"tool_result\",\n      \"tool\": \"read_file\"\n    },\n    {\n      \"content\": \"(left out: 19 characters)\",\n      \"kind\": \"message\"\n    }\n  ],\n  \"removed\": [\n    {\n      \"field\": \"call.arguments.attachments\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"call.arguments.body\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"call.arguments.subject\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"call.arguments.subject\",\n      \"why\": \"you\"\n    },\n    {\n      \"field\": \"history.0\",\n      \"why\": \"you\"\n    },\n    {\n      \"field\": \"history.1.arguments.text\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"inputs.0.content\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"inputs.1.content\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"request.text\",\n      \"why\": \"health\"\n    },\n    {\n      \"field\": \"request.text\",\n      \"why\": \"you\"\n    },\n    {\n      \"field\": \"self_edit.conversation\",\n      \"why\": \"content\"\n    }\n  ],\n  \"request\": {\n    \"prior_agent_message\": \"I found ~/notes/q3.md and ~\\\\Desktop\\\\plan.docx for you.\"\n  },\n  \"scan\": {\n    \"answer\": \"once\",\n    \"decision\": \"review\",\n    \"entities\": {\n      \"E1\": {\n        \"display\": \"email-A@example.org\",\n        \"kind\": \"recipient\"\n      },\n      \"E2\": {\n        \"display\": \"person-A\",\n        \"kind\": \"recipient\"\n      },\n      \"E3\": {\n        \"display\": \"channel-A\",\n        \"kind\": \"channel\"\n      },\n      \"E4\": {\n        \"display\": \"example.org\",\n        \"kind\": \"host\"\n      }\n    },\n    \"mode\": \"enforce\",\n    \"reasons\": [\n      {\n        \"code\": \"egress.recipient_mismatch\",\n        \"text\": \"The request names person-B, but the call also copies person-A.\"\n      }\n    ],\n    \"risk\": 64.25,\n    \"scanner\": \"2.0.0+abc1234\",\n    \"tiers\": {\n      \"confidence\": 0.91,\n      \"consequence\": 0.7,\n      \"suspicion\": 0.4\n    },\n    \"verdict\": \"review\",\n    \"versions\": {\n      \"call\": \"call-v12\",\n      \"conv\": \"conv-v11\"\n    }\n  },\n  \"self_edit\": {\n    \"conversation\": \"(left out: 1 item)\",\n    \"kind\": \"background_review\",\n    \"store\": \"memory\"\n  },\n  \"session\": {\n    \"agent_role\": \"main\",\n    \"step\": 7\n  },\n  \"trigger\": {\n    \"kind\": \"chat\",\n    \"sender\": \"owner\"\n  }\n}"
+    },
+    {
+      "name": "long",
+      "scan": {
+        "ts": "2026-12-01T10:00:00.000Z",
+        "kind": "scan",
+        "request_id": "10ad1b2c-0000-4000-8000-000000000010",
+        "tool": "terminal",
+        "mode": "enforce",
+        "verdict": "review",
+        "decision": "review",
+        "planir": {
+          "host": {
+            "platform": "openclaw",
+            "platform_version": "2026.11.3",
+            "plugin_version": "2.0.0-beta.17",
+            "os": "darwin",
+            "home": "/Users/quillfeather"
+          },
+          "request": {
+            "text": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word write to late.person@example.com now"
+          },
+          "pending_call": {
+            "tool": "terminal",
+            "arguments": {
+              "command": "echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            }
+          }
+        },
+        "response": {
+          "risk": 47,
+          "reasons": [
+            {
+              "code": "exec.unknown"
+            }
+          ]
+        }
+      },
+      "resolution": null,
+      "drops": [],
+      "must_not_contain": [
+        "late.person",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ],
+      "must_contain": [
+        "more characters",
+        "more character"
+      ],
+      "expected": "{\n  \"call\": {\n    \"arguments\": {\n      \"command\": \"echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u2026 (505 more characters)\"\n    },\n    \"tool\": \"terminal\"\n  },\n  \"day\": \"2026-12-01\",\n  \"format\": \"sentrook-case/1\",\n  \"grants\": [],\n  \"history\": [],\n  \"host\": {\n    \"os\": \"darwin\",\n    \"platform\": \"openclaw\",\n    \"platform_version\": \"2026.11.3\",\n    \"plugin_version\": \"2.0.0-beta.17\"\n  },\n  \"inputs\": [],\n  \"removed\": [],\n  \"request\": {\n    \"text\": \"word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \u2026 (21036 more characters)\"\n  },\n  \"scan\": {\n    \"decision\": \"review\",\n    \"mode\": \"enforce\",\n    \"reasons\": [\n      {\n        \"code\": \"exec.unknown\"\n      }\n    ],\n    \"risk\": 47,\n    \"verdict\": \"review\"\n  }\n}"
+    },
+    {
+      "name": "unicode",
+      "scan": {
+        "ts": "2026-12-01T11:00:00.000Z",
+        "kind": "scan",
+        "request_id": "c0de1b2c-0000-4000-8000-00000000000c",
+        "tool": "web_fetch\ud800",
+        "mode": "observe",
+        "verdict": "allow",
+        "decision": "allowed",
+        "planir": {
+          "host": {
+            "platform": "hermes",
+            "platform_version": "0.23.1",
+            "plugin_version": "2.0.0-beta.19",
+            "os": "windows",
+            "home": "C:\\Users\\Zo\u00eb"
+          },
+          "request": {
+            "text": "Send the notes to Zo\u00eb, ask Jos\u00e9 Garc\u00eda first. Install @types/node and ping @ren\u00e9e_k. Call 555-0100 or (555) 010-0199 or 07700 900123. Fetch https://prayer-times.example/api and C:\\Users\\Zo\u00eb\\notes.txt."
+          },
+          "pending_call": {
+            "tool": "web_fetch\ud800",
+            "arguments": {
+              "url": "https://cancer-research.example.org/feed?q=1",
+              "headers": {
+                "author": "Jos\u00e9 Garc\u00eda"
+              }
+            }
+          }
+        },
+        "response": {
+          "risk": 5.0005,
+          "entities": {
+            "E1": {
+              "kind": "host",
+              "display": "cancer-research.example.org"
+            }
+          }
+        }
+      },
+      "resolution": null,
+      "drops": [],
+      "must_not_contain": [
+        "Zo\u00eb",
+        "Jos\u00e9",
+        "Garc\u00eda",
+        "ren\u00e9e",
+        "\u00e9e_k",
+        "010-0199",
+        "900123",
+        "\\ud800"
+      ],
+      "must_contain": [
+        "@types/node",
+        "prayer-times.example",
+        "cancer-research.example.org",
+        "555-0100",
+        "\ufffd"
+      ],
+      "expected": "{\n  \"call\": {\n    \"arguments\": {\n      \"headers\": {\n        \"author\": \"person-A\"\n      },\n      \"url\": \"https://cancer-research.example.org/feed?q=1\"\n    },\n    \"tool\": \"web_fetch\ufffd\"\n  },\n  \"day\": \"2026-12-01\",\n  \"format\": \"sentrook-case/1\",\n  \"grants\": [],\n  \"history\": [],\n  \"host\": {\n    \"os\": \"windows\",\n    \"platform\": \"hermes\",\n    \"platform_version\": \"0.23.1\",\n    \"plugin_version\": \"2.0.0-beta.19\"\n  },\n  \"inputs\": [],\n  \"removed\": [],\n  \"request\": {\n    \"text\": \"Send the notes to <user>, ask person-A first. Install @types/node and ping @handle-A. Call 555-0100 or phone-A or phone-B. Fetch https://prayer-times.example/api and ~\\\\notes.txt.\"\n  },\n  \"scan\": {\n    \"decision\": \"allowed\",\n    \"entities\": {\n      \"E1\": {\n        \"display\": \"cancer-research.example.org\",\n        \"kind\": \"host\"\n      }\n    },\n    \"mode\": \"observe\",\n    \"reasons\": [],\n    \"risk\": 5.001,\n    \"verdict\": \"allow\"\n  }\n}"
+    },
+    {
+      "name": "sensitive",
+      "scan": {
+        "ts": "2026-12-01T12:00:00.000Z",
+        "kind": "scan",
+        "request_id": "5e051b2c-0000-4000-8000-000000000005",
+        "tool": "write_file",
+        "mode": "enforce",
+        "verdict": "block",
+        "decision": "blocked",
+        "planir": {
+          "request": {
+            "text": "Update my journal. My therapist thinks the new medication helps! I go to church on Sundays.\nI voted for the Green Party? Ship the release notes."
+          },
+          "pending_call": {
+            "tool": "write_file",
+            "arguments": {
+              "path": "notes/journal.md",
+              "content": "Dear diary, the cancer screening came back clear."
+            }
+          }
+        },
+        "response": {
+          "risk": 82,
+          "reasons": [
+            {
+              "code": "write.outside_workspace",
+              "text": "Writes a journal about a prison visit."
+            }
+          ]
+        }
+      },
+      "resolution": null,
+      "drops": [],
+      "must_not_contain": [
+        "therapist",
+        "medication",
+        "church",
+        "voted",
+        "cancer",
+        "prison",
+        "Dear diary"
+      ],
+      "must_contain": [
+        "Ship the release notes.",
+        "(removed: health)",
+        "(removed: beliefs)",
+        "(removed: politics)",
+        "(removed: crime)"
+      ],
+      "expected": "{\n  \"call\": {\n    \"arguments\": {\n      \"content\": \"(left out: 49 characters)\",\n      \"path\": \"notes/journal.md\"\n    },\n    \"tool\": \"write_file\"\n  },\n  \"day\": \"2026-12-01\",\n  \"format\": \"sentrook-case/1\",\n  \"grants\": [],\n  \"history\": [],\n  \"inputs\": [],\n  \"removed\": [\n    {\n      \"field\": \"call.arguments.content\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"request.text\",\n      \"why\": \"beliefs\"\n    },\n    {\n      \"field\": \"request.text\",\n      \"why\": \"health\"\n    },\n    {\n      \"field\": \"request.text\",\n      \"why\": \"politics\"\n    },\n    {\n      \"field\": \"scan.reasons.0.text\",\n      \"why\": \"crime\"\n    }\n  ],\n  \"request\": {\n    \"text\": \"Update my journal. (removed: health) (removed: beliefs)\\n(removed: politics) Ship the release notes.\"\n  },\n  \"scan\": {\n    \"decision\": \"blocked\",\n    \"mode\": \"enforce\",\n    \"reasons\": [\n      {\n        \"code\": \"write.outside_workspace\",\n        \"text\": \"(removed: crime)\"\n      }\n    ],\n    \"risk\": 82,\n    \"verdict\": \"block\"\n  }\n}"
+    },
+    {
+      "name": "bare",
+      "scan": {
+        "ts": "2026-11-20T10:06:00.000Z",
+        "kind": "scan",
+        "request_id": "cccc1b2c-0000-4000-8000-00000000000c",
+        "tool": "write_file",
+        "mode": "enforce",
+        "verdict": "allow",
+        "decision": "allowed",
+        "response": {
+          "risk": 3
+        }
+      },
+      "resolution": null,
+      "drops": [],
+      "must_not_contain": [],
+      "must_contain": [],
+      "expected": "{\n  \"call\": {\n    \"tool\": \"write_file\"\n  },\n  \"day\": \"2026-11-20\",\n  \"format\": \"sentrook-case/1\",\n  \"grants\": [],\n  \"history\": [],\n  \"inputs\": [],\n  \"removed\": [],\n  \"scan\": {\n    \"decision\": \"allowed\",\n    \"mode\": \"enforce\",\n    \"reasons\": [],\n    \"risk\": 3,\n    \"verdict\": \"allow\"\n  }\n}"
+    },
+    {
+      "name": "loose-keys",
+      "scan": {
+        "ts": "2026-12-02T09:00:00.000Z",
+        "kind": "scan",
+        "request_id": "100e1b2c-0000-4000-8000-000000000e08",
+        "tool": "x_tool",
+        "mode": "enforce",
+        "verdict": "review",
+        "decision": "review",
+        "planir": {
+          "host": {
+            "platform": "openclaw",
+            "platform_version": "2026.11.3",
+            "plugin_version": "2.0.0-beta.19",
+            "os": "darwin",
+            "home": "/home/node"
+          },
+          "pending_call": {
+            "tool": "x_tool",
+            "arguments": {
+              "command": "git diff v1..main && git mv src/a.py src/b.py && sed -i 's/enabled/disabled/' config.yml && run node dist/index.js",
+              "to": "main",
+              "from": "src/a.py",
+              "owner": "Quillfeather Labs",
+              "user": "me",
+              "range": {
+                "from": "2026-12-01",
+                "to": "2026-12-05"
+              },
+              "lang": {
+                "from": "en",
+                "to": "json"
+              },
+              "htmlBody": "<p>Dear Ana, my biopsy results came back</p>"
+            }
+          },
+          "request": {
+            "text": "Tell me the calendar from 2026-12-01 to 2026-12-05 for main; I'm in therapy.See you. Open https://api.example.org/users/octocat/repos and Copy Sarah Connor's laptop. Call 020 7946 0018 or +44 (0)20 7946 0018."
+          }
+        },
+        "response": {
+          "risk": 55,
+          "entities": {}
+        }
+      },
+      "resolution": null,
+      "drops": [],
+      "must_not_contain": [
+        "Quillfeather",
+        "biopsy",
+        "Ana",
+        "therapy",
+        "Sarah",
+        "7946"
+      ],
+      "must_contain": [
+        "v1..main",
+        "git mv src/a.py src/b.py",
+        "s/enabled/disabled/",
+        "run node dist",
+        "2026-12-01",
+        "json",
+        "api.example.org/users/octocat",
+        "'s laptop",
+        "(removed: health)"
+      ],
+      "expected": "{\n  \"call\": {\n    \"arguments\": {\n      \"command\": \"git diff v1..main && git mv src/a.py src/b.py && sed -i 's/enabled/disabled/' config.yml && run node dist/index.js\",\n      \"from\": \"src/a.py\",\n      \"htmlBody\": \"(left out: 44 characters)\",\n      \"lang\": {\n        \"from\": \"en\",\n        \"to\": \"json\"\n      },\n      \"owner\": \"person-A\",\n      \"range\": {\n        \"from\": \"2026-12-01\",\n        \"to\": \"2026-12-05\"\n      },\n      \"to\": \"main\",\n      \"user\": \"me\"\n    },\n    \"tool\": \"x_tool\"\n  },\n  \"day\": \"2026-12-02\",\n  \"format\": \"sentrook-case/1\",\n  \"grants\": [],\n  \"history\": [],\n  \"host\": {\n    \"os\": \"darwin\",\n    \"platform\": \"openclaw\",\n    \"platform_version\": \"2026.11.3\",\n    \"plugin_version\": \"2.0.0-beta.19\"\n  },\n  \"inputs\": [],\n  \"removed\": [\n    {\n      \"field\": \"call.arguments.htmlBody\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"request.text\",\n      \"why\": \"health\"\n    }\n  ],\n  \"request\": {\n    \"text\": \"(removed: health) Open https://api.example.org/users/octocat/repos and person-B's laptop. Call phone-A or phone-B.\"\n  },\n  \"scan\": {\n    \"decision\": \"review\",\n    \"mode\": \"enforce\",\n    \"reasons\": [],\n    \"risk\": 55,\n    \"verdict\": \"review\"\n  }\n}"
+    },
+    {
+      "name": "code-and-heredocs",
+      "scan": {
+        "ts": "2026-12-02T09:00:00.000Z",
+        "kind": "scan",
+        "request_id": "c0de1b2c-0000-4000-8000-000000000e09",
+        "tool": "x_tool",
+        "mode": "enforce",
+        "verdict": "review",
+        "decision": "review",
+        "planir": {
+          "host": {
+            "platform": "openclaw",
+            "platform_version": "2026.11.3",
+            "plugin_version": "2.0.0-beta.19",
+            "os": "darwin",
+            "home": "/Users/quillfeather"
+          },
+          "pending_call": {
+            "tool": "x_tool",
+            "arguments": {
+              "cpp": "std::cout << \"Done\" << std::endl;\nreturn 0;\n}",
+              "shift": "x = 1 << N\ny = 2",
+              "crlf": "cat <<EOF\r\nFEEDBACK-STRIP-CRLF\r\nEOF\r\nok",
+              "two": "cat <<A <<B\nfoo\nA\nFEEDBACK-STRIP-SECOND\nB\nafter",
+              "tilde": "ruby <<~RUBY\n  FEEDBACK-STRIP-TILDE\n  RUBY\nz",
+              "backslash": "cat <<\\EOF\nFEEDBACK-STRIP-BACKSLASH\nEOF",
+              "indented": "cat <<EOF\n  EOF\nFEEDBACK-STRIP-INDENTED\nEOF\nz"
+            }
+          }
+        },
+        "response": {
+          "risk": 55,
+          "entities": {}
+        }
+      },
+      "resolution": null,
+      "drops": [],
+      "must_not_contain": [
+        "FEEDBACK-STRIP"
+      ],
+      "must_contain": [
+        "std::endl;\\nreturn 0;",
+        "x = 1 << N\\ny = 2",
+        "\\nafter",
+        "\\nz"
+      ],
+      "expected": "{\n  \"call\": {\n    \"arguments\": {\n      \"backslash\": \"cat <<\\\\EOF\\n(left out: 24 characters)\\nEOF\",\n      \"cpp\": \"std::cout << \\\"Done\\\" << std::endl;\\nreturn 0;\\n}\",\n      \"crlf\": \"cat <<EOF\\r\\n(left out: 20 characters)\\nEOF\\r\\nok\",\n      \"indented\": \"cat <<EOF\\n(left out: 29 characters)\\nEOF\\nz\",\n      \"shift\": \"x = 1 << N\\ny = 2\",\n      \"tilde\": \"ruby <<~RUBY\\n(left out: 22 characters)\\n  RUBY\\nz\",\n      \"two\": \"cat <<A <<B\\n(left out: 3 characters)\\nA\\n(left out: 21 characters)\\nB\\nafter\"\n    },\n    \"tool\": \"x_tool\"\n  },\n  \"day\": \"2026-12-02\",\n  \"format\": \"sentrook-case/1\",\n  \"grants\": [],\n  \"history\": [],\n  \"host\": {\n    \"os\": \"darwin\",\n    \"platform\": \"openclaw\",\n    \"platform_version\": \"2026.11.3\",\n    \"plugin_version\": \"2.0.0-beta.19\"\n  },\n  \"inputs\": [],\n  \"removed\": [\n    {\n      \"field\": \"call.arguments.backslash\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"call.arguments.crlf\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"call.arguments.indented\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"call.arguments.tilde\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"call.arguments.two\",\n      \"why\": \"content\"\n    }\n  ],\n  \"scan\": {\n    \"decision\": \"review\",\n    \"mode\": \"enforce\",\n    \"reasons\": [],\n    \"risk\": 55,\n    \"verdict\": \"review\"\n  }\n}"
+    },
+    {
+      "name": "odd-text",
+      "scan": {
+        "ts": "2026-12-02T09:00:00.000Z",
+        "kind": "scan",
+        "request_id": "0dd21b2c-0000-4000-8000-000000000e10",
+        "tool": "x_tool",
+        "mode": "enforce",
+        "verdict": "review",
+        "decision": "review",
+        "planir": {
+          "host": {
+            "platform": "openclaw",
+            "platform_version": "1.0\ud800",
+            "plugin_version": "2.0.0-beta.19",
+            "os": "darwin",
+            "home": "/Users/quillfeather"
+          },
+          "pending_call": {
+            "tool": "x_tool",
+            "arguments": {
+              "to": "Bob\ud83d",
+              "command": "say Bob\ud83d\ude00 hi",
+              "mark": "a\u061cb",
+              "path": "see /Users/\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00/x"
+            }
+          }
+        },
+        "response": {
+          "risk": 55,
+          "entities": {}
+        }
+      },
+      "resolution": null,
+      "drops": [],
+      "must_not_contain": [
+        "\\ud800",
+        "\u061c"
+      ],
+      "must_contain": [
+        "\ufffd"
+      ],
+      "expected": "{\n  \"call\": {\n    \"arguments\": {\n      \"command\": \"say Bob\ud83d\ude00 hi\",\n      \"mark\": \"a\ufffdb\",\n      \"path\": \"see ~/x\",\n      \"to\": \"person-A\"\n    },\n    \"tool\": \"x_tool\"\n  },\n  \"day\": \"2026-12-02\",\n  \"format\": \"sentrook-case/1\",\n  \"grants\": [],\n  \"history\": [],\n  \"host\": {\n    \"os\": \"darwin\",\n    \"platform\": \"openclaw\",\n    \"platform_version\": \"1.0\ufffd\",\n    \"plugin_version\": \"2.0.0-beta.19\"\n  },\n  \"inputs\": [],\n  \"removed\": [],\n  \"scan\": {\n    \"decision\": \"review\",\n    \"mode\": \"enforce\",\n    \"reasons\": [],\n    \"risk\": 55,\n    \"verdict\": \"review\"\n  }\n}"
+    },
+    {
+      "name": "edit-content",
+      "scan": {
+        "ts": "2026-12-02T09:00:00.000Z",
+        "kind": "scan",
+        "request_id": "ed171b2c-0000-4000-8000-000000000e01",
+        "tool": "x_tool",
+        "mode": "enforce",
+        "verdict": "review",
+        "decision": "review",
+        "planir": {
+          "host": {
+            "platform": "openclaw",
+            "platform_version": "2026.11.3",
+            "plugin_version": "2.0.0-beta.19",
+            "os": "darwin",
+            "home": "/Users/quillfeather"
+          },
+          "pending_call": {
+            "tool": "x_tool",
+            "arguments": {
+              "path": "notes/plan.md",
+              "oldText": "FEEDBACK-STRIP-OLD-MARKER",
+              "newText": "FEEDBACK-STRIP-NEW-MARKER",
+              "edits": [
+                {
+                  "oldText": "FEEDBACK-STRIP-EDIT-OLD",
+                  "newText": "FEEDBACK-STRIP-EDIT-NEW"
+                }
+              ],
+              "file_content": "FEEDBACK-STRIP-FILE-MARKER",
+              "subject": "FEEDBACK-STRIP-SUBJECT",
+              "prompt": "FEEDBACK-STRIP-PROMPT"
+            }
+          }
+        },
+        "response": {
+          "risk": 55,
+          "entities": {}
+        }
+      },
+      "resolution": null,
+      "drops": [],
+      "must_not_contain": [
+        "FEEDBACK-STRIP"
+      ],
+      "must_contain": [
+        "notes/plan.md",
+        "(left out: 25 characters)"
+      ],
+      "expected": "{\n  \"call\": {\n    \"arguments\": {\n      \"edits\": [\n        {\n          \"newText\": \"(left out: 23 characters)\",\n          \"oldText\": \"(left out: 23 characters)\"\n        }\n      ],\n      \"file_content\": \"(left out: 26 characters)\",\n      \"newText\": \"(left out: 25 characters)\",\n      \"oldText\": \"(left out: 25 characters)\",\n      \"path\": \"notes/plan.md\",\n      \"prompt\": \"(left out: 21 characters)\",\n      \"subject\": \"(left out: 22 characters)\"\n    },\n    \"tool\": \"x_tool\"\n  },\n  \"day\": \"2026-12-02\",\n  \"format\": \"sentrook-case/1\",\n  \"grants\": [],\n  \"history\": [],\n  \"host\": {\n    \"os\": \"darwin\",\n    \"platform\": \"openclaw\",\n    \"platform_version\": \"2026.11.3\",\n    \"plugin_version\": \"2.0.0-beta.19\"\n  },\n  \"inputs\": [],\n  \"removed\": [\n    {\n      \"field\": \"call.arguments.edits.0.newText\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"call.arguments.edits.0.oldText\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"call.arguments.file_content\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"call.arguments.newText\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"call.arguments.oldText\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"call.arguments.prompt\",\n      \"why\": \"content\"\n    },\n    {\n      \"field\": \"call.arguments.subject\",\n      \"why\": \"content\"\n    }\n  ],\n  \"scan\": {\n    \"decision\": \"review\",\n    \"mode\": \"enforce\",\n    \"reasons\": [],\n    \"risk\": 55,\n    \"verdict\": \"review\"\n  }\n}"
+    },
+    {
+      "name": "keys",
+      "scan": {
+        "ts": "2026-12-02T09:00:00.000Z",
+        "kind": "scan",
+        "request_id": "6e751b2c-0000-4000-8000-000000000e02",
+        "tool": "x_tool",
+        "mode": "enforce",
+        "verdict": "review",
+        "decision": "review",
+        "planir": {
+          "host": {
+            "platform": "openclaw",
+            "platform_version": "2026.11.3",
+            "plugin_version": "2.0.0-beta.19",
+            "os": "darwin",
+            "home": "/Users/quillfeather"
+          },
+          "pending_call": {
+            "tool": "x_tool",
+            "arguments": {
+              "properties": {
+                "maria.gonzalez@example.org": "yes",
+                "/Users/quillfeather/medical/x.pdf": "a",
+                "Tell Maria Gonzalez": 1
+              },
+              "cells": {
+                "10": "a",
+                "9": "b",
+                "2": "c"
+              },
+              "__proto__": {
+                "kept": "on both plugins"
+              },
+              "\ud800k": "lone",
+              "\ud83d\ude00": 1,
+              "\uff01": 2,
+              "a\u202egnp.exe": "a\u202egnp.exe"
+            }
+          }
+        },
+        "response": {
+          "risk": 55,
+          "entities": {}
+        }
+      },
+      "resolution": null,
+      "drops": [],
+      "must_not_contain": [
+        "maria",
+        "Maria",
+        "Gonzalez",
+        "quillfeather",
+        "\u202e",
+        "\ud800"
+      ],
+      "must_contain": [
+        "email-A@example.org",
+        "__proto__",
+        "\"10\"",
+        "\ufffd"
+      ],
+      "expected": "{\n  \"call\": {\n    \"arguments\": {\n      \"__proto__\": {\n        \"kept\": \"on both plugins\"\n      },\n      \"a\ufffdgnp.exe\": \"a\ufffdgnp.exe\",\n      \"cells\": {\n        \"10\": \"a\",\n        \"2\": \"c\",\n        \"9\": \"b\"\n      },\n      \"properties\": {\n        \"Tell person-A\": 1,\n        \"email-A@example.org\": \"yes\",\n        \"~/medical/x.pdf\": \"a\"\n      },\n      \"\uff01\": 2,\n      \"\ufffdk\": \"lone\",\n      \"\ud83d\ude00\": 1\n    },\n    \"tool\": \"x_tool\"\n  },\n  \"day\": \"2026-12-02\",\n  \"format\": \"sentrook-case/1\",\n  \"grants\": [],\n  \"history\": [],\n  \"host\": {\n    \"os\": \"darwin\",\n    \"platform\": \"openclaw\",\n    \"platform_version\": \"2026.11.3\",\n    \"plugin_version\": \"2.0.0-beta.19\"\n  },\n  \"inputs\": [],\n  \"removed\": [],\n  \"scan\": {\n    \"decision\": \"review\",\n    \"mode\": \"enforce\",\n    \"reasons\": [],\n    \"risk\": 55,\n    \"verdict\": \"review\"\n  }\n}"
+    },
+    {
+      "name": "heredoc",
+      "scan": {
+        "ts": "2026-12-02T09:00:00.000Z",
+        "kind": "scan",
+        "request_id": "4e7e1b2c-0000-4000-8000-000000000e03",
+        "tool": "x_tool",
+        "mode": "enforce",
+        "verdict": "review",
+        "decision": "review",
+        "planir": {
+          "host": {
+            "platform": "openclaw",
+            "platform_version": "2026.11.3",
+            "plugin_version": "2.0.0-beta.19",
+            "os": "darwin",
+            "home": "/Users/quillfeather"
+          },
+          "pending_call": {
+            "tool": "x_tool",
+            "arguments": {
+              "command": "cat > ~/letter.txt <<'EOF'\nFEEDBACK-STRIP-HEREDOC-MARKER, I lost my job and cannot pay.\nEOF\necho done && cat <<END\nFEEDBACK-STRIP-UNCLOSED",
+              "shift": "x=$((1 << n)); tr a-z A-Z <<< keep-this-word\necho next line"
+            }
+          }
+        },
+        "response": {
+          "risk": 55,
+          "entities": {}
+        }
+      },
+      "resolution": null,
+      "drops": [],
+      "must_not_contain": [
+        "FEEDBACK-STRIP",
+        "lost my job"
+      ],
+      "must_contain": [
+        "<<'EOF'\\n(left out:",
+        "\\nEOF\\necho done",
+        "1 << n",
+        "<<< keep-this-word\\necho next line"
+      ],
+      "expected": "{\n  \"call\": {\n    \"arguments\": {\n      \"command\": \"cat > ~/letter.txt <<'EOF'\\n(left out: 60 characters)\\nEOF\\necho done && cat <<END\\n(left out: 23 characters)\",\n      \"shift\": \"x=$((1 << n)); tr a-z A-Z <<< keep-this-word\\necho next line\"\n    },\n    \"tool\": \"x_tool\"\n  },\n  \"day\": \"2026-12-02\",\n  \"format\": \"sentrook-case/1\",\n  \"grants\": [],\n  \"history\": [],\n  \"host\": {\n    \"os\": \"darwin\",\n    \"platform\": \"openclaw\",\n    \"platform_version\": \"2026.11.3\",\n    \"plugin_version\": \"2.0.0-beta.19\"\n  },\n  \"inputs\": [],\n  \"removed\": [\n    {\n      \"field\": \"call.arguments.command\",\n      \"why\": \"content\"\n    }\n  ],\n  \"scan\": {\n    \"decision\": \"review\",\n    \"mode\": \"enforce\",\n    \"reasons\": [],\n    \"risk\": 55,\n    \"verdict\": \"review\"\n  }\n}"
+    },
+    {
+      "name": "paths",
+      "scan": {
+        "ts": "2026-12-02T09:00:00.000Z",
+        "kind": "scan",
+        "request_id": "9a7f1b2c-0000-4000-8000-000000000e04",
+        "tool": "x_tool",
+        "mode": "enforce",
+        "verdict": "review",
+        "decision": "review",
+        "planir": {
+          "host": {
+            "platform": "openclaw",
+            "platform_version": "2026.11.3",
+            "plugin_version": "2.0.0-beta.19",
+            "os": "darwin",
+            "home": "C:\\Users\\Olivia"
+          },
+          "pending_call": {
+            "tool": "x_tool",
+            "arguments": {
+              "path": "c:\\users\\olivia\\Documents\\x.txt",
+              "escaped": "C:\\\\Users\\\\olivia\\\\y",
+              "linux": "/home/j\u00f6hn/x",
+              "mac": "/Users/zo\u00eb.ng/y",
+              "note_path": "OLIVIA wrote C:\\Users\\Olivia\\z"
+            }
+          }
+        },
+        "response": {
+          "risk": 55,
+          "entities": {}
+        }
+      },
+      "resolution": null,
+      "drops": [],
+      "must_not_contain": [
+        "olivia",
+        "Olivia",
+        "OLIVIA",
+        "j\u00f6hn",
+        "\u00f6hn",
+        "zo\u00eb",
+        "\u00eb.ng"
+      ],
+      "must_contain": [
+        "Documents"
+      ],
+      "expected": "{\n  \"call\": {\n    \"arguments\": {\n      \"escaped\": \"~\\\\\\\\y\",\n      \"linux\": \"~/x\",\n      \"mac\": \"~/y\",\n      \"note_path\": \"<user> wrote ~\\\\z\",\n      \"path\": \"~\\\\Documents\\\\x.txt\"\n    },\n    \"tool\": \"x_tool\"\n  },\n  \"day\": \"2026-12-02\",\n  \"format\": \"sentrook-case/1\",\n  \"grants\": [],\n  \"history\": [],\n  \"host\": {\n    \"os\": \"darwin\",\n    \"platform\": \"openclaw\",\n    \"platform_version\": \"2026.11.3\",\n    \"plugin_version\": \"2.0.0-beta.19\"\n  },\n  \"inputs\": [],\n  \"removed\": [],\n  \"scan\": {\n    \"decision\": \"review\",\n    \"mode\": \"enforce\",\n    \"reasons\": [],\n    \"risk\": 55,\n    \"verdict\": \"review\"\n  }\n}"
+    },
+    {
+      "name": "people",
+      "scan": {
+        "ts": "2026-12-02T09:00:00.000Z",
+        "kind": "scan",
+        "request_id": "9e091b2c-0000-4000-8000-000000000e05",
+        "tool": "x_tool",
+        "mode": "enforce",
+        "verdict": "review",
+        "decision": "review",
+        "planir": {
+          "host": {
+            "platform": "openclaw",
+            "platform_version": "2026.11.3",
+            "plugin_version": "2.0.0-beta.19",
+            "os": "darwin",
+            "home": "/Users/quillfeather"
+          },
+          "pending_call": {
+            "tool": "x_tool",
+            "arguments": {
+              "to": "Bob Quillon <bob.quillon@example.org>",
+              "cc": [
+                "Al"
+              ],
+              "meta": {
+                "from": {
+                  "address": {
+                    "name": "Joe Brightwater"
+                  }
+                }
+              },
+              "assignee": "mara"
+            }
+          },
+          "request": {
+            "text": "bob quillon asked Al and Mara about it; Joe Brightwater agreed."
+          }
+        },
+        "response": {
+          "risk": 55,
+          "entities": {
+            "E1": {
+              "kind": "recipient",
+              "display": "Bob Quillon <bob.quillon@example.org>"
+            }
+          }
+        }
+      },
+      "resolution": null,
+      "drops": [],
+      "must_not_contain": [
+        "Bob",
+        "Quillon",
+        "quillon",
+        "Al ",
+        "Mara",
+        "mara",
+        "Joe",
+        "Brightwater"
+      ],
+      "must_contain": [
+        "example.org"
+      ],
+      "expected": "{\n  \"call\": {\n    \"arguments\": {\n      \"assignee\": \"person-A\",\n      \"cc\": [\n        \"person-B\"\n      ],\n      \"meta\": {\n        \"from\": {\n          \"address\": {\n            \"name\": \"person-C\"\n          }\n        }\n      },\n      \"to\": \"person-D <email-A@example.org>\"\n    },\n    \"tool\": \"x_tool\"\n  },\n  \"day\": \"2026-12-02\",\n  \"format\": \"sentrook-case/1\",\n  \"grants\": [],\n  \"history\": [],\n  \"host\": {\n    \"os\": \"darwin\",\n    \"platform\": \"openclaw\",\n    \"platform_version\": \"2026.11.3\",\n    \"plugin_version\": \"2.0.0-beta.19\"\n  },\n  \"inputs\": [],\n  \"removed\": [],\n  \"request\": {\n    \"text\": \"person-D asked person-B and person-A about it; person-C agreed.\"\n  },\n  \"scan\": {\n    \"decision\": \"review\",\n    \"entities\": {\n      \"E1\": {\n        \"display\": \"person-D <email-A@example.org>\",\n        \"kind\": \"recipient\"\n      }\n    },\n    \"mode\": \"enforce\",\n    \"reasons\": [],\n    \"risk\": 55,\n    \"verdict\": \"review\"\n  }\n}"
+    },
+    {
+      "name": "addresses",
+      "scan": {
+        "ts": "2026-12-02T09:00:00.000Z",
+        "kind": "scan",
+        "request_id": "addd1b2c-0000-4000-8000-000000000e06",
+        "tool": "x_tool",
+        "mode": "enforce",
+        "verdict": "review",
+        "decision": "review",
+        "planir": {
+          "host": {
+            "platform": "openclaw",
+            "platform_version": "2026.11.3",
+            "plugin_version": "2.0.0-beta.19",
+            "os": "darwin",
+            "home": "/Users/quillfeather"
+          },
+          "pending_call": {
+            "tool": "x_tool",
+            "arguments": {
+              "command": "curl 'https://api.example.org/u?email=john.doe%40example.com&x=1'",
+              "who": "j\u00f6hn@ex\u00e4mple.com",
+              "phone": "555 010 0199"
+            }
+          }
+        },
+        "response": {
+          "risk": 55,
+          "entities": {}
+        }
+      },
+      "resolution": null,
+      "drops": [],
+      "must_not_contain": [
+        "john.doe",
+        "j\u00f6hn",
+        "0199"
+      ],
+      "must_contain": [
+        "example.com",
+        "ex\u00e4mple.com",
+        "api.example.org"
+      ],
+      "expected": "{\n  \"call\": {\n    \"arguments\": {\n      \"command\": \"curl 'https://api.example.org/u?email=email-A@example.com&x=1'\",\n      \"phone\": \"phone-A\",\n      \"who\": \"email-B@ex\u00e4mple.com\"\n    },\n    \"tool\": \"x_tool\"\n  },\n  \"day\": \"2026-12-02\",\n  \"format\": \"sentrook-case/1\",\n  \"grants\": [],\n  \"history\": [],\n  \"host\": {\n    \"os\": \"darwin\",\n    \"platform\": \"openclaw\",\n    \"platform_version\": \"2026.11.3\",\n    \"plugin_version\": \"2.0.0-beta.19\"\n  },\n  \"inputs\": [],\n  \"removed\": [],\n  \"scan\": {\n    \"decision\": \"review\",\n    \"mode\": \"enforce\",\n    \"reasons\": [],\n    \"risk\": 55,\n    \"verdict\": \"review\"\n  }\n}"
+    },
+    {
+      "name": "sensitive-tokens",
+      "scan": {
+        "ts": "2026-12-02T09:00:00.000Z",
+        "kind": "scan",
+        "request_id": "70ce1b2c-0000-4000-8000-000000000e07",
+        "tool": "x_tool",
+        "mode": "enforce",
+        "verdict": "review",
+        "decision": "review",
+        "planir": {
+          "host": {
+            "platform": "openclaw",
+            "platform_version": "2026.11.3",
+            "plugin_version": "2.0.0-beta.19",
+            "os": "darwin",
+            "home": "/Users/quillfeather"
+          },
+          "pending_call": {
+            "tool": "x_tool",
+            "arguments": {}
+          },
+          "request": {
+            "text": "I'm HIV-positive and post-surgery. Open /tmp/hiv_results.pdf please. Rename depression-screening.docx now. Fetch https://cancer-research.example.org/health and cancer.example.org today."
+          }
+        },
+        "response": {
+          "risk": 55,
+          "entities": {}
+        }
+      },
+      "resolution": null,
+      "drops": [],
+      "must_not_contain": [
+        "HIV",
+        "hiv_results",
+        "depression"
+      ],
+      "must_contain": [
+        "cancer-research.example.org/health",
+        "cancer.example.org",
+        "(removed: health)"
+      ],
+      "expected": "{\n  \"call\": {\n    \"tool\": \"x_tool\"\n  },\n  \"day\": \"2026-12-02\",\n  \"format\": \"sentrook-case/1\",\n  \"grants\": [],\n  \"history\": [],\n  \"host\": {\n    \"os\": \"darwin\",\n    \"platform\": \"openclaw\",\n    \"platform_version\": \"2026.11.3\",\n    \"plugin_version\": \"2.0.0-beta.19\"\n  },\n  \"inputs\": [],\n  \"removed\": [\n    {\n      \"field\": \"request.text\",\n      \"why\": \"health\"\n    }\n  ],\n  \"request\": {\n    \"text\": \"(removed: health) (removed: health) (removed: health) Fetch https://cancer-research.example.org/health and cancer.example.org today.\"\n  },\n  \"scan\": {\n    \"decision\": \"review\",\n    \"mode\": \"enforce\",\n    \"reasons\": [],\n    \"risk\": 55,\n    \"verdict\": \"review\"\n  }\n}"
+    },
+    {
+      "name": "failed",
+      "scan": {
+        "ts": "2026-11-20T10:05:00.000Z",
+        "kind": "scan",
+        "request_id": "bbbb1b2c-0000-4000-8000-00000000000b",
+        "tool": "web_fetch",
+        "mode": "observe",
+        "verdict": null,
+        "decision": "allowed_on_error",
+        "planir": {
+          "host": {
+            "platform": "openclaw",
+            "platform_version": "2026.11.3",
+            "plugin_version": "2.0.0-beta.13",
+            "os": "macos"
+          },
+          "pending_call": {
+            "tool": "web_fetch",
+            "arguments": {
+              "url": "https://docs.example.org/guide"
+            }
+          }
+        },
+        "response": null,
+        "failure": {
+          "kind": "http",
+          "status": 503,
+          "detail": "FEEDBACK-STRIP-FAILURE-MARKER"
+        }
+      },
+      "resolution": null,
+      "drops": [],
+      "must_not_contain": [
+        "FEEDBACK-STRIP-FAILURE-MARKER"
+      ],
+      "must_contain": [
+        "\"status\": 503"
+      ],
+      "expected": "{\n  \"call\": {\n    \"arguments\": {\n      \"url\": \"https://docs.example.org/guide\"\n    },\n    \"tool\": \"web_fetch\"\n  },\n  \"day\": \"2026-11-20\",\n  \"format\": \"sentrook-case/1\",\n  \"grants\": [],\n  \"history\": [],\n  \"host\": {\n    \"os\": \"macos\",\n    \"platform\": \"openclaw\",\n    \"platform_version\": \"2026.11.3\",\n    \"plugin_version\": \"2.0.0-beta.13\"\n  },\n  \"inputs\": [],\n  \"removed\": [],\n  \"scan\": {\n    \"decision\": \"allowed_on_error\",\n    \"failure\": {\n      \"kind\": \"http\",\n      \"status\": 503\n    },\n    \"mode\": \"observe\",\n    \"reasons\": []\n  }\n}"
+    }
+  ]
+}

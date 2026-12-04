@@ -349,11 +349,13 @@ class Store:
         """Deletes what local retention no longer keeps: files in `AGED_FOLDERS` not modified for more than
         `KEEP_DAYS` days, conversation entries added longer ago (and logs past `CONVERSATION_KEEP`), expired
         grants and Always answers past `ALWAYS_MAX_AGE_S`. On a write it runs at most once every
-        `PRUNE_EVERY_S` per process and state directory; `force` (at startup) runs it now."""
+        `PRUNE_EVERY_S` per process and state directory; `force` (at startup) runs it now. A clock that has stepped
+        back since the last prune makes it due, so a corrected clock never holds retention back."""
         now = time.time() if now is None else now
         key = str(self.dir)
         if not force:
-            if now - _PRUNED_AT.get(key, float("-inf")) < PRUNE_EVERY_S:
+            last = _PRUNED_AT.get(key)
+            if last is not None and 0 <= now - last < PRUNE_EVERY_S:
                 return
             _PRUNED_AT[key] = now
         with self.lock:

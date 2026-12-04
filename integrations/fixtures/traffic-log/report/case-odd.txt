@@ -1,0 +1,33 @@
+{
+  "call": {
+    "tool": "write�file"
+  },
+  "day": "2026-11-20",
+  "format": "sentrook-case/1",
+  "grants": [],
+  "history": [],
+  "host": {
+    "os": "linux",
+    "platform": "hermes",
+    "platform_version": "0.23.1",
+    "plugin_version": "2.0.0-beta.17"
+  },
+  "inputs": [],
+  "removed": [],
+  "scan": {
+    "decision": "review",
+    "entities": {
+      "E1": {
+        "display": "�evil.example",
+        "kind": "host"
+      }
+    },
+    "reasons": [
+      {
+        "code": "egress.new_host"
+      }
+    ],
+    "risk": 61,
+    "verdict": "review"
+  }
+}

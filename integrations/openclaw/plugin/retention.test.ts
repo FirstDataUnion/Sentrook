@@ -99,6 +99,23 @@ test("a write prunes at most once an hour per process; the session it writes sta
   assert.equal(existsSync(path.join(dir, "runs", "r2.json")), true);
 });
 
+test("a clock that steps back does not hold the next prune back", () => {
+  const dir = stateDir();
+  const store = new Store(dir);
+  const back = NOW - 2 * HOUR;
+  store.prune(NOW);
+  const old = path.join(dir, "runs", "old-1.json");
+  plant(old, 8 * 24, back);
+  store.prune(NOW + 10 * 60_000);
+  assert.equal(existsSync(old), true, "forwards within the hour: not pruned again");
+  store.prune(back);
+  assert.equal(existsSync(old), false, "the clock stepped back two hours: pruned");
+  const later = path.join(dir, "runs", "old-2.json");
+  plant(later, 8 * 24, back);
+  store.prune(back + 10 * 60_000);
+  assert.equal(existsSync(later), true, "within the hour of the new time: not pruned again");
+});
+
 test("each kind of write prunes: a run, an assistant message, a session, a conversation", () => {
   for (const write of [
     (s: Store) => s.mergeRun("r1", { trigger: "x" }),

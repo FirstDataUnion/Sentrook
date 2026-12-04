@@ -12,6 +12,10 @@ since the version the catalog pins.
   group or channel room. Blocks, enforced reviews and unattended runs are unchanged. Also no longer snoozed: turns
   Hermes starts itself in your chat (a delegated task's result, a standing instruction), a sub-agent asking in its
   parent chat, and an owner Hermes lets in by pairing, role or allow-all rather than by its allowed-users list.
+- After `hermes sentrook login` the plugin now also says that usage statistics are on, that `/sentrook feedback off`
+  turns them off, and that `/sentrook feedback show` and `/sentrook feedback forget` show and delete what is waiting.
+  The install guide's "What is sent" and the catalog disclosure no longer say that only the scans are sent: they
+  describe feedback mode, and sending a wrong check with `/sentrook report <id>`.
 - Feedback mode, on by default: once a day the plugin sends usage counts to the Sentrook service, so false alarms
   on real installs can be found. Each count is a fixed field (which check fired, its category and risk band, how you
   answered and how long it took, setup-screen counts, scan errors and latency) with a number. No request text,
@@ -21,6 +25,13 @@ since the version the catalog pins.
   `/sentrook feedback show` prints the next upload exactly as it will be sent, `/sentrook feedback off` stops counting
   and sending, and `/sentrook feedback forget` deletes the local counts and what the server holds for this install.
   Counting works with the traffic log off. `/sentrook status` has a feedback line.
+- `/sentrook report <id|last>` now sends Sentrook a scan it got wrong, from inside the plugin. It strips the check on
+  this machine (names, email addresses, handles, phone numbers, home paths and your user name become placeholders;
+  message bodies, file and tool content are left out; sentences about health, beliefs and other special categories
+  are removed), shows it exactly as it would be sent with the consent text, and sends nothing until you run
+  `/sentrook report send <code>`. `--drop <field>` removes more. The check waits on this machine for 7 days; FIDU
+  keeps a sent check for up to 30 days, and `/sentrook feedback forget` deletes it sooner. `--full`, `--github`,
+  `--save` and the email route are gone, and the dashboard's report button shows only the command.
 - A file grant is now sent with a call that names its file relative to where the agent works: `notes/a.md` or
   `../notes/a.md` read from the command's working folder or else the workspace, or `a.md` after `cd notes` in a
   command. Sentrook resolves these paths now, so such a grant covers them. The install guide says so.

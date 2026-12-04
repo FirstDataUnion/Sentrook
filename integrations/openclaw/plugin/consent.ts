@@ -28,6 +28,9 @@ export const SIGNED_IN_TEXT: readonly string[] = [
   "Sentrook is a beta and does not guarantee protection.",
   "Policy and terms: {links}.",
   "To stop, run {stop} or close your FIDU account.",
+  "Usage statistics are on; {feedback} off turns them off.",
+  "{feedback} show shows what is waiting to be sent, and {feedback} forget deletes it on the machine and on our " +
+    "server.",
 ];
 export const TERMS_LINE = "Terms version {version} accepted.";
 export const TERMS_LINE_DATED = "Terms version {version} accepted {date}.";
@@ -45,6 +48,7 @@ export const COMMANDS = {
   stop: "openclaw plugins disable sentrook && openclaw gateway restart",
   reconnect: "openclaw sentrook login",
   observe: "openclaw config set plugins.entries.sentrook.config.mode observe && openclaw gateway restart",
+  feedback: "/sentrook-feedback",
 } as const;
 
 export const FILE = "consent-notice.json";
@@ -72,7 +76,7 @@ export function signedInLines(terms: AcceptedTerms | null): string[] {
       }
       continue;
     }
-    out.push(line.replace("{links}", links).replace("{stop}", COMMANDS.stop));
+    out.push(line.replace("{links}", links).replace("{stop}", COMMANDS.stop).replaceAll("{feedback}", COMMANDS.feedback));
   }
   return out;
 }
