@@ -120,17 +120,24 @@ def test_a_log_whose_entries_all_went_is_deleted(tmp_path):
     assert not (tmp_path / "conversations" / "S2.json").exists()
 
 
-def test_a_write_prunes_at_most_once_an_hour_and_keeps_what_it_wrote(tmp_path):
-    s = Store(tmp_path)
+def test_a_write_prunes_at_most_once_an_hour_and_keeps_what_it_wrote(tmp_path, monkeypatch):
+    # A write reads the clock itself: hold it still, so the hour counts from a known time however slow
+    # the run.
     now = time.time()
+    clock = [now]
+    monkeypatch.setattr(store_mod.time, "time", lambda: clock[0])
+    s = Store(tmp_path)
     old = plant(tmp_path / "turns" / "old-1.json", 8 * 24, now)
     s.save_session("S1", s.load_session("S1"), 10)
     assert not old.exists() and (tmp_path / "sessions" / "S1.json").exists()
     later = plant(tmp_path / "sessions" / "old-2.json", 8 * 24, now)
+    clock[0] = now + store_mod.PRUNE_EVERY_S - 1
     s.merge_turn("t1", {"user_message": "hi"})
     assert later.exists()  # within the hour: not pruned again
-    s.prune(now + store_mod.PRUNE_EVERY_S + 1)
-    assert not later.exists() and (tmp_path / "turns" / "t1.json").exists()
+    clock[0] = now + store_mod.PRUNE_EVERY_S + 1
+    s.merge_turn("t2", {"user_message": "again"})
+    assert not later.exists()  # an hour on: the next write prunes
+    assert (tmp_path / "turns" / "t1.json").exists() and (tmp_path / "turns" / "t2.json").exists()
 
 
 @pytest.mark.parametrize("write", ["session", "turn", "conversation"])
