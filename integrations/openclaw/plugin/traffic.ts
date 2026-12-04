@@ -1,7 +1,8 @@
 /**
  * Local traffic log: one JSON line per scan (the redacted PlanIR as sent and the response or
  * failure) and one per review resolution, joined by `request_id`. Collected from day one so beta
- * traffic can be studied; nothing here is sent anywhere by the plugin.
+ * traffic can be studied; the log itself is never sent. Each record is also shown to `onRecord` (feedback mode's
+ * counter, `feedback.ts`), whether or not the log is kept.
  *
  * The file is created 0600 and rotated to `<path>.1` past `maxBytes`. A write cut off mid-line (a
  * crash, a full disk) leaves the file without a final newline; the next record then starts with one,
@@ -53,6 +54,7 @@ export class TrafficLog {
   private readonly enabled: boolean;
   private readonly onError: (msg: string) => void;
   private readonly now: () => Date;
+  private readonly onRecord: ((record: Record<string, unknown>, now: Date) => void) | null;
 
   constructor(
     file: string,
@@ -60,7 +62,9 @@ export class TrafficLog {
     enabled: boolean,
     onError: (msg: string) => void = () => undefined,
     now: () => Date = () => new Date(),
+    onRecord: ((record: Record<string, unknown>, now: Date) => void) | null = null,
   ) {
+    this.onRecord = onRecord;
     this.file = file;
     this.maxBytes = maxBytes;
     this.enabled = enabled;
@@ -69,8 +73,15 @@ export class TrafficLog {
   }
 
   write(record: Record<string, unknown>): void {
-    if (!this.enabled) return;
     const now = this.now();
+    if (this.onRecord) {
+      try {
+        this.onRecord(record, now);
+      } catch (err) {
+        this.onError(`feedback count failed: ${String(err)}`);
+      }
+    }
+    if (!this.enabled) return;
     try {
       mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
       try {

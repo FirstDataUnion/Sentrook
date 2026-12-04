@@ -11,6 +11,7 @@ import { envWithOpenclawDotenv } from "./auth.ts";
 import { OWNER_SUBCOMMANDS, runSentrookCommand, SUBCOMMANDS } from "./commands.ts";
 import { openclawDir, resolveConfig } from "./config.ts";
 import { auditCommand } from "./owner.ts";
+import { feedbackFor } from "./feedbackHost.ts";
 import { TrafficLog } from "./traffic.ts";
 import { formatVerifyReport, runVerify } from "./verify.ts";
 import { Cancelled, defaultLoginDeps, type LoginDeps, runLogin } from "./login.ts";
@@ -30,6 +31,7 @@ export function registerSentrookCli(
   program: { command: (name: string) => CliCommand },
   pluginConfig: () => Record<string, unknown>,
   hostConfig: () => unknown = () => undefined,
+  hostVersion: () => string | undefined = () => undefined,
 ): void {
   const root = program.command("sentrook").description("Sentrook plugin helpers");
   root
@@ -57,15 +59,27 @@ export function registerSentrookCli(
     const command = root.command(sub.cliRest ? `${verb} [args...]` : `${verb} ${sub.args.replace("|last", "")}`.trimEnd());
     if (sub.cliRest) command.allowUnknownOption?.();
     command.description(sub.description).action(async (arg?: unknown) => {
-      const { trafficLog } = resolveConfig(pluginConfig(), envWithOpenclawDotenv(process.env));
+      const env = envWithOpenclawDotenv(process.env);
+      const cfg = resolveConfig(pluginConfig(), env);
+      const { trafficLog } = cfg;
+      // Setup screens and applies made here count for feedback mode too; the gateway does the uploads.
+      const fb = feedbackFor(cfg, pluginConfig(), env, () => ({
+        hostConfig: hostConfig(),
+        openclawDir: openclawDir(process.env),
+        hostVersion: hostVersion(),
+      }));
       // No sender id on the command line, so no salt is needed.
-      const audit = { traffic: new TrafficLog(trafficLog.path, trafficLog.maxBytes, trafficLog.enabled), salt: () => "" };
+      const audit = {
+        traffic: new TrafficLog(trafficLog.path, trafficLog.maxBytes, trafficLog.enabled, undefined, undefined, (r, now) => fb.observe(r, now)),
+        salt: () => "",
+      };
       auditCommand(audit, {}, verb, "allowed", ["local_terminal"]);
       const ctx = {
         pluginConfig: pluginConfig(),
         env: process.env,
         hostConfig: hostConfig(),
         openclawDir: openclawDir(process.env),
+        hostVersion: hostVersion(),
         owner: {
           by: { basis: ["local_terminal"], channel: null, sender_ref: null },
           beforeWrite: () => undefined,

@@ -54,6 +54,7 @@ from . import (
 )
 from .auth import missing_credentials
 from .config import HIDE_SETTING, PluginConfig, hermes_home, resolve_config
+from .feedback_host import feedback_for
 from .intent import hermes_config
 from .owner import refusal
 from .planir import PLUGIN_VERSION, session_ref
@@ -190,6 +191,7 @@ def run_status(
                 else ()
             ),
             "background-save notices: " + skill_review.notice_line(notify),
+            _feedback_line(settings, env),
         )
     )
 
@@ -264,15 +266,25 @@ def run_report(
     return report.reply(found, args[1], CMD, cfg.state_dir)
 
 
+def _log(cfg: PluginConfig) -> TrafficLog:
+    """The traffic log, showing each record to feedback mode's counter. Counts only: uploads go with scans."""
+    env = dict(os.environ)
+    counter = feedback_for(cfg, dict, env, hermes_home(env), hermes_config)
+    return TrafficLog(
+        cfg.traffic_log_path,
+        cfg.traffic_log_max_bytes,
+        cfg.traffic_log_enabled,
+        on_record=counter.observe,
+    )
+
+
 def _changed(
     cfg: PluginConfig, result: tuple[str, dict[str, Any] | None], who: Who, kind: str = "grants"
 ) -> str:
     """The reply, after writing the change (if any) to the traffic log."""
     reply, record = result
     if record is not None:
-        TrafficLog(cfg.traffic_log_path, cfg.traffic_log_max_bytes, cfg.traffic_log_enabled).write(
-            {"kind": kind, **record, "by": who}
-        )
+        _log(cfg).write({"kind": kind, **record, "by": who})
     return reply
 
 
@@ -358,7 +370,7 @@ def _answer(verb: str) -> Callable[..., str]:
         cfg = resolve_config(settings, env)
         if who is None:
             return refusal(verb)
-        log = TrafficLog(cfg.traffic_log_path, cfg.traffic_log_max_bytes, cfg.traffic_log_enabled)
+        log = _log(cfg)
         # `allow` on a cron job's hold starts the job again now, unless a guard applies (`run_now`).
         starter = run_now.Adapter(
             run_now.home(dict(env) if env is not None else dict(os.environ)),
@@ -384,7 +396,7 @@ def run_dismiss(
     cfg = resolve_config(settings, env)
     if who is None:
         return refusal("dismiss")
-    log = TrafficLog(cfg.traffic_log_path, cfg.traffic_log_max_bytes, cfg.traffic_log_enabled)
+    log = _log(cfg)
     return hold.dismiss(cfg.state_dir, rest, who, datetime.now(UTC), CMD, log.write)
 
 
@@ -495,7 +507,7 @@ def run_setup(
     cfg = resolve_config(settings, env)
     if who is None:
         return refusal("setup")
-    log = TrafficLog(cfg.traffic_log_path, cfg.traffic_log_max_bytes, cfg.traffic_log_enabled)
+    log = _log(cfg)
     return setup.run(
         cfg,
         rest,
@@ -506,6 +518,40 @@ def run_setup(
         home=hermes_home(dict(os.environ) if env is None else env),
         host_cfg=hermes_config(),
     )
+
+
+FEEDBACK_USAGE = f"usage: {CMD('feedback')} [show|on|off|forget]"
+
+
+def run_feedback(
+    rest: str, settings: dict[str, Any], env: dict[str, str] | None = None, who: Who | None = None
+) -> str:
+    """Feedback mode: `show` prints the next upload exactly as it will be sent; `off` stops counting and uploads;
+    `on` undoes it; `forget` empties the outbox and asks the server to delete what it holds for this install."""
+    verb = rest.strip().lower() or "show"
+    if verb not in ("show", "on", "off", "forget"):
+        return FEEDBACK_USAGE
+    if who is None:
+        return refusal("feedback")
+    env = dict(os.environ) if env is None else env
+    fb = feedback_for(
+        resolve_config(settings, env), lambda: settings, env, hermes_home(env), hermes_config
+    )
+    if verb == "show":
+        return fb.show()
+    if verb == "forget":
+        return fb.forget()
+    return fb.set_off(verb == "off")
+
+
+def _feedback_line(settings: dict[str, Any], env: dict[str, str] | None) -> str:
+    env = dict(os.environ) if env is None else env
+    fb = feedback_for(
+        resolve_config(settings, env), lambda: settings, env, hermes_home(env), hermes_config
+    )
+    if fb.is_off():
+        return "feedback mode: off"
+    return f"feedback mode: on (daily usage counts; {CMD('feedback show')})"
 
 
 def run_help(
@@ -696,6 +742,15 @@ COMMANDS: dict[str, Subcommand] = {
         "discard <id> drops an agent proposal",
         run_setup,
         args="[apply <code> [1,3] | discard <id>]",
+        owner_only=True,
+        cli_rest=True,
+    ),
+    "feedback": Subcommand(
+        "feedback mode: daily usage counts (no requests, arguments, names or messages) sent once a day; show "
+        "prints the next upload exactly as it will be sent; off stops counting and sending; forget deletes the "
+        "local counts and what our server holds for this install",
+        run_feedback,
+        args="[show|on|off|forget]",
         owner_only=True,
         cli_rest=True,
     ),
