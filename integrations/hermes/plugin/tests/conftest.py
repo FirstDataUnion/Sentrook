@@ -131,6 +131,7 @@ def harness(tmp_path, monkeypatch):
     auth.clear_scan_token_cache()
     monkeypatch.setattr(plugin, "_store", None)
     monkeypatch.setattr(plugin, "_traffic", None)
+    monkeypatch.setattr(plugin, "_feedback", None)
 
     class Ctx:
         """Hermes's plugin context: settings are read one key at a time, like `ctx.get_config`."""

@@ -236,6 +236,7 @@ test("history, why and report are owner commands that require the admin scope", 
     "sentrook-bind",
     "sentrook-deny",
     "sentrook-dismiss",
+    "sentrook-feedback",
     "sentrook-grant",
     "sentrook-grants",
     "sentrook-history",
@@ -250,7 +251,7 @@ test("history, why and report are owner commands that require the admin scope", 
     "sentrook-trust-user",
     "sentrook-why",
   ]);
-  for (const name of ["sentrook-history", "sentrook-why", "sentrook-report", "sentrook-setup"]) {
+  for (const name of ["sentrook-history", "sentrook-why", "sentrook-report", "sentrook-setup", "sentrook-feedback"]) {
     assert.deepEqual(commands[name].requiredScopes, ["operator.admin"]);
     assert.equal(commands[name].acceptsArgs, true);
     assert.equal(commands[name].agentPromptGuidance, undefined);

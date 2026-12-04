@@ -67,6 +67,8 @@ from .decision import (
     tiers_of,
     unattended_view,
 )
+from .feedback import Feedback
+from .feedback_host import feedback_for
 from .intent import (
     asks_for_children,
     children_auto_approved,
@@ -137,6 +139,7 @@ SETTINGS_KEYS = (
 _ctx: Any = None
 _store: Store | None = None
 _traffic: TrafficLog | None = None
+_feedback: Feedback | None = None
 #: The plugin's own agent tools that `ctx.register_tool` took (the setup report and the setup proposal), by name,
 #: with the handler each was registered with.
 _own_tools: dict[str, Callable[..., str]] = {}
@@ -170,14 +173,37 @@ def _load() -> tuple[PluginConfig, dict[str, str]]:
 
 
 def _state(cfg: PluginConfig) -> tuple[Store, TrafficLog]:
-    global _store, _traffic
+    global _store, _traffic, _feedback
     if _store is None or _store.dir != cfg.state_dir:
         _store = Store(cfg.state_dir)
+    # Feedback mode's counter follows the config in force (its endpoints and state folder); the traffic log shows it
+    # every record, also with the log itself off.
+    env = dict(os.environ)
+    _feedback = feedback_for(cfg, _settings, env, hermes_home(env), hermes_config)
     if _traffic is None or _traffic.path != cfg.traffic_log_path:
         _traffic = TrafficLog(
-            cfg.traffic_log_path, cfg.traffic_log_max_bytes, cfg.traffic_log_enabled
+            cfg.traffic_log_path,
+            cfg.traffic_log_max_bytes,
+            cfg.traffic_log_enabled,
+            on_record=_count,
         )
     return _store, _traffic
+
+
+def _count(record: dict[str, Any], now: datetime) -> None:
+    if _feedback is not None:
+        _feedback.observe(record, now)
+
+
+def _feedback_upload() -> None:
+    """Starts the daily upload on its own thread when one is due; a scan never waits for it."""
+    if _feedback is not None:
+        _feedback.maybe_upload()
+
+
+def _feedback_error(exc: BaseException) -> None:
+    if _feedback is not None:
+        _feedback.note_error(type(exc).__name__)
 
 
 def _sid(kw: dict[str, Any]) -> str:
@@ -489,6 +515,7 @@ def on_pre_llm_call(**kw: Any) -> None:
                     )
     except Exception as exc:  # noqa: BLE001
         logger.warning("pre_llm_call failed: %s", exc)
+        _feedback_error(exc)
 
 
 def _cron_job_prompt(home: Path) -> str | None:
@@ -610,6 +637,7 @@ def on_post_api_request(**kw: Any) -> None:
             )
     except Exception as exc:  # noqa: BLE001
         logger.warning("post_api_request failed: %s", exc)
+        _feedback_error(exc)
 
 
 # ---- the scan ----------------------------------------------------------------------------------------
@@ -633,6 +661,7 @@ def on_pre_tool_call(tool_name: str = "", args: Any = None, **kw: Any) -> dict[s
             )
     except Exception as exc:  # noqa: BLE001
         logger.warning("pre_tool_call failed: %s", exc)
+        _feedback_error(exc)
         detail = str(exc).replace("\n", " ").strip()[:160]
         return {
             "action": "block",
@@ -1199,6 +1228,7 @@ def _scan_one(
             else {"kind": result.kind, "status": result.status, "detail": result.detail},
         }
     )
+    _feedback_upload()
     if isinstance(result, ScanOk):
         logger.info(
             "scan step=%s tool=%s risk=%s enforced=%s status=%s verdict=%s decision=%s%s%s ms=%s",
@@ -1733,6 +1763,7 @@ def on_session_end(**kw: Any) -> None:
         _end_lines(cfg, passes.job_ref(job_id), key, now, job_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("on_session_end failed: %s", exc)
+        _feedback_error(exc)
 
 
 def _end_lines(
@@ -2615,6 +2646,7 @@ def on_post_approval_response(**kw: Any) -> None:
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("post_approval_response failed: %s", exc)
+        _feedback_error(exc)
 
 
 #: Hermes tools that read one file whole or in part: a read `folders.attest` may vouch for.
@@ -2810,6 +2842,7 @@ def on_post_tool_call(tool_name: str = "", args: Any = None, result: Any = "", *
             store.save_session(sid, s, cfg.history_limit * 2)
     except Exception as exc:  # noqa: BLE001
         logger.warning("post_tool_call failed: %s", exc)
+        _feedback_error(exc)
 
 
 #: What Hermes did with a change its own gate stages -> (the history decision, the resolution, the notice).

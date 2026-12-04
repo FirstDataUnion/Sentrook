@@ -362,8 +362,16 @@ def test_apply_writes_each_change_and_the_apply_to_the_traffic_log(scene):
     scene["run"]("")
     scene["run"]("apply 4821 1,3")
     kinds = [(r["kind"], r.get("op")) for r in scene["records"]]
-    assert kinds == [("grants", "bind_add"), ("grants", "grant"), ("setup", "apply")]
-    assert all(r["by"] == WHO for r in scene["records"])
+    assert kinds == [
+        ("setup", "open"),
+        ("grants", "bind_add"),
+        ("grants", "grant"),
+        ("setup", "apply"),
+    ]
+    # Opening the screen is recorded as counts only, for feedback mode's setup funnel.
+    opened = scene["records"][0]
+    assert set(opened) == {"kind", "op", "items_sentrook", "items_agent"}
+    assert all(r["by"] == WHO for r in scene["records"][1:])
     assert scene["records"][-1]["items"] == [1, 3]
 
 

@@ -1099,6 +1099,7 @@ def show(
     home: Path,
     host_cfg: dict[str, Any],
     code: Callable[[], str] = new_code,
+    record: Record | None = None,
 ) -> str:
     """Builds the screen, keeps its items with a new code (`setup.json`), and returns its text."""
     data = grants.load(cfg.state_dir)
@@ -1135,6 +1136,17 @@ def show(
                 "items": [{k: v for k, v in i.items() if k != "lines"} for i in items],
                 **({"applied_at": _iso(applied)} if applied else {}),
                 **({"last_apply": last} if (last := _last_apply(kept)) else {}),
+            }
+        )
+    if record is not None:
+        # Counts only, for feedback mode's setup funnel: items Sentrook suggested, and items the agent proposed.
+        agent = sum(1 for i in items if i["proposals"])
+        record(
+            {
+                "kind": "setup",
+                "op": "open",
+                "items_sentrook": len(items) - agent,
+                "items_agent": agent,
             }
         )
     return render(items, notes_before + notes, ev, shown, cmd)
@@ -1646,7 +1658,7 @@ def run(
     verb, _, more = rest.strip().partition(" ")
     verb = verb.lower()
     if not verb:
-        return show(cfg, now, cmd, home=home, host_cfg=host_cfg, code=code)
+        return show(cfg, now, cmd, home=home, host_cfg=host_cfg, code=code, record=record)
     if verb == "apply":
         return apply(cfg, more, who, now, cmd, record)
     if verb == "discard":

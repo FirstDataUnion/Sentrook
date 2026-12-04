@@ -212,6 +212,7 @@ test("the plugin registers /sentrook as an argument-taking command with no scope
       "sentrook-trust-chat",
       "sentrook-trust-user",
       "sentrook-setup",
+      "sentrook-feedback",
     ],
   );
   const def = commands[0];
