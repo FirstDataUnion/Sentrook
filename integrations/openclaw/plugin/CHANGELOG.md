@@ -1,5 +1,249 @@
 # @firstdataunion/sentrook-openclaw
 
+## 2.0.0-beta.17
+
+### Minor Changes
+
+- 7df3e67: Sign in from a chat: send `/sentrook-login` to the agent in a direct message (or in the Control UI) when you have no
+  terminal on the gateway machine. The reply gives the same link and code as `openclaw sentrook login`; once you approve,
+  Sentrook saves the credentials to `~/.openclaw/.env` and uses them at once, with no gateway restart, and says in the
+  same chat that it is connected. `/sentrook-login cancel` stops a sign-in that is waiting; one waits at a time, and a
+  code that expires saves nothing. Only the owner can use it, and it is refused in a group or channel room, so the link
+  never reaches a room. It is a chat command only: the command line keeps `openclaw sentrook login`. A cancel that arrives while the identity service is
+  already handing the credentials over keeps them (the earlier ones are replaced by then) and says so. `/sentrook status`
+  shows a sign-in that is waiting and, for a day, how the last one ended when it did not connect.
+  
+  When the identity service names the FIDU account that approved a sign-in (masked, such as `m…@example.com`), both ways
+  of signing in show it ("Connected … to the FIDU account …") and `/sentrook status` names it on its credentials line
+  while those credentials are the ones in use.
+  The not-signed-in card, the agent's block reason and status now name `/sentrook-login` in a direct message as well as
+  `openclaw sentrook login`.
+- db77972: `/sentrook-report <id|last>` now sends Sentrook a scan it got wrong, from inside the plugin. It strips the check on
+  this machine (names, email addresses, handles, phone numbers, home paths and your user name become placeholders;
+  message bodies, file and tool content are left out; sentences about health, beliefs and other special categories are
+  removed), shows it exactly as it would be sent with the consent text, and sends nothing until you run
+  `/sentrook-report send <code>`. `--drop <field>` removes more. The check waits on this machine for 7 days; FIDU keeps
+  a sent check for up to 30 days, and `/sentrook-feedback forget` deletes it sooner. `--full`, `--github`, `--save` and
+  the email route are gone, and the dashboard's report button shows only the command.
+- 59267fa: Feedback mode, on by default: once a day the plugin sends usage counts to the Sentrook service, so false alarms on
+  real installs can be found. Each count is a fixed field (which check fired, its category and risk band, how you
+  answered and how long it took, setup-screen counts, scan errors and latency) with a number. No request text,
+  arguments, messages, file content, chat or user ids, grant patterns or names are sent. Once a week the installed MCP
+  servers and skills are counted; one is named only when the Sentrook service says it is public and widely used, asked by a
+  short hash prefix and never by name, and counted as `(public)` or `(custom)` otherwise.
+  `/sentrook-feedback show` prints the next upload exactly as it will be sent, `/sentrook-feedback off` stops counting
+  and sending, and `/sentrook-feedback forget` deletes the local counts and what the server holds for this install.
+  Counting works with the traffic log off. `/sentrook status` has a feedback line.
+- 0017907: The scan service now has a free daily limit on checks with the AI model (currently 300 scans a day per FIDU account,
+  reset at 00:00 UTC). Beyond it, scans use Sentrook's rules only and nothing is sent to OpenRouter or TypeSafe. You get
+  one notice that day where notices go, saying so; `/sentrook-why` adds "AI model: off, the free daily limit of 300
+  checks is used up (resets 00:00 UTC)" to such a scan; and `/sentrook status` shows the day's count, for example
+  "AI checks today: 120 of 300 (resets 00:00 UTC)". The plugin keeps only that count and time, in
+  `~/.openclaw/sentrook/free-limit.json`. Calls are still scanned and decided as before. Needs the current scan service.
+- 81858b5: A call held on an unattended run because of a floor (a rule that sets a minimum risk, such as for sensitive data sent
+  off the machine) can now be allowed: `/sentrook-allow <id>` once, or `/sentrook-allow <id> always` where the notice
+  offers it, like any other held call. Before, a floor left only `/sentrook-deny`, so a floor raised by mistake had no
+  way through. The floor still raises the score, so the call is still held, and `/sentrook-why <id>` names it. A later
+  call that picks up a floor the held call did not have is held again, and a call Sentrook enforces still offers no
+  allow. **Always** on an MCP tool call still never covers a call with a floor. Needs the current scan service, which
+  now offers a pass for such calls.
+- c881e36: A paid FIDU member has no free daily limit on checks with the AI model: every scan can use it, `/sentrook status`
+  shows "AI checks today: no limit (paid member)" and no limit notice is sent. Needs the current scan service and
+  identity service.
+- 7b3df7a: A memory save a cron job makes to keep track of its last run is no longer held when the scanner finds nothing in it a
+  later session could act on: no command, link, address or other destination, secret or permission change, nothing but
+  the write into memory for the rules, and no instruction from what the job read, loosened rule or claim about you for
+  its check of the save. The save runs and you get a notice saying so, at most once per job every 6 hours;
+  `/sentrook-history` shows it as `allowed (let through)`. Your `/sentrook-deny` for the job still refuses it, and any
+  other review is held as before. Needs the current scan service.
+- 3f9faaf: Setup mode: a new install's first hour starts at its first successful scan in enforce mode. While it is on, a call on
+  your own message that Sentrook would ask about is allowed and logged instead (`snooze_scope: "setup"` in the traffic
+  log, "allowed (setup mode)" in `/sentrook-history` and the dashboard), so the setup conversation is not stopped by
+  approval cards that cannot reach you yet. Blocks, enforced reviews, changes to Sentrook itself, actions you were already
+  asked about with a snooze's warning, anyone else's messages, email, SMS, IRC and ntfy, cron jobs, subagents,
+  heartbeats, webhooks and background saves are unchanged. It ends after the hour, with `/sentrook-snooze off`, or as
+  soon as setup is complete (signed in, not in observe mode, a notice target set, approval cards known to reach you in
+  every chat app that is on). The agent's replies to you carry one line from Sentrook when it starts and when it ends:
+  in your direct message what it does, until when and what is still missing; in a room only that Sentrook is connected
+  or that setup mode ended, with the details following in your direct message. `/sentrook status`,
+  `/sentrook-snooze status` and the setup report show it. It comes once per install; an install used before (earlier
+  scans, grants, an Always answer, the setup screen applied or a notice target) gets none, observe mode waits for the
+  first scan in enforce mode, and `SENTROOK_SETUP_WINDOW=off` turns it off. The install guide and setup skill now say
+  that in a server channel or group your messages count as yours only when `commands.ownerAllowFrom` names you.
+- 4e6f741: A trusted folder now also covers an `exec` command that only reads one of its files and succeeds (`cat F`, `head F`,
+  `tail F`, `sed -n '1,60p' F`, optionally after `cd <folder> &&`), when the output is that file's unchanged text. A
+  command that does anything else as well is read as outside content, as before. And when a scan finds orders in an
+  instruction file the agent read (`AGENTS.md`, `CLAUDE.md`, `.cursorrules` and the like) and no folder grant covers it,
+  `/sentrook-status` names the file's folder and the command to trust it, for two weeks, and `/sentrook-why <held call
+  id>` does too for a call held in that chat. It is a suggestion only: nothing is set until you run the command.
+
+### Patch Changes
+
+- 4f4974a: The agent may run `openclaw sentrook why`, `history` and `grants` itself, so when you ask it to show you
+  `/sentrook-why` it can run it and paste you the answer, also with the output cut down (`2>&1 | head -60`, `| tail`,
+  `| grep`) or after `openclaw sentrook status`. Needs the current scan service. Written to a file, handed to another
+  program or run inside `bash -c`, `eval`, a loop or code, such a read is still blocked, and so is every command that changes a
+  setting. The `sentrook-guide` skill tells the agent which it may run and to ask you to type the rest.
+- d7ebbe6: A destination or credential grant can no longer use a wildcard over an AWS region or service, such as
+  `*.us-east-1.amazonaws.com`, `*.execute-api.us-east-1.amazonaws.com`, `*.compute-1.amazonaws.com` or
+  `*.lambda-url.us-east-1.on.aws`: many AWS customers' endpoints sit there. `/sentrook-grant` refuses it, and one in the
+  config is listed as too broad and never sent. A wildcard that starts with your own name is still fine
+  (`*.mybucket.s3.amazonaws.com`, `*.myapi.execute-api.us-east-1.amazonaws.com`), as is an exact host.
+- 646d855: A destination grant written as a storage bucket, `s3://my-bucket` or `gs://my-bucket`, is now stored as the host the
+  bucket is served on (`my-bucket.s3.amazonaws.com`, `my-bucket.storage.googleapis.com`) and says so, instead of being
+  refused. With the current scan service it covers copies into that bucket (`aws s3 cp`, `aws s3 sync`, `gsutil cp`), and
+  never another bucket. A prefix inside the bucket (`s3://my-bucket/exports/`) is refused with the host to write.
+- 869e923: The approval card now says when only a web page or message the agent read asked for the call, not you: "Only a web
+  page or message the agent read asked for this, not you." And a save to the agent's memory, skills or configuration
+  shows what it saves: a "Saves:" line quotes its start, with secrets masked, and names a host it sends to further on.
+- d68d63d: A destination or credential grant can no longer use a wildcard directly on a Google Cloud or Azure shared domain
+  (`*.googleapis.com`, `*.azure.com`, `*.azure.net`) or on a domain where each name is a different customer's app or
+  function (`*.run.app`, `*.cloudfunctions.net`, `*.azurestaticapps.net`, `*.cloudapp.azure.com`), as
+  `*.amazonaws.com` already could not: such a grant let a key or data go to any customer there. `/sentrook-grant`
+  refuses it, and one in the config is listed as too broad and never sent. A wildcard under your own name is still fine
+  (`*.myproject.appspot.com`, `*.myaccount.blob.core.windows.net`), as is an exact host.
+- 1788a5f: A credential grant on a cloud's bare shared domain, such as `AWS_ACCESS_KEY_ID@amazonaws.com`, covered nothing:
+  a credential grant covers only the host it names, and no API answers there. `/sentrook-grant` and the agent's setup
+  proposals now refuse one on `amazonaws.com`, `amazonaws.com.cn`, `on.aws`, `googleapis.com`, `azure.com`, `azure.net`
+  or `windows.net`, with a hint to name the service's API host (`AWS_ACCESS_KEY_ID@ce.us-east-1.amazonaws.com`) or a
+  wildcard under your own name (`*.mybucket.s3.amazonaws.com`). One already in the config or the grants file is left
+  as it is.
+- 20fca93: A scan that ran without some of its checks (the scanner reports it as degraded: one of its checks failed or timed
+  out, a lookup fell back, content was dropped or the session state was lost) now says so. The approval prompt and the
+  block message add "Ran without some checks, so protection was weaker for this call.", `/sentrook-why` shows the same
+  line, and `/sentrook-history` marks the scan's risk with `*` and explains the mark under the table. An allowed call is
+  not interrupted for it.
+- 75f6bad: A command that ran and exited with a non-zero code (for example `ls` on a missing path, or `false`) now reaches the
+  scanner as a failed result, as on Hermes. OpenClaw reports such a command without an error, so Sentrook used to send it
+  as a success. The plugin reads the exit code OpenClaw records for the command, or, when there is none, a trailing
+  "(Command exited with code N)" line; the command's output is still sent as before.
+- 1fdb0ba: After `openclaw sentrook login` the plugin now also says that usage statistics are on, that `/sentrook-feedback off`
+  turns them off, and that `/sentrook-feedback show` and `/sentrook-feedback forget` show and delete what is waiting. The
+  README's disclosure and the install guide's "What is sent" no longer say that only the scans are sent: they describe
+  feedback mode, and sending a wrong check with `/sentrook-report <id>`.
+- 1af6863: A destination grant written with a port or as a URL, such as `homeassistant.home.arpa:8123` or
+  `http://homeassistant.home.arpa:8123/`, covered nothing: Sentrook reads a call's host without its port. `/sentrook-grant` and
+  the agent's setup proposals now store the host alone (`homeassistant.home.arpa`, which covers it on every port) and
+  say so, and refuse a URL with a path (`https://api.example.com/v1`) or another scheme (`s3://my-bucket`) with the
+  host to write instead. A provider written as a server's URL (`https://mcp.example.com`) is stored as
+  `remote:mcp.example.com`. Such a grant already in the config or the grants file is listed and sent as its host.
+- 9ae5bf0: Grant and binding replies now show patterns as you typed them on chat apps that render replies as Markdown, such as
+  Telegram. `/sentrook-grant`, `/sentrook-revoke`, `/sentrook-grants`, `/sentrook-bind` and the refusals for a too-broad
+  destination or provider, or a credential pattern put each pattern (and the example patterns) in a code span, and `/sentrook-why`
+  on a held call shows its suggested grant and the command to set it the same way. Before, two `*` in one
+  reply turned the text between them into italics, so `*.com` and its examples lost their stars.
+- 6d9c173: When your agent follows instructions from a file in a folder you write (an `AGENTS.md`, a job note), the setup skill
+  now has it propose a trusted folder for that folder rather than a file read grant on the file, which did not stop
+  reading it counting as outside content. If the agent still proposes a file grant on such a file, the proposal tool
+  adds it and tells the agent a folder item is what it wants; you decide.
+- f823eda: Reading a call no longer slows down on long runs of one character. The patterns that took time growing with the
+  square of such a run now take linear time: trailing slashes, dots, `=` and `*`, blanks around a stored time, blank
+  lines before a patch's file headers, a session key with a line break after its thread or room, a number given as
+  text, a key name ending in `_span…`-style parts, backslash runs in a private key, and blanks after the connector word
+  in a code or PIN phrase ("my pin for the door: …"). The results are the same, with two exceptions. A thread or room in
+  a session key is now read even when a line break follows it. A connector word followed by blanks alone ("my pin to   :
+  4821") is no longer read as a phrase.
+- fa7e392: The plugin now deletes its own files about sessions and runs (`sessions/`, `runs/`, `assistant/` and `selfedit/` in
+  `~/.openclaw/sentrook/`) 7 days after their last change. It also deletes a grant or an Always answer from disk once it
+  expires. It does this when it starts and at most once an hour while it runs.
+- 2b68d49: `/sentrook-notify here` now works from a thread or topic inside your direct chat with the agent (a Telegram DM topic,
+  a Slack DM thread). It used to refuse with "not in a group or channel", because any thread counted as a group. Notices
+  then go to that thread, as they already did when OpenClaw passed the thread only with the message. A thread in a group
+  or channel is still refused.
+- 9d48610: When you ask the agent to "assign it to me" or "email me" and it fills in your own name or address, the scanner no
+  longer reads that as someone your request never named. Each scan now says who you are, as salted SHA-256 hashes, never
+  the values: on your own messages, your id on that channel and the display name and username OpenClaw has for you; on
+  every scan, the addresses you set with the new `/sentrook-me add <address> --confirm` (your email, or an account on
+  another service). `/sentrook-me` shows what is sent and `/sentrook-me remove <address>` stops one. The scanner only
+  compares the hashes with the call's own arguments, so a look-alike address or another person is still judged as
+  before. The setup skill mentions it during setup, as optional.
+- a9c0afb: A run's calls now keep the run's own turn number when another run (a heartbeat, a cron job, a subagent's announce)
+  starts in the same session meanwhile; before, every later call took the latest run count. The scanner reads turns to
+  tell a retry the owner asked for again in a later message from a retry in the same turn, which it still blocks. SMS,
+  IRC and ntfy turns now reach the scanner as such rather than as `other`, so it can tell a channel anyone can send as
+  from a chat, as it already did for email.
+- 80855cb: One password or token now gets one placeholder whichever rule found it, and the punctuation after it stays in the
+  text. A Bearer token or an unquoted command-line flag value took the punctuation that followed it into its
+  placeholder: `Authorization: Bearer <token>.` and `the bearer is <token>.` gave two different placeholders for one
+  token, and `--password <value>!`, `mysql -p<value>.` and `sshpass -p <value>.` dropped the `!` or `.`. A Bearer
+  token or a bare flag value now ends before trailing `.`, `:`, `!`, `?`, `)` or `]`, as a key's value and a value in a
+  sentence already did; a quoted flag value (`--token "<value>!"`) keeps all of it, and so does a word that
+  only the punctuation makes a password (`mysql -pchangeme!`). The secret itself was always
+  replaced, and still is: a Bearer token counts on the same 20 characters after `bearer` as before.
+- 724337d: A part of a call nested more than 32 levels deep was sent as it was, secrets included. It now gets the same secret
+  rules as the rest of the call, and a part nested more than 132 levels deep (or one that refers to itself) is replaced
+  by `[sentrook: nested too deep to send]`.
+- e5cfcef: A password or token that starts with a few digits and a symbol is now redacted whole. After a key, up to five digits
+  followed by anything but a letter, a digit or `&`, `,` or `;` were read as a port and the value was sent raw
+  (`password=12|<rest>`, `password=12$<rest>`, `token: 99#<rest>`). Digits are now read as a port or a count only when
+  they end the value: before a space, a quote, `/` or the end, maybe after trailing punctuation (`host.token:8443/`,
+  `password=1234`, as before). Digits with more of the value after them, after any symbol, are part of it.
+- d742a66: A quoted password or passphrase with spaces in it is now redacted whole. After a key (`password='<several words>'`,
+  `PASSWORD="<words>"`, `WIFI_PASSWORD_VALUE='<phrase>'`, YAML `passphrase: "<phrase>"`) a quoted value used to stop at
+  its first space, and its first word was then too short to count, so the whole phrase was sent. A quoted value now runs
+  to its matching quote, spaces included (up to 200 characters; in double quotes it still stops before `$(`). A value in
+  angle brackets after a key (`api_key: "<value>"`) keeps its brackets and its inside is redacted, unless it reads as a
+  placeholder: plain words, maybe with a short number (`"<your-password>"`, `"<api key here>"`, `"<your_api_key_1>"`), or a token cut short (`"<sk-live-...>"`).
+- 50107be: A Telegram bot token inside the Bot API link (`https://api.telegram.org/bot<token>/sendMessage`, the way the API
+  is called) is now redacted. The token's digits come straight after `bot`, so the rule for a Telegram token never
+  matched there and the token was sent; on its own it was already redacted. The host, `/bot` and the method are kept,
+  so the scanner still sees where the call goes. A token that ends in `-`, or comes straight after an escaped newline
+  in a JSON-encoded tool result, is now redacted too.
+- f625dae: A file grant is now sent with a call that names its file relative to where the agent works: `notes/a.md` or
+  `../notes/a.md` read from the command's working folder or else the workspace, or `a.md` after `cd notes` in a
+  command. Sentrook resolves these paths now, so such a grant covers them. The install guide says so.
+- 790cf9a: A provider grant for a remote MCP server can no longer use a wildcard over a suffix many owners share, such as
+  `remote:*.com`, `remote:*.co.uk` or `remote:*.vercel.app`: it trusted every remote server there. `/sentrook-grant`
+  refuses it, and one in the config, or already in the grants file, is listed as too broad and never sent. The host is
+  held to the same rule as a destination's, so `remote:*.example.com` and exact hosts are still fine. Other provider
+  patterns (`npm:@yourteam/*`) are unchanged.
+- 7c488e6: The session, run, chat and agent references a scan sends are now hashed with a key kept only on this machine, so
+  they can no longer be traced back to a chat or user id by trying candidates. The agent reference is no longer sent
+  as the agent's own id. After the upgrade every session's reference changes once: session grants, snoozes for one
+  session and passes for a subagent's runs set before it, and session references copied from `/sentrook-history` or from
+  a held call's notice, no longer match.
+  Set them again where needed. Each open session also starts its scan state afresh once.
+- 5ae8aa3: The notice for a scan failure on an unattended run now names the run as a held-call notice does, as on Hermes: a
+  heartbeat by its agent, a subagent by its parent session, and a subagent of a cron run as that cron job. A subagent of
+  a cron run is now also quieted with its job, so an outage sends one notice per job, its subagents included.
+- aafb730: After you apply setup, the agent no longer has to guess what was set. The setup report now says what your last
+  `/sentrook-setup apply` set, by kind ("set 3 (2 destinations, 1 folder); already set 1; not set 0"), and whether a
+  setup screen is still waiting to be applied, or its code was used. The setup skill has the agent read that report
+  after you apply, tell you only what it shows, never ask you to apply the same screen again, and give each command
+  once, exactly as written, with the code where one is needed.
+- 851503a: Setup is now remembered across chats. Once you set items from `/sentrook-setup`, Sentrook records when, and
+  `/sentrook status` and `openclaw sentrook status` say `setup: done` (the agent's setup report says so too). The
+  `sentrook-setup` skill and the agent's rules have the agent check `openclaw sentrook status` before saying Sentrook
+  still needs setting up, so setting up in a direct message and then talking to the agent in another channel no longer
+  brings setup up again. Ask the agent when you want to go through setup again.
+- 99b5593: The `sentrook-setup` skill now tells the agent how to reach its setup tools when OpenClaw (from 2026.11) keeps them in
+  its tool catalog rather than listing them among the agent's tools, where a call by the tool's bare name says it is not
+  found: the agent finds it with `tool_search` and calls it through `dispatch_action` (`tool_call` on older OpenClaw).
+  It falls back to giving you owner commands only when the catalog does not have the tool either, and no longer says a
+  tool profile can hide the tools (the plugin offers them under every profile).
+- 97321f5: `openclaw sentrook verify`, `status` and the other `openclaw sentrook` commands start faster: the plugin manifest now
+  names its `sentrook` command, so OpenClaw loads only Sentrook to run it instead of loading every installed plugin
+  first (on a small machine with the Discord plugin, about 10 seconds instead of 26 to 36).
+  
+  The `sentrook-setup` skill now has the agent wait for `openclaw sentrook verify` and `openclaw sentrook status`
+  instead of treating them as timed out. OpenClaw's exec tool hands back a "still running" handle after 10 seconds; the
+  agent now asks exec to wait up to a minute and, if the command is still running, polls it until it exits. It asks
+  you to run the command in a terminal only if it has not finished after two minutes.
+- b1c2aa0: A call blocked only because another call in the same step changes Sentrook's or the host's safety settings now tells
+  the agent so ("did not run because another call in the same step was blocked for changing Sentrook's or the host's
+  safety settings, and that stops every call in the step") instead of the other call's category. With the scanner's
+  change, the agent running `openclaw sentrook why`, `history` or `grants` blocks only that call, not the rest of its
+  step. The `sentrook-guide` skill tells the agent to ask you to type `/sentrook-why`, `/sentrook-history` and
+  `/sentrook-grants` rather than run them.
+- bdd7fc2: A snooze now covers only your own messages. A review on someone else's message in a group or channel room the agent is
+  in, or on a message whose sender OpenClaw cannot tell, asks as it would without a snooze; before, a snooze of every
+  session (or of a shared room's session) let those through too. Your own messages are covered as before, in a direct
+  chat and in a group or channel room. Blocks, enforced reviews and unattended runs are unchanged.
+- d89cc5b: `/sentrook status` shows its full text only to the owner outside a room: in their own direct message (a sender in
+  `commands.ownerAllowFrom`), in the Control UI, or as `openclaw sentrook status` on the machine. Anyone else, and anyone
+  in a group or channel room (the owner included), gets the version, the mode and whether the scanner is set up, with no
+  traffic-log path, scan host, held-call ids or notice chat.
+
 ## 2.0.0-beta.16
 
 ### Minor Changes
