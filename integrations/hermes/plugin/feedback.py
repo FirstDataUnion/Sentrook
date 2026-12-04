@@ -495,6 +495,8 @@ def body(
 NAMES_FORMAT = "sentrook-feedback-names/1"
 NAMES_SALT = "sentrook-names/1"
 PREFIX_HEX = 3
+#: The longest prefix the plugin ever sends, whatever the server asks: longer ones would let it confirm guessed names.
+MAX_PREFIX_HEX = 4
 NAMES_KEEP = timedelta(days=7)
 MAX_PREFIXES = 512
 CUSTOM = "(custom)"
@@ -514,8 +516,13 @@ class Names:
 NO_NAMES = Names(PREFIX_HEX, {})
 
 
+def _trim(s: str) -> str:
+    """Spaces, tabs and line ends off both ends; the same on both plugins."""
+    return s.strip(" \t\r\n")
+
+
 def clean_name(raw: Any) -> str | None:
-    name = raw.strip().lower() if isinstance(raw, str) else ""
+    name = _trim(raw).lower() if isinstance(raw, str) else ""
     return name if _NAME.fullmatch(name) else None
 
 
@@ -551,27 +558,37 @@ def name_of(kind: str, raw: Any, names: Names) -> str:
     return CUSTOM
 
 
+def prefix_len(v: Any) -> int | None:
+    """A prefix length the plugin accepts (1 to `MAX_PREFIX_HEX`), else None."""
+    if isinstance(v, bool) or not isinstance(v, int | float):
+        return None
+    if isinstance(v, float) and not v.is_integer():  # NaN and infinity included
+        return None
+    return int(v) if 1 <= v <= MAX_PREFIX_HEX else None
+
+
+def valid_entries(rows: Any, prefix: str) -> list[Rec]:
+    """The well-formed entries under `prefix`: 16 hex characters that start with it, and a boolean `nameable`."""
+    return [
+        {"h": e["h"], "nameable": e["nameable"]}
+        for e in (rows if isinstance(rows, list) else [])
+        if isinstance(e, dict)
+        and isinstance(e.get("h"), str)
+        and _HEX16.fullmatch(e["h"])
+        and e["h"].startswith(prefix)
+        and isinstance(e.get("nameable"), bool)
+    ]
+
+
 def parse_names(raw: Any, asked: list[str]) -> Names | None:
-    """A valid answer, keeping only the prefixes asked; None when it is not one."""
+    """A valid answer, keeping only the prefixes asked; None when it is not one (a prefix longer than
+    `MAX_PREFIX_HEX` included)."""
     r = _obj(raw)
-    px = r.get("prefix_hex")
-    if r.get("format") != NAMES_FORMAT or not isinstance(px, int) or not 1 <= px <= 16:
+    px = prefix_len(r.get("prefix_hex"))
+    if r.get("format") != NAMES_FORMAT or px is None:
         return None
     got = _obj(r.get("entries"))
-    entries: dict[str, list[Rec]] = {}
-    for p in asked:
-        if len(p) != px:
-            continue
-        rows = got.get(p)
-        entries[p] = [
-            {"h": e["h"], "nameable": e["nameable"]}
-            for e in (rows if isinstance(rows, list) else [])
-            if isinstance(e, dict)
-            and isinstance(e.get("h"), str)
-            and _HEX16.fullmatch(e["h"])
-            and isinstance(e.get("nameable"), bool)
-        ]
-    return Names(px, entries)
+    return Names(px, {p: valid_entries(got.get(p), p) for p in asked if len(p) == px})
 
 
 def _named(names: Any, kind: str, answers: Names) -> dict[str, int]:
@@ -584,7 +601,7 @@ def _named(names: Any, kind: str, answers: Names) -> dict[str, int]:
 def _counted(names: Any) -> dict[str, int]:
     out: dict[str, int] = {}
     for raw in names if isinstance(names, list) else []:
-        name = raw.strip().lower() if isinstance(raw, str) else ""
+        name = _trim(raw).lower() if isinstance(raw, str) else ""
         _add(out, name if _WORD.fullmatch(name) else "other")
     return out
 
@@ -721,6 +738,11 @@ class Feedback:
             if isinstance(raw.get("last_profile"), str)
             else None,
             "forget": [s for s in forget if isinstance(s, str) and _INSTALL_ID.fullmatch(s)],
+            # Raised by each forget, so a name lookup that began before one never writes its answers back.
+            "generation": raw.get("generation")
+            if isinstance(raw.get("generation"), int)
+            and not isinstance(raw.get("generation"), bool)
+            else 0,
         }
 
     def outbox(self) -> Rec:
@@ -779,62 +801,72 @@ class Feedback:
         last = _parse_time(inst.get("last_profile"))
         return last is None or now - last >= PROFILE_EVERY or now < last
 
-    def _profile(self, inst: Rec, now: datetime, ask: bool) -> Rec:
+    def _profile(self, inst: Rec, now: datetime, ask: bool) -> tuple[Rec, bool]:
+        """The profile, and whether every installed name had an answer."""
         inv = self._inventory()
-        return profile_of(inv, self.names(inv, now, ask), self._ident(inst))
+        names, complete = self.names(inv, now, ask)
+        return profile_of(inv, names, self._ident(inst)), complete
 
     def _names_cache(self, now: datetime) -> Rec:
         raw = self._read(self._names_file)
-        px = raw.get("prefix_hex")
-        px = px if isinstance(px, int) and 1 <= px <= 16 else PREFIX_HEX
+        px = prefix_len(raw.get("prefix_hex")) or PREFIX_HEX
         asked, entries = _obj(raw.get("asked")), _obj(raw.get("entries"))
-        keep = {}
+        keep: dict[str, str] = {}
+        rows: dict[str, list[Rec]] = {}
         for p, t in asked.items():
             at = _parse_time(t)
-            if (
-                at is not None
-                and timedelta(0) <= now - at < NAMES_KEEP
-                and len(p) == px
-                and isinstance(entries.get(p), list)
-            ):
+            if at is not None and timedelta(0) <= now - at < NAMES_KEEP and len(p) == px:
                 keep[p] = t
-        return {
-            "version": 1,
-            "prefix_hex": px,
-            "asked": keep,
-            "entries": {p: entries[p] for p in keep},
-        }
+                rows[p] = valid_entries(entries.get(p), p)
+        return {"version": 1, "prefix_hex": px, "asked": keep, "entries": rows}
 
-    def names(self, inv: Rec, now: datetime | None = None, ask: bool = True) -> Names:
-        """The answers for the installed names: from the week's cache, asking the server for the prefixes it
-        lacks when `ask`. Every name without an answer counts as `(custom)`."""
+    def names(self, inv: Rec, now: datetime | None = None, ask: bool = True) -> tuple[Names, bool]:
+        """The answers for the installed names, and whether every installed name has one: from the week's cache,
+        asking the server for the prefixes it lacks when `ask` (in batches of `MAX_PREFIXES`). Every name without an
+        answer counts as `(custom)`. No lock is held while asking; a forget meanwhile drops the answers."""
         now = now or self._now()
-        with file_lock(self._names_file):
-            cache = self._names_cache(now)
-            for _ in range(2):
-                missing = [
-                    p for p in name_prefixes(inv, cache["prefix_hex"]) if p not in cache["asked"]
-                ][:MAX_PREFIXES]
-                if not ask or not missing:
-                    break
-                answer = self._ask_names(missing)
-                if answer is None:
-                    break
-                if answer.prefix_hex != cache["prefix_hex"]:
-                    # The server uses another prefix length: forget the old answers and ask once more.
-                    cache = {
-                        "version": 1,
-                        "prefix_hex": answer.prefix_hex,
-                        "asked": {},
-                        "entries": {},
-                    }
-                    continue
-                for p in missing:
-                    cache["asked"][p] = _iso(now)
-                    cache["entries"][p] = answer.entries.get(p, [])
-                self._write(self._names_file, cache)
+        generation = self.install()["generation"]
+        cache = self._names_cache(now)
+        retried = False
+        while ask:
+            missing = [
+                p for p in name_prefixes(inv, cache["prefix_hex"]) if p not in cache["asked"]
+            ]
+            if not missing:
                 break
-        return Names(cache["prefix_hex"], cache["entries"])
+            batch = missing[:MAX_PREFIXES]
+            answer = self._ask_names(batch)
+            if answer is None:
+                break
+            if answer.prefix_hex != cache["prefix_hex"]:
+                if retried:
+                    break
+                # The server uses another prefix length: forget the old answers and ask once more.
+                retried = True
+                cache = {"version": 1, "prefix_hex": answer.prefix_hex, "asked": {}, "entries": {}}
+                continue
+            merged = self._merge_names(now, generation, answer, batch)
+            if merged is None:
+                break
+            cache = merged
+        complete = all(p in cache["asked"] for p in name_prefixes(inv, cache["prefix_hex"]))
+        return Names(cache["prefix_hex"], cache["entries"]), complete
+
+    def _merge_names(
+        self, now: datetime, generation: int, answer: Names, batch: list[str]
+    ) -> Rec | None:
+        """Writes the answers for `batch` into the cache; None when a forget ran since the lookup began."""
+        with file_lock(self._names_file):
+            if self.install()["generation"] != generation:
+                return None
+            kept = self._names_cache(now)
+            if kept["prefix_hex"] != answer.prefix_hex:
+                kept = {"version": 1, "prefix_hex": answer.prefix_hex, "asked": {}, "entries": {}}
+            for p in batch:
+                kept["asked"][p] = _iso(now)
+                kept["entries"][p] = answer.entries.get(p, [])
+            self._write(self._names_file, kept)
+            return kept
 
     def _ask_names(self, prefixes: list[str]) -> Names | None:
         status, raw = self._request("names", {"format": NAMES_FORMAT, "prefixes": prefixes})
@@ -843,16 +875,21 @@ class Feedback:
         return parse_names(raw, prefixes)
 
     def pending(self, now: datetime | None = None, ask: bool = False) -> Rec | None:
-        """The body the next upload would send, without changing anything; None when there is nothing. With
-        `ask`, a profile that is due looks up the names it lacks first."""
-        now = now or self._now()
+        """The body the next upload would send, without changing anything but the names cache; None when there
+        is nothing. With `ask`, a profile that is due looks up the names it lacks first."""
+        return self._pending(now or self._now(), ask)[0]
+
+    def _pending(self, now: datetime, ask: bool) -> tuple[Rec | None, bool]:
+        """The next body, and whether every installed name in its profile had an answer."""
         inst = self.install()
         box = self.outbox()
         if not completed_days(box, now):
-            return None
+            return None, True
         ident = Ident(inst["install_id"] or "fi_" + "0" * 32, self._host, self._plugin_version)
-        profile = self._profile(inst, now, ask) if self._profile_due(inst, now) else None
-        return body(ident, box, now, self._notice_target_set(), profile)
+        profile, complete = (
+            self._profile(inst, now, ask) if self._profile_due(inst, now) else (None, True)
+        )
+        return body(ident, box, now, self._notice_target_set(), profile), complete
 
     def show(self, now: datetime | None = None) -> str:
         """`/sentrook feedback show`."""
@@ -865,7 +902,7 @@ class Feedback:
             lines.append(
                 "Nothing is collected or sent. Turn it back on with /sentrook feedback on."
             )
-        nxt = self.pending(now, ask=not inst["off"])
+        nxt, complete = self._pending(now or self._now(), not inst["off"])
         if nxt is None:
             lines.append("Nothing is waiting to be sent: today's counts go once the day is over.")
         else:
@@ -878,6 +915,11 @@ class Feedback:
                 nxt if inst["install_id"] else {**nxt, "install_id": "(made at the first upload)"}
             )
             lines.append(canonical(shown))
+            if not complete:
+                lines.append(
+                    "Some MCP server and skill names could not be looked up just now, so they show as "
+                    "(custom). The upload tries the lookup again first."
+                )
         return "\n".join(lines)
 
     def set_off(self, off: bool) -> str:
@@ -905,11 +947,16 @@ class Feedback:
                 inst["forget"].append(iid)
             inst["install_id"] = None
             inst["last_profile"] = None
+            # A name lookup in flight sees the new generation and drops its answers.
+            inst["generation"] = inst["generation"] + 1
             self._outbox_file.unlink(missing_ok=True)
-            self._names_file.unlink(missing_ok=True)
             return iid, True, False
 
         old = self._change(fn)
+        # Under the names lock, after the generation is raised: a merge that checked the old generation has
+        # finished writing, and any later one sees the new generation.
+        with file_lock(self._names_file):
+            self._names_file.unlink(missing_ok=True)
         left = self._send_forgets()
         if not old and not left:
             return "Nothing was stored for this install. The local outbox is empty."
@@ -995,13 +1042,8 @@ class Feedback:
         if not completed_days(box, now):
             return
         with_profile = self._profile_due(inst, now)
-        payload = body(
-            self._ident(inst),
-            box,
-            now,
-            self._notice_target_set(),
-            self._profile(inst, now, True) if with_profile else None,
-        )
+        profile, complete = self._profile(inst, now, True) if with_profile else (None, True)
+        payload = body(self._ident(inst), box, now, self._notice_target_set(), profile)
         # A forget or off run from a command (another process, or another counter) since this upload began wins.
         current = self.install()
         if current["off"] or current["install_id"] != inst["install_id"]:
@@ -1014,7 +1056,8 @@ class Feedback:
                 if inst["install_id"] not in i["forget"]:
                     i["forget"].append(inst["install_id"])
                 return True, True, False
-            if sent and with_profile:
+            if sent and with_profile and complete:
+                # A profile sent with names still unanswered is sent again with the next upload.
                 i["last_profile"] = _iso(now)
                 return False, True, False
             return False, False, False

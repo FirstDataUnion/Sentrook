@@ -83,18 +83,24 @@ binding targets and trusted chat or user ids are never sent.
 The plugin carries no name list. Before it builds a profile it asks the server, without sending any name:
 
 1. For each installed name: `h = sha256("sentrook-names/1:" + kind + ":" + name)`, lowercase hex, with `kind`
-   `mcp_server` or `skill` and the name lowercased and trimmed.
-2. It sends the first `prefix_hex` characters of each `h` (default 3, that is 12 bits), sorted and unique, in one
-   request body (`POST /feedback/v1/names`, below). Many public names share each prefix and any number of private
-   ones could, so the server cannot tell which name the install has, nor confirm a guessed private name.
+   `mcp_server` or `skill` and the name lowercased, with spaces, tabs and line ends trimmed from both ends. Names
+   that are not `^[a-z0-9][a-z0-9._/@-]{0,99}$` after that are never looked up and count as `(custom)`.
+2. It sends the first `prefix_hex` characters of each `h` (default 3, that is 12 bits), sorted and unique
+   (`POST /feedback/v1/names`, below; at most 512 per request, more in further requests). Many public names share
+   each prefix and any number of private ones could, so the server cannot tell which name the install has, nor
+   confirm a guessed private name. The plugin never sends more than 4 characters, whatever the server asks: an
+   answer with a longer `prefix_hex` is refused as invalid.
 3. The server answers every public entry under those prefixes: the first 16 hex characters of its hash and whether it
    may be named. The plugin matches locally: a name whose `h` starts with a returned entry's 16 characters is public,
    and named in the profile only if that entry is `nameable`.
 
-Answers are kept in `<state dir>/feedback/names.json` for 7 days, so a prefix is asked at most once a week. If the
-lookup fails, or the server answers a different `prefix_hex`, every name without an answer counts as `(custom)`
-(the plugin retries once with the server's `prefix_hex`). The lookup runs only when a profile is due and feedback is
-on.
+Answers are kept in `<state dir>/feedback/names.json` for 7 days, so a prefix is asked at most once a week; entries
+are checked again when read (16 hex characters that start with their prefix, a boolean `nameable`). If the lookup
+fails, or the server answers a different `prefix_hex`, every name without an answer counts as `(custom)` (the plugin
+retries once with the server's `prefix_hex`). A profile sent while some names had no answer is sent again with the
+next upload, and `feedback show` says when the lookup failed. The lookup runs only when a profile is due and
+feedback is on. No lock is held while it waits for the server; `forget` deletes the cache and raises a counter in
+`install.json`, so a lookup that began before the forget never writes its answers back.
 
 Which names may be named is decided on the server, so it can change without a plugin release: an entry is `nameable`
 when its source reports at least 100 installs (or downloads, or repository stars where a list has no install counts),

@@ -432,8 +432,10 @@ export interface Inventory {
 export const NAMES_FORMAT = "sentrook-feedback-names/1";
 const NAMES_SALT = "sentrook-names/1";
 export const PREFIX_HEX = 3;
+/** The longest prefix the plugin ever sends, whatever the server asks: longer ones would let it confirm guessed names. */
+export const MAX_PREFIX_HEX = 4;
 const NAMES_KEEP_MS = 7 * 24 * 3600 * 1000;
-const MAX_PREFIXES = 512;
+export const MAX_PREFIXES = 512;
 export const CUSTOM = "(custom)";
 export const PUBLIC = "(public)";
 const NAME = /^[a-z0-9][a-z0-9._/@-]{0,99}$/;
@@ -452,8 +454,18 @@ export interface Names {
 
 export const NO_NAMES: Names = { prefix_hex: PREFIX_HEX, entries: {} };
 
+/** Spaces, tabs and line ends off both ends; the same on both plugins. */
+function trim(s: string): string {
+  const ws = (c: string | undefined) => c === " " || c === "\t" || c === "\r" || c === "\n";
+  let a = 0;
+  let b = s.length;
+  while (a < b && ws(s[a])) a++;
+  while (b > a && ws(s[b - 1])) b--;
+  return s.slice(a, b);
+}
+
 export function cleanName(raw: unknown): string | null {
-  const name = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  const name = typeof raw === "string" ? trim(raw).toLowerCase() : "";
   return NAME.test(name) ? name : null;
 }
 
@@ -490,20 +502,34 @@ export function nameOf(kind: string, raw: unknown, names: Names): string {
   return CUSTOM;
 }
 
-/** A valid answer, keeping only the prefixes asked; null when it is not one. */
+/** A prefix length the plugin accepts (1 to `MAX_PREFIX_HEX`), else null. */
+export function prefixLen(v: unknown): number | null {
+  return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= MAX_PREFIX_HEX ? v : null;
+}
+
+/** The well-formed entries under `prefix`: 16 hex characters that start with it, and a boolean `nameable`. */
+export function validEntries(rows: unknown, prefix: string): NameEntry[] {
+  return (Array.isArray(rows) ? rows : [])
+    .filter(
+      (e): e is Rec =>
+        !!e &&
+        typeof e === "object" &&
+        typeof (e as Rec).h === "string" &&
+        HEX16.test((e as Rec).h) &&
+        (e as Rec).h.startsWith(prefix) &&
+        typeof (e as Rec).nameable === "boolean",
+    )
+    .map((e) => ({ h: e.h, nameable: e.nameable }));
+}
+
+/** A valid answer, keeping only the prefixes asked; null when it is not one (a prefix longer than `MAX_PREFIX_HEX` included). */
 export function parseNames(raw: unknown, asked: string[]): Names | null {
   const r = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Rec) : {};
-  const px = r.prefix_hex;
-  if (r.format !== NAMES_FORMAT || !Number.isInteger(px) || px < 1 || px > 16) return null;
+  const px = prefixLen(r.prefix_hex);
+  if (r.format !== NAMES_FORMAT || px === null) return null;
   const got = r.entries && typeof r.entries === "object" && !Array.isArray(r.entries) ? (r.entries as Rec) : {};
   const entries: Record<string, NameEntry[]> = {};
-  for (const p of asked) {
-    if (p.length !== px) continue;
-    const rows = Array.isArray(got[p]) ? (got[p] as unknown[]) : [];
-    entries[p] = rows
-      .filter((e): e is Rec => !!e && typeof e === "object" && typeof (e as Rec).h === "string" && HEX16.test((e as Rec).h) && typeof (e as Rec).nameable === "boolean")
-      .map((e) => ({ h: e.h, nameable: e.nameable }));
-  }
+  for (const p of asked) if (p.length === px) entries[p] = validEntries(got[p], p);
   return { prefix_hex: px, entries };
 }
 
@@ -516,7 +542,7 @@ function named(names: string[], kind: string, answers: Names): Record<string, nu
 function counted(names: string[]): Record<string, number> {
   const out: Record<string, number> = {};
   for (const raw of names) {
-    const name = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    const name = typeof raw === "string" ? trim(raw).toLowerCase() : "";
     add(out, WORD.test(name) ? name : "other");
   }
   return out;
@@ -555,6 +581,15 @@ export interface InstallState {
   last_attempt: string | null;
   last_profile: string | null;
   forget: string[];
+  /** Raised by each forget, so a name lookup that began before one never writes its answers back. */
+  generation: number;
+}
+
+interface NamesCache {
+  version: 1;
+  prefix_hex: number;
+  asked: Record<string, string>;
+  entries: Record<string, NameEntry[]>;
 }
 
 export interface FeedbackOptions {
@@ -633,6 +668,7 @@ export class Feedback {
       last_attempt: typeof raw.last_attempt === "string" ? raw.last_attempt : null,
       last_profile: typeof raw.last_profile === "string" ? raw.last_profile : null,
       forget: Array.isArray(raw.forget) ? raw.forget.filter((s: unknown) => typeof s === "string" && /^fi_[0-9a-f]{32}$/.test(s)) : [],
+      generation: Number.isInteger(raw.generation) ? (raw.generation as number) : 0,
     };
   }
 
@@ -697,9 +733,9 @@ export class Feedback {
     return !Number.isFinite(last) || now.getTime() - last >= PROFILE_EVERY_MS || now.getTime() < last;
   }
 
-  private namesCache(now: Date): { version: 1; prefix_hex: number; asked: Record<string, string>; entries: Record<string, NameEntry[]> } {
+  private namesCache(now: Date): NamesCache {
     const raw = this.read<Rec>(this.namesFile, {});
-    const px = Number.isInteger(raw.prefix_hex) && raw.prefix_hex >= 1 && raw.prefix_hex <= 16 ? (raw.prefix_hex as number) : PREFIX_HEX;
+    const px = prefixLen(raw.prefix_hex) ?? PREFIX_HEX;
     const asked: Record<string, string> = {};
     const entries: Record<string, NameEntry[]> = {};
     const rawAsked = raw.asked && typeof raw.asked === "object" ? (raw.asked as Rec) : {};
@@ -707,46 +743,57 @@ export class Feedback {
     for (const [p, t] of Object.entries(rawAsked)) {
       const at = typeof t === "string" ? Date.parse(t) : NaN;
       const age = now.getTime() - at;
-      if (Number.isFinite(at) && age >= 0 && age < NAMES_KEEP_MS && p.length === px && Array.isArray(rawEntries[p])) {
+      if (Number.isFinite(at) && age >= 0 && age < NAMES_KEEP_MS && p.length === px) {
         asked[p] = t as string;
-        entries[p] = rawEntries[p];
+        entries[p] = validEntries(rawEntries[p], p);
       }
     }
     return { version: 1, prefix_hex: px, asked, entries };
   }
 
   /**
-   * The answers for the installed names: from the week's cache, asking the server for the prefixes it lacks when
-   * `ask`. Every name without an answer counts as `(custom)`.
+   * The answers for the installed names, and whether every installed name has one: from the week's cache, asking the
+   * server for the prefixes it lacks when `ask` (in batches of `MAX_PREFIXES`). Every name without an answer counts as
+   * `(custom)`. No lock is held while asking; a forget meanwhile drops the answers.
    */
-  async names(inv: Inventory, now: Date = this.now(), ask = true): Promise<Names> {
+  async names(inv: Inventory, now: Date = this.now(), ask = true): Promise<{ names: Names; complete: boolean }> {
+    const generation = this.install().generation;
     let cache = this.namesCache(now);
-    for (let round = 0; round < 2; round++) {
-      const missing = namePrefixes(inv, cache.prefix_hex)
-        .filter((p) => !(p in cache.asked))
-        .slice(0, MAX_PREFIXES);
-      if (!ask || !missing.length) break;
-      const answer = await this.askNames(missing);
+    let retried = false;
+    while (ask) {
+      const missing = namePrefixes(inv, cache.prefix_hex).filter((p) => !(p in cache.asked));
+      if (!missing.length) break;
+      const batch = missing.slice(0, MAX_PREFIXES);
+      const answer = await this.askNames(batch);
       if (!answer) break;
       if (answer.prefix_hex !== cache.prefix_hex) {
+        if (retried) break;
         // The server uses another prefix length: forget the old answers and ask once more.
+        retried = true;
         cache = { version: 1, prefix_hex: answer.prefix_hex, asked: {}, entries: {} };
         continue;
       }
-      const px = cache.prefix_hex;
-      cache = withFileLock(this.namesFile, () => {
-        const kept = this.namesCache(now);
-        const merged = kept.prefix_hex === px ? kept : { version: 1 as const, prefix_hex: px, asked: {}, entries: {} };
-        for (const p of missing) {
-          merged.asked[p] = now.toISOString();
-          merged.entries[p] = answer.entries[p] ?? [];
-        }
-        this.write(this.namesFile, merged);
-        return merged;
-      });
-      break;
+      const merged = this.mergeNames(now, generation, answer, batch);
+      if (!merged) break;
+      cache = merged;
     }
-    return { prefix_hex: cache.prefix_hex, entries: cache.entries };
+    const complete = namePrefixes(inv, cache.prefix_hex).every((p) => p in cache.asked);
+    return { names: { prefix_hex: cache.prefix_hex, entries: cache.entries }, complete };
+  }
+
+  /** Writes the answers for `batch` into the cache; null when a forget ran since the lookup began. */
+  private mergeNames(now: Date, generation: number, answer: Names, batch: string[]): NamesCache | null {
+    return withFileLock(this.namesFile, () => {
+      if (this.install().generation !== generation) return null;
+      const kept = this.namesCache(now);
+      const merged: NamesCache = kept.prefix_hex === answer.prefix_hex ? kept : { version: 1, prefix_hex: answer.prefix_hex, asked: {}, entries: {} };
+      for (const p of batch) {
+        merged.asked[p] = now.toISOString();
+        merged.entries[p] = answer.entries[p] ?? [];
+      }
+      this.write(this.namesFile, merged);
+      return merged;
+    });
   }
 
   private async askNames(prefixes: string[]): Promise<Names | null> {
@@ -759,26 +806,29 @@ export class Feedback {
     }
   }
 
-  private profile(inst: InstallState, names: Names): Rec {
-    return profileOf(this.opts.inventory(), names, this.ident(inst));
+  /** The profile, and whether every installed name had an answer. */
+  private async profile(inst: InstallState, now: Date, ask: boolean): Promise<{ profile: Rec; complete: boolean }> {
+    const inv = this.opts.inventory();
+    const { names, complete } = await this.names(inv, now, ask);
+    return { profile: profileOf(inv, names, this.ident(inst)), complete };
   }
 
   /**
-   * The body the next upload would send, without changing anything; null when there is nothing to send. `names` are
-   * the lookup's answers (none: from the week's cache only).
+   * The body the next upload would send, without changing anything but the names cache; null when there is nothing.
+   * With `ask`, a profile that is due looks up the names it lacks first.
    */
-  pending(now: Date = this.now(), names?: Names): Rec | null {
-    const inst = this.install();
-    const box = this.outbox();
-    if (!completedDays(box, now).length) return null;
-    const id = inst.install_id ?? "fi_" + "0".repeat(32);
-    const profile = this.profileDue(inst, now) ? this.profile(inst, names ?? this.namesFromCache(now)) : null;
-    return body({ ...this.ident(inst), install_id: id }, box, now, this.opts.noticeTargetSet(), profile);
+  async pending(now: Date = this.now(), ask = false): Promise<Rec | null> {
+    return (await this.nextBody(now, ask)).body;
   }
 
-  private namesFromCache(now: Date): Names {
-    const c = this.namesCache(now);
-    return { prefix_hex: c.prefix_hex, entries: c.entries };
+  /** The next body, and whether every installed name in its profile had an answer. */
+  private async nextBody(now: Date, ask: boolean): Promise<{ body: Rec | null; complete: boolean }> {
+    const inst = this.install();
+    const box = this.outbox();
+    if (!completedDays(box, now).length) return { body: null, complete: true };
+    const id = inst.install_id ?? "fi_" + "0".repeat(32);
+    const p = this.profileDue(inst, now) ? await this.profile(inst, now, ask) : { profile: null, complete: true };
+    return { body: body({ ...this.ident(inst), install_id: id }, box, now, this.opts.noticeTargetSet(), p.profile), complete: p.complete };
   }
 
   private cmd(verb: string): string {
@@ -793,13 +843,15 @@ export class Feedback {
       `Install id: ${inst.install_id ?? "none yet (made at the first upload)"}`,
     ];
     if (inst.off) lines.push(`Nothing is collected or sent. Turn it back on with ${this.cmd("on")}.`);
-    const due = !inst.off && completedDays(this.outbox(), now).length > 0 && this.profileDue(inst, now);
-    const next = this.pending(now, due ? await this.names(this.opts.inventory(), now) : undefined);
+    const { body: next, complete } = await this.nextBody(now, !inst.off);
     if (!next) {
       lines.push("Nothing is waiting to be sent: today's counts go once the day is over.");
     } else {
       lines.push(inst.off ? "Kept locally, not sent while off:" : "The next upload, exactly as it will be sent:");
       lines.push(canonical(inst.install_id ? next : { ...next, install_id: "(made at the first upload)" }));
+      if (!complete) {
+        lines.push("Some MCP server and skill names could not be looked up just now, so they show as (custom). The upload tries the lookup again first.");
+      }
     }
     return lines.join("\n");
   }
@@ -821,10 +873,14 @@ export class Feedback {
       if (id && !inst.forget.includes(id)) inst.forget.push(id);
       inst.install_id = null;
       inst.last_profile = null;
+      // A name lookup in flight sees the new generation and drops its answers.
+      inst.generation += 1;
       rmSync(this.outboxFile, { force: true });
-      rmSync(this.namesFile, { force: true });
       return [id, true, false];
     });
+    // Under the names lock, after the generation is raised: a merge that checked the old generation has finished
+    // writing, and any later one sees the new generation.
+    withFileLock(this.namesFile, () => rmSync(this.namesFile, { force: true }));
     const left = await this.sendForgets();
     if (!old && !left) return "Nothing was stored for this install. The local outbox is empty.";
     return left
@@ -902,7 +958,7 @@ export class Feedback {
     const box = this.outbox();
     if (!completedDays(box, now).length) return;
     const withProfile = this.profileDue(due, now);
-    const profile = withProfile ? this.profile(due, await this.names(this.opts.inventory(), now)) : null;
+    const { profile, complete } = withProfile ? await this.profile(due, now, true) : { profile: null, complete: true };
     const payload = body(this.ident(due), box, now, this.opts.noticeTargetSet(), profile);
     // A forget or off run from a command (another process, or another counter) since this upload began wins.
     const current = this.install();
@@ -914,7 +970,8 @@ export class Feedback {
         if (due.install_id && !inst.forget.includes(due.install_id)) inst.forget.push(due.install_id);
         return [true, true, false];
       }
-      if (sent && withProfile) {
+      if (sent && withProfile && complete) {
+        // A profile sent with names still unanswered is sent again with the next upload.
         inst.last_profile = now.toISOString();
         return [false, true, false];
       }

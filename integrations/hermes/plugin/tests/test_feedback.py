@@ -439,9 +439,9 @@ def test_answers_are_kept_a_week_then_asked_again(tmp_path):
 
 def test_must_fire_a_failed_lookup_counts_every_name_as_custom(tmp_path):
     f, _calls, _clock = make(tmp_path, names=lambda body: None)
-    p = fb.profile_of(
-        GOLDEN["inventory"], f.names(GOLDEN["inventory"]), fb.Ident(**GOLDEN["ident"])
-    )
+    names, complete = f.names(GOLDEN["inventory"])
+    assert complete is False
+    p = fb.profile_of(GOLDEN["inventory"], names, fb.Ident(**GOLDEN["ident"]))
     assert p["mcp_servers"] == {"(custom)": 3}
     assert p["skills"] == {"(custom)": 2}
 
@@ -461,7 +461,8 @@ def test_another_prefix_length_is_asked_once_more_with_the_servers_length(tmp_pa
         }
 
     f, _calls, _clock = make(tmp_path, names=names)
-    answer = f.names(GOLDEN["inventory"])
+    answer, complete = f.names(GOLDEN["inventory"])
+    assert complete is True
     assert [len(p[0]) for p in seen] == [3, 4]
     assert fb.name_of("mcp_server", "GitHub", answer) == "github"
     assert fb.name_of("skill", "weather", answer) == "(custom)"
@@ -475,3 +476,103 @@ def test_must_stay_silent_no_lookup_with_feedback_off(tmp_path):
     f.show()
     f.upload()
     assert calls == [] and calls.names == []
+
+
+def test_must_stay_silent_a_server_asking_for_long_prefixes_is_refused(tmp_path):
+    seen = []
+
+    def names(body):
+        seen.append(body["prefixes"])
+        return {"format": fb.NAMES_FORMAT, "prefix_hex": 16, "entries": {}}
+
+    f, _calls, _clock = make(tmp_path, names=names)
+    answer, complete = f.names(GOLDEN["inventory"])
+    # Never asked again with longer prefixes, which would let the server confirm a guessed name.
+    assert [len(p[0]) for p in seen] == [3]
+    assert complete is False
+    assert fb.name_of("mcp_server", "github", answer) == "(custom)"
+    for bad in (5, 16, True, 3.5, "3", None, 0, float("nan"), float("inf")):
+        assert fb.prefix_len(bad) is None
+    assert fb.prefix_len(4) == 4 and fb.prefix_len(3.0) == 3
+
+
+def test_a_cached_entry_that_does_not_fit_its_prefix_is_ignored(tmp_path):
+    f, calls, _clock = make(tmp_path)
+    now = at("2026-12-01T09:00:00Z")
+    gh = fb.name_hash("mcp_server", "github")
+    other = fb.name_hash("mcp_server", "something-else")
+    path = tmp_path / "sentrook" / "feedback" / "names.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "prefix_hex": 3,
+                "asked": {gh[:3]: "2026-12-01T08:00:00Z"},
+                "entries": {
+                    gh[:3]: [
+                        {"h": other[:16], "nameable": True},
+                        {"h": gh[:16], "nameable": "yes"},
+                    ]
+                },
+            }
+        )
+    )
+    answer, _ = f.names({"mcp_servers": ["github"], "skills": []}, now)
+    assert calls.names == []
+    assert fb.name_of("mcp_server", "github", answer) == "(custom)"
+    assert answer.entries[gh[:3]] == []
+
+
+def test_must_stay_silent_a_forget_during_a_lookup_leaves_no_answers(tmp_path):
+    box = {}
+
+    def names(body):
+        box["f"].forget()
+        return GOLDEN["names"]
+
+    f, _calls, _clock = make(tmp_path, names=names)
+    box["f"] = f
+    answer, complete = f.names(GOLDEN["inventory"])
+    assert not (tmp_path / "sentrook" / "feedback" / "names.json").exists()
+    assert complete is False
+    assert fb.name_of("mcp_server", "github", answer) == "(custom)"
+    assert f.install()["generation"] == 1
+
+
+def test_many_names_are_looked_up_in_batches(tmp_path):
+    seen = []
+
+    def names(body):
+        seen.append(len(body["prefixes"]))
+        return {"format": fb.NAMES_FORMAT, "prefix_hex": 3, "entries": {}}
+
+    f, _calls, _clock = make(tmp_path, names=names)
+    inv = {"mcp_servers": [f"server-{i}" for i in range(900)], "skills": []}
+    want = len(fb.name_prefixes(inv, 3))
+    _answer, complete = f.names(inv)
+    assert want > fb.MAX_PREFIXES
+    assert seen == [fb.MAX_PREFIXES, want - fb.MAX_PREFIXES]
+    assert complete is True
+
+
+def test_must_fire_show_says_when_the_lookup_failed_and_the_profile_is_sent_again(tmp_path):
+    ok = {"on": False}
+
+    def names(body):
+        return GOLDEN["names"] if ok["on"] else None
+
+    f, calls, clock = make(tmp_path, names=names)
+    f.observe(SCAN)
+    clock.now = at("2026-12-02T08:00:00Z")
+    assert "could not be looked up" in f.show()
+    f.upload()
+    assert calls[-1]["body"]["profile"]["mcp_servers"] == {"(custom)": 3}
+    ok["on"] = True
+    f.observe(SCAN)
+    clock.now = at("2026-12-03T09:00:00Z")
+    assert "could not be looked up" not in f.show()
+    f.upload()
+    profile = calls[-1]["body"]["profile"]
+    assert profile is not None
+    assert profile["mcp_servers"] == GOLDEN["expected"]["profile"]["mcp_servers"]

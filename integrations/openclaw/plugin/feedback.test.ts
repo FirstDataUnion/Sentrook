@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -211,7 +211,7 @@ test("show prints the next upload exactly as it will be sent", async () => {
   const text = await f.show();
   assert.match(text, /Feedback mode: on/);
   assert.match(text, /exactly as it will be sent/);
-  assert.ok(text.includes(fb.canonical({ ...f.pending()!, install_id: "(made at the first upload)" })));
+  assert.ok(text.includes(fb.canonical({ ...(await f.pending())!, install_id: "(made at the first upload)" })));
 });
 
 test("the traffic log shows every record to the counter, also when the log itself is off", () => {
@@ -320,7 +320,9 @@ test("answers are kept a week, then asked again", async () => {
 
 test("must fire: a failed lookup counts every name as (custom)", async () => {
   const { f } = setup({}, () => null);
-  const p = fb.profileOf(GOLDEN.inventory, await f.names(GOLDEN.inventory), GOLDEN.ident);
+  const { names, complete } = await f.names(GOLDEN.inventory);
+  assert.equal(complete, false);
+  const p = fb.profileOf(GOLDEN.inventory, names, GOLDEN.ident);
   assert.deepEqual(p.mcp_servers, { "(custom)": 3 });
   assert.deepEqual(p.skills, { "(custom)": 2 });
 });
@@ -333,7 +335,8 @@ test("another prefix length is asked once more with the server's length", async 
     if (body.prefixes[0].length !== 4) return { format: fb.NAMES_FORMAT, prefix_hex: 4, entries: {} };
     return { format: fb.NAMES_FORMAT, prefix_hex: 4, entries: { [gh.slice(0, 4)]: [{ h: gh.slice(0, 16), nameable: true }] } };
   });
-  const answer = await f.names(GOLDEN.inventory);
+  const { names: answer, complete } = await f.names(GOLDEN.inventory);
+  assert.equal(complete, true);
   assert.deepEqual(
     seen.map((p) => p[0]!.length),
     [3, 4],
@@ -350,4 +353,96 @@ test("must stay silent: no lookup with feedback off", async () => {
   await f.show();
   await f.maybeUpload();
   assert.equal(calls.length + lookups.length, 0);
+});
+
+test("must stay silent: a server asking for long prefixes is refused", async () => {
+  const seen: string[][] = [];
+  const { f } = setup({}, (body) => {
+    seen.push(body.prefixes);
+    return { format: fb.NAMES_FORMAT, prefix_hex: 16, entries: {} };
+  });
+  const { names, complete } = await f.names(GOLDEN.inventory);
+  // Never asked again with longer prefixes, which would let the server confirm a guessed name.
+  assert.deepEqual(
+    seen.map((p) => p[0]!.length),
+    [3],
+  );
+  assert.equal(complete, false);
+  assert.equal(fb.nameOf("mcp_server", "github", names), "(custom)");
+  for (const bad of [5, 16, true, 3.5, "3", null, 0, NaN, Infinity]) assert.equal(fb.prefixLen(bad), null, String(bad));
+  assert.equal(fb.prefixLen(4), 4);
+  assert.equal(fb.prefixLen(3.0), 3);
+});
+
+test("a cached entry that does not fit its prefix is ignored", async () => {
+  const { f, lookups, stateDir } = setup();
+  const gh = fb.nameHash("mcp_server", "github");
+  const other = fb.nameHash("mcp_server", "something-else");
+  mkdirSync(path.join(stateDir, "feedback"), { recursive: true });
+  writeFileSync(
+    path.join(stateDir, "feedback", "names.json"),
+    JSON.stringify({
+      version: 1,
+      prefix_hex: 3,
+      asked: { [gh.slice(0, 3)]: "2026-12-01T08:00:00Z" },
+      entries: {
+        [gh.slice(0, 3)]: [
+          { h: other.slice(0, 16), nameable: true },
+          { h: gh.slice(0, 16), nameable: "yes" },
+        ],
+      },
+    }),
+  );
+  const { names } = await f.names({ ...GOLDEN.inventory, mcp_servers: ["github"], skills: [] }, new Date("2026-12-01T09:00:00Z"));
+  assert.equal(lookups.length, 0);
+  assert.equal(fb.nameOf("mcp_server", "github", names), "(custom)");
+  assert.deepEqual(names.entries[gh.slice(0, 3)], []);
+});
+
+test("must stay silent: a forget during a lookup leaves no answers", async () => {
+  let f!: fb.Feedback;
+  let forgetting: Promise<string> | null = null;
+  const made = setup({}, () => {
+    forgetting = f.forget();
+    return GOLDEN.names;
+  });
+  f = made.f;
+  const { names, complete } = await f.names(GOLDEN.inventory);
+  await forgetting;
+  assert.ok(!existsSync(path.join(made.stateDir, "feedback", "names.json")));
+  assert.equal(complete, false);
+  assert.equal(fb.nameOf("mcp_server", "github", names), "(custom)");
+  assert.equal(f.install().generation, 1);
+});
+
+test("many names are looked up in batches", async () => {
+  const seen: number[] = [];
+  const { f } = setup({}, (body) => {
+    seen.push(body.prefixes.length);
+    return { format: fb.NAMES_FORMAT, prefix_hex: 3, entries: {} };
+  });
+  const inv = { ...GOLDEN.inventory, mcp_servers: Array.from({ length: 900 }, (_, i) => `server-${i}`), skills: [] };
+  const want = fb.namePrefixes(inv, 3).length;
+  const { complete } = await f.names(inv);
+  assert.ok(want > fb.MAX_PREFIXES);
+  assert.deepEqual(seen, [fb.MAX_PREFIXES, want - fb.MAX_PREFIXES]);
+  assert.equal(complete, true);
+});
+
+test("must fire: show says when the lookup failed, and the profile is sent again", async () => {
+  let ok = false;
+  const { f, calls, setNow } = setup({}, () => (ok ? GOLDEN.names : null));
+  f.observe(scanRec);
+  setNow("2026-12-02T08:00:00Z");
+  assert.match(await f.show(), /could not be looked up/);
+  await f.maybeUpload();
+  assert.deepEqual(calls[calls.length - 1]!.body.profile.mcp_servers, { "(custom)": 3 });
+  ok = true;
+  f.observe(scanRec);
+  setNow("2026-12-03T09:00:00Z");
+  assert.doesNotMatch(await f.show(), /could not be looked up/);
+  await f.maybeUpload();
+  const profile = calls[calls.length - 1]!.body.profile;
+  assert.notEqual(profile, null);
+  assert.deepEqual(profile.mcp_servers, GOLDEN.expected.profile.mcp_servers);
 });
