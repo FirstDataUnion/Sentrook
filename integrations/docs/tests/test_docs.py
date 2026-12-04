@@ -24,7 +24,7 @@ def test_the_disclosure_says_what_every_listing_must():
         # feedback mode: on unless turned off, no content, names only by a hashed lookup, an owner-sent check
         "Unless turned off, the plugin also sends daily usage statistics, including counts of how the owner answers "
         "reviews, without message or file content.",
-        "A short hash prefix of each installed skill and MCP server name is checked against our public list; a name "
+        "A short hash prefix of each installed skill and MCP server name is checked against our list of public names; a name "
         "is sent only if it is public and widely used.",
         "The owner can choose to send a check they think was wrong, with personal details removed on their machine "
         "first.",
@@ -67,7 +67,7 @@ def test_the_guides_say_what_is_sent():
             "does not store scan content",
             "Unless turned off, the plugin also sends daily usage statistics, including counts of how you answer "
             "reviews, without message or file content.",
-            "a short hash prefix of each installed skill and MCP server name is checked against our public list",
+            "a short hash prefix of each installed skill and MCP server name is checked against our list of public names",
             "a name is sent only if it is public and widely used",
             "Turning it off is free and the same for everyone.",
             "nothing is sent until you confirm",

@@ -20,8 +20,8 @@ passwords) are replaced with placeholders first; other personal data, including 
 service may pass the call to OpenRouter and TypeSafe (United States) to judge it. The scanner does not store scan
 content. Unless turned off, the plugin also sends daily usage statistics, including counts of how the owner answers
 reviews, without message or file content. A short hash prefix of each installed skill and MCP server name is checked
-against our public list; a name is sent only if it is public and widely used. The owner can choose to send a check they
-think was wrong, with personal details removed on their machine first. It mints a short-lived token from
+against our list of public names; a name is sent only if it is public and widely used. The owner can choose to send a
+check they think was wrong, with personal details removed on their machine first. It mints a short-lived token from
 identity.firstdataunion.org with the scan credentials kept in OpenClaw's ~/.openclaw/.env (SENTROOK_SCAN_CLIENT_ID /
 SENTROOK_SCAN_CLIENT_SECRET). openclaw sentrook login, run by the user, signs in through identity.firstdataunion.org in
 a browser, writes those two lines there and keeps a random id for the machine in ~/.openclaw/sentrook/device-id. With
@@ -51,8 +51,8 @@ In short, for anyone deciding whether to install it:
   `/sentrook-feedback off`, once a day usage statistics, including counts of how you answer reviews, without message or
   file content, and once a week an install profile; `/sentrook-feedback forget`, which deletes what the server holds for
   this install; and a check you choose to send with `/sentrook-report <id>`, only when you confirm it. A short hash
-  prefix of each installed skill and MCP server name is checked against our public list; a name is sent only if it is
-  public and widely used. `/sentrook-feedback show` prints the next upload exactly as it will be sent.
+  prefix of each installed skill and MCP server name is checked against our list of public names; a name is sent only if
+  it is public and widely used. `/sentrook-feedback show` prints the next upload exactly as it will be sent.
 - **OpenClaw's own saves:** with `skillReview: allow` (the default), the skill and memory saves OpenClaw makes on its
   own (the Skill Workshop review, the memory flush) are sent with the redacted part of the conversation they came
   from, and the plugin keeps that conversation, redacted, on disk for up to 7 days to send with them. Set `skillReview`

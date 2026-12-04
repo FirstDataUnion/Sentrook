@@ -1190,20 +1190,22 @@ feedback address (`sentrook.firstdataunion.org/feedback/v1`), counts of its scan
 trigger, decision, reputation class and scanner version, and whether untrusted content was in the context; of your
 answers to reviews (such as allow once, always or deny, and reviews that expired unanswered) and how long they took; of
 setup steps; and of plugin errors by type, failed scans, notices not delivered and scan times. The counts hold no
-request text, arguments, messages, file contents, tool results, names, contact details, chat or user ids, grant patterns
-or binding targets, and no id but a random install id the plugin makes for this; each upload is signed in with your scan
-token, so it is linked to your FIDU account. Once a week it adds an install profile: the host and plugin versions,
-operating system, mode, whether the traffic log is on, the chat platforms and the ones you attend, the number of
-scheduled jobs, and grants, bindings and trusted chats and users counted by kind. Installed skills and MCP servers are
-counted too: a short hash prefix of each installed skill and MCP server name is checked against our public list, and a
-name is sent only if it is public and widely used; every other one is counted as `(public)` or `(custom)`, never by
-name.
+request text, arguments, messages, file contents, tool results, people's names, contact details, chat or user ids, grant
+patterns or binding targets, and no id but a random install id the plugin makes for this; each upload is signed in with
+your scan token, so it is linked to your FIDU account. Once a week it adds an install profile: the host and plugin
+versions, operating system, mode, whether the traffic log is on, the chat platforms and the ones you attend, the number
+of scheduled jobs, and grants, bindings and trusted chats and users counted by kind. Installed skills and MCP servers
+are counted too: a short hash prefix of each installed skill and MCP server name is checked against our list of public
+names, and a name is sent only if it is public and widely used; every other one is counted as `(public)` or `(custom)`,
+never by name. The lookup is signed in with your scan token like the upload, runs only when a weekly profile is due, and
+our server keeps no record of it; if it fails, every name is counted as `(custom)`.
 
-`/sentrook feedback show` prints the next upload exactly as it will be sent, `/sentrook feedback off` stops counting and
-sending (`on` starts again), and `/sentrook feedback forget` deletes the local counts and what our server holds for this
-install. Turning it off is free and the same for everyone. Counting starts when you install a plugin version with
-feedback mode: nothing from earlier local logs is sent. People at FIDU read the counts to find false alarms; feedback
-never changes the scanner's behaviour automatically.
+`/sentrook feedback show` prints the next upload exactly as it will be sent. The name check is not part of the upload;
+`show` says if it failed. `/sentrook feedback off` stops counting and sending (`on` starts again), and `/sentrook
+feedback forget` deletes the local counts and what our server holds for this install. Turning it off is free and the
+same for everyone. Counting starts when you install a plugin version with feedback mode: nothing from earlier local logs
+is sent. People at FIDU read the counts to find false alarms; feedback never changes the scanner's behaviour
+automatically.
 
 **A check you send.** If a scan looks wrong, you can send it to us with `/sentrook report <id>`, with personal details
 removed on your machine first; nothing is sent until you confirm. See [Report a wrong scan](#report-a-wrong-scan).
