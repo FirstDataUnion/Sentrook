@@ -69,6 +69,7 @@ import * as proposals from "./proposals.ts";
 import * as setupReport from "./setupReport.ts";
 import * as snooze from "./snooze.ts";
 import { type HistoryEntry, type JobRunLink, type RunContext, type Session, Store } from "./store.ts";
+import { feedbackFor } from "./feedbackHost.ts";
 import { TrafficLog } from "./traffic.ts";
 import * as ownerHint from "./ownerHint.ts";
 import * as trust from "./trust.ts";
@@ -285,7 +286,7 @@ const plugin = {
       api.registerCli(
         async ({ program }) => {
           const { registerSentrookCli } = await import("./cli.ts");
-          registerSentrookCli(program, () => api.pluginConfig ?? {}, hostConfig);
+          registerSentrookCli(program, () => api.pluginConfig ?? {}, hostConfig, runtimeVersion);
         },
         { descriptors: [{ name: "sentrook", description: "Sentrook plugin helpers (verify, status)", hasSubcommands: true }] },
       );
@@ -336,8 +337,22 @@ const plugin = {
     const ocDir = openclawDir(process.env);
     const hostVersion = runtimeVersion();
     const store = new Store(boot.stateDir);
-    const traffic = new TrafficLog(boot.trafficLog.path, boot.trafficLog.maxBytes, boot.trafficLog.enabled, (m) =>
-      api.logger.warn(`${LOG} ${m}`),
+    // Feedback mode's daily usage counts (feedback.ts): every traffic-log record is counted, kept or not.
+    const feedbackNow = () => {
+      const { cfg, env } = loadConfig();
+      return feedbackFor(cfg, api.pluginConfig ?? {}, env, () => ({ hostConfig: hostConfig(), openclawDir: ocDir, hostVersion }), (m) =>
+        api.logger.warn(`${LOG} ${m}`),
+      );
+    };
+    const traffic = new TrafficLog(
+      boot.trafficLog.path,
+      boot.trafficLog.maxBytes,
+      boot.trafficLog.enabled,
+      (m) => api.logger.warn(`${LOG} ${m}`),
+      undefined,
+      (record, now) => {
+        if (mode === "full") feedbackNow().observe(record, now);
+      },
     );
     // The read-only dashboard: a Gateway route behind gateway auth, shown as a Control UI tab.
     if (api.registerHttpRoute) {
@@ -679,6 +694,11 @@ const plugin = {
         fn();
       } catch (err) {
         api.logger.warn(`${LOG} ${name} failed: ${String(err)}`);
+        try {
+          feedbackNow().noteError((err as any)?.constructor?.name);
+        } catch {
+          // counting an error never adds one
+        }
       }
     };
 
@@ -1514,6 +1534,8 @@ const plugin = {
         response: result.ok ? result.response : null,
         failure: result.ok ? null : { kind: result.kind, status: result.status ?? null, detail: result.detail },
       });
+      // At most once a day, in the background: the scan never waits for it.
+      void feedbackNow().maybeUpload();
       api.logger.info(
         `${LOG} scan step=${built.step} tool=${event.toolName} ` +
           (result.ok

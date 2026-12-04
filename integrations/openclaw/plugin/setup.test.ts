@@ -236,12 +236,15 @@ test("apply writes each change and the apply to the traffic log", () => {
   assert.deepEqual(
     s.records.map((r) => [r.kind, r.op]),
     [
+      ["setup", "open"],
       ["grants", "bind_add"],
       ["grants", "grant"],
       ["setup", "apply"],
     ],
   );
-  for (const r of s.records) assert.deepEqual(r.by, BY);
+  // Opening the screen is recorded as counts only, for feedback mode's setup funnel.
+  assert.deepEqual(Object.keys(s.records[0]).sort(), ["items_agent", "items_sentrook", "kind", "op"]);
+  for (const r of s.records.slice(1)) assert.deepEqual(r.by, BY);
   assert.deepEqual(s.records.at(-1)!.items, [1, 3]);
 });
 
