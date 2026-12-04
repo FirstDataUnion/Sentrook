@@ -150,7 +150,7 @@ test("the owner's DM gets the link; once approved the credentials are saved and 
     h.records.map((r) => r.outcome),
     ["started", "connected"],
   );
-  assert.ok(h.records.every((r) => !JSON.stringify(r).includes("example.com") && !JSON.stringify(r).includes(LINK)));
+  assert.ok(h.records.every((r) => !JSON.stringify(r).includes("m…@") && !JSON.stringify(r).includes(LINK)));
 });
 
 test("an answer without an account signs in all the same and names none", async () => {
@@ -249,7 +249,7 @@ test("the save after approval does not ask the host's owner check again: OpenCla
   assert.equal(h.saved.length, 1);
   assert.equal(h.applied.length, 1);
   assert.equal(h.sent.length, 1);
-  assert.ok(h.sent[0]!.text.includes("m…@example.com"));
+  assert.match(h.sent[0]!.text, /FIDU account m…@example\.com/);
   assert.deepEqual(h.records.map((r) => r.outcome), ["started", "connected"]);
 });
 
