@@ -286,7 +286,7 @@ const plugin = {
       api.registerCli(
         async ({ program }) => {
           const { registerSentrookCli } = await import("./cli.ts");
-          registerSentrookCli(program, () => api.pluginConfig ?? {}, hostConfig);
+          registerSentrookCli(program, () => api.pluginConfig ?? {}, hostConfig, runtimeVersion);
         },
         { descriptors: [{ name: "sentrook", description: "Sentrook plugin helpers (verify, status)", hasSubcommands: true }] },
       );

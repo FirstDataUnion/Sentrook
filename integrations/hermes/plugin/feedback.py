@@ -383,6 +383,9 @@ def _observe_resolution(box: Rec, record: Rec, now: datetime) -> bool:
     if _notice_failed(record.get("notice")):
         _today(box, now)["health"]["notices_failed"] += 1
         changed = True
+    if record.get("hold") is not None:
+        # The ask became a hold (a subagent's review nobody answered in time): the hold's own answer counts.
+        return changed
     if record.get("decided_by") == "review_loop":
         answer = "auto"
     else:
@@ -832,15 +835,15 @@ class Feedback:
 
     def _upload(self, now: datetime) -> None:
         def due(inst: Rec, box: Rec) -> tuple[Rec | None, bool, bool]:
-            if inst["off"]:
-                return None, False, False
             last = _parse_time(inst["last_attempt"])
             if last is not None and now - last < UPLOAD_EVERY and now >= last:
                 return None, False, False
-            if not completed_days(box, now) and not inst["forget"]:
+            counts = not inst["off"] and bool(completed_days(box, now))
+            # A forget still owed is sent with feedback off too: off stops counts, never a delete.
+            if not counts and not inst["forget"]:
                 return None, False, False
             inst["last_attempt"] = _iso(now)
-            if inst["install_id"] is None:
+            if counts and inst["install_id"] is None:
                 inst["install_id"] = new_install_id()
             return dict(inst), True, False
 
@@ -849,6 +852,8 @@ class Feedback:
             return
         if inst["forget"]:
             self._send_forgets()
+        if inst["off"]:
+            return
         box = self.outbox()
         if not completed_days(box, now):
             return
@@ -860,13 +865,25 @@ class Feedback:
             self._notice_target_set(),
             self._profile(inst) if with_profile else None,
         )
-        if self._send("counts", payload) and with_profile:
+        # A forget or off run from a command (another process, or another counter) since this upload began wins.
+        current = self.install()
+        if current["off"] or current["install_id"] != inst["install_id"]:
+            return
+        sent = self._send("counts", payload)
 
-            def fn(i: Rec, _box: Rec) -> tuple[None, bool, bool]:
+        def after(i: Rec, _box: Rec) -> tuple[bool, bool, bool]:
+            if i["install_id"] != inst["install_id"]:
+                # Forgotten while these counts were on the way: delete them again.
+                if inst["install_id"] not in i["forget"]:
+                    i["forget"].append(inst["install_id"])
+                return True, True, False
+            if sent and with_profile:
                 i["last_profile"] = _iso(now)
-                return None, True, False
+                return False, True, False
+            return False, False, False
 
-            self._change(fn)
+        if self._change(after):
+            self._send_forgets()
 
 
 def _http_post(url: str, data: bytes, headers: dict[str, str]) -> int:

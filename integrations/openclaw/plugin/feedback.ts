@@ -322,6 +322,8 @@ function observeResolution(box: Outbox, record: Rec, now: Date): boolean {
     today(box, now).health.notices_failed += 1;
     changed = true;
   }
+  // The ask became a hold (a subagent's review nobody answered in time): the hold's own answer counts.
+  if (record.hold !== undefined && record.hold !== null) return changed;
   const answer = record.decided_by === "review_loop" ? "auto" : ANSWERS[String(record.resolution)];
   if (!answer) return changed;
   if (answer === "expired" && record.resolution === "hold_expired") {
@@ -733,27 +735,38 @@ export class Feedback {
 
   private async upload(now: Date): Promise<void> {
     const due = this.change((inst, box) => {
-      if (inst.off) return [null, false, false];
       const last = inst.last_attempt ? Date.parse(inst.last_attempt) : NaN;
       if (Number.isFinite(last) && now.getTime() - last < UPLOAD_EVERY_MS && now.getTime() >= last) return [null, false, false];
-      if (!completedDays(box, now).length && !inst.forget.length) return [null, false, false];
+      const counts = !inst.off && completedDays(box, now).length > 0;
+      // A forget still owed is sent with feedback off too: off stops counts, never a delete.
+      if (!counts && !inst.forget.length) return [null, false, false];
       inst.last_attempt = now.toISOString();
-      inst.install_id ??= newInstallId();
+      if (counts) inst.install_id ??= newInstallId();
       return [{ ...inst }, true, false];
     });
     if (!due) return;
     if (due.forget.length) await this.sendForgets();
+    if (due.off) return;
     const box = this.outbox();
     if (!completedDays(box, now).length) return;
     const withProfile = this.profileDue(due, now);
     const payload = body(this.ident(due), box, now, this.opts.noticeTargetSet(), withProfile ? this.profile(due) : null);
-    if (await this.post("counts", payload)) {
-      if (withProfile) {
-        this.change((inst) => {
-          inst.last_profile = now.toISOString();
-          return [null, true, false];
-        });
+    // A forget or off run from a command (another process, or another counter) since this upload began wins.
+    const current = this.install();
+    if (current.off || current.install_id !== due.install_id) return;
+    const sent = await this.post("counts", payload);
+    const forgotten = this.change((inst) => {
+      if (inst.install_id !== due.install_id) {
+        // Forgotten while these counts were on the way: delete them again.
+        if (due.install_id && !inst.forget.includes(due.install_id)) inst.forget.push(due.install_id);
+        return [true, true, false];
       }
-    }
+      if (sent && withProfile) {
+        inst.last_profile = now.toISOString();
+        return [false, true, false];
+      }
+      return [false, false, false];
+    });
+    if (forgotten) await this.sendForgets();
   }
 }

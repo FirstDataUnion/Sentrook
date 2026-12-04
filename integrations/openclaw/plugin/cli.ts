@@ -31,6 +31,7 @@ export function registerSentrookCli(
   program: { command: (name: string) => CliCommand },
   pluginConfig: () => Record<string, unknown>,
   hostConfig: () => unknown = () => undefined,
+  hostVersion: () => string | undefined = () => undefined,
 ): void {
   const root = program.command("sentrook").description("Sentrook plugin helpers");
   root
@@ -62,7 +63,11 @@ export function registerSentrookCli(
       const cfg = resolveConfig(pluginConfig(), env);
       const { trafficLog } = cfg;
       // Setup screens and applies made here count for feedback mode too; the gateway does the uploads.
-      const fb = feedbackFor(cfg, pluginConfig(), env, () => ({ hostConfig: hostConfig(), openclawDir: openclawDir(process.env) }));
+      const fb = feedbackFor(cfg, pluginConfig(), env, () => ({
+        hostConfig: hostConfig(),
+        openclawDir: openclawDir(process.env),
+        hostVersion: hostVersion(),
+      }));
       // No sender id on the command line, so no salt is needed.
       const audit = {
         traffic: new TrafficLog(trafficLog.path, trafficLog.maxBytes, trafficLog.enabled, undefined, undefined, (r, now) => fb.observe(r, now)),
@@ -74,6 +79,7 @@ export function registerSentrookCli(
         env: process.env,
         hostConfig: hostConfig(),
         openclawDir: openclawDir(process.env),
+        hostVersion: hostVersion(),
         owner: {
           by: { basis: ["local_terminal"], channel: null, sender_ref: null },
           beforeWrite: () => undefined,

@@ -225,3 +225,65 @@ test("the bundled public catalog loads, and an unlisted name is counted as custo
 test("the bundled catalog is the shared one", () => {
   assert.deepEqual(readFileSync(CATALOG_FILE), readFileSync(SHARED_CATALOG));
 });
+
+test("must fire: a forget the server did not get is sent again with feedback off, and no counts go with it", async () => {
+  let up = false;
+  const sent: any[] = [];
+  const { f, setNow } = setup({
+    fetchImpl: (async (url: string, init: any) => {
+      sent.push({ url, body: JSON.parse(init.body) });
+      return new Response(null, { status: up ? 204 : 503 });
+    }) as unknown as typeof fetch,
+  });
+  f.observe(scanRec);
+  setNow("2026-12-02T08:00:00Z");
+  await f.maybeUpload();
+  const id = sent[0].body.install_id;
+  f.setOff(true);
+  assert.match(await f.forget(), /sent again/);
+  up = true;
+  setNow("2026-12-03T09:00:00Z");
+  await f.maybeUpload();
+  assert.deepEqual(sent.at(-1), { url: "https://scan.example.test/feedback/v1/forget", body: { install_id: id } });
+  assert.equal(sent.filter((s) => s.url.endsWith("/counts")).length, 1);
+  assert.deepEqual(f.install().forget, []);
+  assert.equal(f.install().install_id, null);
+});
+
+test("must fire: a forget run while counts are on the way deletes them again", async () => {
+  const sent: any[] = [];
+  let other: fb.Feedback | null = null;
+  const { f, setNow } = setup({
+    fetchImpl: (async (url: string, init: any) => {
+      sent.push({ url, body: JSON.parse(init.body) });
+      // The owner's forget, from another counter (a command), lands while the counts POST is in flight.
+      if (url.endsWith("/counts") && other) {
+        const o = other;
+        other = null;
+        await o.forget();
+      }
+      return new Response(null, { status: 204 });
+    }) as unknown as typeof fetch,
+  });
+  other = new fb.Feedback({ ...(f as any).opts });
+  f.observe(scanRec);
+  setNow("2026-12-02T08:00:00Z");
+  await f.maybeUpload();
+  const id = sent[0].body.install_id;
+  const forgets = sent.filter((s) => s.url.endsWith("/forget"));
+  assert.equal(forgets.length, 2);
+  assert.ok(forgets.every((s) => s.body.install_id === id));
+  assert.equal(sent.at(-1).url, "https://scan.example.test/feedback/v1/forget");
+  assert.deepEqual(f.install().forget, []);
+});
+
+test("a subagent review that became a hold is counted by the hold's answer, not as expired", () => {
+  const box = fb.emptyOutbox();
+  const at = new Date("2026-12-01T10:00:00Z");
+  fb.observe(box, { kind: "scan", request_id: "r-9", decision: "review_timed_out", verdict: "review", response: { risk: 50 } }, at);
+  fb.observe(box, { kind: "resolution", request_id: "r-9", resolution: "timeout", decision: "held", hold: { id: "h-1" } }, at);
+  assert.deepEqual(box.days["2026-12-01"]!.answers, {});
+  fb.observe(box, { kind: "resolution", request_id: "r-9", resolution: "hold_allowed", decision: "held", hold_id: "h-1" }, new Date("2026-12-01T10:30:00Z"));
+  const rows = Object.keys(box.days["2026-12-01"]!.answers).map((k) => JSON.parse(k));
+  assert.deepEqual(rows.map((r) => [r.answer, r.tta]), [["once", "<1h"]]);
+});

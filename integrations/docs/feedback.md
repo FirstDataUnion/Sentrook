@@ -18,11 +18,12 @@ Feedback never changes the scanner's behaviour automatically. Owner answers are 
 `<state dir>/feedback/` (folder 0700, files 0600, written under a file lock):
 
 - `install.json`: `{"install_id": "fi_<32 hex>" | null, "off": bool, "last_attempt": ISO | null,
-  "last_profile": ISO | null, "first_apply": "YYYY-MM-DD" | null, "forget": ["fi_…"]}`. The install id is random,
-  created when first needed, and separate from the key that hashes session ids. `forget` lists ids whose server
-  records still have to be deleted (retried with the next upload).
-- `outbox.json`: `{"version": 1, "days": {"YYYY-MM-DD": Day}, "pending": {request_id: Pending}}`. Days and pending
-  answers older than 7 days are dropped. Collection starts when the plugin with feedback mode is installed: nothing
+  "last_profile": ISO | null, "forget": ["fi_…"]}`. The install id is random, created at the first upload, and
+  separate from the key that hashes session ids. `forget` lists ids whose server records still have to be deleted;
+  they are retried a day later, also with feedback off (off stops counts, never a delete).
+- `outbox.json`: `{"version": 1, "days": {"YYYY-MM-DD": Day}, "pending": {request_id: Pending},
+  "first_apply": "YYYY-MM-DD" | null}`. Days and pending answers older than 7 days are dropped. `forget` deletes the
+  whole file, so the install starts afresh, its first-apply day included. Collection starts when the plugin with feedback mode is installed: nothing
   from earlier local logs is ever counted or sent.
 
 ## What is counted
@@ -81,9 +82,12 @@ counted under `custom` and never sent. Grant patterns, binding targets and trust
 Base URL: the scan URL's origin + `/feedback/v1`. Every request carries the scan access token
 (`Authorization: Bearer …`, scope `sentrook.scan`). No id is ever put in a path or query string.
 
-- `POST /feedback/v1/counts` → 204. At most once a day, after a scan, when feedback is on: every **completed** day
-  still in the outbox (up to 7). The server replaces that install's rows for each day sent, so a day re-sent after a
-  late answer is not double counted. A failed upload is tried again the next day; it never delays a scan.
+- `POST /feedback/v1/counts` → 204. After a scan, when feedback is on and 24 hours have passed since the last try:
+  every **completed** day still in the outbox (up to 7). The server replaces that install's rows for each day sent,
+  so a day re-sent after a late answer is not double counted. A failed upload is tried again a day later; it never
+  delays a scan. An upload checks just before sending that no `forget` or `off` ran meanwhile, and if a `forget`
+  lands while its counts are on the way, the old id is forgotten again. The server should still refuse counts for an
+  id it has forgotten.
 
   ```json
   {"format": "sentrook-feedback-counts/1", "install_id": "fi_…", "host": "openclaw", "plugin_version": "…",

@@ -326,3 +326,77 @@ def test_the_inventory_reads_skills_cron_jobs_and_mcp_servers_from_the_hermes_ho
     assert p["mcp_servers"] == {"custom": 1, "github": 1}
     assert p["skills"] == {"custom": 1, "weather": 1}
     assert "my-private-notes" not in fb.canonical(p) and "acme-internal" not in fb.canonical(p)
+
+
+def test_must_fire_a_forget_owed_is_sent_with_feedback_off_and_no_counts_go(tmp_path):
+    up = {"ok": False}
+    f, calls, clock = make(tmp_path, status=lambda url: 204 if up["ok"] else 503)
+    f.observe(SCAN)
+    clock.now = at("2026-12-02T08:00:00Z")
+    f.upload()
+    iid = calls[0]["body"]["install_id"]
+    f.set_off(True)
+    assert "sent again" in f.forget()
+    up["ok"] = True
+    clock.now = at("2026-12-03T09:00:00Z")
+    f.upload()
+    assert calls[-1]["url"] == "https://scan.example.test/feedback/v1/forget"
+    assert calls[-1]["body"] == {"install_id": iid}
+    assert len([c for c in calls if c["url"].endswith("/counts")]) == 1
+    assert f.install()["forget"] == []
+    assert f.install()["install_id"] is None
+
+
+def test_must_fire_a_forget_run_while_counts_are_on_the_way_deletes_them_again(tmp_path):
+    calls: list[dict] = []
+    other: list = []
+
+    def post(url: str, data: bytes, headers: dict) -> int:
+        calls.append({"url": url, "body": json.loads(data)})
+        # The owner's forget, from another counter (a command), lands while the counts POST is in flight.
+        if url.endswith("/counts") and other:
+            other.pop().forget()
+        return 204
+
+    clock = Clock()
+    opts = dict(
+        host="hermes",
+        plugin_version="9.9.9",
+        scan_url=lambda: "https://scan.example.test",
+        token=lambda: "tok",
+        inventory=lambda: GOLDEN["inventory"],
+        notice_target_set=lambda: True,
+        catalog_file=PLUGIN_CATALOG,
+        post=post,
+        now=clock,
+    )
+    f = fb.Feedback(tmp_path / "sentrook", **opts)
+    other.append(fb.Feedback(tmp_path / "sentrook", **opts))
+    f.observe(SCAN)
+    clock.now = at("2026-12-02T08:00:00Z")
+    f.upload()
+    iid = calls[0]["body"]["install_id"]
+    forgets = [c for c in calls if c["url"].endswith("/forget")]
+    assert len(forgets) == 2 and all(c["body"] == {"install_id": iid} for c in forgets)
+    assert calls[-1]["url"].endswith("/forget")
+    assert f.install()["forget"] == []
+
+
+def test_a_subagent_review_that_became_a_hold_is_counted_by_the_holds_answer():
+    box = fb.empty_outbox()
+    t = at("2026-12-01T10:00:00Z")
+    scan = {
+        "kind": "scan",
+        "request_id": "r-9",
+        "decision": "review_timed_out",
+        "verdict": "review",
+    }
+    fb.observe(box, {**scan, "response": {"risk": 50}}, t)
+    held = {"kind": "resolution", "request_id": "r-9", "decision": "held"}
+    fb.observe(box, {**held, "resolution": "timeout", "hold": {"id": "h-1"}}, t)
+    assert box["days"]["2026-12-01"]["answers"] == {}
+    fb.observe(
+        box, {**held, "resolution": "hold_allowed", "hold_id": "h-1"}, at("2026-12-01T10:30:00Z")
+    )
+    rows = [json.loads(k) for k in box["days"]["2026-12-01"]["answers"]]
+    assert [(r["answer"], r["tta"]) for r in rows] == [("once", "<1h")]
