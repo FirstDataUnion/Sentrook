@@ -13,9 +13,19 @@ import { afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { CLIENT_ID_VAR, CLIENT_SECRET_VAR } from "./auth.ts";
-import { applyToGateway, CANCELLED, NOTHING_WAITING, resetChatLogin, USAGE, waitForChatLogins } from "./chatLogin.ts";
+import {
+  applyToGateway,
+  APPROVED_BEFORE_CANCEL,
+  CANCELLED,
+  NOTHING_WAITING,
+  resetChatLogin,
+  RESTART_NEEDED,
+  STARTING,
+  USAGE,
+  waitForChatLogins,
+} from "./chatLogin.ts";
 import { type CommandContext, OWNER_SUBCOMMANDS, runSentrookCommand } from "./commands.ts";
-import { DEVICE_ID_FILE, deviceId, loadAccount, type LoginDeps } from "./login.ts";
+import { DEVICE_ID_FILE, deviceId, loadAccount, type LoginDeps, rememberDotenvCredentials } from "./login.ts";
 import { roomRefusal, refusal } from "./owner.ts";
 
 const FIXTURE = JSON.parse(
@@ -35,7 +45,7 @@ const pendingPoll = { status: 400, body: { error: "authorization_pending" } };
 afterEach(() => resetChatLogin());
 
 /** A stand-in identity service: discovery, the device code, then `polls` in order. */
-function identity(polls: any[], code: Record<string, unknown> = CODE) {
+function identity(polls: any[], code: Record<string, unknown> = CODE, pollHold?: { started: () => void; answer: Promise<void> }) {
   const requests: string[] = [];
   const fetchImpl = (async (input: string) => {
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
@@ -49,6 +59,10 @@ function identity(polls: any[], code: Record<string, unknown> = CODE) {
     }
     if (input === FIXTURE.credentials_endpoint) {
       requests.push("poll");
+      if (pollHold && requests.filter((r) => r === "poll").length === 1) {
+        pollHold.started();
+        await pollHold.answer;
+      }
       const a = polls.shift() ?? pendingPoll;
       return json(a.status, a.body);
     }
@@ -58,12 +72,23 @@ function identity(polls: any[], code: Record<string, unknown> = CODE) {
 }
 
 /** The state folder, OpenClaw's folder (for `.env`) and a chat context for the owner, ready for `/sentrook-login`. */
-function harness(polls: any[], opts: { chat?: Record<string, unknown>; send?: boolean; gate?: Promise<void>; code?: any } = {}) {
+function harness(
+  polls: any[],
+  opts: {
+    chat?: Record<string, unknown>;
+    send?: boolean;
+    gate?: Promise<void>;
+    code?: any;
+    pollHold?: { started: () => void; answer: Promise<void> };
+    processEnv?: NodeJS.ProcessEnv;
+    ownerChecks?: () => void;
+  } = {},
+) {
   const oc = mkdtempSync(path.join(tmpdir(), "sentrook-chat-login-"));
   const stateDir = path.join(oc, "sentrook");
   deviceId(stateDir);
   writeFileSync(path.join(stateDir, DEVICE_ID_FILE), `${FIXTURE.device_id}\n`);
-  const id = identity(polls, opts.code);
+  const id = identity(polls, opts.code, opts.pollHold);
   let t = 0;
   const saved: Record<string, string>[] = [];
   const applied: Record<string, string>[] = [];
@@ -84,7 +109,7 @@ function harness(polls: any[], opts: { chat?: Record<string, unknown>; send?: bo
     },
     timeoutMs: 1000,
   };
-  const processEnv: NodeJS.ProcessEnv = { OPENCLAW_STATE_DIR: oc };
+  const processEnv: NodeJS.ProcessEnv = { OPENCLAW_STATE_DIR: oc, ...opts.processEnv };
   const ctx: CommandContext = {
     pluginConfig: { stateDir },
     env: processEnv,
@@ -94,12 +119,13 @@ function harness(polls: any[], opts: { chat?: Record<string, unknown>; send?: bo
     applyCredentials: (v) => applied.push({ ...v }),
     owner: {
       by: { basis: ["sender_is_owner"], channel: "discord", sender_ref: "u_1" },
-      beforeWrite: () => undefined,
+      beforeWrite: opts.ownerChecks ?? (() => undefined),
       record: (r) => records.push(r),
     },
   };
   const login = (rest = "") => OWNER_SUBCOMMANDS.login!.run(ctx, rest) as Promise<string>;
-  return { ctx, login, stateDir, requests: id.requests, saved, applied, sent, records };
+  const status = () => runSentrookCommand("status", ctx);
+  return { ctx, oc, login, status, stateDir, requests: id.requests, saved, applied, sent, records };
 }
 
 test("the owner's DM gets the link; once approved the credentials are saved and used, and the DM names the account", async () => {
@@ -119,7 +145,7 @@ test("the owner's DM gets the link; once approved the credentials are saved and 
   assert.ok(done.startsWith('Sentrook is connected as "OpenClaw on vps-1" to the FIDU account m…@example.com.'), done);
   assert.ok(done.includes("no restart is needed"), done);
   assert.ok(!done.includes(SECRET) && !reply.includes(SECRET), "the secret is never shown");
-  assert.equal(loadAccount(h.stateDir)?.account, "m…@example.com");
+  assert.equal(loadAccount(h.stateDir, ID)?.account, "m…@example.com");
   assert.deepEqual(
     h.records.map((r) => r.outcome),
     ["started", "connected"],
@@ -133,7 +159,7 @@ test("an answer without an account signs in all the same and names none", async 
   await waitForChatLogins();
   assert.equal(h.saved.length, 1);
   assert.ok(h.sent[0]!.text.startsWith('Sentrook is connected as "OpenClaw on vps-1". '), h.sent[0]!.text);
-  assert.equal(loadAccount(h.stateDir), null);
+  assert.equal(loadAccount(h.stateDir, ID), null);
 });
 
 test("full status names the recorded account", async () => {
@@ -145,6 +171,141 @@ test("full status names the recorded account", async () => {
     env: { ...h.ctx.env, [CLIENT_ID_VAR]: ID, [CLIENT_SECRET_VAR]: SECRET },
   });
   assert.match(status, /^credentials: yes, FIDU account m…@example\.com \(signed in \d{4}-\d{2}-\d{2}\)$/m);
+  // Credentials replaced by hand since (or saved but not loaded yet): the account is not theirs, so it is not named.
+  const other = await runSentrookCommand("status", {
+    ...h.ctx,
+    env: { ...h.ctx.env, [CLIENT_ID_VAR]: "sentrook-scan-set-by-hand", [CLIENT_SECRET_VAR]: SECRET },
+  });
+  assert.match(other, /^credentials: yes$/m);
+});
+
+test("two /sentrook-login at once start one sign-in: one device code, the other says it is starting", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const h = harness([approved()], { gate });
+  const [a, b] = await Promise.all([h.login(), h.login()]);
+  assert.ok(a.includes(LINK), a);
+  assert.equal(b, STARTING);
+  assert.equal(h.requests.filter((r) => r === "code").length, 1, "exactly one device-code request");
+  release();
+  await waitForChatLogins();
+  assert.equal(h.saved.length, 1);
+  assert.equal(h.sent.length, 1);
+});
+
+test("a cancel while the identity service hands the credentials over saves them and says so", async () => {
+  let started!: () => void;
+  const polling = new Promise<void>((r) => (started = r));
+  let answer!: () => void;
+  const h = harness([approved({ account: "m…@example.com" })], {
+    pollHold: { started, answer: new Promise<void>((r) => (answer = r)) },
+  });
+  await h.login();
+  await polling;
+  const reply = await h.login("cancel");
+  assert.notEqual(reply, CANCELLED, "never 'nothing was changed' once a poll is out");
+  assert.ok(reply.includes("can no longer be cancelled"), reply);
+  answer();
+  await waitForChatLogins();
+  assert.equal(h.saved.length, 1, "the handed-over credentials are kept: the earlier ones are already replaced");
+  assert.equal(h.applied.length, 1);
+  assert.ok(h.sent[0]!.text.startsWith(`${APPROVED_BEFORE_CANCEL}\nSentrook is connected as`), h.sent[0]!.text);
+  assert.deepEqual(h.records.map((r) => r.outcome), ["started", "connected"]);
+});
+
+test("a cancel while a poll is out that comes back still waiting changes nothing and sends nothing", async () => {
+  let started!: () => void;
+  const polling = new Promise<void>((r) => (started = r));
+  let answer!: () => void;
+  const h = harness([pendingPoll, approved()], {
+    pollHold: { started, answer: new Promise<void>((r) => (answer = r)) },
+  });
+  await h.login();
+  await polling;
+  assert.ok((await h.login("cancel")).includes("can no longer be cancelled"));
+  answer();
+  await waitForChatLogins();
+  assert.deepEqual(h.saved, []);
+  assert.deepEqual(h.sent, []);
+  assert.deepEqual(h.requests.filter((r) => r === "poll").length, 1, "no poll after the cancel");
+  assert.deepEqual(h.records.map((r) => r.outcome), ["started", "cancelled"]);
+});
+
+test("an owner demoted while the sign-in waits gets nothing written", async () => {
+  let checks = 0;
+  const h = harness([approved({ account: "m…@example.com" })], {
+    ownerChecks: () => {
+      checks += 1;
+      if (checks > 1) throw new Error("owner authority changed");
+    },
+  });
+  assert.ok((await h.login()).includes(LINK));
+  await waitForChatLogins();
+  assert.equal(checks, 2, "checked again just before saving");
+  assert.deepEqual(h.saved, []);
+  assert.deepEqual(h.applied, []);
+  assert.deepEqual(h.sent, []);
+  assert.equal(loadAccount(h.stateDir, ID), null);
+  assert.deepEqual(h.records.map((r) => r.outcome), ["started", "refused"]);
+});
+
+test("asking again from another chat keeps the first chat's wording: the answer goes where the sign-in started", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const h = harness([approved()], { gate, chat: { channel: "webchat", senderId: "" } });
+  await h.login();
+  h.ctx.chat = { channel: "discord", senderId: "123", sessionKey: "agent:main:discord:direct:123" };
+  const again = await h.login();
+  assert.ok(again.includes("Once you have approved, send /sentrook status here"), again);
+  release();
+  await waitForChatLogins();
+  assert.deepEqual(h.sent, [], "the Control UI it started from has nothing to send to");
+});
+
+test("status shows a waiting sign-in, and how one from the Control UI ended when it did not connect", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const h = harness([], { gate, chat: { channel: "webchat", senderId: "" }, code: { ...CODE, expires_in: 10 } });
+  await h.login();
+  assert.match(await h.status(), /^chat sign-in: waiting for approval \(\/sentrook-login cancel stops it\)$/m);
+  release();
+  await waitForChatLogins();
+  assert.deepEqual(h.sent, []);
+  assert.match(
+    await h.status(),
+    /^chat sign-in: the last one the code expired before it was approved, \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/m,
+  );
+});
+
+test("status shows a denial and a failed save from the Control UI; a connection adds no line", async () => {
+  const denied = harness([{ status: 400, body: { error: "access_denied" } }], { chat: { channel: "webchat", senderId: "" } });
+  await denied.login();
+  await waitForChatLogins();
+  assert.match(await denied.status(), /^chat sign-in: the last one denied in the browser, /m);
+
+  const broken = harness([approved()], { chat: { channel: "webchat", senderId: "" } });
+  broken.ctx.loginDeps!.save = () => {
+    throw Object.assign(new Error("read-only"), { code: "EROFS" });
+  };
+  await broken.login();
+  await waitForChatLogins();
+  assert.match(await broken.status(), /^chat sign-in: the last one approved, but the credentials could not be saved, /m);
+
+  const ok = harness([approved()], { chat: { channel: "webchat", senderId: "" } });
+  await ok.login();
+  await waitForChatLogins();
+  assert.doesNotMatch(await ok.status(), /^chat sign-in:/m);
+});
+
+test("a gateway still holding credentials from an older .env is told to restart, not to remove them", async () => {
+  const h = harness([approved()]);
+  writeFileSync(path.join(h.oc, ".env"), `${CLIENT_ID_VAR}=id-old\n${CLIENT_SECRET_VAR}=secret-old-aaaaaaaaaaaaaaaa\n`);
+  rememberDotenvCredentials(h.ctx.env);
+  writeFileSync(path.join(h.oc, ".env"), `${CLIENT_ID_VAR}=id-new\n${CLIENT_SECRET_VAR}=secret-new-bbbbbbbbbbbbbbbb\n`);
+  h.ctx.env[CLIENT_ID_VAR] = "id-old";
+  h.ctx.env[CLIENT_SECRET_VAR] = "secret-old-aaaaaaaaaaaaaaaa";
+  assert.equal(await h.login(), RESTART_NEEDED);
+  assert.deepEqual(h.requests, []);
 });
 
 test("one sign-in at a time: asking again while it waits shows the same link and starts nothing", async () => {
@@ -247,6 +408,7 @@ async function registered() {
     throw new TypeError("no network in tests");
   }) as typeof fetch;
   const commands: Record<string, any> = {};
+  const tools: string[] = [];
   plugin.register({
     pluginConfig: {},
     config: {},
@@ -256,13 +418,28 @@ async function registered() {
     registerCommand: (def: any) => {
       commands[def.name] = def;
     },
+    registerTool: (_tool: unknown, opts?: { name?: string }) => {
+      tools.push(String(opts?.name));
+    },
   } as any);
   const restore = () => {
     globalThis.fetch = realFetch;
     if (saved === undefined) delete process.env.OPENCLAW_STATE_DIR;
     else process.env.OPENCLAW_STATE_DIR = saved;
   };
-  return { def: commands["sentrook-login"], calls, restore };
+  const loginRecords = () => {
+    try {
+      return readFileSync(path.join(oc, "sentrook", "traffic.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
+        .filter((r) => r.kind === "login");
+    } catch {
+      return [];
+    }
+  };
+  return { def: commands["sentrook-login"], commands, tools, calls, loginRecords, restore };
 }
 
 const owner = (extra: Record<string, unknown>) => ({
@@ -312,6 +489,41 @@ test("the owner's DM reaches the identity service", async () => {
     const reply = String((await h.def.handler(owner({ sessionKey: "agent:main:discord:direct:123" }))).text);
     assert.equal(reply, "Sign-in failed: could not reach the identity service (TypeError). Try again later.");
     assert.deepEqual(h.calls, [`${ISSUER}/.well-known/openid-configuration`]);
+  } finally {
+    h.restore();
+  }
+});
+
+test("cron runs, isolated job sessions, heartbeats and subagents start no sign-in", async () => {
+  const h = await registered();
+  try {
+    for (const place of [
+      // A cron job's run and an isolated job session, even with the owner's flag.
+      { sessionKey: "agent:main:cron:6f1205d4-ee20-48f0-8159-79550aef2f58:run:81986d2e", trigger: "cron" },
+      { sessionKey: "agent:main:cron:daily", trigger: "cron" },
+      { sessionKey: "agent:main:isolated:job-9", trigger: "cron" },
+      // Heartbeats and subagents carry no owner flag at all.
+      { senderIsOwner: undefined, senderId: undefined, channel: undefined, sessionKey: "agent:main:main", trigger: "heartbeat" },
+      { senderIsOwner: undefined, senderId: undefined, channel: undefined, sessionKey: "agent:main:subagent:7c2f", trigger: "subagent" },
+    ]) {
+      const reply = String((await h.def.handler(owner(place))).text);
+      assert.ok(reply === refusal("login") || reply === roomRefusal("login"), `${JSON.stringify(place)}: ${reply}`);
+      assert.ok(!reply.includes("http"), "no link");
+    }
+    assert.deepEqual(h.calls, [], "the identity service is never asked");
+    assert.deepEqual(h.loginRecords(), [], "no sign-in is recorded");
+  } finally {
+    h.restore();
+  }
+});
+
+test("the model cannot sign in: there is no login tool among the plugin's own tools", async () => {
+  const h = await registered();
+  try {
+    assert.ok(h.tools.length > 0, "the plugin's own tools are registered");
+    assert.ok(h.tools.every((name) => !/login|sign.?in|credential/i.test(name)), h.tools.join(", "));
+    assert.equal(h.commands["sentrook-login"].agentPromptGuidance, undefined);
+    assert.deepEqual(h.calls, []);
   } finally {
     h.restore();
   }

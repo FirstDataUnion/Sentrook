@@ -76,6 +76,7 @@ import { feedbackFor } from "./feedbackHost.ts";
 import { TrafficLog } from "./traffic.ts";
 import * as ownerHint from "./ownerHint.ts";
 import * as trust from "./trust.ts";
+import { rememberDotenvCredentials } from "./login.ts";
 
 type Json = Record<string, unknown>;
 type Resolution = "allow-once" | "allow-always" | "deny" | "timeout" | "cancelled";
@@ -254,6 +255,9 @@ const plugin = {
 
   register(api: OpenClawPluginApi) {
     const mode = api.registrationMode ?? "full";
+    // OpenClaw has just loaded its `.env` into the environment: a credential the gateway holds from it later is no
+    // reason to refuse a chat sign-in, only a restart away from the file's newer one.
+    rememberDotenvCredentials(process.env);
     // The runtime is a proxy that throws outside full registration, so read its version only when needed.
     const runtimeVersion = (): string | undefined => {
       try {

@@ -2,7 +2,7 @@
 
 import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -10,13 +10,17 @@ import { fileURLToPath } from "node:url";
 
 import { loginFromCli } from "./cli.ts";
 import {
+  ACCOUNT_FILE,
   Cancelled,
   cleanDeviceName,
   credentialsSetElsewhere,
   DEVICE_ID_FILE,
   deviceId,
   EXIT_CANCELLED,
+  gatewayRestartNeeded,
   loadAccount,
+  rememberDotenvCredentials,
+  saveAccount,
   RESTART_LINE,
   runLogin,
   saveToOpenclawDotenv,
@@ -119,8 +123,9 @@ for (const c of FIXTURE.cases) {
     assert.deepEqual(out, expectedOutput(c, "to /state/.env"));
     const secret = c.expect.saved?.SENTROOK_SCAN_CLIENT_SECRET;
     if (secret) assert.ok(out.every((l) => !l.includes(secret)), "the secret is never printed");
-    if ("account" in c.expect) assert.equal(loadAccount(dir)?.account ?? null, c.expect.account);
-    if (!c.expect.saved) assert.equal(loadAccount(dir), null, "no account is recorded without a sign-in");
+    const clientId = c.expect.saved?.SENTROOK_SCAN_CLIENT_ID ?? null;
+    if ("account" in c.expect) assert.equal(loadAccount(dir, clientId)?.account ?? null, c.expect.account);
+    if (!c.expect.saved) assert.ok(!existsSync(path.join(dir, ACCOUNT_FILE)), "no account is recorded without a sign-in");
   });
 }
 
@@ -312,4 +317,35 @@ test("Ctrl-C during a request ends the sign-in at once, with nothing changed", a
   assert.deepEqual(out, ["Cancelled. Nothing was changed."]);
   assert.deepEqual(saved, []);
   assert.equal(process.listenerCount("SIGINT"), 0, "the handler is removed afterwards");
+});
+
+test("the recorded account is named only for the credentials it came with", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "sentrook-account-"));
+  saveAccount(dir, "m…@example.com", new Date("2026-12-01T10:00:00Z"), "sentrook-scan-abc-0001");
+  assert.equal(loadAccount(dir, "sentrook-scan-abc-0001")?.account, "m…@example.com");
+  assert.ok(!readFileSync(path.join(dir, ACCOUNT_FILE), "utf8").includes("sentrook-scan-abc-0001"), "only a hash is kept");
+  // Credentials set by hand since, or saved by a sign-in on the machine the gateway has not loaded yet.
+  assert.equal(loadAccount(dir, "sentrook-scan-other-0002"), null);
+  assert.equal(loadAccount(dir, null), null);
+  // A sign-in that names no account removes the record.
+  saveAccount(dir, null, new Date(), "sentrook-scan-abc-0003");
+  assert.equal(loadAccount(dir, "sentrook-scan-abc-0003"), null);
+  assert.ok(!existsSync(path.join(dir, ACCOUNT_FILE)));
+});
+
+test("a gateway value that came from an older .env needs a restart, not a removal", () => {
+  const oc = mkdtempSync(path.join(tmpdir(), "sentrook-restart-"));
+  const env = { OPENCLAW_STATE_DIR: oc };
+  writeFileSync(path.join(oc, ".env"), "SENTROOK_SCAN_CLIENT_ID=id-old\nSENTROOK_SCAN_CLIENT_SECRET=secret-old-aaaaaaaaaaaaaaaa\n");
+  rememberDotenvCredentials(env);
+  // A sign-in on the machine replaced the file; the gateway still holds what it loaded at start.
+  writeFileSync(path.join(oc, ".env"), "SENTROOK_SCAN_CLIENT_ID=id-new\nSENTROOK_SCAN_CLIENT_SECRET=secret-new-bbbbbbbbbbbbbbbb\n");
+  const gateway = { SENTROOK_SCAN_CLIENT_ID: "id-old", SENTROOK_SCAN_CLIENT_SECRET: "secret-old-aaaaaaaaaaaaaaaa" };
+  assert.equal(gatewayRestartNeeded(gateway, env), true);
+  // Once restarted it holds the file's values.
+  assert.equal(gatewayRestartNeeded({ SENTROOK_SCAN_CLIENT_ID: "id-new", SENTROOK_SCAN_CLIENT_SECRET: "secret-new-bbbbbbbbbbbbbbbb" }, env), false);
+  // A value .env never held (docker run -e) is not a restart away: it is set elsewhere.
+  const docker = { SENTROOK_SCAN_CLIENT_ID: "id-docker", SENTROOK_SCAN_CLIENT_SECRET: "secret-docker-cccccccccccccccc" };
+  assert.equal(gatewayRestartNeeded(docker, env), false);
+  assert.match(String(credentialsSetElsewhere({}, docker, env)), /gateway's environment/);
 });

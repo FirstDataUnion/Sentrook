@@ -71,15 +71,22 @@ If you talk to Hermes only from a chat app and have no terminal on its machine, 
 a direct message. The reply gives the same link and code; approve as above. Sentrook has Hermes store the credentials
 with its own writer and uses them at once, with no restart, then says in the same chat that it is connected, naming
 the FIDU account that approved it when the identity service gives one (masked, such as `m…@example.com`).
-`/sentrook status` shows that account too, after either way of signing in.
+`/sentrook status` shows that account too, after either way of signing in, as long as those are the credentials in
+use (not after you set others by hand).
 
 - Only you can use it, and only in your direct message with the bot: in a group chat or server channel it is refused,
-  so the link never reaches a room. Cron jobs and the agent cannot run it.
+  so the link never reaches a room. Cron jobs, sub-agents, webhooks, the API server and the agent cannot run it.
 - One sign-in waits at a time: sending it again shows the same link. `/sentrook login cancel` stops it; a code that
-  expires stops it too, and nothing is stored.
-- In `hermes chat` or the desktop app it works as well, but Sentrook cannot send there: check with `/sentrook status`.
+  expires stops it too, and nothing is stored. A cancel that arrives while the identity service is already answering
+  cannot stop it: if you had approved, the identity service has replaced this machine's earlier credentials, so
+  Sentrook keeps the new ones and says so.
+- In `hermes chat` or the desktop app it works as well, but Sentrook cannot send there: `/sentrook status` shows a
+  sign-in that is waiting and, for a day, how the last one ended if it did not connect.
 - With `plugins.isolation: host`, Hermes's writer stores the credentials from the plugin host, where the plugin reads
-  them. Where Hermes cannot store them from a chat, the reply says so: set them by hand (below).
+  them, and the cards and the agent name `/sentrook login` first. Where Hermes cannot store them from a chat, the
+  reply says so: set them by hand (below).
+- On a gateway that serves several profiles, a command run for a profile other than the gateway's own is refused:
+  run `hermes sentrook login` for that profile instead.
 
 ### Set the credentials by hand instead
 

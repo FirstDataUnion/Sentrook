@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from . import skill_review
+from . import login
 from .auth import ConsentWithdrawn
 from .card import error_cause, hermes_error_message
 
@@ -108,12 +108,13 @@ def _detail_snippet(failure: ScanFailure, limit: int = 100) -> str:
 
 def failure_cause(failure: ScanFailure) -> str:
     """The card's cause (`card.error_cause`). Under `plugins.isolation: host` Hermes has no `hermes sentrook`
-    command line, so the sign-in causes name the manual route instead."""
+    command line, so the sign-in causes name `/sentrook login` in a direct message where Hermes's writer can be
+    reached, and the manual route as well or instead (`login.sign_in_route`)."""
     return error_cause(
         failure.kind,
         is_auth_failure(failure),
         setup=failure.setup,
-        by_hand=skill_review.host_isolated(),
+        route=login.sign_in_route() if failure.setup else "login",
     )
 
 
@@ -136,6 +137,10 @@ SIGN_IN_FIXES = {
         "by_hand": "Sentrook is not signed in on this machine, so this tool call was not scanned or run. "
         f"{_SETUP} Tell the owner to set Sentrook's credentials in Hermes (see the Sentrook install guide) and "
         "restart Hermes. Do not try to set them yourself or work around this.",
+        "chat": "Sentrook is not signed in on this machine, so this tool call was not scanned or run. "
+        f"{_SETUP} Tell the owner to send `/sentrook login` to you in a direct message (never in a group or "
+        "channel), or to set Sentrook's credentials in Hermes (see the Sentrook install guide) and restart Hermes. "
+        "Do not try to run it yourself or work around this.",
     },
     "sign_in_rejected": {
         "login": "Sentrook's sign-in was revoked or is wrong, so this tool call was not scanned or run. "
@@ -144,6 +149,10 @@ SIGN_IN_FIXES = {
         "by_hand": "Sentrook's sign-in was revoked or is wrong, so this tool call was not scanned or run. "
         f"{_SETUP} Tell the owner to set new Sentrook credentials in Hermes (see the Sentrook install guide) "
         "and restart Hermes. Do not try to set them yourself or work around this.",
+        "chat": "Sentrook's sign-in was revoked or is wrong, so this tool call was not scanned or run. "
+        f"{_SETUP} Tell the owner to send `/sentrook login` to you in a direct message (never in a group or "
+        "channel), or to set new Sentrook credentials in Hermes (see the Sentrook install guide) and restart "
+        "Hermes. Do not try to run it yourself or work around this.",
     },
     "consent_withdrawn": {
         "login": "The owner withdrew consent for Sentrook on the FIDU portal, so this tool call was not scanned or "
@@ -153,6 +162,10 @@ SIGN_IN_FIXES = {
         f"run. {_SETUP} Tell the owner to set new Sentrook credentials in Hermes (see the Sentrook install guide) "
         "and restart Hermes, or to switch Sentrook to observe mode. Do not try to set them yourself or work around "
         "this.",
+        "chat": "The owner withdrew consent for Sentrook on the FIDU portal, so this tool call was not scanned or "
+        f"run. {_SETUP} Tell the owner to reconnect by sending `/sentrook login` to you in a direct message, or by "
+        "setting new Sentrook credentials in Hermes (see the Sentrook install guide) and restarting Hermes, or to "
+        "switch Sentrook to observe mode. Do not try to run it yourself or work around this.",
     },
 }
 
@@ -161,7 +174,7 @@ def _block_reason_for(failure: ScanFailure) -> str:
     """Agent-facing block message when the tool must not run."""
     snippet = _detail_snippet(failure)
     if failure.setup in SIGN_IN_FIXES:
-        return SIGN_IN_FIXES[failure.setup]["by_hand" if skill_review.host_isolated() else "login"]
+        return SIGN_IN_FIXES[failure.setup][login.sign_in_route()]
     if is_auth_failure(failure):
         base = (
             (

@@ -23,7 +23,7 @@
 import { homedir } from "node:os";
 
 import { CLIENT_ID_VAR, CLIENT_SECRET_VAR, envWithOpenclawDotenv, resolveSecretString } from "./auth.ts";
-import { applyToGateway, chatLogin } from "./chatLogin.ts";
+import { applyToGateway, chatLogin, chatLoginStatus } from "./chatLogin.ts";
 import { configProblemsSummary, HIDE_SETTING, openclawDir, type PluginConfig, resolveConfig } from "./config.ts";
 import { noticeStatus } from "./backgroundSave.ts";
 import * as alwaysAllow from "./alwaysAllow.ts";
@@ -380,6 +380,7 @@ async function loginText(ctx: CommandContext, rest: string): Promise<string> {
     deps: ctx.loginDeps ?? defaultLoginDeps(env),
     apply: ctx.applyCredentials ?? ((values) => applyToGateway(values)),
     tell,
+    beforeWrite: o.beforeWrite,
     record: (record) => o.record({ ...record, by: o.by }),
     statusCmd: "/sentrook status",
   });
@@ -529,14 +530,15 @@ async function feedbackText(ctx: CommandContext, rest: string): Promise<string> 
 }
 
 /** Whether Sentrook is signed in, and with which FIDU account when the sign-in named one. */
-function credentialsLine(missing: (string | null)[], stateDir: string): string {
+function credentialsLine(missing: (string | null)[], stateDir: string, clientId: string | null): string {
   if (missing.length) {
     return (
       `no (${missing.join(", ")} not set; send /sentrook-login to the agent in a direct message, or run openclaw ` +
       "sentrook login on the gateway machine)"
     );
   }
-  const account = loadAccount(stateDir);
+  // Named only for the credentials in use: not ones set by hand since, or saved but not yet loaded.
+  const account = loadAccount(stateDir, clientId);
   return account ? `yes, FIDU account ${account.account} (signed in ${account.signed_in_at.slice(0, 10)})` : "yes";
 }
 
@@ -582,7 +584,8 @@ function statusText(ctx: CommandContext): string {
     `review at: ${cfg.reviewAt}, block at: ${cfg.blockAt}`,
     `on scan error: ${cfg.onScanError}`,
     `scan host: ${scanHost}`,
-    `credentials: ${credentialsLine(missing, cfg.stateDir)}`,
+    `credentials: ${credentialsLine(missing, cfg.stateDir, resolveSecretString(ctx.pluginConfig.clientId, env, CLIENT_ID_VAR))}`,
+    ...[chatLoginStatus(cfg.stateDir, new Date())].filter((l): l is string => l !== null),
     `traffic log: ${cfg.trafficLog.enabled ? "enabled" : "disabled"}, ${cfg.trafficLog.path}`,
     `grants: ${grantCount}`,
     ...trustHints.statusLines(cfg.stateDir, liveFolders(cfg), homedir(), CMD("grant"), new Date()),

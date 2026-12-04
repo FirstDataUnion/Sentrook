@@ -222,7 +222,7 @@ def test_under_the_plugin_host_the_notice_names_the_manual_route(h, monkeypatch)
     _cron(h)
     text = h.sent[0]["args"]["message"]
     assert "hermes sentrook login" not in text
-    assert text == consent.withdrawn_text(by_hand=True)
+    assert text == consent.withdrawn_text("by_hand")
     assert "Set new credentials in Hermes (see the install guide)" in text
 
 

@@ -524,6 +524,12 @@ ERROR_CAUSES = {
     "(see the install guide).",
     "consent_withdrawn_by_hand": "Consent for Sentrook was withdrawn on the FIDU portal. To reconnect, set new "
     "credentials in Hermes (see the install guide).",
+    # The same where Hermes's `.env` writer can be reached from the plugin host: the chat sign-in first.
+    "not_signed_in_in_chat": "Sentrook isn't signed in yet. DM /sentrook login, or see the install guide.",
+    "sign_in_rejected_in_chat": "Sentrook's sign-in was revoked or is wrong. DM /sentrook login, or see the "
+    "install guide.",
+    "consent_withdrawn_in_chat": "Consent for Sentrook was withdrawn on the FIDU portal. DM /sentrook login, or "
+    "see the install guide.",
 }
 ERROR_RUNS_UNCHECKED = "If you allow it, it runs without a security check."
 #: On Hermes, Session and Always answer every scan error in the chat (`error_rule_key` in the plugin).
@@ -532,9 +538,13 @@ ERROR_SESSION_NOTE = (
 )
 
 
-def error_cause(kind: str, auth: bool, setup: str | None = None, by_hand: bool = False) -> str:
+#: The cause suffix for each sign-in route (`login.sign_in_route`).
+_ROUTE_SUFFIX = {"login": "", "chat": "_in_chat", "by_hand": "_by_hand"}
+
+
+def error_cause(kind: str, auth: bool, setup: str | None = None, route: str = "login") -> str:
     if setup in ("not_signed_in", "sign_in_rejected", "consent_withdrawn"):
-        return f"{setup}_by_hand" if by_hand else setup
+        return setup + _ROUTE_SUFFIX.get(route, "")
     if kind == "rate_limited":
         return "rate_limited"
     if kind == "config":

@@ -36,6 +36,7 @@ from typing import Any
 
 from . import (
     always_allow,
+    auth,
     build,
     chat_login,
     free_limit,
@@ -101,8 +102,11 @@ class Subcommand:
 
 def _sign_in_route(env: dict[str, str] | None) -> str:
     """How to sign in: `/sentrook login` in a direct message or the login command, or under `plugins.isolation: host`
-    (no `hermes sentrook` command line) the manual route."""
-    if skill_review.host_isolated(env):
+    (no `hermes sentrook` command line) `/sentrook login` where Hermes's writer can be reached, and the manual route."""
+    route = login.sign_in_route(env)
+    if route == "chat":
+        return "send /sentrook login to the bot in a direct message, or set them in Hermes by hand, see the install guide"
+    if route == "by_hand":
         return "set them in Hermes by hand, see the install guide"
     return "send /sentrook login to the bot in a direct message, or run hermes sentrook login on the Hermes machine"
 
@@ -111,7 +115,8 @@ def _credentials_line(missing: list[str], env: dict[str, str] | None, state_dir:
     """Whether Sentrook is signed in, and with which FIDU account when the sign-in named one."""
     if missing:
         return f"missing {' and '.join(missing)} ({_sign_in_route(env)})"
-    account = login.load_account(state_dir)
+    # Named only for the credentials in use: not ones set by hand since, or stored but not loaded yet.
+    account = login.load_account(state_dir, auth.get_secret(auth.CLIENT_ID_VAR))
     if account is None:
         return "present"
     return f"present, FIDU account {account['account']} (signed in {account['signed_in_at'][:10]})"
@@ -208,6 +213,7 @@ def run_status(
             f"on scan error: {cfg.on_scan_error}",
             f"scan host: {scan or f'invalid ({ep.scan.reason})'}",
             "credentials: " + _credentials_line(missing, env, cfg.state_dir),
+            *filter(None, [chat_login.status_line(cfg.state_dir, datetime.now(UTC))]),
             "traffic log: " + (f"on, {cfg.traffic_log_path}" if cfg.traffic_log_enabled else "off"),
             f"grants: {grant_count}",
             *trust_hints.status_lines(

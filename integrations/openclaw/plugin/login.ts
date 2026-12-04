@@ -10,7 +10,7 @@
  * and which the plugin already reads. Nothing the identity service writes is printed, and never the secret.
  */
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import path from "node:path";
@@ -219,32 +219,43 @@ export interface AccountRecord {
   signed_in_at: string;
 }
 
+/** Which credentials an account record belongs to: a short hash of the client id, never the id itself. */
+export const clientRef = (clientId: string): string =>
+  createHash("sha256").update(clientId.trim()).digest("hex").slice(0, 16);
+
 /**
- * Records the account the new credentials belong to, for status; with no account, removes an earlier record, so
- * status never names the account of credentials that were replaced. Never throws: status then shows no account.
+ * Records the account the new credentials belong to, for status, with a hash of their client id; with no account,
+ * removes an earlier record. Never throws: status then shows no account.
  */
-export function saveAccount(stateDir: string, account: string | null, now: Date): void {
+export function saveAccount(stateDir: string, account: string | null, now: Date, clientId: string | null): void {
   const file = path.join(stateDir, ACCOUNT_FILE);
   try {
-    if (account === null) {
+    if (account === null || !clientId) {
       rmSync(file, { force: true });
       return;
     }
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     const tmp = `${file}.${process.pid}-${randomBytes(4).toString("hex")}`;
-    writeFileSync(tmp, JSON.stringify({ account, signed_in_at: now.toISOString() }) + "\n", { mode: 0o600 });
+    const record = { account, signed_in_at: now.toISOString(), client: clientRef(clientId) };
+    writeFileSync(tmp, JSON.stringify(record) + "\n", { mode: 0o600 });
     renameSync(tmp, file);
   } catch {
     // status shows no account
   }
 }
 
-/** The recorded account, or null when there is none or the record is unreadable. */
-export function loadAccount(stateDir: string): AccountRecord | null {
+/**
+ * The recorded account of the credentials in use (`clientId`, the client id resolved now), or null when there is
+ * none, the record is unreadable, or it belongs to other credentials: ones set by hand since, or ones a sign-in on
+ * the machine saved that the gateway does not use until it restarts.
+ */
+export function loadAccount(stateDir: string, clientId: string | null | undefined): AccountRecord | null {
+  if (!clientId) return null;
   try {
     const raw = JSON.parse(readFileSync(path.join(stateDir, ACCOUNT_FILE), "utf8"));
     const account = accountOf(raw);
-    return account && typeof raw.signed_in_at === "string" ? { account, signed_in_at: raw.signed_in_at } : null;
+    if (!account || typeof raw.signed_in_at !== "string" || raw.client !== clientRef(clientId)) return null;
+    return { account, signed_in_at: raw.signed_in_at };
   } catch {
     return null;
   }
@@ -393,6 +404,35 @@ export function credentialsSetElsewhere(
   return null;
 }
 
+/** Credential values the gateway read from OpenClaw's `.env` or was given by a chat sign-in (`rememberDotenvCredentials`). */
+const fromDotenv = new Set<string>();
+
+/**
+ * Remembers the credential values in OpenClaw's `.env` now (at plugin start, when OpenClaw has just loaded the file
+ * into the gateway's environment), and any `values` a chat sign-in put into it: a gateway value among these came from
+ * `.env`, not from somewhere that wins over it.
+ */
+export function rememberDotenvCredentials(env: NodeJS.ProcessEnv, values?: Record<string, string>): void {
+  const dotenv = values ?? dotenvValues(env);
+  for (const envVar of [CLIENT_ID_VAR, CLIENT_SECRET_VAR]) {
+    const value = dotenv[envVar]?.trim();
+    if (value) fromDotenv.add(value);
+  }
+}
+
+/**
+ * True when the gateway still holds credentials it read from `.env` (or a chat sign-in gave it) that `.env` no
+ * longer has: a sign-in on the machine replaced them and the gateway has not restarted since. A restart is the fix,
+ * not removing anything.
+ */
+export function gatewayRestartNeeded(processEnv: NodeJS.ProcessEnv, withDotenv: NodeJS.ProcessEnv): boolean {
+  const dotenv = dotenvValues(withDotenv);
+  return [CLIENT_ID_VAR, CLIENT_SECRET_VAR].some((envVar) => {
+    const value = processEnv[envVar]?.trim();
+    return !!value && value !== dotenv[envVar] && fromDotenv.has(value);
+  });
+}
+
 function dotenvValues(env: NodeJS.ProcessEnv): Record<string, string> {
   try {
     return parseDotenvText(readFileSync(path.join(openclawDir(env), ".env"), "utf8"));
@@ -478,7 +518,7 @@ export async function runLogin(
   }
   // New credentials: a later withdrawal of consent is announced again.
   consent.reset(cfg.stateDir);
-  saveAccount(cfg.stateDir, account, new Date());
+  saveAccount(cfg.stateDir, account, new Date(), values[CLIENT_ID_VAR] ?? null);
   deps.out(`Connected as "${name}"${accountPhrase(account)}. Credentials saved ${saved.where}.`);
   if (saved.replacedEarlier) deps.out(RESTART_LINE);
   deps.out("");

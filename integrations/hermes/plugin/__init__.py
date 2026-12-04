@@ -35,6 +35,7 @@ from . import (
     history,
     hold,
     host_turns,
+    login,
     notice_retry,
     owner,
     owner_hint,
@@ -2459,7 +2460,7 @@ def _consent_notice(cfg: PluginConfig, client_id: str) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - not announced, the call's outcome stands
         logger.warning("sentrook could not read or write the consent notice: %s", exc)
         return {"status": "unsent", "target": None, "reason": "notice file not written"}
-    text = consent.withdrawn_text(by_hand=skill_review.host_isolated())
+    text = consent.withdrawn_text(login.sign_in_route())
     # Not delivered: the next refused scan announces it instead.
     _deliver(cfg, target, text, on_fail=lambda: consent.release(cfg.state_dir, client_id))
     return {"status": "queued", "target": hold.target_label(target)}

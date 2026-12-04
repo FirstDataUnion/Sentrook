@@ -56,6 +56,10 @@ COMMANDS = {
     # Under `plugins.isolation: host` Hermes has no `hermes sentrook` command line.
     "reconnect_by_hand": "Sentrook consent withdrawn: scans stopped. Set new credentials in Hermes (see the install "
     "guide) to connect again, or switch to observe mode, or uninstall. Observe mode: {observe}",
+    # The same where Hermes's `.env` writer can be reached from the plugin host.
+    "reconnect_in_chat": "Sentrook consent withdrawn: scans stopped. Send /sentrook login to the bot in a direct "
+    "message (or set new credentials in Hermes, see the install guide) to connect again, or switch to observe mode, "
+    "or uninstall. Observe mode: {observe}",
 }
 
 FILE = "consent-notice.json"
@@ -95,8 +99,11 @@ def signed_in_lines(terms: tuple[str, str | None] | None) -> list[str]:
     return out
 
 
-def withdrawn_text(by_hand: bool = False) -> str:
-    text = COMMANDS["reconnect_by_hand"] if by_hand else WITHDRAWN_NOTICE
+def withdrawn_text(route: str = "login") -> str:
+    """The withdrawn notice for the sign-in route (`login.sign_in_route`)."""
+    text = {"by_hand": COMMANDS["reconnect_by_hand"], "chat": COMMANDS["reconnect_in_chat"]}.get(
+        route, WITHDRAWN_NOTICE
+    )
     return text.replace("{reconnect}", COMMANDS["reconnect"]).replace(
         "{observe}", COMMANDS["observe"]
     )

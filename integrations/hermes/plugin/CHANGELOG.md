@@ -36,11 +36,15 @@ since the version the catalog pins.
   the credentials with its own writer, Sentrook uses them at once with no restart, and says in the same chat that it
   is connected. `/sentrook login cancel` stops a sign-in that is waiting; one waits at a time, and a code that expires
   stores nothing. Only the owner can use it, and it is refused in a group chat or server channel, so the link never
-  reaches a room. In `hermes chat` or the desktop app, check with `/sentrook status`. Where Hermes cannot store the
-  credentials from a chat, the reply says to set them by hand.
+  reaches a room. A cancel that arrives while the identity service is already handing the credentials over keeps
+  them and says so. In `hermes chat` or the desktop app, `/sentrook status` shows a waiting sign-in and how the last
+  one ended. Where Hermes cannot store the credentials from a chat, the reply says to set them by hand; a command
+  served for another profile on a multiplexing gateway is pointed to `hermes sentrook login`. Under
+  `plugins.isolation: host` with Hermes's writer reachable, cards, the agent's block reason, status and the
+  consent-withdrawn notice name `/sentrook login` first and setting the credentials by hand as the fallback.
 - When the identity service names the FIDU account that approved a sign-in (masked, such as `m…@example.com`), both
   ways of signing in show it ("Connected … to the FIDU account …") and `/sentrook status` names it on its credentials
-  line. The not-signed-in card, the agent's block reason and status now name `/sentrook login` in a direct message as
+  line while those credentials are the ones in use. The not-signed-in card, the agent's block reason and status now name `/sentrook login` in a direct message as
   well as `hermes sentrook login`.
 - Feedback mode, on by default: once a day the plugin sends usage counts to the Sentrook service, so false alarms
   on real installs can be found. Each count is a fixed field (which check fired, its category and risk band, how you

@@ -85,15 +85,22 @@ If you talk to OpenClaw only from a chat app and have no terminal on the gateway
 the agent in a direct message (or in the Control UI). The reply gives the same link and code; approve as above.
 Sentrook saves the credentials to `~/.openclaw/.env` and uses them at once, with no gateway restart, then says in the
 same chat that it is connected, naming the FIDU account that approved it when the identity service gives one
-(masked, such as `m…@example.com`). `/sentrook status` shows that account too, after either way of signing in.
+(masked, such as `m…@example.com`). `/sentrook status` shows that account too, after either way of signing in, as
+long as those are the credentials the gateway uses (not after you set others by hand, or while a sign-in on the
+machine waits for a gateway restart).
 
 - Only you can use it (OpenClaw's owner check, as for the other owner commands), and only in your direct message or
-  the Control UI: in a group or channel room it is refused, so the link never reaches a room. Cron jobs and the
-  agent cannot run it.
+  the Control UI: in a group or channel room it is refused, so the link never reaches a room. Cron jobs, heartbeats,
+  subagents and the agent cannot run it, and if you stop being the owner before you approve, nothing is saved.
 - One sign-in waits at a time: sending it again shows the same link. `/sentrook-login cancel` stops it; a code that
-  expires stops it too, and nothing is saved.
-- In the Control UI Sentrook cannot send a message afterwards: check with `/sentrook status`.
+  expires stops it too, and nothing is saved. A cancel that arrives while the identity service is already answering
+  cannot stop it: if you had approved, the identity service has replaced this machine's earlier credentials, so
+  Sentrook keeps the new ones and says so.
+- In the Control UI Sentrook cannot send a message afterwards: `/sentrook status` shows a sign-in that is waiting
+  and, for a day, how the last one ended if it did not connect.
 - If the credentials are set somewhere that wins over `.env`, it says where and starts no sign-in, as the command does.
+  If the gateway still uses credentials from `.env` that `openclaw sentrook login` has since replaced, it says to
+  restart the gateway instead.
 
 ### Set the credentials by hand instead
 

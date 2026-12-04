@@ -9,7 +9,6 @@ link; where Hermes's own writer is missing, the reply says to set the credential
 
 import json
 import threading
-import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -51,6 +50,9 @@ class Identity:
         self.requests: list[str] = []
         self.t = 0.0
         self.gate: threading.Event | None = None
+        #: When set, the code request (or the first poll) waits for `.set()` after flagging that it started.
+        self.code_hold: tuple[threading.Event, threading.Event] | None = None
+        self.poll_hold: tuple[threading.Event, threading.Event] | None = None
 
     def __call__(self, url, *, data=None, headers=None, timeout):
         if url == f"{ISSUER}/.well-known/openid-configuration":
@@ -58,10 +60,15 @@ class Identity:
             return 200, FIXTURE["discovery"], {}
         if url == FIXTURE["discovery"]["device_authorization_endpoint"]:
             self.requests.append("code")
-            urllib.parse.parse_qs((data or b"").decode())
+            if self.code_hold is not None:
+                self.code_hold[0].set()
+                assert self.code_hold[1].wait(10)
             return 200, CODE, {}
         if url == FIXTURE["credentials_endpoint"]:
             self.requests.append("poll")
+            if self.poll_hold is not None and self.requests.count("poll") == 1:
+                self.poll_hold[0].set()
+                assert self.poll_hold[1].wait(10)
             a = self.polls.pop(0) if self.polls else PENDING
             return a["status"], a["body"], {}
         raise AssertionError(f"unexpected request to {url}")
@@ -84,7 +91,10 @@ def idp(h, monkeypatch):
     idp.saved, idp.applied = [], []
 
     def save(values):
+        # As Hermes's writer: stored, and handed over from now on.
         idp.saved.append(dict(values))
+        for k, v in values.items():
+            monkeypatch.setenv(k, v)
         return "to Hermes's .env"
 
     monkeypatch.setattr(
@@ -141,7 +151,7 @@ def test_the_owners_dm_gets_the_link_then_the_credentials_are_used_and_the_dm_na
     assert chat_login.NO_RESTART in text
     assert SECRET not in reply and SECRET not in text
     state = h.dir / "sentrook"
-    assert login.load_account(state)["account"] == ACCOUNT
+    assert login.load_account(state, ID)["account"] == ACCOUNT
     logins = records(h, "login")
     assert [r["outcome"] for r in logins] == ["started", "connected"]
     assert all(r["route"] == "chat" and r["by"] for r in logins)
@@ -162,7 +172,7 @@ def test_an_answer_without_an_account_signs_in_and_names_none(h, idp, monkeypatc
     settle()
     [(_, text)] = told(h)
     assert text.startswith('Sentrook is connected as "Hermes on vps-1". '), text
-    assert login.load_account(h.dir / "sentrook") is None
+    assert login.load_account(h.dir / "sentrook", ID) is None
     [line] = [x for x in status_lines(h) if x.startswith("credentials:")]
     assert line == "credentials: present"
 
@@ -205,7 +215,7 @@ def test_a_code_that_expires_is_reported_in_the_dm_and_nothing_is_stored(h, idp,
     [(target, text)] = told(h)
     assert target == "telegram:4242"
     assert "expired" in text and "Send /sentrook login again." in text, text
-    assert [r["outcome"] for r in records(h, "login")] == ["started", "failed"]
+    assert [r["outcome"] for r in records(h, "login")] == ["started", "expired"]
 
 
 def test_denied_in_the_browser_is_reported_in_the_dm(h, idp, monkeypatch):
@@ -299,3 +309,205 @@ def test_a_dm_other_than_the_one_the_owner_check_judged_gets_no_message():
     assert chat_login.dm_target({**dm_chat, "platform": "cli"}, who) is None
     assert chat_login.dm_target({**dm_chat, "chat_id": "bad id\n"}, who) is None
     assert chat_login.dm_target(None, who) is None
+
+
+# ---- one at a time, cancel, and status ------------------------------------------------------------------------
+
+
+def test_status_does_not_name_the_account_of_credentials_replaced_since(h, idp, monkeypatch):
+    idp.polls = [approved(account=ACCOUNT)]
+    dm(h, monkeypatch)
+    settle()
+    # Set by hand since (or stored by a sign-in on the machine that this process has not loaded).
+    monkeypatch.setenv(login.CLIENT_ID_VAR, "sentrook-scan-set-by-hand")
+    [line] = [x for x in status_lines(h) if x.startswith("credentials:")]
+    assert line == "credentials: present"
+
+
+def test_two_at_once_start_one_sign_in_with_one_device_code(h, idp, monkeypatch):
+    started, release = threading.Event(), threading.Event()
+    idp.code_hold = (started, release)
+    idp.polls = [approved()]
+    first: list[str] = []
+    t = threading.Thread(target=lambda: first.append(slash(h, "login")))
+    t.start()
+    assert started.wait(10)
+    assert slash(h, "login") == chat_login.STARTING
+    release.set()
+    t.join(10)
+    assert LINK in first[0]
+    settle()
+    assert idp.requests.count("code") == 1, "exactly one device-code request"
+    assert len(idp.saved) == 1
+
+
+def test_a_cancel_while_the_credentials_are_handed_over_stores_them_and_says_so(
+    h, idp, monkeypatch
+):
+    started, answer = threading.Event(), threading.Event()
+    idp.poll_hold = (started, answer)
+    idp.polls = [approved(account=ACCOUNT)]
+    dm(h, monkeypatch)
+    assert started.wait(10)
+    reply = dm(h, monkeypatch, "login cancel")
+    assert reply != chat_login.CANCELLED, "never 'nothing was changed' once a poll is out"
+    assert "can no longer be cancelled" in reply
+    answer.set()
+    settle()
+    assert len(idp.saved) == 1, (
+        "kept: the identity service has already replaced the earlier credentials"
+    )
+    [(_, text)] = told(h)
+    assert text.startswith(chat_login.APPROVED_BEFORE_CANCEL + "\nSentrook is connected as"), text
+    assert [r["outcome"] for r in records(h, "login")] == ["started", "connected"]
+
+
+def test_a_cancel_while_a_poll_is_out_that_comes_back_waiting_changes_nothing(h, idp, monkeypatch):
+    started, answer = threading.Event(), threading.Event()
+    idp.poll_hold = (started, answer)
+    idp.polls = [PENDING, approved()]
+    dm(h, monkeypatch)
+    assert started.wait(10)
+    assert "can no longer be cancelled" in dm(h, monkeypatch, "login cancel")
+    answer.set()
+    settle()
+    assert idp.saved == [] and told(h) == []
+    assert idp.requests.count("poll") == 1, "no poll starts after a cancel"
+    assert [r["outcome"] for r in records(h, "login")] == ["started", "cancelled"]
+
+
+def test_a_cancel_that_says_nothing_changed_never_meets_a_save(h, idp, monkeypatch):
+    idp.gate = threading.Event()
+    idp.polls = [approved()]
+    dm(h, monkeypatch)
+    assert dm(h, monkeypatch, "login cancel") == chat_login.CANCELLED
+    idp.gate.set()
+    settle()
+    assert idp.saved == [] and idp.requests.count("poll") == 0
+
+
+def test_asking_again_from_another_chat_keeps_the_first_chats_wording(h, idp, monkeypatch):
+    idp.gate = threading.Event()
+    slash(h, "login")  # on the machine: nothing to send to
+    again = dm(h, monkeypatch)
+    assert "Once you have approved, send /sentrook status here" in again, again
+    idp.gate.set()
+    settle()
+    assert told(h) == [], "the answer goes to where it started, which has no chat"
+
+
+def test_status_shows_a_waiting_sign_in_and_how_one_from_the_machine_ended(h, idp, monkeypatch):
+    idp.gate = threading.Event()
+    slash(h, "login")
+    assert "chat sign-in: waiting for approval (/sentrook login cancel stops it)" in status_lines(h)
+    idp.gate.set()
+    settle()
+    [line] = [x for x in status_lines(h) if x.startswith("chat sign-in:")]
+    assert line.startswith(
+        "chat sign-in: the last one the code expired before it was approved, 20"
+    ), line
+    assert line.endswith(" UTC")
+
+
+def test_status_shows_a_denial_and_says_nothing_after_a_connection(h, idp, monkeypatch):
+    idp.polls = [{"status": 400, "body": {"error": "access_denied"}}]
+    slash(h, "login")
+    settle()
+    assert any(
+        x.startswith("chat sign-in: the last one denied in the browser, ") for x in status_lines(h)
+    )
+    idp.polls = [approved()]
+    slash(h, "login")
+    settle()
+    assert not any(x.startswith("chat sign-in:") for x in status_lines(h))
+
+
+def test_each_hermes_home_has_its_own_sign_in(h, idp, tmp_path):
+    def run(home):
+        return chat_login.ChatLoginRun(
+            settings={"state_dir": str(home)},
+            env=None,
+            deps=commands.LOGIN_DEPS(),
+            tell=None,
+        )
+
+    idp.gate = threading.Event()
+    a, b = tmp_path / "a", tmp_path / "b"
+    assert LINK in chat_login.chat_login("", run(a))
+    assert LINK in chat_login.chat_login("", run(b)), "another home's sign-in is not this one"
+    assert idp.requests.count("code") == 2
+    assert chat_login.chat_login("cancel", run(a)) == chat_login.CANCELLED
+    assert chat_login.status_line(b, login.datetime.now(login.UTC)).startswith(
+        "chat sign-in: waiting"
+    )
+
+
+def test_a_command_served_for_another_profile_is_pointed_to_the_terminal_login(h, idp, monkeypatch):
+    monkeypatch.setattr(login, "serves_routed_profile", lambda: True)
+    assert dm(h, monkeypatch) == chat_login.ROUTED
+    assert "hermes sentrook login" in chat_login.ROUTED
+    assert idp.requests == [] and records(h, "login") == []
+
+
+# ---- plugins.isolation: host where Hermes's writer can be reached ------------------------------------------------
+
+
+def test_under_host_isolation_with_hermess_writer_every_text_names_the_chat_sign_in_first(
+    h, idp, monkeypatch
+):
+    from plugin import card, scan_error_policy
+
+    monkeypatch.setattr(skill_review, "host_isolated", lambda _env=None: True)
+    monkeypatch.setattr(login, "hermes_can_save", lambda: True)
+    assert login.sign_in_route() == "chat"
+    for setup in ("not_signed_in", "sign_in_rejected", "consent_withdrawn"):
+        failure = scan_error_policy.ScanFailure(ok=False, kind="config", detail="x", setup=setup)
+        cause = scan_error_policy.failure_cause(failure)
+        assert cause == f"{setup}_in_chat"
+        text = card.hermes_error_message(cause)
+        assert "DM /sentrook login" in text and "install guide" in text
+        assert text.index("/sentrook login") < text.index("install guide"), "the chat sign-in first"
+        assert len(text) <= 300, (cause, len(text))
+        reason = scan_error_policy._block_reason_for(failure)
+        assert reason.index("`/sentrook login`") < reason.index("install guide"), reason
+        assert "hermes sentrook login" not in reason
+    notice = consent.withdrawn_text(login.sign_in_route())
+    assert notice.index("/sentrook login") < notice.index("install guide")
+    monkeypatch.delenv(login.CLIENT_SECRET_VAR)
+    [line] = [x for x in status_lines(h) if x.startswith("credentials:")]
+    assert (
+        "send /sentrook login to the bot in a direct message, or set them in Hermes by hand" in line
+    )
+
+
+def test_under_host_isolation_without_hermess_writer_the_texts_stay_by_hand(h, monkeypatch):
+    from plugin import card, scan_error_policy
+
+    monkeypatch.setattr(skill_review, "host_isolated", lambda _env=None: True)
+    monkeypatch.setattr(login, "hermes_can_save", lambda: False)
+    failure = scan_error_policy.ScanFailure(
+        ok=False, kind="config", detail="x", setup="not_signed_in"
+    )
+    assert scan_error_policy.failure_cause(failure) == "not_signed_in_by_hand"
+    assert "/sentrook login" not in card.hermes_error_message("not_signed_in_by_hand")
+    assert "/sentrook login" not in consent.withdrawn_text(login.sign_in_route())
+
+
+# ---- must stay silent: runs nobody is at, and the model ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("platform", ["cron", "subagent", "webhook", "api_server"])
+def test_runs_nobody_attends_start_no_sign_in(h, idp, monkeypatch, platform):
+    facts = {"platform": platform, "chat_type": "dm", "user_id": "u1", "chat_id": "4242"}
+    reply = from_chat(
+        h, monkeypatch, "login", facts=facts, src=source(platform=platform), platform=platform
+    )
+    assert LINK not in reply and CODE["user_code"] not in reply
+    assert idp.requests == [], "the identity service is never asked"
+    assert records(h, "login") == []
+
+
+def test_the_model_cannot_sign_in_there_is_no_login_tool(h):
+    tools = getattr(h.ctx, "tools", {})
+    assert tools, "the plugin's own tools are registered"
+    assert not [n for n in tools if "login" in n or "sign" in n or "credential" in n], list(tools)

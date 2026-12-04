@@ -11,6 +11,7 @@ gateway loads them when Hermes restarts. Nothing the identity service writes is 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -115,6 +116,31 @@ def save_with_hermes(values: dict[str, str]) -> str:
     return "in Hermes"
 
 
+def serves_routed_profile() -> bool:
+    """True when this command runs for a Hermes profile other than the process's own (a multiplexing gateway, or the
+    desktop backend serving another profile): Hermes's `.env` writer and this plugin's state folder are the launch
+    profile's there, so a chat sign-in would store the credentials for the wrong profile."""
+    try:
+        from agent.secret_scope import serves_routed_profile as routed
+    except ImportError:
+        return False
+    try:
+        return bool(routed())
+    except Exception:  # noqa: BLE001 - unsure reads as routed: the terminal login is always right
+        return True
+
+
+def sign_in_route(env: dict[str, str] | None = None) -> str:
+    """How the owner signs in on this Hermes: `login` (the terminal command, or `/sentrook login` in a direct
+    message), `chat` (under `plugins.isolation: host`, where there is no `hermes sentrook` command line but Hermes's
+    `.env` writer can be reached: `/sentrook login` first, by hand as the fallback) or `by_hand`."""
+    from . import skill_review
+
+    if not skill_review.host_isolated(env):
+        return "login"
+    return "chat" if hermes_can_save() else "by_hand"
+
+
 def hermes_can_save() -> bool:
     try:
         from hermes_cli.gateway_setup_wizard import save_env_values  # noqa: F401
@@ -199,12 +225,19 @@ def account_of(body: Any) -> str | None:
     return raw if _ACCOUNT_DOMAIN.fullmatch(domain) else None
 
 
-def save_account(state_dir: Path, account: str | None, now: datetime) -> None:
-    """Records the account the new credentials belong to, for status; with no account, removes an earlier record, so
-    status never names the account of credentials that were replaced. Never raises: status then shows no account."""
+def client_ref(client_id: str) -> str:
+    """Which credentials an account record belongs to: a short hash of the client id, never the id itself."""
+    return hashlib.sha256(client_id.strip().encode()).hexdigest()[:16]
+
+
+def save_account(
+    state_dir: Path, account: str | None, now: datetime, client_id: str | None
+) -> None:
+    """Records the account the new credentials belong to, for status, with a hash of their client id; with no
+    account, removes an earlier record. Never raises: status then shows no account."""
     path = Path(state_dir) / ACCOUNT_FILE
     try:
-        if account is None:
+        if account is None or not client_id:
             path.unlink(missing_ok=True)
             return
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -212,7 +245,11 @@ def save_account(state_dir: Path, account: str | None, now: datetime) -> None:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(
-                {"account": account, "signed_in_at": now.astimezone(UTC).isoformat()},
+                {
+                    "account": account,
+                    "signed_in_at": now.astimezone(UTC).isoformat(),
+                    "client": client_ref(client_id),
+                },
                 fh,
                 ensure_ascii=False,
             )
@@ -222,15 +259,21 @@ def save_account(state_dir: Path, account: str | None, now: datetime) -> None:
         pass
 
 
-def load_account(state_dir: Path) -> dict[str, str] | None:
-    """The recorded account (`account`, `signed_in_at`), or None when there is none or the record is unreadable."""
+def load_account(state_dir: Path, client_id: str | None) -> dict[str, str] | None:
+    """The recorded account (`account`, `signed_in_at`) of the credentials in use (`client_id`, as Hermes hands it
+    over now), or None when there is none, the record is unreadable, or it belongs to other credentials: ones set by
+    hand since, or ones a sign-in on the machine stored that this process does not use until Hermes restarts."""
+    if not client_id:
+        return None
     try:
         raw = json.loads((Path(state_dir) / ACCOUNT_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     account = account_of(raw)
     at = raw.get("signed_in_at") if isinstance(raw, dict) else None
-    return {"account": account, "signed_in_at": at} if account and isinstance(at, str) else None
+    if not account or not isinstance(at, str) or raw.get("client") != client_ref(client_id):
+        return None
+    return {"account": account, "signed_in_at": at}
 
 
 def account_phrase(account: str | None) -> str:
@@ -416,7 +459,9 @@ def run_login(
         return EXIT_FAILED
     # New credentials: a later withdrawal of consent is announced again.
     consent.reset(cfg.state_dir)
-    save_account(cfg.state_dir, signed_in.account, datetime.now(UTC))
+    save_account(
+        cfg.state_dir, signed_in.account, datetime.now(UTC), signed_in.values.get(CLIENT_ID_VAR)
+    )
     deps.out(
         f'Connected as "{device_name}"{account_phrase(signed_in.account)}. Credentials saved {where}.'
     )
