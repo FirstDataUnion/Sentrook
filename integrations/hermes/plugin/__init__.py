@@ -1026,6 +1026,7 @@ def _scan_one(
                 }
         elif (
             not relaxed
+            and snooze.own_turn(planir)
             and snooze.applies(resp, cfg.block_at)
             and snooze.active(
                 store.load_snooze(), planir["session"]["session_ref"], datetime.now(UTC)

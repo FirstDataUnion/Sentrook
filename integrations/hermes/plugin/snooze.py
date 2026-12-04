@@ -7,6 +7,8 @@ A snooze never allows:
 - a block, or a block it turned into a review;
 - a review the scanner enforces (`enforced` is review or block);
 - an unattended run, where a review stays a block;
+- anyone else's turn, in a direct chat or a group room (someone the owner trusts included), or a turn whose
+  sender Hermes does not name: only the owner's own message is snoozed (`own_turn`);
 - a scan error, or observe mode.
 
 Hermes's own background skill and memory saves (`skill_review`) never ask. One whose review would otherwise be
@@ -69,25 +71,25 @@ _DURATION = re.compile(r"([0-9]{1,5})([mh])")
 BLOCKS_ASK = True
 RULE = (
     (
-        "A snoozed review is allowed and logged. In beta, a block in a chat you attend asks you instead, "
+        "A snoozed review of your own message is allowed and logged; anyone else's still asks. In beta, a block in a chat you attend asks you instead, "
         "with a warning; a change to Sentrook itself stays blocked, and enforced reviews and unattended "
         "runs are never snoozed."
     )
     if BLOCKS_ASK
     else (
-        "A snoozed review is allowed and logged. A block with no clear attack signal asks you instead; "
+        "A snoozed review of your own message is allowed and logged; anyone else's still asks. A block with no clear attack signal asks you instead; "
         "other blocks, enforced reviews and unattended runs are never snoozed."
     )
 )
 #: The tail of the reply to a snooze that was set.
 SET_RULE = (
     (
-        "In beta, blocks in a chat you attend ask you instead, with a warning; changes to Sentrook "
+        "Only your own messages are snoozed. In beta, blocks in a chat you attend ask you instead, with a warning; changes to Sentrook "
         "itself stay blocked, and enforced reviews and unattended runs are not snoozed."
     )
     if BLOCKS_ASK
     else (
-        "Blocks with no clear attack signal ask you instead; other blocks, enforced reviews and "
+        "Only your own messages are snoozed. Blocks with no clear attack signal ask you instead; other blocks, enforced reviews and "
         "unattended runs are not snoozed."
     )
 )
@@ -172,6 +174,15 @@ def applies(resp: dict[str, Any], block_at: float) -> bool:
     if resp.get("enforced") in ("review", "block"):
         return False
     return float(resp.get("risk") or 0) < block_at
+
+
+def own_turn(planir: dict[str, Any]) -> bool:
+    """The turn is the owner's own: a snooze relaxes a review only then, in a direct chat or a group room. Anyone
+    else's turn (someone the owner trusts included), and a turn whose sender the host does not name, asks as without
+    a snooze: the owner snoozed their own prompts, not everyone's."""
+    trigger = planir.get("trigger") if isinstance(planir, dict) else None
+    sender = trigger.get("sender") if isinstance(trigger, dict) else None
+    return isinstance(sender, dict) and sender.get("relation") == "owner"
 
 
 def relaxes(resp: dict[str, Any], verdict: str) -> bool:

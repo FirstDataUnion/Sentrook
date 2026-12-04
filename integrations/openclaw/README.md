@@ -507,7 +507,7 @@ command line as `openclaw sentrook <verb>`.
 | `/sentrook-grant <kind> <pattern> [flags]` | Add a grant. `kind` is `destination`, `file` or `provider`. Flags: `--persistent` (default is this session only, not cron jobs, subagents or other chats), `--session <ref>` (bind to that session instead, ref from `history`), `--allows read,write` (file only), `--expires 12h` |
 | `/sentrook-revoke <id>` | Remove a grant set by command |
 | `/sentrook-bind add\|remove\|list [channel]` | Manage channel bindings |
-| `/sentrook-snooze [duration\|off\|status] [--all]` | Allow review prompts in this session (`--all`: every session) for a while, default 1h, at most 24h; in beta, a block in a chat you attend asks you instead, with a warning, except a change to Sentrook itself |
+| `/sentrook-snooze [duration\|off\|status] [--all]` | Allow review prompts on your own messages in this session (`--all`: every session) for a while, default 1h, at most 24h; in beta, a block in a chat you attend asks you instead, with a warning, except a change to Sentrook itself |
 | `/sentrook-notify here\|off\|status` | Where notices go (held calls, scan failures on unattended runs, [background saves](#background-skill-and-memory-saves)): `here`, sent as a direct message to the agent, sends notices to you in that chat |
 | `/sentrook-allow <id> [now\|later\|always]` | Answer a held call by the id in its notice, within 7 days: run the cron job again now and let the call through once in that run (`later`: on the job's next scheduled run instead), or with `always` for 30 days on that job (see [Held calls](#held-calls-in-cron-jobs-and-subagents)) |
 | `/sentrook-deny <id>` | Refuse a held call on that cron job for 30 days, with no more notices |
@@ -582,7 +582,8 @@ For this, a chat you attend is your own message on the main agent, as below; som
 On email, SMS, IRC and ntfy, where anyone can claim a sender's address or name, a block with a floor or a strong
 signal stays a block; a block with no clear attack signal still asks there.
 A snooze never allows a block without asking, a review the scanner marks as enforced, or anything on an unattended run
-(cron jobs, subagents, webhooks): blocks still stop there, and a review on an unattended run is held for you instead.
+(cron jobs, subagents, webhooks): blocks still stop there, and a review on an unattended run is held for you instead. A snooze covers only your own messages, in a direct chat or a group or channel room: a review on someone else's
+message, or on a message whose sender OpenClaw cannot tell, asks as without a snooze.
 
 A chat you attend is a direct chat with the agent: a DM, webchat or the Control UI. A group or channel room is not,
 even when you wrote the message, and neither is a turn of OpenClaw's own system agent. The plugin tells them apart by

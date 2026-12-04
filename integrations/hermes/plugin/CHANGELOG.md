@@ -6,6 +6,12 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A snooze now covers only your own messages. A review on someone else's message in a group or channel room, or on a
+  message whose sender Hermes cannot tell, asks as it would without a snooze; before, a snooze of every session (or of
+  a shared room's session) let those through too. Your own messages are covered as before, in a direct chat and in a
+  group or channel room. Blocks, enforced reviews and unattended runs are unchanged. Also no longer snoozed: turns
+  Hermes starts itself in your chat (a delegated task's result, a standing instruction), a sub-agent asking in its
+  parent chat, and an owner Hermes lets in by pairing, role or allow-all rather than by its allowed-users list.
 - After `hermes sentrook login` the plugin now also says that usage statistics are on, that `/sentrook feedback off`
   turns them off, and that `/sentrook feedback show` and `/sentrook feedback forget` show and delete what is waiting.
   The install guide's "What is sent" and the catalog disclosure no longer say that only the scans are sent: they

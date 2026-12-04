@@ -390,7 +390,7 @@ and `hermes sentrook grant` needs `--persistent` or `--session <ref>`.
 | `grant <kind> <pattern> [flags]` | Add a grant. `kind` is `destination`, `file`, `provider`, `repo`, `credential` or `folder`. Flags: `--persistent` (default is this session only, not cron jobs, subagents or other chats; `credential` and `folder` default to persistent), `--session <ref>` (bind to that session instead, ref from `history`), `--allows read,write` (file only), `--follow origin/main` (folder in a git repository only), `--expires 12h` |
 | `revoke <id>` | Remove a grant set by command |
 | `bind add\|remove\|list [channel]` | Manage channel bindings |
-| `snooze [duration\|off\|status] [--all]` | Allow review prompts in this session (`--all`: every session) for a while, default 1h, at most 24h; in beta, a block in a chat you attend asks you instead, with a warning, except a change to Sentrook itself |
+| `snooze [duration\|off\|status] [--all]` | Allow review prompts on your own messages in this session (`--all`: every session) for a while, default 1h, at most 24h; in beta, a block in a chat you attend asks you instead, with a warning, except a change to Sentrook itself |
 | `allow <id> [now\|later\|always]` | Answer a held call by the id in its notice, within 7 days: run the cron job again now and let the call through once in that run (`later`: on the job's next scheduled run instead), or with `always` for 30 days on that job (see [Held calls](#held-calls-on-unattended-runs)) |
 | `deny <id>` | Refuse a held call on that cron job for 30 days, with no more notices |
 | `approve <id>` | The same as `allow <id>`, kept for one release |
@@ -451,7 +451,9 @@ with `HERMES_YOLO_MODE=1`, `hermes -z`, or `hermes chat -q` and other single-que
 `approvals.single_query_mode: approve`). On email, SMS, IRC and ntfy, where anyone can claim a sender's address or
 name, a block with a floor or a strong signal stays a block; a block with no clear attack signal still asks there. A snooze never allows a block without asking, a review the scanner marks as
 enforced, or anything on an unattended run (cron jobs, webhooks, the API server): blocks still stop there, and a
-review on an unattended run is held for you instead.
+review on an unattended run is held for you instead. A snooze covers only your own messages, in a direct chat or a
+group or channel room: a review on someone else's message, or on a message whose sender Hermes cannot tell, asks as
+without a snooze.
 
 Where slash commands don't reach the plugin, use `hermes sentrook <command>` on the machine instead:
 
