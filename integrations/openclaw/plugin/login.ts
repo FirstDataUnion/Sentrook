@@ -11,7 +11,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, closeSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import path from "node:path";
 
@@ -39,7 +39,19 @@ export const EXIT_CANCELLED = 130;
 export const RESTART_LINE = "Restart the gateway to use the new credentials: openclaw gateway restart";
 
 /** A failure with the line to print. */
-class LoginError extends Error {}
+export class LoginError extends Error {}
+
+/**
+ * How a failed sign-in says to try again: `openclaw sentrook login` on the command line, `/sentrook-login` in a chat.
+ * `again(true)` starts a sentence ("Run openclaw sentrook login again."), `again(false)` ends one ("then run ...").
+ */
+export interface Retry {
+  again: (sentence: boolean) => string;
+}
+
+export const CLI_RETRY: Retry = {
+  again: (sentence) => `${sentence ? "Run" : "run"} openclaw sentrook login again${sentence ? "." : ""}`,
+};
 
 /** Thrown by `sleep` (or anything else) when the user presses Ctrl-C. */
 export class Cancelled extends Error {}
@@ -180,19 +192,96 @@ function usable(body: unknown): Record<string, string> | null {
   return { [CLIENT_ID_VAR]: id, [CLIENT_SECRET_VAR]: secret };
 }
 
+/** The file in the state folder that names the FIDU account the stored credentials belong to. */
+export const ACCOUNT_FILE = "account.json";
+const ACCOUNT_LOCAL_EXTRA = new Set([".", "_", "%", "+", "-", "\u2026"]);
+const ACCOUNT_DOMAIN =
+  /^(?=.{1,190}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+
+/**
+ * The FIDU account that approved the sign-in, as the identity service names it in its answer (`account`, the email
+ * masked, such as `m…@example.com`), or null when it names none or one that cannot be shown safely: letters,
+ * digits and `._%+-…` before the one `@`, at most 64 of them, and a plain domain after it. Nothing else the identity
+ * service writes is shown.
+ */
+export function accountOf(body: unknown): string | null {
+  const raw = body && typeof body === "object" ? (body as Record<string, unknown>).account : undefined;
+  if (typeof raw !== "string") return null;
+  const at = raw.indexOf("@");
+  if (at < 1 || raw.lastIndexOf("@") !== at) return null;
+  const local = [...raw.slice(0, at)];
+  if (local.length > 64 || !local.every((c) => ACCOUNT_LOCAL_EXTRA.has(c) || /^[\p{L}\p{N}]$/u.test(c))) return null;
+  return ACCOUNT_DOMAIN.test(raw.slice(at + 1)) ? raw : null;
+}
+
+export interface AccountRecord {
+  account: string;
+  signed_in_at: string;
+}
+
+/**
+ * Records the account the new credentials belong to, for status; with no account, removes an earlier record, so
+ * status never names the account of credentials that were replaced. Never throws: status then shows no account.
+ */
+export function saveAccount(stateDir: string, account: string | null, now: Date): void {
+  const file = path.join(stateDir, ACCOUNT_FILE);
+  try {
+    if (account === null) {
+      rmSync(file, { force: true });
+      return;
+    }
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    const tmp = `${file}.${process.pid}-${randomBytes(4).toString("hex")}`;
+    writeFileSync(tmp, JSON.stringify({ account, signed_in_at: now.toISOString() }) + "\n", { mode: 0o600 });
+    renameSync(tmp, file);
+  } catch {
+    // status shows no account
+  }
+}
+
+/** The recorded account, or null when there is none or the record is unreadable. */
+export function loadAccount(stateDir: string): AccountRecord | null {
+  try {
+    const raw = JSON.parse(readFileSync(path.join(stateDir, ACCOUNT_FILE), "utf8"));
+    const account = accountOf(raw);
+    return account && typeof raw.signed_in_at === "string" ? { account, signed_in_at: raw.signed_in_at } : null;
+  } catch {
+    return null;
+  }
+}
+
 const errorOf = (body: unknown): unknown =>
   body && typeof body === "object" ? (body as Record<string, unknown>).error : undefined;
 
+/** What the identity service handed over once the sign-in was approved. */
+export interface SignedIn {
+  values: Record<string, string>;
+  terms: consent.AcceptedTerms | null;
+  /** The approving account, masked, when the identity service names one (`accountOf`). */
+  account: string | null;
+}
+
+/** A sign-in waiting for approval: the link and code to show, and `finish`, which polls until it ends. */
+export interface Pending {
+  url: string;
+  userCode: string;
+  expiresIn: number;
+  /** Polls until the sign-in is approved; throws LoginError with the line to show, or Cancelled. */
+  finish: () => Promise<SignedIn>;
+}
+
 /**
- * The device flow up to the credentials and the accepted terms (when the identity service names them); throws
- * LoginError with the line to print.
+ * The device flow up to the link and code: discovery and the device-code request. `finish` polls for the
+ * credentials, the accepted terms (when the identity service names them) and the approving account. Throws LoginError
+ * with the line to print.
  */
-async function signIn(
+export async function startSignIn(
   issuer: string,
   name: string,
   devId: string,
   deps: LoginDeps,
-): Promise<{ values: Record<string, string>; terms: consent.AcceptedTerms | null }> {
+  retry: Retry = CLI_RETRY,
+): Promise<Pending> {
   const discovery = await request(deps, `${issuer}/.well-known/openid-configuration`);
   const endpoint = (discovery.body as Record<string, unknown> | null)?.device_authorization_endpoint;
   if (discovery.status !== 200 || typeof endpoint !== "string" || !endpoint) {
@@ -219,52 +308,59 @@ async function signIn(
     throw new LoginError("Sign-in failed: the identity service gave a sign-in link that cannot be shown safely.");
   }
   if (origin(url) !== origin(issuer) || !/^[0-9A-Z-]{4,16}$/.test(c.user_code)) throw outside(issuer);
+  const deviceCode = c.device_code;
   let interval = Math.max(1, Number.isInteger(c.interval) ? (c.interval as number) : DEFAULT_INTERVAL_S);
   const expiresIn = Number.isInteger(c.expires_in) ? (c.expires_in as number) : DEFAULT_EXPIRES_S;
   const deadline = deps.now() + expiresIn;
 
-  for (const line of startLines(url, c.user_code, expiresIn)) deps.out(line);
-
-  const expired = () => new LoginError("The code expired before it was approved. Run openclaw sentrook login again.");
-  const pollUrl = `${issuer}/oauth/device/sentrook-credentials`;
-  while (true) {
-    await deps.sleep(interval);
-    if (deps.now() >= deadline) throw expired();
-    let answer: { status: number; body: unknown };
-    try {
-      answer = await request(deps, pollUrl, { client_id: CLIENT_ID, device_code: c.device_code });
-    } catch (err) {
-      if (err instanceof Cancelled) throw err;
-      continue; // a network blip or a timeout: ask again on the next turn
-    }
-    if (answer.status === 200) {
-      const values = usable(answer.body);
-      if (!values) {
+  const finish = async (): Promise<SignedIn> => {
+    const expired = () => new LoginError(`The code expired before it was approved. ${retry.again(true)}`);
+    const pollUrl = `${issuer}/oauth/device/sentrook-credentials`;
+    while (true) {
+      await deps.sleep(interval);
+      if (deps.now() >= deadline) throw expired();
+      let answer: { status: number; body: unknown };
+      try {
+        answer = await request(deps, pollUrl, { client_id: CLIENT_ID, device_code: deviceCode });
+      } catch (err) {
+        if (err instanceof Cancelled) throw err;
+        continue; // a network blip or a timeout: ask again on the next turn
+      }
+      if (answer.status === 200) {
+        const values = usable(answer.body);
+        if (!values) {
+          throw new LoginError(`Sign-in failed: the identity service's answer could not be used. ${retry.again(true)}`);
+        }
+        return { values, terms: consent.acceptedTerms(answer.body), account: accountOf(answer.body) };
+      }
+      const error = errorOf(answer.body);
+      if (error === "authorization_pending") continue;
+      if (error === "slow_down" || answer.status === 429) {
+        interval += 5;
+        continue;
+      }
+      if (error === "access_denied") throw new LoginError("Sign-in was denied in the browser. Nothing was changed.");
+      if (error === "expired_token") throw expired();
+      if (error === "credential_limit") {
         throw new LoginError(
-          "Sign-in failed: the identity service's answer could not be used. Run openclaw sentrook login again.",
+          "This account already has the most Sentrook connections allowed. Remove one you no longer use at " +
+            `${issuer}/dashboard#sentrook, then ${retry.again(false)}.`,
         );
       }
-      return { values, terms: consent.acceptedTerms(answer.body) };
-    }
-    const error = errorOf(answer.body);
-    if (error === "authorization_pending") continue;
-    if (error === "slow_down" || answer.status === 429) {
-      interval += 5;
-      continue;
-    }
-    if (error === "access_denied") throw new LoginError("Sign-in was denied in the browser. Nothing was changed.");
-    if (error === "expired_token") throw expired();
-    if (error === "credential_limit") {
+      if (answer.status >= 500) continue;
       throw new LoginError(
-        "This account already has the most Sentrook connections allowed. Remove one you no longer use at " +
-          `${issuer}/dashboard#sentrook, then run openclaw sentrook login again.`,
+        `Sign-in failed: the identity service refused the sign-in (HTTP ${answer.status}). ${retry.again(true)}`,
       );
     }
-    if (answer.status >= 500) continue;
-    throw new LoginError(
-      `Sign-in failed: the identity service refused the sign-in (HTTP ${answer.status}). Run openclaw sentrook login again.`,
-    );
-  }
+  };
+  return { url, userCode: c.user_code, expiresIn, finish };
+}
+
+/** The device flow on the command line: the link and code printed, then the wait for approval. */
+async function signIn(issuer: string, name: string, devId: string, deps: LoginDeps): Promise<SignedIn> {
+  const pending = await startSignIn(issuer, name, devId, deps);
+  for (const line of startLines(pending.url, pending.userCode, pending.expiresIn)) deps.out(line);
+  return await pending.finish();
 }
 
 /**
@@ -305,9 +401,15 @@ function dotenvValues(env: NodeJS.ProcessEnv): Record<string, string> {
   }
 }
 
+/** " to the FIDU account m…@example.com", or nothing when the identity service named no account. */
+export function accountPhrase(account: string | null): string {
+  return account ? ` to the FIDU account ${account}` : "";
+}
+
 export function defaultLoginDeps(env: NodeJS.ProcessEnv): LoginDeps {
   return {
-    fetchImpl: fetch,
+    // read when called, so a stand-in for fetch set later is used
+    fetchImpl: ((input: any, init?: any) => fetch(input, init)) as typeof fetch,
     sleep: (s) => new Promise((resolve) => setTimeout(resolve, s * 1000)),
     now: () => performance.now() / 1000,
     out: (line) => console.log(line),
@@ -348,8 +450,9 @@ export async function runLogin(
   const name = cleanDeviceName(opts.name, deps.hostname());
   let values: Record<string, string>;
   let terms: consent.AcceptedTerms | null;
+  let account: string | null;
   try {
-    ({ values, terms } = await signIn(issuerUrl, name, deviceId(cfg.stateDir), deps));
+    ({ values, terms, account } = await signIn(issuerUrl, name, deviceId(cfg.stateDir), deps));
   } catch (err) {
     if (err instanceof Cancelled || deps.cancel?.aborted) {
       deps.out("Cancelled. Nothing was changed.");
@@ -375,7 +478,8 @@ export async function runLogin(
   }
   // New credentials: a later withdrawal of consent is announced again.
   consent.reset(cfg.stateDir);
-  deps.out(`Connected as "${name}". Credentials saved ${saved.where}.`);
+  saveAccount(cfg.stateDir, account, new Date());
+  deps.out(`Connected as "${name}"${accountPhrase(account)}. Credentials saved ${saved.where}.`);
   if (saved.replacedEarlier) deps.out(RESTART_LINE);
   deps.out("");
   for (const line of consent.signedInLines(terms)) deps.out(line);

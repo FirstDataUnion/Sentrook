@@ -23,6 +23,7 @@
 import { homedir } from "node:os";
 
 import { CLIENT_ID_VAR, CLIENT_SECRET_VAR, envWithOpenclawDotenv, resolveSecretString } from "./auth.ts";
+import { applyToGateway, chatLogin } from "./chatLogin.ts";
 import { configProblemsSummary, HIDE_SETTING, openclawDir, type PluginConfig, resolveConfig } from "./config.ts";
 import { noticeStatus } from "./backgroundSave.ts";
 import * as alwaysAllow from "./alwaysAllow.ts";
@@ -42,6 +43,7 @@ import {
   parseRef,
   recentScans,
 } from "./history.ts";
+import { defaultLoginDeps, loadAccount, type LoginDeps } from "./login.ts";
 import { OWNER_ROUTES, refusal } from "./owner.ts";
 import * as ownerHint from "./ownerHint.ts";
 import * as report from "./report.ts";
@@ -88,6 +90,12 @@ export interface CommandContext {
    * for anyone but the owner outside a room (`owner.fullStatusFor`); unset on the command line, which shows it all.
    */
   statusView?: "full" | "short";
+  /** Sends one message to a chat (the host's outbound adapter); unset on the command line. */
+  send?: (target: hold.Fallback["target"], text: string) => void;
+  /** The sign-in's network, clock and `.env` writer for `/sentrook-login`; a test replaces them. */
+  loginDeps?: LoginDeps;
+  /** How `/sentrook-login` puts new credentials into the running gateway; a test replaces it. */
+  applyCredentials?: (values: Record<string, string>) => void;
 }
 
 /** How the owner types an owner-only subcommand, for usage and hints. */
@@ -119,9 +127,22 @@ export interface OwnerSubcommand extends Subcommand {
   args: string;
   /** The CLI takes everything after the subcommand (flags included) instead of one optional word. */
   cliRest?: boolean;
+  /** A chat command only: the command line has its own form (`openclaw sentrook login`). */
+  chatOnly?: boolean;
 }
 
 export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
+  login: {
+    command: "sentrook-login",
+    args: "[cancel]",
+    description:
+      "Sign in with your FIDU account from your own direct message to the agent: the reply gives a link and a code " +
+      "to approve on any device, and Sentrook says in that chat when it is connected, naming the account that " +
+      "approved it; no restart is needed; cancel stops a sign-in that is waiting (on the gateway machine: " +
+      "openclaw sentrook login)",
+    chatOnly: true,
+    run: (ctx, rest) => loginText(ctx, rest),
+  },
   history: {
     command: "sentrook-history",
     args: "[n]",
@@ -340,6 +361,30 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
   },
 };
 
+/**
+ * `/sentrook-login [cancel]` (chatLogin.ts): the link goes in the reply; when it is approved, a message to the owner's
+ * direct message, where the command came from one (none from the Control UI).
+ */
+async function loginText(ctx: CommandContext, rest: string): Promise<string> {
+  if (!ctx.owner) return refusal("login");
+  const o = ctx.owner;
+  o.beforeWrite();
+  const env = envWithOpenclawDotenv(ctx.env);
+  const target = ctx.chat ? hold.targetOf(ctx.chat, o.by, new Date()) : null;
+  const send = ctx.send;
+  const tell = target && typeof target !== "string" && send ? (text: string) => send(target, text) : null;
+  return await chatLogin(rest, {
+    pluginConfig: ctx.pluginConfig,
+    env,
+    processEnv: ctx.env,
+    deps: ctx.loginDeps ?? defaultLoginDeps(env),
+    apply: ctx.applyCredentials ?? ((values) => applyToGateway(values)),
+    tell,
+    record: (record) => o.record({ ...record, by: o.by }),
+    statusCmd: "/sentrook status",
+  });
+}
+
 /** `trust-chat` or `trust-user` (trust.ts), recorded as a `settings` change naming the platform only. */
 function trustText(ctx: CommandContext, kind: "chat" | "user", rest: string): string {
   return changed(
@@ -483,6 +528,18 @@ async function feedbackText(ctx: CommandContext, rest: string): Promise<string> 
   return fb.setOff(verb === "off");
 }
 
+/** Whether Sentrook is signed in, and with which FIDU account when the sign-in named one. */
+function credentialsLine(missing: (string | null)[], stateDir: string): string {
+  if (missing.length) {
+    return (
+      `no (${missing.join(", ")} not set; send /sentrook-login to the agent in a direct message, or run openclaw ` +
+      "sentrook login on the gateway machine)"
+    );
+  }
+  const account = loadAccount(stateDir);
+  return account ? `yes, FIDU account ${account.account} (signed in ${account.signed_in_at.slice(0, 10)})` : "yes";
+}
+
 /** Where the owner sees what the short status leaves out. */
 export const SHORT_STATUS_NOTE =
   "The rest (settings, scan host, held calls, where notices go) is shown only to the owner, in their own direct " +
@@ -525,7 +582,7 @@ function statusText(ctx: CommandContext): string {
     `review at: ${cfg.reviewAt}, block at: ${cfg.blockAt}`,
     `on scan error: ${cfg.onScanError}`,
     `scan host: ${scanHost}`,
-    `credentials: ${missing.length ? `no (${missing.join(", ")} not set; run openclaw sentrook login on the gateway machine)` : "yes"}`,
+    `credentials: ${credentialsLine(missing, cfg.stateDir)}`,
     `traffic log: ${cfg.trafficLog.enabled ? "enabled" : "disabled"}, ${cfg.trafficLog.path}`,
     `grants: ${grantCount}`,
     ...trustHints.statusLines(cfg.stateDir, liveFolders(cfg), homedir(), CMD("grant"), new Date()),

@@ -23,6 +23,7 @@
     "auth.ts",
     "backgroundSave.ts",
     "card.ts",
+    "chatLogin.ts",
     "cli.ts",
     "commands.ts",
     "config.ts",

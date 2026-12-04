@@ -550,8 +550,8 @@ def test_status_reports_missing_credentials_and_a_disabled_traffic_log(harness, 
     harness.ctx.settings["traffic_log"] = {"enabled": False}
     out = local_status(harness).splitlines()
     assert (
-        "credentials: missing SENTROOK_SCAN_CLIENT_SECRET (run hermes sentrook login on the Hermes machine)"
-        in out
+        "credentials: missing SENTROOK_SCAN_CLIENT_SECRET (send /sentrook login to the bot in a direct message, or run "
+        "hermes sentrook login on the Hermes machine)" in out
     )
     assert "traffic log: off" in out
 

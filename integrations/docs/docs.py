@@ -40,8 +40,8 @@ LISTING_DETAILS = {
     "integrations/openclaw/plugin/README.md": (
         "It mints a short-lived token from identity.firstdataunion.org with the scan credentials kept in "
         "OpenClaw's ~/.openclaw/.env (SENTROOK_SCAN_CLIENT_ID / SENTROOK_SCAN_CLIENT_SECRET). openclaw sentrook "
-        "login, run by the user, signs in through identity.firstdataunion.org in a browser, writes those two lines "
-        "there and keeps a random id for the machine in ~/.openclaw/sentrook/device-id. With skillReview: allow "
+        "login, run by the user (or /sentrook-login, sent by the owner in a direct message), signs in through "
+        "identity.firstdataunion.org in a browser, writes those two lines there and keeps a random id for the machine in ~/.openclaw/sentrook/device-id. With skillReview: allow "
         "(default) the redacted conversation goes with OpenClaw's own background skill and memory saves and is kept "
         "redacted on disk for up to 7 days for that. Its session, run and message files are deleted 7 days after "
         "their last change, and expired grants as they expire. Apart from those two lines, writes only its own folder "

@@ -129,6 +129,11 @@ def test_login_golden(case, state_dir):
         if value.startswith("sentrook-scan-"):
             continue
         assert all(value not in line for line in out), "the secret is never printed"
+    recorded = login.load_account(state_dir)
+    if "account" in expect:
+        assert (recorded or {}).get("account") == expect["account"]
+    if not expect["saved"]:
+        assert recorded is None, "no account is recorded without a sign-in"
 
 
 def test_device_id_is_created_once_and_kept(tmp_path):

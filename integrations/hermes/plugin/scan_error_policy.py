@@ -125,10 +125,13 @@ def scan_error_copy(failure: ScanFailure) -> str:
 #: What the agent is told when the scan could not run for want of a working sign-in, by `ScanFailure.setup`.
 _SETUP = "This is a setup problem, not a security finding."
 _LOGIN_ON_HERMES = "in a terminal on the machine Hermes runs on."
+_LOGIN_IN_CHAT = (
+    "send `/sentrook login` to you in a direct message (never in a group or channel), or to"
+)
 SIGN_IN_FIXES = {
     "not_signed_in": {
         "login": "Sentrook is not signed in on this machine, so this tool call was not scanned or run. "
-        f"{_SETUP} Tell the owner to run `hermes sentrook login` {_LOGIN_ON_HERMES} "
+        f"{_SETUP} Tell the owner to {_LOGIN_IN_CHAT} run `hermes sentrook login` {_LOGIN_ON_HERMES} "
         "Do not try to run it yourself or work around this.",
         "by_hand": "Sentrook is not signed in on this machine, so this tool call was not scanned or run. "
         f"{_SETUP} Tell the owner to set Sentrook's credentials in Hermes (see the Sentrook install guide) and "
@@ -136,7 +139,7 @@ SIGN_IN_FIXES = {
     },
     "sign_in_rejected": {
         "login": "Sentrook's sign-in was revoked or is wrong, so this tool call was not scanned or run. "
-        f"{_SETUP} Tell the owner to run `hermes sentrook login` again {_LOGIN_ON_HERMES} "
+        f"{_SETUP} Tell the owner to {_LOGIN_IN_CHAT} run `hermes sentrook login` again {_LOGIN_ON_HERMES} "
         "Do not try to run it yourself or work around this.",
         "by_hand": "Sentrook's sign-in was revoked or is wrong, so this tool call was not scanned or run. "
         f"{_SETUP} Tell the owner to set new Sentrook credentials in Hermes (see the Sentrook install guide) "
@@ -144,8 +147,8 @@ SIGN_IN_FIXES = {
     },
     "consent_withdrawn": {
         "login": "The owner withdrew consent for Sentrook on the FIDU portal, so this tool call was not scanned or "
-        f"run. {_SETUP} Tell the owner to reconnect by running `hermes sentrook login` in a terminal on the "
-        "machine Hermes runs on, or to switch Sentrook to observe mode. Do not try to run it yourself or work around this.",
+        f"run. {_SETUP} Tell the owner to reconnect by sending `/sentrook login` to you in a direct message, or by "
+        "running `hermes sentrook login` in a terminal on the machine Hermes runs on, or to switch Sentrook to observe mode. Do not try to run it yourself or work around this.",
         "by_hand": "The owner withdrew consent for Sentrook on the FIDU portal, so this tool call was not scanned or "
         f"run. {_SETUP} Tell the owner to set new Sentrook credentials in Hermes (see the Sentrook install guide) "
         "and restart Hermes, or to switch Sentrook to observe mode. Do not try to set them yourself or work around "

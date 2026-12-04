@@ -23,6 +23,11 @@ async function registered(config: unknown) {
   mkdirSync(path.join(oc, "sentrook"), { recursive: true });
   const saved = process.env.OPENCLAW_STATE_DIR;
   process.env.OPENCLAW_STATE_DIR = oc;
+  // `/sentrook-login` in a DM asks the identity service: never the real one in a test.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    throw new TypeError("no network in tests");
+  }) as typeof fetch;
   const commands: Record<string, any> = {};
   plugin.register({
     pluginConfig: {},
@@ -35,6 +40,7 @@ async function registered(config: unknown) {
     },
   } as any);
   const restore = () => {
+    globalThis.fetch = realFetch;
     if (saved === undefined) delete process.env.OPENCLAW_STATE_DIR;
     else process.env.OPENCLAW_STATE_DIR = saved;
   };
@@ -236,7 +242,8 @@ test("with rooms routed into the main session, the Control UI on the main key is
 
 test("the command line has no chat and runs every owner command", async () => {
   const oc = mkdtempSync(path.join(tmpdir(), "sentrook-owner-room-cli-"));
-  for (const verb of VERBS) {
+  // `/sentrook-login` is chat only: the command line has its own `openclaw sentrook login`.
+  for (const verb of VERBS.filter((v) => !OWNER_SUBCOMMANDS[v]!.chatOnly)) {
     const reply = await OWNER_SUBCOMMANDS[verb]!.run(
       {
         pluginConfig: {},

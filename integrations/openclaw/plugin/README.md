@@ -23,18 +23,18 @@ reviews, without message or file content. A short hash prefix of each installed 
 against our list of public names; a name is sent only if it is public and widely used. The owner can choose to send a
 check they think was wrong, with personal details removed on their machine first. It mints a short-lived token from
 identity.firstdataunion.org with the scan credentials kept in OpenClaw's ~/.openclaw/.env (SENTROOK_SCAN_CLIENT_ID /
-SENTROOK_SCAN_CLIENT_SECRET). openclaw sentrook login, run by the user, signs in through identity.firstdataunion.org in
-a browser, writes those two lines there and keeps a random id for the machine in ~/.openclaw/sentrook/device-id. With
-skillReview: allow (default) the redacted conversation goes with OpenClaw's own background skill and memory saves and is
-kept redacted on disk for up to 7 days for that. Its session, run and message files are deleted 7 days after their last
-change, and expired grants as they expire. Apart from those two lines, writes only its own folder
-(~/.openclaw/sentrook). Its other network calls: the scan service's health check when the user runs openclaw sentrook
-verify; for a folder grant the owner sets with --follow, git ls-remote to that repository's own remote at most every 5
-minutes; and the scan service's feedback address (sentrook.firstdataunion.org/feedback/v1), for the usage statistics and
-the name lookup unless the owner runs /sentrook-feedback off, for /sentrook-feedback forget, and for a check the owner
-sends. The programs it runs are git, for folder grants the owner sets, and OpenClaw's own openclaw cron run, when the
-owner allows a held cron call; it runs no shell commands and starts no background processes. Sentrook is a beta and does
-not guarantee protection.
+SENTROOK_SCAN_CLIENT_SECRET). openclaw sentrook login, run by the user (or /sentrook-login, sent by the owner in a
+direct message), signs in through identity.firstdataunion.org in a browser, writes those two lines there and keeps a
+random id for the machine in ~/.openclaw/sentrook/device-id. With skillReview: allow (default) the redacted conversation
+goes with OpenClaw's own background skill and memory saves and is kept redacted on disk for up to 7 days for that. Its
+session, run and message files are deleted 7 days after their last change, and expired grants as they expire. Apart from
+those two lines, writes only its own folder (~/.openclaw/sentrook). Its other network calls: the scan service's health
+check when the user runs openclaw sentrook verify; for a folder grant the owner sets with --follow, git ls-remote to
+that repository's own remote at most every 5 minutes; and the scan service's feedback address
+(sentrook.firstdataunion.org/feedback/v1), for the usage statistics and the name lookup unless the owner runs
+/sentrook-feedback off, for /sentrook-feedback forget, and for a check the owner sends. The programs it runs are git,
+for folder grants the owner sets, and OpenClaw's own openclaw cron run, when the owner allows a held cron call; it runs
+no shell commands and starts no background processes. Sentrook is a beta and does not guarantee protection.
 <!-- disclosure: end -->
 
 In short, for anyone deciding whether to install it:
@@ -101,8 +101,9 @@ In short, for anyone deciding whether to install it:
   to that list and sets nothing), and a few rules in the agent's system prompt: never run the commands that change
   Sentrook, never edit its settings, never disable it.
 - **Credentials:** the scan credentials (`SENTROOK_SCAN_CLIENT_ID`, `SENTROOK_SCAN_CLIENT_SECRET`) belong in
-  OpenClaw's `~/.openclaw/.env`. `openclaw sentrook login`, which you run yourself, signs in through the identity
-  service and writes those two lines there (mode 600), keeping every other line, and keeps a random id for the
+  OpenClaw's `~/.openclaw/.env`. `openclaw sentrook login`, which you run yourself, or `/sentrook-login`, which you
+  send to the agent in a direct message, signs in through the identity service and writes those two lines there
+  (mode 600), keeping every other line, and keeps a random id for the
   machine in `~/.openclaw/sentrook/device-id` so a later sign-in replaces them. The plugin also reads
   `~/.openclaw/.env` itself, at each scan and command, whether or not the references are set: it uses only its own
   `SENTROOK_*` entries from it, and only where its config and OpenClaw's environment do not already set them (the
@@ -127,7 +128,8 @@ In short, for anyone deciding whether to install it:
 
 3. Sign in: `openclaw sentrook login`. Open the link it prints on any device, sign in or create a free FIDU account,
    and approve. Until you do, Sentrook cannot check any call: it asks you about each tool call where you can answer
-   and blocks it where nobody can.
+   and blocks it where nobody can. No terminal on the gateway machine? Send `/sentrook-login` to the agent in a
+   direct message instead: the reply gives the same link, and no restart is needed.
 4. Check: `openclaw sentrook verify`. Every line should start with `ok`.
 
 License: MIT. The Sentrook name and logo, including the package icon, are trademarks of First International Data

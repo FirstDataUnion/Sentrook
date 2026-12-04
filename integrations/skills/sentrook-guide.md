@@ -50,8 +50,9 @@ observe mode Sentrook only scores and records, and never asks or blocks.
 - **A background-save notice.** {{background_saves}}
 - **A scan failure.** When the scan service cannot answer, the owner is asked whether to run the call unscanned where
   someone is there to answer; on an unattended run the call is blocked and the owner gets one notice. This is a
-  service problem, not a security block. If the owner withdrew consent on the FIDU portal, Sentrook cannot scan until
-  they run `{{cli login}}` again; they get one notice about it. Do not run that command yourself.
+  service problem, not a security block. If Sentrook is not signed in, or the owner withdrew consent on the FIDU
+  portal, Sentrook cannot scan until the owner sends `{{cmd login}}` to you in a direct message (or runs
+  `{{cli login}}` on the machine); after a withdrawal they get one notice about it. Do not run either yourself.
 
 Grants and channel bindings tell Sentrook what is routine (a host the agent always sends to, a folder it works in, the
 channel a daily report goes to). The owner sets them, with `{{cmd setup}} apply`, `{{cmd grant}}` and `{{cmd bind}}`,

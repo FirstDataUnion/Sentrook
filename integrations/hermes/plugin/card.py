@@ -53,14 +53,15 @@ HOSTS: dict[str, dict[str, Any]] = {
         "budget": 300,
         "cmd": "/sentrook {}",
         "always": '"Always"',
-        "login": "Run on the Hermes machine: hermes sentrook login",
+        #: A direct message to the bot, kept short: Discord cuts a Hermes card at 300 characters.
+        "login": "DM /sentrook login, or run: hermes sentrook login",
     },
     "openclaw": {
         "budget": 500,
         "title_max": 80,
         "cmd": "/sentrook-{}",
         "always": '"Always allow"',
-        "login": "Run on the gateway machine: openclaw sentrook login",
+        "login": "Send /sentrook-login to the agent in a direct message, or run on the gateway machine: openclaw sentrook login",
     },
 }
 

@@ -328,7 +328,8 @@ const plugin = {
       const issuer = bootCfg.endpoints.issuer;
       if (issuer.ok && !resolveOidcCredentials(api.pluginConfig ?? {}, bootEnv, issuer.url)) {
         api.logger.warn(
-          `${LOG} not signed in; every tool call is stopped until you run openclaw sentrook login on this machine`,
+          `${LOG} not signed in; every tool call is stopped until the owner sends /sentrook-login to the agent in a ` +
+            "direct message or runs openclaw sentrook login on this machine",
         );
       }
     }
@@ -408,6 +409,7 @@ const plugin = {
                     hostConfig: hostConfig(),
                     hostVersion,
                     openclawDir: ocDir,
+                    send: (target, text) => sendLine(target, text, `/${sub.command} reply`),
                     chat: {
                       channel: ctx.channel,
                       senderId: ctx.senderId,

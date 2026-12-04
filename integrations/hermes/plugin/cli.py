@@ -181,7 +181,8 @@ def _login(settings: dict[str, Any], name: str | None) -> int:
 
 
 #: argparse gives the CLI its own help.
-CLI_COMMANDS = tuple(name for name in COMMANDS if name != "help")
+#: `login` is the command line's own sign-in (`LOCAL_COMMANDS`); `/sentrook login` is its chat form.
+CLI_COMMANDS = tuple(name for name in COMMANDS if name not in ("help", "login"))
 #: `grant`'s valued flags, declared to argparse so they may come before or after the positionals;
 #: the values themselves are checked by the shared parser.
 GRANT_FLAGS = ("scope", "session", "allows", "expires")

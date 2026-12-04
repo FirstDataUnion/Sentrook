@@ -16,6 +16,7 @@ import {
   DEVICE_ID_FILE,
   deviceId,
   EXIT_CANCELLED,
+  loadAccount,
   RESTART_LINE,
   runLogin,
   saveToOpenclawDotenv,
@@ -103,7 +104,8 @@ for (const c of FIXTURE.cases) {
       verify: async () => ({ report: FIXTURE.verify_report, ok: c.verify_ok ?? true }),
       timeoutMs: 1000,
     };
-    const code = await runLogin({ stateDir: stateDir() }, { name: c.name_arg, env: {}, deps });
+    const dir = stateDir();
+    const code = await runLogin({ stateDir: dir }, { name: c.name_arg, env: {}, deps });
 
     assert.equal(code, c.expect.exit);
     assert.deepEqual(sleeps, c.expect.sleeps);
@@ -117,6 +119,8 @@ for (const c of FIXTURE.cases) {
     assert.deepEqual(out, expectedOutput(c, "to /state/.env"));
     const secret = c.expect.saved?.SENTROOK_SCAN_CLIENT_SECRET;
     if (secret) assert.ok(out.every((l) => !l.includes(secret)), "the secret is never printed");
+    if ("account" in c.expect) assert.equal(loadAccount(dir)?.account ?? null, c.expect.account);
+    if (!c.expect.saved) assert.equal(loadAccount(dir), null, "no account is recorded without a sign-in");
   });
 }
 

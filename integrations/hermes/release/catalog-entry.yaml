@@ -15,8 +15,8 @@ description: >-
 disclosure_details: >-
   It mints a short-lived token from identity.firstdataunion.org with the scan credentials Hermes stores
   (SENTROOK_SCAN_CLIENT_ID / SENTROOK_SCAN_CLIENT_SECRET, read only through get_secret). hermes sentrook login,
-  run by the user, signs in through identity.firstdataunion.org in a browser and has Hermes store those two
-  values with its own writer; it keeps a random id for the machine in HERMES_HOME/sentrook/device-id. With
+  run by the user (or /sentrook login, sent by the owner in a direct message), signs in through
+  identity.firstdataunion.org in a browser and has Hermes store those two values with its own writer; it keeps a random id for the machine in HERMES_HOME/sentrook/device-id. With
   skill_review: allow (default) the redacted recent conversation goes with Hermes's own background skill and
   memory saves and is kept redacted on disk for that (each message and tool result for up to 7 days). Its
   session and turn files are deleted 7 days after their last change, and expired grants as they expire. Writes only its
@@ -37,7 +37,7 @@ docs_url: https://github.com/FirstDataUnion/Sentrook-hermes#readme
 readme: true
 platforms: []
 known_issues:
-  - "Needs a free FIDU account: run hermes sentrook login after install. Until then no call is checked: in enforce mode (with the default on_scan_error: review) each tool call goes to Hermes's approval prompt where someone can answer, and is blocked where nobody can (cron, webhooks, API server)."
+  - "Needs a free FIDU account: run hermes sentrook login after install (or send /sentrook login to the bot in a direct message). Until then no call is checked: in enforce mode (with the default on_scan_error: review) each tool call goes to Hermes's approval prompt where someone can answer, and is blocked where nobody can (cron, webhooks, API server)."
   - "YOLO switched on for a session (/yolo, hermes chat --yolo) also auto-approves Sentrook's review prompts; Sentrook's blocks still apply."
 capabilities:
   provides_middleware: []

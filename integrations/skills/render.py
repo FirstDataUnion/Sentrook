@@ -44,6 +44,13 @@ SUMMARIES: dict[str, tuple[str, str]] = {
         "or channel, gets all of that; anyone else gets the version, the mode and whether the scanner is set up",
     ),
     "help": ("", "lists the commands"),
+    "login": (
+        "[cancel]",
+        "signs Sentrook in from the owner's own direct message to you: the reply gives the owner a link and a code "
+        "to approve on any device, and Sentrook tells them in that chat once it is connected, naming the FIDU account "
+        "that approved it; no restart is needed; `cancel` stops a sign-in that is waiting. It refuses in a group or "
+        "channel room, since whoever approves the link chooses the account",
+    ),
     "history": (
         "[n]",
         "the last n scans (default 10, at most 50): time, session, tool, risk, what Sentrook did, the review",
@@ -145,6 +152,7 @@ HOSTS: dict[str, dict] = {
         "commands": (
             "status",
             "help",
+            "login",
             "history",
             "why",
             "report",
@@ -186,6 +194,7 @@ HOSTS: dict[str, dict] = {
         #: The commands that change what Sentrook allows or where it reports, each a verb and any subcommand after it:
         #: the agent never runs them.
         "change": (
+            "login",
             "grant",
             "revoke",
             "bind",
@@ -319,6 +328,7 @@ HOSTS: dict[str, dict] = {
         "commands": (
             "status",
             "help",
+            "login",
             "history",
             "why",
             "report",
@@ -342,6 +352,7 @@ HOSTS: dict[str, dict] = {
         "open": ("status", "help"),
         "owner_spelling": "/sentrook-{}",
         "change": (
+            "login",
             "grant",
             "revoke",
             "bind",

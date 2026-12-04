@@ -94,7 +94,7 @@ test("status names a missing credential by variable, never by value", async () =
   });
   assert.match(
     text,
-    /^credentials: no \(SENTROOK_SCAN_CLIENT_SECRET not set; run openclaw sentrook login on the gateway machine\)$/m,
+    /^credentials: no \(SENTROOK_SCAN_CLIENT_SECRET not set; send \/sentrook-login to the agent in a direct message, or run openclaw sentrook login on the gateway machine\)$/m,
   );
   assert.ok(!text.includes(ID));
 });
@@ -195,6 +195,7 @@ test("the plugin registers /sentrook as an argument-taking command with no scope
     commands.map((c) => c.name),
     [
       "sentrook",
+      "sentrook-login",
       "sentrook-history",
       "sentrook-why",
       "sentrook-report",

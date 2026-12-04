@@ -56,6 +56,7 @@ export function registerSentrookCli(
       console.log(await runSentrookCommand("status", { pluginConfig: pluginConfig(), env: process.env }));
     });
   for (const [verb, sub] of Object.entries(OWNER_SUBCOMMANDS)) {
+    if (sub.chatOnly) continue;
     const command = root.command(sub.cliRest ? `${verb} [args...]` : `${verb} ${sub.args.replace("|last", "")}`.trimEnd());
     if (sub.cliRest) command.allowUnknownOption?.();
     command.description(sub.description).action(async (arg?: unknown) => {
