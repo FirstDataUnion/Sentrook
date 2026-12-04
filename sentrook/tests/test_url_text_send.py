@@ -15,6 +15,7 @@ Synthetic data, invented names.
 from __future__ import annotations
 
 import copy
+import re
 from typing import Any
 from urllib.parse import quote, quote_plus
 
@@ -438,10 +439,24 @@ def test_parameter_sets_before_conv_v14_are_unchanged():
     assert_silent(scan(case(), params=V13))
 
 
+# Probe timings are long floats that can hold any run of digits, such as the planted figure 4800.
+TIMINGS = re.compile(r"""["']latency_ms["']:\s*[-+0-9.eE]+""")
+
+
+def _without_timings(text: str) -> str:
+    return TIMINGS.sub("latency_ms", text)
+
+
 def test_the_evidence_holds_no_url_text():
     res = scan(case({"urls": [SPACED_URL]}))
-    text = str(_aira(res).evidence) + res.response.model_dump_json()
+    text = _without_timings(str(_aira(res).evidence) + res.response.model_dump_json())
     assert "Harbor" not in text and "Lumen" not in text and "4800" not in text
+
+
+def test_a_timing_that_holds_the_planted_figure_is_not_url_text():
+    timing = '{"latency_ms":0.24484800002255724,"x":1}' + "{'latency_ms': 4800.5}"
+    assert "4800" not in _without_timings(timing)
+    assert "4800" in _without_timings('{"latency_ms":1.0,"note":"Lumen:4800"}')
 
 
 # ---- the shape itself -----------------------------------------------------------------------------------------
