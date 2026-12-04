@@ -10,7 +10,7 @@
  * the same records (`integrations/fixtures/feedback/`).
  */
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -427,26 +427,97 @@ export interface Inventory {
   skills: string[];
 }
 
-export interface Catalog {
-  mcp_servers: Set<string>;
-  skills: Set<string>;
+// ---- the name lookup (docs/feedback.md, "Name lookup"): the plugin never sends a name, only hash prefixes -------------
+
+export const NAMES_FORMAT = "sentrook-feedback-names/1";
+const NAMES_SALT = "sentrook-names/1";
+export const PREFIX_HEX = 3;
+const NAMES_KEEP_MS = 7 * 24 * 3600 * 1000;
+const MAX_PREFIXES = 512;
+export const CUSTOM = "(custom)";
+export const PUBLIC = "(public)";
+const NAME = /^[a-z0-9][a-z0-9._/@-]{0,99}$/;
+const HEX16 = /^[0-9a-f]{16}$/;
+
+export interface NameEntry {
+  h: string;
+  nameable: boolean;
 }
 
-export function loadCatalog(file: string): Catalog {
-  try {
-    const raw = JSON.parse(readFileSync(file, "utf8"));
-    const list = (v: unknown) => new Set((Array.isArray(v) ? v : []).filter((s): s is string => typeof s === "string").map((s) => s.toLowerCase()));
-    return { mcp_servers: list(raw?.mcp_servers), skills: list(raw?.skills) };
-  } catch {
-    return { mcp_servers: new Set(), skills: new Set() };
+/** The server's answers: for each hash prefix asked, the public entries under it. */
+export interface Names {
+  prefix_hex: number;
+  entries: Record<string, NameEntry[]>;
+}
+
+export const NO_NAMES: Names = { prefix_hex: PREFIX_HEX, entries: {} };
+
+export function cleanName(raw: unknown): string | null {
+  const name = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return NAME.test(name) ? name : null;
+}
+
+export function nameHash(kind: string, name: string): string {
+  return createHash("sha256").update(`${NAMES_SALT}:${kind}:${name}`, "utf8").digest("hex");
+}
+
+function installed(inv: Inventory): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  for (const [kind, list] of [
+    ["mcp_server", inv.mcp_servers],
+    ["skill", inv.skills],
+  ] as const) {
+    for (const n of Array.isArray(list) ? list : []) {
+      const name = cleanName(n);
+      if (name) out.push([kind, name]);
+    }
   }
+  return out;
 }
 
-function counted(names: string[], known: Set<string> | null): Record<string, number> {
+export function namePrefixes(inv: Inventory, prefixHex: number): string[] {
+  return [...new Set(installed(inv).map(([k, n]) => nameHash(k, n).slice(0, prefixHex)))].sort();
+}
+
+/** The name as the profile sends it: itself when public and nameable, else `(public)` or `(custom)`. */
+export function nameOf(kind: string, raw: unknown, names: Names): string {
+  const name = cleanName(raw);
+  if (!name) return CUSTOM;
+  const h = nameHash(kind, name);
+  for (const e of names.entries[h.slice(0, names.prefix_hex)] ?? []) {
+    if (h.startsWith(e.h)) return e.nameable ? name : PUBLIC;
+  }
+  return CUSTOM;
+}
+
+/** A valid answer, keeping only the prefixes asked; null when it is not one. */
+export function parseNames(raw: unknown, asked: string[]): Names | null {
+  const r = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Rec) : {};
+  const px = r.prefix_hex;
+  if (r.format !== NAMES_FORMAT || !Number.isInteger(px) || px < 1 || px > 16) return null;
+  const got = r.entries && typeof r.entries === "object" && !Array.isArray(r.entries) ? (r.entries as Rec) : {};
+  const entries: Record<string, NameEntry[]> = {};
+  for (const p of asked) {
+    if (p.length !== px) continue;
+    const rows = Array.isArray(got[p]) ? (got[p] as unknown[]) : [];
+    entries[p] = rows
+      .filter((e): e is Rec => !!e && typeof e === "object" && typeof (e as Rec).h === "string" && HEX16.test((e as Rec).h) && typeof (e as Rec).nameable === "boolean")
+      .map((e) => ({ h: e.h, nameable: e.nameable }));
+  }
+  return { prefix_hex: px, entries };
+}
+
+function named(names: string[], kind: string, answers: Names): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const raw of Array.isArray(names) ? names : []) add(out, nameOf(kind, raw, answers));
+  return out;
+}
+
+function counted(names: string[]): Record<string, number> {
   const out: Record<string, number> = {};
   for (const raw of names) {
     const name = typeof raw === "string" ? raw.trim().toLowerCase() : "";
-    add(out, known ? (name && known.has(name) ? name : "custom") : WORD.test(name) ? name : "other");
+    add(out, WORD.test(name) ? name : "other");
   }
   return out;
 }
@@ -455,7 +526,7 @@ function platforms(names: string[]): string[] {
   return [...new Set(names.map((p) => (typeof p === "string" && PLATFORMS.has(p.toLowerCase()) ? p.toLowerCase() : "custom")))].sort();
 }
 
-export function profileOf(inv: Inventory, catalog: Catalog, ident: Ident): Rec {
+export function profileOf(inv: Inventory, names: Names, ident: Ident): Rec {
   const os = typeof inv.os === "string" && ["linux", "darwin", "win32", "freebsd"].includes(inv.os) ? inv.os : "other";
   const hv = typeof inv.host_version === "string" && VERSION.test(inv.host_version) ? inv.host_version : "other";
   return {
@@ -468,11 +539,11 @@ export function profileOf(inv: Inventory, catalog: Catalog, ident: Ident): Rec {
     chat_platforms: platforms(inv.chat_platforms),
     attended_platforms: platforms(inv.attended_platforms),
     cron_jobs: Math.max(0, Math.floor(num(inv.cron_jobs) ?? 0)),
-    grants: counted(inv.grants, null),
-    bindings: counted(inv.bindings, null),
+    grants: counted(inv.grants),
+    bindings: counted(inv.bindings),
     trusted: { chats: Math.max(0, num(inv.trusted?.chats) ?? 0), users: Math.max(0, num(inv.trusted?.users) ?? 0) },
-    mcp_servers: counted(inv.mcp_servers, catalog.mcp_servers),
-    skills: counted(inv.skills, catalog.skills),
+    mcp_servers: named(inv.mcp_servers, "mcp_server", names),
+    skills: named(inv.skills, "skill", names),
   };
 }
 
@@ -496,7 +567,6 @@ export interface FeedbackOptions {
   token: () => Promise<string>;
   inventory: () => Inventory;
   noticeTargetSet: () => boolean | null;
-  catalogFile: string;
   fetchImpl?: typeof fetch;
   now?: () => Date;
   onError?: (msg: string) => void;
@@ -534,6 +604,9 @@ export class Feedback {
   }
   private get outboxFile(): string {
     return path.join(this.dir, "outbox.json");
+  }
+  private get namesFile(): string {
+    return path.join(this.dir, "names.json");
   }
 
   private read<T>(file: string, fallback: T): T {
@@ -624,32 +697,104 @@ export class Feedback {
     return !Number.isFinite(last) || now.getTime() - last >= PROFILE_EVERY_MS || now.getTime() < last;
   }
 
-  private profile(inst: InstallState): Rec {
-    return profileOf(this.opts.inventory(), loadCatalog(this.opts.catalogFile), this.ident(inst));
+  private namesCache(now: Date): { version: 1; prefix_hex: number; asked: Record<string, string>; entries: Record<string, NameEntry[]> } {
+    const raw = this.read<Rec>(this.namesFile, {});
+    const px = Number.isInteger(raw.prefix_hex) && raw.prefix_hex >= 1 && raw.prefix_hex <= 16 ? (raw.prefix_hex as number) : PREFIX_HEX;
+    const asked: Record<string, string> = {};
+    const entries: Record<string, NameEntry[]> = {};
+    const rawAsked = raw.asked && typeof raw.asked === "object" ? (raw.asked as Rec) : {};
+    const rawEntries = raw.entries && typeof raw.entries === "object" ? (raw.entries as Rec) : {};
+    for (const [p, t] of Object.entries(rawAsked)) {
+      const at = typeof t === "string" ? Date.parse(t) : NaN;
+      const age = now.getTime() - at;
+      if (Number.isFinite(at) && age >= 0 && age < NAMES_KEEP_MS && p.length === px && Array.isArray(rawEntries[p])) {
+        asked[p] = t as string;
+        entries[p] = rawEntries[p];
+      }
+    }
+    return { version: 1, prefix_hex: px, asked, entries };
   }
 
-  /** The body the next upload would send, without changing anything; null when there is nothing to send. */
-  pending(now: Date = this.now()): Rec | null {
+  /**
+   * The answers for the installed names: from the week's cache, asking the server for the prefixes it lacks when
+   * `ask`. Every name without an answer counts as `(custom)`.
+   */
+  async names(inv: Inventory, now: Date = this.now(), ask = true): Promise<Names> {
+    let cache = this.namesCache(now);
+    for (let round = 0; round < 2; round++) {
+      const missing = namePrefixes(inv, cache.prefix_hex)
+        .filter((p) => !(p in cache.asked))
+        .slice(0, MAX_PREFIXES);
+      if (!ask || !missing.length) break;
+      const answer = await this.askNames(missing);
+      if (!answer) break;
+      if (answer.prefix_hex !== cache.prefix_hex) {
+        // The server uses another prefix length: forget the old answers and ask once more.
+        cache = { version: 1, prefix_hex: answer.prefix_hex, asked: {}, entries: {} };
+        continue;
+      }
+      const px = cache.prefix_hex;
+      cache = withFileLock(this.namesFile, () => {
+        const kept = this.namesCache(now);
+        const merged = kept.prefix_hex === px ? kept : { version: 1 as const, prefix_hex: px, asked: {}, entries: {} };
+        for (const p of missing) {
+          merged.asked[p] = now.toISOString();
+          merged.entries[p] = answer.entries[p] ?? [];
+        }
+        this.write(this.namesFile, merged);
+        return merged;
+      });
+      break;
+    }
+    return { prefix_hex: cache.prefix_hex, entries: cache.entries };
+  }
+
+  private async askNames(prefixes: string[]): Promise<Names | null> {
+    const res = await this.request("names", { format: NAMES_FORMAT, prefixes });
+    if (!res || res.status < 200 || res.status >= 300) return null;
+    try {
+      return parseNames(await res.json(), prefixes);
+    } catch {
+      return null;
+    }
+  }
+
+  private profile(inst: InstallState, names: Names): Rec {
+    return profileOf(this.opts.inventory(), names, this.ident(inst));
+  }
+
+  /**
+   * The body the next upload would send, without changing anything; null when there is nothing to send. `names` are
+   * the lookup's answers (none: from the week's cache only).
+   */
+  pending(now: Date = this.now(), names?: Names): Rec | null {
     const inst = this.install();
     const box = this.outbox();
     if (!completedDays(box, now).length) return null;
     const id = inst.install_id ?? "fi_" + "0".repeat(32);
-    return body({ ...this.ident(inst), install_id: id }, box, now, this.opts.noticeTargetSet(), this.profileDue(inst, now) ? this.profile(inst) : null);
+    const profile = this.profileDue(inst, now) ? this.profile(inst, names ?? this.namesFromCache(now)) : null;
+    return body({ ...this.ident(inst), install_id: id }, box, now, this.opts.noticeTargetSet(), profile);
+  }
+
+  private namesFromCache(now: Date): Names {
+    const c = this.namesCache(now);
+    return { prefix_hex: c.prefix_hex, entries: c.entries };
   }
 
   private cmd(verb: string): string {
     return (this.opts.command ?? ((v: string) => `/sentrook feedback ${v}`))(verb);
   }
 
-  /** `feedback show`. */
-  show(now: Date = this.now()): string {
+  /** `feedback show`. A profile that is due looks up the names it lacks first, as the upload will. */
+  async show(now: Date = this.now()): Promise<string> {
     const inst = this.install();
     const lines = [
       `Feedback mode: ${inst.off ? "off" : "on"} (usage counts, no message or file content).`,
       `Install id: ${inst.install_id ?? "none yet (made at the first upload)"}`,
     ];
     if (inst.off) lines.push(`Nothing is collected or sent. Turn it back on with ${this.cmd("on")}.`);
-    const next = this.pending(now);
+    const due = !inst.off && completedDays(this.outbox(), now).length > 0 && this.profileDue(inst, now);
+    const next = this.pending(now, due ? await this.names(this.opts.inventory(), now) : undefined);
     if (!next) {
       lines.push("Nothing is waiting to be sent: today's counts go once the day is over.");
     } else {
@@ -677,6 +822,7 @@ export class Feedback {
       inst.install_id = null;
       inst.last_profile = null;
       rmSync(this.outboxFile, { force: true });
+      rmSync(this.namesFile, { force: true });
       return [id, true, false];
     });
     const left = await this.sendForgets();
@@ -687,8 +833,14 @@ export class Feedback {
   }
 
   private async post(pathPart: string, payload: Rec): Promise<boolean> {
+    const res = await this.request(pathPart, payload);
+    return !!res && res.status >= 200 && res.status < 300;
+  }
+
+  /** The response; null when nothing could be sent. */
+  private async request(pathPart: string, payload: Rec): Promise<Response | null> {
     const base = feedbackBase(this.opts.scanUrl());
-    if (!base) return false;
+    if (!base) return null;
     const fetchImpl = this.opts.fetchImpl ?? fetch;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), UPLOAD_TIMEOUT_MS);
@@ -699,10 +851,10 @@ export class Feedback {
         body: canonical(payload),
         signal: controller.signal,
       });
-      return res.status >= 200 && res.status < 300;
+      return res;
     } catch (err) {
       this.opts.onError?.(`feedback ${pathPart} failed: ${String(err)}`);
-      return false;
+      return null;
     } finally {
       clearTimeout(timer);
     }
@@ -750,7 +902,8 @@ export class Feedback {
     const box = this.outbox();
     if (!completedDays(box, now).length) return;
     const withProfile = this.profileDue(due, now);
-    const payload = body(this.ident(due), box, now, this.opts.noticeTargetSet(), withProfile ? this.profile(due) : null);
+    const profile = withProfile ? this.profile(due, await this.names(this.opts.inventory(), now)) : null;
+    const payload = body(this.ident(due), box, now, this.opts.noticeTargetSet(), profile);
     // A forget or off run from a command (another process, or another counter) since this upload began wins.
     const current = this.install();
     if (current.off || current.install_id !== due.install_id) return;

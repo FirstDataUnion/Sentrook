@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Rebuild integrations/feedback-catalog.json from public MCP server and skill listings.
+"""Lists the public MCP server and skill names, with no install counts, from the public registries.
 
-The plugins' weekly usage profile names an installed MCP server or skill only when the name is in
-this catalog; every other name is counted as `custom`. Run before each release:
+The plugins carry no name list: a weekly usage profile names an installed MCP server or skill only when the
+Sentrook service says it is public and widely used, asked by hash prefix (docs/feedback.md, "Name lookup"). That
+service's library takes its names from these same registries; this tool is the reference for those feeds and a way
+to look at what they hold. The output is large (about 6 MB): write it outside the repository.
 
-    uv run python integrations/tools/update_feedback_catalog.py           # fetch and write
-    uv run python integrations/tools/update_feedback_catalog.py --check   # validate, no network
+    uv run python integrations/tools/public_names.py --out /tmp/public-names.json
+    uv run python integrations/tools/public_names.py --out /tmp/public-names.json --check   # validate, no network
 
 Sources (all public, no auth). Requests carry only a generic User-Agent and the listing's own
 paging parameters; nothing about the user or the machine is sent.
@@ -34,13 +36,9 @@ import urllib.request
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_OUT = ROOT / "feedback-catalog.json"
-
 ABOUT = (
-    "Public MCP server and skill names the plugins may name in the weekly usage profile; any other"
-    " name is counted as custom. Rebuilt with integrations/tools/update_feedback_catalog.py before"
-    " each release."
+    "Public MCP server and skill names from the MCP registry, ClawHub and the Hermes skills hub index,"
+    " listed with integrations/tools/public_names.py."
 )
 
 MCP_REGISTRY_URL = "https://registry.modelcontextprotocol.io/v0/servers"
@@ -236,7 +234,7 @@ def write(path: Path, catalog: dict) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument(
-        "--out", type=Path, default=DEFAULT_OUT, help="catalog file (default: %(default)s)"
+        "--out", type=Path, required=True, help="the names file to write (outside the repository)"
     )
     parser.add_argument(
         "--check", action="store_true", help="only validate the existing file; no network"

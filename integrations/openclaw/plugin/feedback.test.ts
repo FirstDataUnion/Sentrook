@@ -9,8 +9,7 @@ import * as fb from "./feedback.ts";
 import { TrafficLog } from "./traffic.ts";
 
 const GOLDEN = JSON.parse(readFileSync(fileURLToPath(new URL("../../fixtures/feedback/counts.json", import.meta.url)), "utf8"));
-const CATALOG_FILE = fileURLToPath(new URL("./feedback-catalog.json", import.meta.url));
-const SHARED_CATALOG = fileURLToPath(new URL("../../feedback-catalog.json", import.meta.url));
+const NAMES = fb.parseNames(GOLDEN.names, GOLDEN.names_request)!;
 
 function replay(events: any[]): fb.Outbox {
   const box = fb.emptyOutbox();
@@ -24,8 +23,7 @@ function replay(events: any[]): fb.Outbox {
 
 function goldenBody(): Record<string, unknown> {
   const box = replay(GOLDEN.events);
-  const catalog = { mcp_servers: new Set<string>(GOLDEN.catalog.mcp_servers), skills: new Set<string>(GOLDEN.catalog.skills) };
-  const profile = fb.profileOf(GOLDEN.inventory, catalog, GOLDEN.ident);
+  const profile = fb.profileOf(GOLDEN.inventory, NAMES, GOLDEN.ident);
   return fb.body(GOLDEN.ident, box, new Date(GOLDEN.upload_at), GOLDEN.notice_target_set, profile);
 }
 
@@ -78,12 +76,22 @@ test("today's counts wait until the day is over", () => {
 
 const INVENTORY: fb.Inventory = GOLDEN.inventory;
 
-function setup(over: Partial<fb.FeedbackOptions> = {}) {
+type Call = { url: string; body: any; auth: string | null };
+
+/** `names(body)` answers a name lookup (null: the lookup fails); lookups are kept apart in `names`. */
+function setup(over: Partial<fb.FeedbackOptions> = {}, names: (body: any) => unknown = () => GOLDEN.names) {
   const stateDir = path.join(mkdtempSync(path.join(tmpdir(), "sentrook-feedback-")), "sentrook");
-  const calls: Array<{ url: string; body: any; auth: string | null }> = [];
+  const calls: Call[] = [];
+  const lookups: Call[] = [];
   let now = new Date("2026-12-01T09:00:00Z");
   const fetchImpl = (async (url: string, init: any) => {
-    calls.push({ url, body: JSON.parse(init.body), auth: init.headers.authorization ?? null });
+    const call = { url, body: JSON.parse(init.body), auth: init.headers.authorization ?? null };
+    if (url.endsWith("/names")) {
+      lookups.push(call);
+      const answer = names(call.body);
+      return answer === null ? new Response(null, { status: 503 }) : Response.json(answer);
+    }
+    calls.push(call);
     return new Response(null, { status: 204 });
   }) as unknown as typeof fetch;
   const f = new fb.Feedback({
@@ -94,12 +102,11 @@ function setup(over: Partial<fb.FeedbackOptions> = {}) {
     token: async () => "tok",
     inventory: () => INVENTORY,
     noticeTargetSet: () => true,
-    catalogFile: CATALOG_FILE,
     fetchImpl,
     now: () => now,
     ...over,
   });
-  return { f, calls, stateDir, setNow: (d: string) => (now = new Date(d)) };
+  return { f, calls, lookups, stateDir, setNow: (d: string) => (now = new Date(d)) };
 }
 
 const scanRec = { kind: "scan", request_id: "r-1", decision: "allowed", verdict: "allow", mode: "enforce", response: { risk: 3 }, latency_ms: 80 };
@@ -137,7 +144,7 @@ test("must stay silent: with feedback off nothing is counted and nothing is sent
   await f.maybeUpload();
   assert.equal(calls.length, 0);
   assert.equal(f.outbox().days["2026-12-01"], undefined);
-  assert.match(f.show(), /Feedback mode: off/);
+  assert.match(await f.show(), /Feedback mode: off/);
   f.setOff(false);
   f.observe(scanRec);
   setNow("2026-12-03T08:00:00Z");
@@ -174,6 +181,7 @@ test("a forget the server did not get is sent again with the next upload", async
   const sent: any[] = [];
   const { f, setNow } = setup({
     fetchImpl: (async (url: string, init: any) => {
+      if (url.endsWith("/names")) return new Response(null, { status: 503 });
       sent.push({ url, body: JSON.parse(init.body) });
       return new Response(null, { status: up ? 204 : 503 });
     }) as unknown as typeof fetch,
@@ -196,11 +204,11 @@ test("a forget the server did not get is sent again with the next upload", async
   assert.notEqual(last.body.install_id, id);
 });
 
-test("show prints the next upload exactly as it will be sent", () => {
+test("show prints the next upload exactly as it will be sent", async () => {
   const { f, setNow } = setup();
   f.observe(scanRec);
   setNow("2026-12-02T08:00:00Z");
-  const text = f.show();
+  const text = await f.show();
   assert.match(text, /Feedback mode: on/);
   assert.match(text, /exactly as it will be sent/);
   assert.ok(text.includes(fb.canonical({ ...f.pending()!, install_id: "(made at the first upload)" })));
@@ -215,22 +223,12 @@ test("the traffic log shows every record to the counter, also when the log itsel
   assert.equal(existsSync(path.join(dir, "traffic.jsonl")), false);
 });
 
-test("the bundled public catalog loads, and an unlisted name is counted as custom", () => {
-  const catalog = fb.loadCatalog(CATALOG_FILE);
-  assert.ok(catalog.mcp_servers.size > 0);
-  const p = fb.profileOf({ ...INVENTORY, mcp_servers: ["zz-invented-private-server-7f3a"], skills: [] }, catalog, GOLDEN.ident);
-  assert.deepEqual(p.mcp_servers, { custom: 1 });
-});
-
-test("the bundled catalog is the shared one", () => {
-  assert.deepEqual(readFileSync(CATALOG_FILE), readFileSync(SHARED_CATALOG));
-});
-
 test("must fire: a forget the server did not get is sent again with feedback off, and no counts go with it", async () => {
   let up = false;
   const sent: any[] = [];
   const { f, setNow } = setup({
     fetchImpl: (async (url: string, init: any) => {
+      if (url.endsWith("/names")) return new Response(null, { status: 503 });
       sent.push({ url, body: JSON.parse(init.body) });
       return new Response(null, { status: up ? 204 : 503 });
     }) as unknown as typeof fetch,
@@ -255,6 +253,7 @@ test("must fire: a forget run while counts are on the way deletes them again", a
   let other: fb.Feedback | null = null;
   const { f, setNow } = setup({
     fetchImpl: (async (url: string, init: any) => {
+      if (url.endsWith("/names")) return new Response(null, { status: 503 });
       sent.push({ url, body: JSON.parse(init.body) });
       // The owner's forget, from another counter (a command), lands while the counts POST is in flight.
       if (url.endsWith("/counts") && other) {
@@ -286,4 +285,69 @@ test("a subagent review that became a hold is counted by the hold's answer, not 
   fb.observe(box, { kind: "resolution", request_id: "r-9", resolution: "hold_allowed", decision: "held", hold_id: "h-1" }, new Date("2026-12-01T10:30:00Z"));
   const rows = Object.keys(box.days["2026-12-01"]!.answers).map((k) => JSON.parse(k));
   assert.deepEqual(rows.map((r) => [r.answer, r.tta]), [["once", "<1h"]]);
+});
+
+// ---- name lookup ----------------------------------------------------------------------------------------------------
+
+test("the name hash is the shared one", () => {
+  for (const v of GOLDEN.name_hashes) assert.equal(fb.nameHash(v.kind, v.name), v.h);
+});
+
+test("must stay silent: the lookup sends hash prefixes only, and the profile names only nameable public names", async () => {
+  const { f, calls, lookups, setNow } = setup();
+  f.observe(scanRec);
+  setNow("2026-12-02T08:00:00Z");
+  await f.maybeUpload();
+  assert.equal(lookups.length, 1);
+  assert.deepEqual(lookups[0]!.body, { format: fb.NAMES_FORMAT, prefixes: GOLDEN.names_request });
+  assert.equal(lookups[0]!.auth, "Bearer tok");
+  const asked = JSON.stringify(lookups[0]!.body).toLowerCase();
+  for (const s of ["feedback-marker", "github", "weather"]) assert.ok(!asked.includes(s), s);
+  assert.ok(!fb.canonical(calls.map((c) => c.body)).toLowerCase().includes("feedback-marker"));
+  const profile = calls.find((c) => c.url.endsWith("/counts"))!.body.profile;
+  assert.deepEqual(profile.mcp_servers, GOLDEN.expected.profile.mcp_servers);
+  assert.deepEqual(profile.skills, GOLDEN.expected.profile.skills);
+});
+
+test("answers are kept a week, then asked again", async () => {
+  const { f, lookups } = setup();
+  await f.names(GOLDEN.inventory, new Date("2026-12-01T09:00:00Z"));
+  await f.names(GOLDEN.inventory, new Date("2026-12-07T09:00:00Z"));
+  assert.equal(lookups.length, 1);
+  await f.names(GOLDEN.inventory, new Date("2026-12-08T10:00:00Z"));
+  assert.equal(lookups.length, 2);
+});
+
+test("must fire: a failed lookup counts every name as (custom)", async () => {
+  const { f } = setup({}, () => null);
+  const p = fb.profileOf(GOLDEN.inventory, await f.names(GOLDEN.inventory), GOLDEN.ident);
+  assert.deepEqual(p.mcp_servers, { "(custom)": 3 });
+  assert.deepEqual(p.skills, { "(custom)": 2 });
+});
+
+test("another prefix length is asked once more with the server's length", async () => {
+  const seen: string[][] = [];
+  const gh = fb.nameHash("mcp_server", "github");
+  const { f } = setup({}, (body) => {
+    seen.push(body.prefixes);
+    if (body.prefixes[0].length !== 4) return { format: fb.NAMES_FORMAT, prefix_hex: 4, entries: {} };
+    return { format: fb.NAMES_FORMAT, prefix_hex: 4, entries: { [gh.slice(0, 4)]: [{ h: gh.slice(0, 16), nameable: true }] } };
+  });
+  const answer = await f.names(GOLDEN.inventory);
+  assert.deepEqual(
+    seen.map((p) => p[0]!.length),
+    [3, 4],
+  );
+  assert.equal(fb.nameOf("mcp_server", "GitHub", answer), "github");
+  assert.equal(fb.nameOf("skill", "weather", answer), "(custom)");
+});
+
+test("must stay silent: no lookup with feedback off", async () => {
+  const { f, calls, lookups, setNow } = setup();
+  f.setOff(true);
+  f.observe(scanRec);
+  setNow("2026-12-02T08:00:00Z");
+  await f.show();
+  await f.maybeUpload();
+  assert.equal(calls.length + lookups.length, 0);
 });

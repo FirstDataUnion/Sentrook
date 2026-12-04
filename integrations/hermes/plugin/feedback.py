@@ -11,6 +11,7 @@ byte-identical bodies from the same records (`integrations/fixtures/feedback/`).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -490,34 +491,101 @@ def body(
 # ---- the install profile ----------------------------------------------------------------------------
 
 
+#: The name lookup (docs/feedback.md, "Name lookup"): the plugin never sends a name, only hash prefixes.
+NAMES_FORMAT = "sentrook-feedback-names/1"
+NAMES_SALT = "sentrook-names/1"
+PREFIX_HEX = 3
+NAMES_KEEP = timedelta(days=7)
+MAX_PREFIXES = 512
+CUSTOM = "(custom)"
+PUBLIC = "(public)"
+_NAME = re.compile(r"[a-z0-9][a-z0-9._/@-]{0,99}")
+_HEX16 = re.compile(r"[0-9a-f]{16}")
+
+
 @dataclass(frozen=True)
-class Catalog:
-    mcp_servers: frozenset[str]
-    skills: frozenset[str]
+class Names:
+    """The server's answers: for each hash prefix asked, the public entries under it."""
+
+    prefix_hex: int
+    entries: dict[str, list[Rec]]
 
 
-def load_catalog(path: Path) -> Catalog:
-    try:
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return Catalog(frozenset(), frozenset())
-
-    def names(v: Any) -> frozenset[str]:
-        return frozenset(
-            s.lower() for s in (v if isinstance(v, list) else []) if isinstance(s, str)
-        )
-
-    return Catalog(names(_obj(raw).get("mcp_servers")), names(_obj(raw).get("skills")))
+NO_NAMES = Names(PREFIX_HEX, {})
 
 
-def _counted(names: Any, known: frozenset[str] | None) -> dict[str, int]:
+def clean_name(raw: Any) -> str | None:
+    name = raw.strip().lower() if isinstance(raw, str) else ""
+    return name if _NAME.fullmatch(name) else None
+
+
+def name_hash(kind: str, name: str) -> str:
+    return hashlib.sha256(f"{NAMES_SALT}:{kind}:{name}".encode()).hexdigest()
+
+
+def _installed(inv: Rec) -> list[tuple[str, str]]:
+    """(kind, name) for every installed MCP server and skill whose name could be public."""
+    out = []
+    for kind, key in (("mcp_server", "mcp_servers"), ("skill", "skills")):
+        raw = inv.get(key)
+        for n in raw if isinstance(raw, list) else []:
+            name = clean_name(n)
+            if name:
+                out.append((kind, name))
+    return out
+
+
+def name_prefixes(inv: Rec, prefix_hex: int) -> list[str]:
+    return sorted({name_hash(k, n)[:prefix_hex] for k, n in _installed(inv)})
+
+
+def name_of(kind: str, raw: Any, names: Names) -> str:
+    """The name as the profile sends it: itself when public and nameable, else `(public)` or `(custom)`."""
+    name = clean_name(raw)
+    if not name:
+        return CUSTOM
+    h = name_hash(kind, name)
+    for e in names.entries.get(h[: names.prefix_hex]) or []:
+        if h.startswith(e["h"]):
+            return name if e["nameable"] else PUBLIC
+    return CUSTOM
+
+
+def parse_names(raw: Any, asked: list[str]) -> Names | None:
+    """A valid answer, keeping only the prefixes asked; None when it is not one."""
+    r = _obj(raw)
+    px = r.get("prefix_hex")
+    if r.get("format") != NAMES_FORMAT or not isinstance(px, int) or not 1 <= px <= 16:
+        return None
+    got = _obj(r.get("entries"))
+    entries: dict[str, list[Rec]] = {}
+    for p in asked:
+        if len(p) != px:
+            continue
+        rows = got.get(p)
+        entries[p] = [
+            {"h": e["h"], "nameable": e["nameable"]}
+            for e in (rows if isinstance(rows, list) else [])
+            if isinstance(e, dict)
+            and isinstance(e.get("h"), str)
+            and _HEX16.fullmatch(e["h"])
+            and isinstance(e.get("nameable"), bool)
+        ]
+    return Names(px, entries)
+
+
+def _named(names: Any, kind: str, answers: Names) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for raw in names if isinstance(names, list) else []:
+        _add(out, name_of(kind, raw, answers))
+    return out
+
+
+def _counted(names: Any) -> dict[str, int]:
     out: dict[str, int] = {}
     for raw in names if isinstance(names, list) else []:
         name = raw.strip().lower() if isinstance(raw, str) else ""
-        if known is not None:
-            _add(out, name if name and name in known else "custom")
-        else:
-            _add(out, name if _WORD.fullmatch(name) else "other")
+        _add(out, name if _WORD.fullmatch(name) else "other")
     return out
 
 
@@ -529,7 +597,7 @@ def _platforms(names: Any) -> list[str]:
     return sorted(out)
 
 
-def profile_of(inv: Rec, catalog: Catalog, ident: Ident) -> Rec:
+def profile_of(inv: Rec, names: Names, ident: Ident) -> Rec:
     os_name = inv.get("os") if inv.get("os") in ("linux", "darwin", "win32", "freebsd") else "other"
     hv = inv.get("host_version")
     trusted = _obj(inv.get("trusted"))
@@ -543,14 +611,14 @@ def profile_of(inv: Rec, catalog: Catalog, ident: Ident) -> Rec:
         "chat_platforms": _platforms(inv.get("chat_platforms")),
         "attended_platforms": _platforms(inv.get("attended_platforms")),
         "cron_jobs": max(0, math.floor(_num(inv.get("cron_jobs")) or 0)),
-        "grants": _counted(inv.get("grants"), None),
-        "bindings": _counted(inv.get("bindings"), None),
+        "grants": _counted(inv.get("grants")),
+        "bindings": _counted(inv.get("bindings")),
         "trusted": {
             "chats": _int(max(0, _num(trusted.get("chats")) or 0)),
             "users": _int(max(0, _num(trusted.get("users")) or 0)),
         },
-        "mcp_servers": _counted(inv.get("mcp_servers"), catalog.mcp_servers),
-        "skills": _counted(inv.get("skills"), catalog.skills),
+        "mcp_servers": _named(inv.get("mcp_servers"), "mcp_server", names),
+        "skills": _named(inv.get("skills"), "skill", names),
     }
 
 
@@ -598,8 +666,7 @@ class Feedback:
         token: Callable[[], str],
         inventory: Callable[[], Rec],
         notice_target_set: Callable[[], bool | None],
-        catalog_file: Path,
-        post: Callable[[str, bytes, dict[str, str]], int] | None = None,
+        post: Callable[[str, bytes, dict[str, str]], Any] | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.dir = Path(state_dir) / "feedback"
@@ -609,7 +676,6 @@ class Feedback:
         self._token = token
         self._inventory = inventory
         self._notice_target_set = notice_target_set
-        self._catalog_file = Path(catalog_file)
         self._post = post or _http_post
         self._now = now
         self._uploading = threading.Lock()
@@ -621,6 +687,10 @@ class Feedback:
     @property
     def _outbox_file(self) -> Path:
         return self.dir / "outbox.json"
+
+    @property
+    def _names_file(self) -> Path:
+        return self.dir / "names.json"
 
     def _read(self, path: Path) -> Rec:
         try:
@@ -709,18 +779,79 @@ class Feedback:
         last = _parse_time(inst.get("last_profile"))
         return last is None or now - last >= PROFILE_EVERY or now < last
 
-    def _profile(self, inst: Rec) -> Rec:
-        return profile_of(self._inventory(), load_catalog(self._catalog_file), self._ident(inst))
+    def _profile(self, inst: Rec, now: datetime, ask: bool) -> Rec:
+        inv = self._inventory()
+        return profile_of(inv, self.names(inv, now, ask), self._ident(inst))
 
-    def pending(self, now: datetime | None = None) -> Rec | None:
-        """The body the next upload would send, without changing anything; None when there is nothing."""
+    def _names_cache(self, now: datetime) -> Rec:
+        raw = self._read(self._names_file)
+        px = raw.get("prefix_hex")
+        px = px if isinstance(px, int) and 1 <= px <= 16 else PREFIX_HEX
+        asked, entries = _obj(raw.get("asked")), _obj(raw.get("entries"))
+        keep = {}
+        for p, t in asked.items():
+            at = _parse_time(t)
+            if (
+                at is not None
+                and timedelta(0) <= now - at < NAMES_KEEP
+                and len(p) == px
+                and isinstance(entries.get(p), list)
+            ):
+                keep[p] = t
+        return {
+            "version": 1,
+            "prefix_hex": px,
+            "asked": keep,
+            "entries": {p: entries[p] for p in keep},
+        }
+
+    def names(self, inv: Rec, now: datetime | None = None, ask: bool = True) -> Names:
+        """The answers for the installed names: from the week's cache, asking the server for the prefixes it
+        lacks when `ask`. Every name without an answer counts as `(custom)`."""
+        now = now or self._now()
+        with file_lock(self._names_file):
+            cache = self._names_cache(now)
+            for _ in range(2):
+                missing = [
+                    p for p in name_prefixes(inv, cache["prefix_hex"]) if p not in cache["asked"]
+                ][:MAX_PREFIXES]
+                if not ask or not missing:
+                    break
+                answer = self._ask_names(missing)
+                if answer is None:
+                    break
+                if answer.prefix_hex != cache["prefix_hex"]:
+                    # The server uses another prefix length: forget the old answers and ask once more.
+                    cache = {
+                        "version": 1,
+                        "prefix_hex": answer.prefix_hex,
+                        "asked": {},
+                        "entries": {},
+                    }
+                    continue
+                for p in missing:
+                    cache["asked"][p] = _iso(now)
+                    cache["entries"][p] = answer.entries.get(p, [])
+                self._write(self._names_file, cache)
+                break
+        return Names(cache["prefix_hex"], cache["entries"])
+
+    def _ask_names(self, prefixes: list[str]) -> Names | None:
+        status, raw = self._request("names", {"format": NAMES_FORMAT, "prefixes": prefixes})
+        if not 200 <= status < 300:
+            return None
+        return parse_names(raw, prefixes)
+
+    def pending(self, now: datetime | None = None, ask: bool = False) -> Rec | None:
+        """The body the next upload would send, without changing anything; None when there is nothing. With
+        `ask`, a profile that is due looks up the names it lacks first."""
         now = now or self._now()
         inst = self.install()
         box = self.outbox()
         if not completed_days(box, now):
             return None
         ident = Ident(inst["install_id"] or "fi_" + "0" * 32, self._host, self._plugin_version)
-        profile = self._profile(inst) if self._profile_due(inst, now) else None
+        profile = self._profile(inst, now, ask) if self._profile_due(inst, now) else None
         return body(ident, box, now, self._notice_target_set(), profile)
 
     def show(self, now: datetime | None = None) -> str:
@@ -734,7 +865,7 @@ class Feedback:
             lines.append(
                 "Nothing is collected or sent. Turn it back on with /sentrook feedback on."
             )
-        nxt = self.pending(now)
+        nxt = self.pending(now, ask=not inst["off"])
         if nxt is None:
             lines.append("Nothing is waiting to be sent: today's counts go once the day is over.")
         else:
@@ -775,6 +906,7 @@ class Feedback:
             inst["install_id"] = None
             inst["last_profile"] = None
             self._outbox_file.unlink(missing_ok=True)
+            self._names_file.unlink(missing_ok=True)
             return iid, True, False
 
         old = self._change(fn)
@@ -791,19 +923,24 @@ class Feedback:
             "made at the next upload."
         )
 
-    def _send(self, path_part: str, payload: Rec) -> bool:
+    def _request(self, path_part: str, payload: Rec) -> tuple[int, Any]:
+        """(status, parsed body); (0, None) when nothing could be sent."""
         base = feedback_base(self._scan_url())
         if base is None:
-            return False
+            return 0, None
         try:
             headers = {
                 "content-type": "application/json",
                 "authorization": f"Bearer {self._token()}",
             }
-            status = self._post(f"{base}/{path_part}", canonical(payload).encode("utf-8"), headers)
+            got = self._post(f"{base}/{path_part}", canonical(payload).encode("utf-8"), headers)
         except Exception as exc:  # noqa: BLE001 - an upload failure is retried the next day
             logger.warning("feedback %s failed: %s", path_part, exc)
-            return False
+            return 0, None
+        return got if isinstance(got, tuple) else (got, None)
+
+    def _send(self, path_part: str, payload: Rec) -> bool:
+        status, _ = self._request(path_part, payload)
         return 200 <= status < 300
 
     def _send_forgets(self) -> int:
@@ -863,7 +1000,7 @@ class Feedback:
             box,
             now,
             self._notice_target_set(),
-            self._profile(inst) if with_profile else None,
+            self._profile(inst, now, True) if with_profile else None,
         )
         # A forget or off run from a command (another process, or another counter) since this upload began wins.
         current = self.install()
@@ -886,8 +1023,8 @@ class Feedback:
             self._send_forgets()
 
 
-def _http_post(url: str, data: bytes, headers: dict[str, str]) -> int:
+def _http_post(url: str, data: bytes, headers: dict[str, str]) -> tuple[int, Any]:
     from .auth import http_json
 
-    status, _, _ = http_json(url, data=data, headers=headers, timeout=UPLOAD_TIMEOUT_S)
-    return status
+    status, parsed, _ = http_json(url, data=data, headers=headers, timeout=UPLOAD_TIMEOUT_S)
+    return status, parsed

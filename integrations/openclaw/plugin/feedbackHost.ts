@@ -1,14 +1,14 @@
 /**
  * Feedback mode on OpenClaw: the counter for a plugin config (`feedback.ts`), and what the weekly install profile
  * reads from the host. Names read here (chat apps, MCP servers, skills) are filtered by `feedback.profileOf` before
- * anything is sent: only public catalog names and known chat platforms leave the machine.
+ * anything is sent: only known chat platforms, and MCP server and skill names the server says are public and widely
+ * used (asked by hash prefix, never by name), leave the machine.
  */
 
 import { readdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { pluginRoot } from "./agentSkills.ts";
 import { getScanAccessToken, resolveOidcCredentials } from "./auth.ts";
 import type { PluginConfig } from "./config.ts";
 import { listCronJobs } from "./cronDelivery.ts";
@@ -17,11 +17,6 @@ import * as grants from "./grants.ts";
 import { PLUGIN_VERSION } from "./planir.ts";
 import { Store } from "./store.ts";
 import * as trust from "./trust.ts";
-
-/** The bundled public catalog, at the plugin's root (beside `agent-rules.txt`); none: every name is `custom`. */
-export function catalogFile(root: string | null = pluginRoot()): string {
-  return root ? path.join(root, "feedback-catalog.json") : "";
-}
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && !Array.isArray(v);
 
@@ -102,7 +97,6 @@ export function feedbackFor(
         return null;
       }
     },
-    catalogFile: catalogFile(),
     fetchImpl,
     onError,
     command: (verb) => `/sentrook-feedback ${verb}`,

@@ -144,14 +144,6 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
     cliRest: true,
     run: (ctx, rest) => reportText(ctx, rest),
   },
-  feedback: {
-    command: "sentrook-feedback",
-    args: "[show|on|off|forget]",
-    description:
-      "Feedback mode (daily usage counts, no message or file content): show prints the next upload exactly, off " +
-      "stops collecting and sending, on starts again, forget deletes the local outbox and what our server holds",
-    run: (ctx, rest) => feedbackText(ctx, rest),
-  },
   grants: {
     command: "sentrook-grants",
     args: "",
@@ -337,6 +329,14 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
         hostVersion: ctx.hostVersion,
       });
     },
+  },
+  feedback: {
+    command: "sentrook-feedback",
+    args: "[show|on|off|forget]",
+    description:
+      "Feedback mode (daily usage counts, no message or file content): show prints the next upload exactly, off " +
+      "stops collecting and sending, on starts again, forget deletes the local outbox and what our server holds",
+    run: (ctx, rest) => feedbackText(ctx, rest),
   },
 };
 

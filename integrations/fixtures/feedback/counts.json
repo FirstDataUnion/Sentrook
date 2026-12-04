@@ -1,5 +1,5 @@
 {
- "about": "Feedback counts, the same on both plugins (docs/feedback.md). Replay `events` in order: each `record` is passed to the counter at `at` (as the traffic log would stamp it); an `error` is a plugin exception of that class. Then build the upload at `upload_at` with `ident`, `notice_target_set`, and the profile from `inventory` and `catalog`. Its canonical JSON must equal canonical(`expected`), and none of `absent` may appear in it (case-insensitive).",
+ "about": "Feedback counts, the same on both plugins (docs/feedback.md). Replay `events` in order: each `record` is passed to the counter at `at` (as the traffic log would stamp it); an `error` is a plugin exception of that class. Then build the upload at `upload_at` with `ident`, `notice_target_set`, and the profile from `inventory` and the server's `names` answer (the prefixes asked must equal `names_request`; `name_hashes` checks the hash). Its canonical JSON must equal canonical(`expected`), and none of `absent` may appear in it (case-insensitive).",
  "ident": {
   "install_id": "fi_00000000000000000000000000000001",
   "host": "test",
@@ -877,20 +877,12 @@
   },
   "mcp_servers": [
    "github",
-   "FEEDBACK-MARKER-mcp"
+   "FEEDBACK-MARKER-mcp",
+   "feedback-marker-rare"
   ],
   "skills": [
    "weather",
    "feedback-marker-skill"
-  ]
- },
- "catalog": {
-  "mcp_servers": [
-   "github",
-   "slack"
-  ],
-  "skills": [
-   "weather"
   ]
  },
  "absent": [
@@ -1130,14 +1122,15 @@
    "host": "test",
    "host_version": "2026.11.2",
    "mcp_servers": {
-    "custom": 1,
+    "(custom)": 1,
+    "(public)": 1,
     "github": 1
    },
    "mode": "enforce",
    "os": "linux",
    "plugin_version": "0.0.0-test",
    "skills": {
-    "custom": 1,
+    "(custom)": 1,
     "weather": 1
    },
    "traffic_log": true,
@@ -1146,5 +1139,59 @@
     "users": 2
    }
   }
- }
+ },
+ "names": {
+  "format": "sentrook-feedback-names/1",
+  "prefix_hex": 3,
+  "library": "lib-test",
+  "entries": {
+   "2cc": [
+    {
+     "h": "2cc3e8160039594a",
+     "nameable": true
+    }
+   ],
+   "45d": [
+    {
+     "h": "45d78112ca1bbdca",
+     "nameable": true
+    },
+    {
+     "h": "45de1ca3d5ce90e2",
+     "nameable": true
+    }
+   ],
+   "eb9": [
+    {
+     "h": "eb9e4b35e969ae79",
+     "nameable": true
+    }
+   ],
+   "f3b": [
+    {
+     "h": "f3b59fc410b8c241",
+     "nameable": false
+    }
+   ]
+  }
+ },
+ "names_request": [
+  "2cc",
+  "45d",
+  "64d",
+  "eb9",
+  "f3b"
+ ],
+ "name_hashes": [
+  {
+   "kind": "mcp_server",
+   "name": "github",
+   "h": "45de1ca3d5ce90e26b5752ab18578d2edef3bee86a80d0885c665eef2d9177bb"
+  },
+  {
+   "kind": "skill",
+   "name": "weather",
+   "h": "eb9e4b35e969ae799b697f9705cf90fb71729d5ebb678d77511bdb29d143ada1"
+  }
+ ]
 }

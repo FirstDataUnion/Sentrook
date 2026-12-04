@@ -1,6 +1,7 @@
 """Feedback mode on Hermes: the counter for a plugin config (`feedback.py`), and what the weekly install profile
 reads from the host. Names read here (chat platforms, MCP servers, skills) are filtered by `feedback.profile_of`
-before anything is sent: only public catalog names and known chat platforms leave the machine."""
+before anything is sent: only known chat platforms, and MCP server and skill names the server says are public and
+widely used (asked by hash prefix, never by name), leave the machine."""
 
 from __future__ import annotations
 
@@ -18,9 +19,6 @@ from .feedback import Feedback
 from .planir import PLUGIN_VERSION, hermes_version
 
 logger = logging.getLogger(__name__)
-
-#: The bundled public catalog, beside this file; packaged with the plugin.
-CATALOG_FILE = Path(__file__).resolve().parent / "feedback-catalog.json"
 
 
 def _skill_names(home: Path) -> list[str]:
@@ -115,5 +113,4 @@ def feedback_for(
         token=token,
         inventory=inv,
         notice_target_set=notice_target_set,
-        catalog_file=CATALOG_FILE,
     )

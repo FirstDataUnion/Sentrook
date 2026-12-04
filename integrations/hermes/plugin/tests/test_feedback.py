@@ -9,7 +9,7 @@ from plugin.traffic import TrafficLog
 
 ROOT = Path(__file__).resolve().parents[3]
 GOLDEN = json.loads((ROOT / "fixtures" / "feedback" / "counts.json").read_text())
-PLUGIN_CATALOG = Path(__file__).resolve().parents[1] / "feedback-catalog.json"
+NAMES = fb.parse_names(GOLDEN["names"], GOLDEN["names_request"])
 
 
 def at(s: str) -> datetime:
@@ -28,11 +28,8 @@ def replay(events: list) -> dict:
 
 def golden_body() -> dict:
     box = replay(GOLDEN["events"])
-    catalog = fb.Catalog(
-        frozenset(GOLDEN["catalog"]["mcp_servers"]), frozenset(GOLDEN["catalog"]["skills"])
-    )
     ident = fb.Ident(**GOLDEN["ident"])
-    profile = fb.profile_of(GOLDEN["inventory"], catalog, ident)
+    profile = fb.profile_of(GOLDEN["inventory"], NAMES, ident)
     return fb.body(ident, box, at(GOLDEN["upload_at"]), GOLDEN["notice_target_set"], profile)
 
 
@@ -114,12 +111,24 @@ class Clock:
         return self.now
 
 
-def make(tmp_path, status=lambda url: 204):
-    calls: list[dict] = []
+class Calls(list):
+    """The counts and forget requests; name lookups go to `names`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.names: list[dict] = []
+
+
+def make(tmp_path, status=lambda url: 204, names=lambda body: GOLDEN["names"]):
+    calls = Calls()
     clock = Clock()
 
-    def post(url: str, data: bytes, headers: dict) -> int:
-        calls.append({"url": url, "body": json.loads(data), "auth": headers.get("authorization")})
+    def post(url: str, data: bytes, headers: dict):
+        call = {"url": url, "body": json.loads(data), "auth": headers.get("authorization")}
+        (calls.names if url.endswith("/names") else calls).append(call)
+        if url.endswith("/names"):
+            answer = names(json.loads(data))
+            return (200, answer) if answer is not None else (503, None)
         return status(url)
 
     f = fb.Feedback(
@@ -130,7 +139,6 @@ def make(tmp_path, status=lambda url: 204):
         token=lambda: "tok",
         inventory=lambda: GOLDEN["inventory"],
         notice_target_set=lambda: True,
-        catalog_file=PLUGIN_CATALOG,
         post=post,
         now=clock,
     )
@@ -243,18 +251,6 @@ def test_the_traffic_log_shows_every_record_to_the_counter_even_when_off(tmp_pat
     assert not (tmp_path / "traffic.jsonl").exists()
 
 
-def test_the_bundled_catalog_loads_and_an_unlisted_name_is_custom():
-    catalog = fb.load_catalog(PLUGIN_CATALOG)
-    assert catalog.mcp_servers
-    inv = {**GOLDEN["inventory"], "mcp_servers": ["zz-invented-private-server-7f3a"], "skills": []}
-    p = fb.profile_of(inv, catalog, fb.Ident(**GOLDEN["ident"]))
-    assert p["mcp_servers"] == {"custom": 1}
-
-
-def test_the_bundled_catalog_is_the_shared_one():
-    assert PLUGIN_CATALOG.read_bytes() == (ROOT / "feedback-catalog.json").read_bytes()
-
-
 # ---- in the plugin ----------------------------------------------------------------------------------
 
 
@@ -321,10 +317,9 @@ def test_the_inventory_reads_skills_cron_jobs_and_mcp_servers_from_the_hermes_ho
     assert inv["skills"] == ["my-private-notes", "weather"]
     assert inv["cron_jobs"] == 1
     assert inv["mcp_servers"] == ["acme-internal", "github"]
-    catalog = fb.Catalog(frozenset({"github"}), frozenset({"weather"}))
-    p = fb.profile_of(inv, catalog, fb.Ident(**GOLDEN["ident"]))
-    assert p["mcp_servers"] == {"custom": 1, "github": 1}
-    assert p["skills"] == {"custom": 1, "weather": 1}
+    p = fb.profile_of(inv, NAMES, fb.Ident(**GOLDEN["ident"]))
+    assert p["mcp_servers"] == {"(custom)": 1, "github": 1}
+    assert p["skills"] == {"(custom)": 1, "weather": 1}
     assert "my-private-notes" not in fb.canonical(p) and "acme-internal" not in fb.canonical(p)
 
 
@@ -352,6 +347,8 @@ def test_must_fire_a_forget_run_while_counts_are_on_the_way_deletes_them_again(t
     other: list = []
 
     def post(url: str, data: bytes, headers: dict) -> int:
+        if url.endswith("/names"):
+            return 503
         calls.append({"url": url, "body": json.loads(data)})
         # The owner's forget, from another counter (a command), lands while the counts POST is in flight.
         if url.endswith("/counts") and other:
@@ -366,7 +363,6 @@ def test_must_fire_a_forget_run_while_counts_are_on_the_way_deletes_them_again(t
         token=lambda: "tok",
         inventory=lambda: GOLDEN["inventory"],
         notice_target_set=lambda: True,
-        catalog_file=PLUGIN_CATALOG,
         post=post,
         now=clock,
     )
@@ -400,3 +396,82 @@ def test_a_subagent_review_that_became_a_hold_is_counted_by_the_holds_answer():
     )
     rows = [json.loads(k) for k in box["days"]["2026-12-01"]["answers"]]
     assert [(r["answer"], r["tta"]) for r in rows] == [("once", "<1h")]
+
+
+# ---- name lookup ------------------------------------------------------------------------------------
+
+
+def test_the_name_hash_is_the_shared_one():
+    for v in GOLDEN["name_hashes"]:
+        assert fb.name_hash(v["kind"], v["name"]) == v["h"]
+
+
+def test_must_stay_silent_the_lookup_sends_hash_prefixes_only(tmp_path):
+    f, calls, clock = make(tmp_path)
+    f.observe(SCAN)
+    clock.now = at("2026-12-02T08:00:00Z")
+    f.upload()
+    asked = calls.names
+    assert len(asked) == 1
+    assert asked[0]["body"] == {
+        "format": fb.NAMES_FORMAT,
+        "prefixes": GOLDEN["names_request"],
+    }
+    assert asked[0]["auth"] == "Bearer tok"
+    sent = fb.canonical([c["body"] for c in calls]).lower()
+    for s in ("feedback-marker", "github", "weather"):
+        assert s not in json.dumps(asked[0]["body"]).lower()
+    assert "feedback-marker" not in sent
+    profile = next(c for c in calls if c["url"].endswith("/counts"))["body"]["profile"]
+    assert profile["mcp_servers"] == GOLDEN["expected"]["profile"]["mcp_servers"]
+    assert profile["skills"] == GOLDEN["expected"]["profile"]["skills"]
+
+
+def test_answers_are_kept_a_week_then_asked_again(tmp_path):
+    f, calls, clock = make(tmp_path)
+    inv = GOLDEN["inventory"]
+    f.names(inv, at("2026-12-01T09:00:00Z"))
+    f.names(inv, at("2026-12-07T09:00:00Z"))
+    assert len(calls.names) == 1
+    f.names(inv, at("2026-12-08T10:00:00Z"))
+    assert len(calls.names) == 2
+
+
+def test_must_fire_a_failed_lookup_counts_every_name_as_custom(tmp_path):
+    f, _calls, _clock = make(tmp_path, names=lambda body: None)
+    p = fb.profile_of(
+        GOLDEN["inventory"], f.names(GOLDEN["inventory"]), fb.Ident(**GOLDEN["ident"])
+    )
+    assert p["mcp_servers"] == {"(custom)": 3}
+    assert p["skills"] == {"(custom)": 2}
+
+
+def test_another_prefix_length_is_asked_once_more_with_the_servers_length(tmp_path):
+    seen = []
+
+    def names(body):
+        seen.append(body["prefixes"])
+        if len(body["prefixes"][0]) != 4:
+            return {"format": fb.NAMES_FORMAT, "prefix_hex": 4, "entries": {}}
+        gh = fb.name_hash("mcp_server", "github")
+        return {
+            "format": fb.NAMES_FORMAT,
+            "prefix_hex": 4,
+            "entries": {gh[:4]: [{"h": gh[:16], "nameable": True}]},
+        }
+
+    f, _calls, _clock = make(tmp_path, names=names)
+    answer = f.names(GOLDEN["inventory"])
+    assert [len(p[0]) for p in seen] == [3, 4]
+    assert fb.name_of("mcp_server", "GitHub", answer) == "github"
+    assert fb.name_of("skill", "weather", answer) == "(custom)"
+
+
+def test_must_stay_silent_no_lookup_with_feedback_off(tmp_path):
+    f, calls, clock = make(tmp_path)
+    f.set_off(True)
+    f.observe(SCAN)
+    clock.now = at("2026-12-02T08:00:00Z")
+    f.show()
+    f.upload()
+    assert calls == [] and calls.names == []
