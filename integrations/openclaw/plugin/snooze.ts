@@ -48,6 +48,7 @@ import type { Cmd, Entry } from "./grants.ts";
 /** What an entry is keyed on. */
 export { sessionRef } from "./planir.ts";
 import { LockTimeoutError, readTime, type SnoozeFile, Store, withFileLock } from "./store.ts";
+import * as setupWindow from "./setupWindow.ts";
 
 const MINUTE = 60_000;
 const DEFAULT_MS = 3600_000;
@@ -403,6 +404,8 @@ function change(
     data.snoozes = kept.filter((e) => !ended.includes(e));
     beforeWrite();
     store.saveSnooze(data);
+    // the setup window ended because the owner said so: no end line later
+    if (ended.some((e) => e.scope === "setup")) setupWindow.markOff(stateDir, now);
     return { reply: offReply(ended), change: { op: "off", entries: ended } };
   }
   const entry: Entry = { scope: parsed.all ? "all" : "session" };

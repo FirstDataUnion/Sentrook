@@ -1,3 +1,4 @@
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -9,6 +10,7 @@ import { afterEach, beforeEach, test } from "node:test";
 
 import { clearScanTokenCache } from "./auth.ts";
 import { helpText } from "./commands.ts";
+import { scanModel } from "./dashboard.ts";
 import { actionOf, recentScans, reviewOf } from "./history.ts";
 import plugin from "./index.ts";
 import { refusal } from "./owner.ts";
@@ -905,16 +907,20 @@ test("a snooze off whose file stays locked says so and changes nothing", () => {
 
 // ---- the setup window (setupWindow.ts) ------------------------------------------------------------------------------
 
+const scanFlags = (rec: any): string[] => scanModel(rec, null).flags;
 const windowFile = () => path.join(stateDir, setupWindow.FILE);
 const marker = () => JSON.parse(readFileSync(windowFile(), "utf8"));
 /** The owner's direct chat on Telegram, as OpenClaw names it to the agent run and to a message it sends there. */
 const OWNER_DM = { sessionKey: "agent:main:telegram:direct:424242", channelId: "telegram", senderId: "424242" };
 const OWNER_ROOM = { sessionKey: "agent:main:telegram:group:-100777", channelId: "telegram", senderId: "424242" };
 
-/** The owner's turn in `chat`, then the agent's reply there: the text the chat would show. */
-async function replyTo(r: Registered, chat: Record<string, string>, text = "Done.", to?: Record<string, string>) {
+/** The owner's turn in `chat`, as OpenClaw starts the agent run for it. */
+async function ownerTurn(r: Registered, chat: Record<string, string>) {
   await r.fire("before_agent_run", { runId: "r-turn", senderIsOwner: true, prompt: "hi" }, { ...chat, runId: "r-turn", trigger: "user" });
-  const target = to ?? chat;
+}
+
+/** The agent's reply to `target`: the text the chat would show. */
+async function send(r: Registered, target: Record<string, string>, text = "Done.") {
   const conv = (target.sessionKey.split(":").pop() ?? "").replace(/^/, `${target.channelId}:`);
   const out = await r.fire(
     "message_sending",
@@ -922,6 +928,12 @@ async function replyTo(r: Registered, chat: Record<string, string>, text = "Done
     { channelId: target.channelId, conversationId: conv, sessionKey: target.sessionKey },
   );
   return out?.content ?? text;
+}
+
+/** The owner's turn in `chat`, then the agent's reply there (or to `to`): the text the chat would show. */
+async function replyTo(r: Registered, chat: Record<string, string>, text = "Done.", to?: Record<string, string>) {
+  await ownerTurn(r, chat);
+  return send(r, to ?? chat, text);
 }
 
 /** Moves the window's end (its snooze entry and the marker) to `minutes` from now. */
@@ -1007,8 +1019,33 @@ test("setup window: an install that has scanned before (an upgrade) gets none", 
   const { out } = await r.scan("REVIEW tidy");
   assert.ok(out?.requireApproval);
   assert.equal(marker().started_at, undefined);
-  assert.equal(marker().skipped, "scanned_before");
+  assert.equal(marker().skipped, "used_before");
   assert.equal(existsSync(file), false);
+});
+
+test("setup window: other signs of earlier use also make it an upgrade, after the sessions are pruned", () => {
+  const signs: Array<[string, string, string]> = [
+    ["grants", "grants.json", JSON.stringify({ version: 1, grants: [{ kind: "destination", pattern: "api.example.com" }], bindings: [] })],
+    ["a binding", "grants.json", JSON.stringify({ version: 1, grants: [], bindings: [{ channel: "telegram" }] })],
+    ["an Always answer", "always-allows.json", JSON.stringify({ version: 1, allows: [{ tool: "x" }] })],
+    ["the setup screen applied", "setup.json", JSON.stringify({ version: 1, applied_at: "2026-10-01T00:00:00Z" })],
+    ["a notice target", "notify.json", JSON.stringify({ version: 1, target: { channel: "telegram", to: "424242" } })],
+    ["a scored scan in the traffic log", "traffic.jsonl", '{"kind": "command"}\n{"kind": "scan", "request_id": "x", "response": {"risk": 5}}\n'],
+    ["an unreadable grants file", "grants.json", "{not json"],
+  ];
+  for (const [what, name, body] of signs) {
+    const dir = mkdtempSync(path.join(tmpdir(), "sentrook-window-upgrade-"));
+    writeFileSync(path.join(dir, name), body);
+    assert.equal(setupWindow.begin(dir, NOW, { trafficLog: path.join(dir, "traffic.jsonl") }), null, what);
+    assert.equal(setupWindow.load(dir)?.skipped, "used_before", what);
+  }
+  // what a new install may already have: empty files, and only commands in the traffic log
+  const dir = mkdtempSync(path.join(tmpdir(), "sentrook-window-new-"));
+  writeFileSync(path.join(dir, "grants.json"), JSON.stringify({ version: 1, grants: [], bindings: [] }));
+  writeFileSync(path.join(dir, "always-allows.json"), JSON.stringify({ version: 1, allows: [] }));
+  writeFileSync(path.join(dir, "notify.json"), JSON.stringify({ version: 1, target: null }));
+  writeFileSync(path.join(dir, "traffic.jsonl"), '{"kind": "command", "note": "kind: scan"}\n{"kind": "scan", "response": null, "failure": {"kind": "auth"}}\n');
+  assert.ok(setupWindow.begin(dir, NOW, { trafficLog: path.join(dir, "traffic.jsonl") }));
 });
 
 test("setup window: SENTROOK_SETUP_WINDOW=off starts none", async () => {
@@ -1073,14 +1110,121 @@ test("setup window: the start line goes on the owner's next reply in their direc
   assert.equal(marker().start_shown, true);
 });
 
-test("setup window: in a room the lines say only that Sentrook is connected, and that setup mode ended", async () => {
+test("setup window: in a room the lines say only that Sentrook is connected, and that setup mode ended; the detail still reaches the owner's direct chat", async () => {
   process.env.SENTROOK_SETUP_WINDOW = "on";
   const r = await registered();
   await r.scan("ls");
   assert.equal(await replyTo(r, OWNER_ROOM), "Done.\n\n🪶 Sentrook is connected.");
+  assert.equal(await replyTo(r, OWNER_ROOM), "Done.");
+  assert.match(await replyTo(r, OWNER_DM), /^Done\.\n\n🪶 Sentrook is connected\. Setup mode until \d\d:\d\d UTC: .+ End it now: \/sentrook-snooze off\.$/);
   windowEndsIn(0);
   assert.equal(await replyTo(r, OWNER_ROOM), "Done.\n\n🪶 Sentrook setup mode has ended.");
   assert.equal(await replyTo(r, OWNER_ROOM), "Done.");
+  assert.match(await replyTo(r, OWNER_DM), /^Done\.\n\n🪶 Setup mode ended: actions that need your approval ask you again\./);
+  assert.equal(await replyTo(r, OWNER_DM), "Done.");
+  // once the owner has the detail, a room hears nothing more
+  assert.equal(await replyTo(r, OWNER_ROOM), "Done.");
+});
+
+test("setup window: after the detailed line, a room gets no short one", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  await replyTo(r, OWNER_DM);
+  assert.equal(await replyTo(r, OWNER_ROOM), "Done.");
+});
+
+test("setup window: the window starts inside the owner's first turn, and the reply to that turn carries the start line", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  assert.equal(existsSync(windowFile()), false);
+  await ownerTurn(r, OWNER_DM);
+  await r.scan("ls");
+  assert.match(await send(r, OWNER_DM), /^Done\.\n\n🪶 Sentrook is connected\. Setup mode until /);
+  assert.equal(marker().start_shown, true);
+});
+
+test("setup window: an unreadable snooze file or a missing entry shows no line and marks nothing", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  const good = readFileSync(file, "utf8");
+  writeFileSync(file, "{not json");
+  assert.equal(await replyTo(r, OWNER_DM), "Done.");
+  writeFileSync(file, JSON.stringify({ version: 1, snoozes: [] }));
+  assert.equal(await replyTo(r, OWNER_DM), "Done.");
+  assert.deepEqual([marker().start_shown, marker().end_shown], [false, false]);
+  writeFileSync(file, good);
+  assert.match(await replyTo(r, OWNER_DM), /🪶 Sentrook is connected\. Setup mode until /);
+  // after its hour, with the entry gone for whatever reason, the end line still comes
+  windowEndsIn(0);
+  assert.match(await replyTo(r, OWNER_DM), /🪶 Setup mode ended: /);
+});
+
+test("setup window: not started (or used up) in observe mode; the first scan in a mode that can block starts it", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  process.env.SENTROOK_MODE = "observe";
+  const r = await registered();
+  await r.scan("REVIEW tidy");
+  await r.scan("ls");
+  assert.equal(setupWindow.until(existsSync(file) ? stored() : null, new Date()), null);
+  assert.equal(marker().started_at, undefined);
+  delete process.env.SENTROOK_MODE;
+  const { out, rec } = await r.scan("REVIEW tidy");
+  assert.equal(out, undefined);
+  assert.equal(rec.snooze_scope, "setup");
+  assert.ok(marker().started_at);
+});
+
+test("setup window: on a channel whose senders anyone can claim, the owner's review still asks", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  const { out, rec } = await r.scan("REVIEW tidy", "E1", "user", SENDERS.owner_email);
+  assert.ok(out?.requireApproval);
+  assert.equal(rec.snoozed, undefined);
+});
+
+test("setup window: an action the owner was asked about with the strong warning is not let through silently", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  put(entry(), entry("setup"));
+  override = { ...FLOOR_BLOCK, action_fingerprint: "fp-asked" };
+  const first = await r.scan("run it", "S1", "user", OWNER);
+  assert.ok(first.out?.requireApproval, "the owner's snooze asks about the block");
+  // the owner's snooze ends; only the setup window is on
+  put(entry("setup"));
+  override = { risk: 55, enforced: null, status: "ok", action_fingerprint: "fp-asked" };
+  const again = await r.scan("run it", "S1", "user", OWNER);
+  assert.ok(again.out?.requireApproval, "asks again");
+  assert.equal(again.rec.snoozed, undefined);
+});
+
+test("setup window: cron, subagent, heartbeat and webhook runs are never relaxed by it", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  for (const [sid, trigger] of [["C1", "cron"], ["SUB", "subagent"], ["H1", "heartbeat"], ["W1", "event"]] as const) {
+    // the owner's own requester, as OpenClaw may attach to a run it starts: the run is still not attended
+    const { out, rec } = await r.scan("REVIEW tidy", sid, trigger, { requester: { senderIsOwner: true, channel: "webchat" } });
+    assert.ok(out?.block || out?.requireApproval, trigger);
+    assert.equal(rec.snoozed, undefined, trigger);
+  }
+});
+
+test("setup window: history and the dashboard say setup mode, not snoozed", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  const { rec } = await r.scan("REVIEW tidy");
+  assert.equal(rec.snooze_scope, "setup");
+  const [scan, res] = recentScans(path.join(stateDir, "traffic.jsonl"), 1)[0]!;
+  assert.equal(actionOf(scan, res), "allowed (setup mode)");
+  assert.deepEqual(scanFlags(rec), ["setup_mode"]);
+  await run(r, "");
+  const own = (await r.scan("REVIEW again")).rec;
+  assert.deepEqual(scanFlags(own), ["snoozed"]);
 });
 
 test("setup window: at expiry the end line names what is still missing for the chat in use", async () => {
@@ -1110,7 +1254,8 @@ test("setup window: after the owner turns it off, no end line", async () => {
 test("setup window: complete reads the setup report's own checks", () => {
   const ok = { scan_ok: true, credentials_missing: [], mode: "enforce", notice: { target: "a direct message" }, approval_routes: [] };
   assert.equal(setupWindow.complete(ok), true);
-  assert.equal(setupWindow.complete({ ...ok, approval_routes: [{ ok: null }] }), true, "an app Sentrook cannot read holds nothing open");
+  assert.equal(setupWindow.complete({ ...ok, approval_routes: [{ ok: true }] }), true);
+  assert.equal(setupWindow.complete({ ...ok, approval_routes: [{ ok: null }] }), false, "an app Sentrook cannot check keeps the window to its hour");
   assert.equal(setupWindow.complete({ ...ok, approval_routes: [{ ok: false }] }), false);
   assert.equal(setupWindow.complete({ ...ok, approval_routes: null }), false);
   assert.equal(setupWindow.complete({ ...ok, notice: { target: null } }), false);

@@ -451,6 +451,11 @@ def _change(
             return "No snooze was on.", None
         data["snoozes"] = [e for e in kept if not any(e is x for x in ended)]
         store.save_snooze(data)
+        if any(e["scope"] == "setup" for e in ended):
+            # the setup window ended because the owner said so: no end line later
+            from . import setup_window  # it imports this module
+
+            setup_window.mark_off(state_dir, now)
         return _off_reply(ended), {"op": "off", "entries": ended}
     e: dict[str, Any] = {"scope": "all" if parsed["all"] else "session"}
     if not parsed["all"]:

@@ -1,4 +1,5 @@
 /** Whether approval cards reach the owner in each chat app OpenClaw has on (`approvalRoutes.ts`). */
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 

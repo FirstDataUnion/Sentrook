@@ -3,6 +3,7 @@
  * plugin's tests check too (`integrations/fixtures/setup-report`), and who may get it.
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

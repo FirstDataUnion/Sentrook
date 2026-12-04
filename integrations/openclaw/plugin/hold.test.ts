@@ -8,6 +8,7 @@
  * shared with the Hermes plugin's tests (`integrations/fixtures/hold`).
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

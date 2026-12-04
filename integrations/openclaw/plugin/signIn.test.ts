@@ -1,5 +1,6 @@
 // Fail closed, and say how to fix it: what the agent and the owner are told when Sentrook is not signed in.
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

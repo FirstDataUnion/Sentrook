@@ -6,6 +6,7 @@
  * The same cases as the Hermes plugin's `test_folders.py`, and the shared fixtures in `integrations/fixtures/folders`.
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";

@@ -7,6 +7,7 @@
  * `--owner-only` holds them for the owner instead. A trusted turn never sets a grant when its review is approved.
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

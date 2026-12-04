@@ -11,6 +11,7 @@
  * `openclaw` command is a stand-in script on the PATH that records its arguments and prints what OpenClaw prints.
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";

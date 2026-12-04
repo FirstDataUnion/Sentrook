@@ -6,6 +6,7 @@
  * the value. The shared goldens (`integrations/fixtures/owner-hint`) hold the digests and which handles go in which
  * case; the Hermes plugin checks the same files.
  */
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

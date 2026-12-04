@@ -831,23 +831,23 @@ const plugin = {
     // ---- the setup window's start and end lines (setupWindow.ts), added to the agent's reply to the owner ----------
     /** The owner's latest turns while a line may be due, newest last. */
     const ownerTurns: setupWindow.OwnerTurn[] = [];
-    /** A line is due: the window is on and its start was not shown, or it ended (not by the owner) unshown. */
-    const lineDue = (now: Date): boolean => {
-      const m = setupWindow.load(store.dir);
-      if (!m?.started_at) return false;
-      const phase = setupWindow.phase(m, store.loadSnooze(), now);
-      if (phase === "off" && !m.end_shown) {
-        // the owner ended it with snooze off and was told so there
-        setupWindow.markShown(store.dir, "start");
-        setupWindow.markShown(store.dir, "end");
-        return false;
-      }
-      return phase === "live" ? !m.start_shown : phase !== "none" && !m.end_shown;
-    };
+    /** When the owner's turn last checked whether setup is complete: at most every `SETUP_CHECK_MS`. */
+    let setupCheckedAt = 0;
+    const SETUP_CHECK_MS = 30_000;
+    /**
+     * On the owner's own turn (OpenClaw's owner flag, checked by the caller): end the window if setup is now complete,
+     * and keep the turn while a line may be due, or while a new install's window may still start inside this turn.
+     */
     const noteOwnerTurn = (ctx: any, runId: string | undefined): void => {
       const now = new Date();
-      if (setupWindow.until(store.loadSnooze(), now) !== null) checkSetupDone(now);
-      if (!lineDue(now)) return;
+      const m = setupWindow.load(store.dir);
+      const data = store.loadSnooze();
+      if (setupWindow.until(data, now) !== null && now.getTime() - setupCheckedAt >= SETUP_CHECK_MS) {
+        setupCheckedAt = now.getTime();
+        checkSetupDone(now);
+      }
+      const mayStart = (!m || m.waiting === "observe") && setupWindow.enabled(process.env);
+      if (!mayStart && !setupWindow.due(m, store.loadSnooze(), now)) return;
       const channel = ctx?.channelId ?? ctx?.messageProvider ?? null;
       const kind = chatKindOfTurn(ctx?.sessionKey, typeof channel === "string" ? channel : null, hostConfig());
       const room = groupChatOfKey(ctx?.sessionKey, hostConfig());
@@ -866,6 +866,13 @@ const plugin = {
         const now = new Date();
         const turn = [...ownerTurns].reverse().find((t) => setupWindow.answers(t, ctx, event, now.getTime()));
         if (!turn) return;
+        const m = setupWindow.load(store.dir);
+        const data = store.loadSnooze();
+        if (!setupWindow.due(m, data, now)) {
+          // nothing to tell yet; a window that may start later in the turn keeps it
+          if (m?.started_at || m?.skipped) ownerTurns.splice(ownerTurns.indexOf(turn), 1);
+          return;
+        }
         const routes = (() => {
           try {
             return approvalRoutes(hostConfig()) ?? [];
@@ -873,7 +880,7 @@ const plugin = {
             return [];
           }
         })();
-        const line = setupWindow.lineFor(setupWindow.load(store.dir), store.loadSnooze(), now, turn.direct, {
+        const line = setupWindow.lineFor(m, data, now, turn.direct, {
           route: routes.find((r) => r.app === turn.channel) ?? null,
           noticeMissing: !store.loadNotify(),
           cmd: CMD,
@@ -1355,7 +1362,12 @@ const plugin = {
         const resp = result.response;
         // A new install's first successful scan starts the setup window, once (setupWindow.ts).
         safely("setup window", () => {
-          if (setupWindow.enabled(env) && setupWindow.begin(cfg.stateDir, new Date())) api.logger.info(`${LOG} setup mode on for an hour`);
+          if (
+            setupWindow.enabled(env) &&
+            setupWindow.begin(cfg.stateDir, new Date(), { observe: cfg.mode === "observe", trafficLog: cfg.trafficLog.path })
+          ) {
+            api.logger.info(`${LOG} setup mode on for an hour`);
+          }
         });
         // An exec the scanner read as a save into the run's store is one of the run's saves: never asked about, and
         // held or blocked as a file save is (it carries no content a draft could keep).
@@ -1408,7 +1420,13 @@ const plugin = {
           snooze.applies(resp, cfg.blockAt) &&
           ((data, now) =>
             snooze.active(data, built.planir.session.session_ref, now) ||
-            (setupSnoozed = setupWindow.until(data, now) !== null))(store.loadSnooze(), new Date())
+            // the setup window (setupWindow.ts): not on a channel whose senders anyone can claim to be, not for a change
+            // to Sentrook itself, and never for an action the owner was already asked about with the strong warning
+            (setupSnoozed =
+              setupWindow.until(data, now) !== null &&
+              !snooze.SPOOFABLE_CHANNELS.has(String(rawChannel ?? "").trim().toLowerCase()) &&
+              !snooze.tampering(resp) &&
+              !snooze.askedBefore(sess, resp)))(store.loadSnooze(), new Date())
         ) {
           // The owner snoozed reviews for this session, or the setup window is on: scanned and logged, not asked.
           entry.decision = "allowed";

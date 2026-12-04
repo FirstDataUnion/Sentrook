@@ -529,37 +529,33 @@ def on_pre_llm_call(**kw: Any) -> None:
 
 #: The owner's latest turn per session while a line may be due: session id -> (their direct chat, platform, when).
 _owner_turns: dict[str, tuple[bool, str, datetime]] = {}
-
-
-def _line_due(cfg: PluginConfig, now: datetime) -> bool:
-    """A line is due: the window is on and its start was not shown, or it ended (not by the owner) unshown."""
-    m = setup_window.load(cfg.state_dir)
-    if not m or not m.get("started_at"):
-        return False
-    phase = setup_window.phase(m, _state(cfg)[0].load_snooze(), now)
-    if phase == "off" and not m.get("end_shown"):
-        # the owner ended it with snooze off and was told so there
-        setup_window.mark_shown(cfg.state_dir, "start")
-        setup_window.mark_shown(cfg.state_dir, "end")
-        return False
-    if phase == "live":
-        return not m.get("start_shown")
-    return phase != "none" and not m.get("end_shown")
+#: When the owner's turn last checked whether setup is complete: at most every `_SETUP_CHECK`.
+_setup_checked_at: datetime | None = None
+_SETUP_CHECK = timedelta(seconds=30)
 
 
 def _note_owner_turn(cfg: PluginConfig, env: dict[str, str], kw: dict[str, Any]) -> None:
-    """On the owner's own message: end the setup window if setup is now complete, and keep the turn while a line is
-    due, so the agent's reply to it carries the line (`on_transform_llm_output`)."""
+    """On the owner's own message: end the setup window if setup is now complete, and keep the turn while a line may
+    be due, or while a new install's window may still start inside this turn, so the agent's reply to it carries the
+    line (`on_transform_llm_output`). Anyone else's turn reads nothing of the window."""
+    global _setup_checked_at
     try:
-        now = datetime.now(UTC)
-        if setup_window.until(_state(cfg)[0].load_snooze(), now) is not None:
-            _check_setup_done(cfg, env, now)
-        if not _line_due(cfg, now):
-            return
         facts = session_facts()
         platform = resolve_platform(kw.get("platform"), facts, env)
         sender = sender_of(platform, facts, kw.get("sender_id"), env)
         if sender["relation"] != "owner":
+            return
+        now = datetime.now(UTC)
+        data = _state(cfg)[0].load_snooze()
+        if setup_window.until(data, now) is not None and (
+            _setup_checked_at is None or now - _setup_checked_at >= _SETUP_CHECK
+        ):
+            _setup_checked_at = now
+            _check_setup_done(cfg, env, now)
+            data = _state(cfg)[0].load_snooze()
+        m = setup_window.load(cfg.state_dir)
+        may_start = (m is None or m.get("waiting") == "observe") and setup_window.enabled(env)
+        if not may_start and not setup_window.due(m, data, now):
             return
         _owner_turns[_sid(kw)] = ("group_chat" not in sender["basis"], platform, now)
         while len(_owner_turns) > 50:
@@ -582,10 +578,14 @@ def on_transform_llm_output(
         if now - at > setup_window.TURN:
             return None
         cfg, _env = _load()
+        m = setup_window.load(cfg.state_dir)
+        data = _state(cfg)[0].load_snooze()
+        if not setup_window.due(m, data, now):
+            return None
         route = next((r for r in _approval_routes(cfg) or [] if r.get("app") == plat), None)
         line = setup_window.line_for(
-            setup_window.load(cfg.state_dir),
-            _state(cfg)[0].load_snooze(),
+            m,
+            data,
             now,
             direct,
             commands.CMD,
@@ -954,7 +954,12 @@ def _scan_one(
         resp = result.response
         # A new install's first successful scan starts the setup window, once (`setup_window`).
         try:
-            if setup_window.enabled(env) and setup_window.begin(cfg.state_dir, datetime.now(UTC)):
+            if setup_window.enabled(env) and setup_window.begin(
+                cfg.state_dir,
+                datetime.now(UTC),
+                observe=cfg.mode == "observe",
+                traffic_log=cfg.traffic_log_path,
+            ):
                 logger.info("sentrook setup mode on for an hour")
         except Exception as exc:  # noqa: BLE001 - the scan stands without it
             logger.warning("sentrook setup window not started: %s", exc)
@@ -1137,7 +1142,16 @@ def _scan_one(
             and (snoozes := store.load_snooze()) is not None
             and (
                 snooze.active(snoozes, planir["session"]["session_ref"], at := datetime.now(UTC))
-                or (setup_snoozed := setup_window.until(snoozes, at) is not None)
+                # the setup window (`setup_window`): not on a platform whose senders anyone can claim to be, not for a
+                # change to Sentrook itself, and never for an action the owner was already asked about with the
+                # strong warning
+                or (
+                    setup_snoozed := setup_window.until(snoozes, at) is not None
+                    and str(built["platform"] or "").strip().lower()
+                    not in snooze.SPOOFABLE_PLATFORMS
+                    and not snooze.tampering(resp)
+                    and not snooze.asked_before(sess, resp)
+                )
             )
         ):
             # The owner snoozed reviews for this session, or the setup window is on: scanned and logged, not asked.

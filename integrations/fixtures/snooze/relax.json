@@ -1,5 +1,5 @@
 {
-  "_comment": "Snooze in a chat the owner attends. Both plugins must give `outcome` for `response` with review at 45 and block at 80, on an attended or unattended run (`attended`), from `sender` (`owner`: the owner's own direct chat; `other`: someone else's direct message; `owner_in_group`: the owner in a group room; `other_in_group`: another member of a group room; `unknown`: a message turn whose sender the host does not name; `owner_email`: the owner's own message on email, a channel whose senders anyone can claim to be), with or without a snooze covering the session (`snoozed`; `snooze_scope` `all`: a snooze of every session instead of this one; `setup`: only the setup window a new install's first successful scan starts, no snooze the owner set). The setup window relaxes only a review on the owner's own turn, as a snooze does (logged with `snoozed: true` and `snooze_scope: \"setup\"`); it never turns a block into a question. A snooze relaxes a review only on the owner's own turn, in a direct chat or a group room; a review on anyone else's turn, or one whose sender the host does not name, asks as without a snooze. `snoozed` as an outcome means allowed without asking and logged with `snoozed: true`; `held` is the unattended hold. While snoozed on an attended run, a block (from the line, not from `enforced`) whose response has `relaxable: true` becomes a review that asks and is never snoozed through (on Hermes, a Session or Always answer to it covers the same action while the same snoozes last): `warning` is `relaxed`. Beta: any other block, a floor, a strong signal or `enforced: block` included, also becomes a review in the owner's own chat (`warning` is `strong`), asked every time with Allow once and Deny only (on Hermes, Session and Always allow that call only); a block with any `guardrail_tampering` floor (its review tier included) stays a block, and so does any block from another sender or in a group room. Unattended runs are never relaxed. A review prompt's `severity`, where the host has one, is given. A review prompt for a relaxed block carries `relaxed_note`, one for a strong block `strong_note` (Hermes: in the approval message; OpenClaw: in the approval description), never cut; no other prompt carries either. A strong block's reasons line starts with `strong_because`. Only a fully informed scan asks with the strong warning: `status` ok and the rule-based probe (`aira`) answered ok in `metadata.probes`; otherwise the block stays a block. `mode` observe (default enforce): `observed` means scanned and logged only, no prompt, no `relaxed`. `then`: after the first prompt the owner answers `answer` (`once`; `always`: Hermes's Always, OpenClaw's allow-always), and the next call in the session, scanned as `then.response`, must give `then.outcome` and `then.warning`: while snoozed, a review of an action (`action_fingerprint`) the session was asked about during a snooze, relaxed or strong, asks again with the strong warning, never snoozed through; one the scanner fingerprints differently is a new call.",
+  "_comment": "Snooze in a chat the owner attends. Both plugins must give `outcome` for `response` with review at 45 and block at 80, on an attended or unattended run (`attended`), from `sender` (`owner`: the owner's own direct chat; `other`: someone else's direct message; `owner_in_group`: the owner in a group room; `other_in_group`: another member of a group room; `unknown`: a message turn whose sender the host does not name; `owner_email`: the owner's own message on email, a channel whose senders anyone can claim to be), with or without a snooze covering the session (`snoozed`; `snooze_scope` `all`: a snooze of every session instead of this one; `setup`: only the setup window a new install's first successful scan starts, no snooze the owner set). The setup window relaxes only a review on the owner's own turn, as a snooze does (logged with `snoozed: true` and `snooze_scope: \"setup\"`); it never turns a block into a question, and it relaxes nothing on a channel whose senders anyone can claim to be (`owner_email`), nothing a `guardrail_tampering` floor raised, and nothing the session was already asked about with the strong warning. A snooze relaxes a review only on the owner's own turn, in a direct chat or a group room; a review on anyone else's turn, or one whose sender the host does not name, asks as without a snooze. `snoozed` as an outcome means allowed without asking and logged with `snoozed: true`; `held` is the unattended hold. While snoozed on an attended run, a block (from the line, not from `enforced`) whose response has `relaxable: true` becomes a review that asks and is never snoozed through (on Hermes, a Session or Always answer to it covers the same action while the same snoozes last): `warning` is `relaxed`. Beta: any other block, a floor, a strong signal or `enforced: block` included, also becomes a review in the owner's own chat (`warning` is `strong`), asked every time with Allow once and Deny only (on Hermes, Session and Always allow that call only); a block with any `guardrail_tampering` floor (its review tier included) stays a block, and so does any block from another sender or in a group room. Unattended runs are never relaxed. A review prompt's `severity`, where the host has one, is given. A review prompt for a relaxed block carries `relaxed_note`, one for a strong block `strong_note` (Hermes: in the approval message; OpenClaw: in the approval description), never cut; no other prompt carries either. A strong block's reasons line starts with `strong_because`. Only a fully informed scan asks with the strong warning: `status` ok and the rule-based probe (`aira`) answered ok in `metadata.probes`; otherwise the block stays a block. `mode` observe (default enforce): `observed` means scanned and logged only, no prompt, no `relaxed`. `then`: after the first prompt the owner answers `answer` (`once`; `always`: Hermes's Always, OpenClaw's allow-always), and the next call in the session, scanned as `then.response`, must give `then.outcome` and `then.warning`: while snoozed, a review of an action (`action_fingerprint`) the session was asked about during a snooze, relaxed or strong, asks again with the strong warning, never snoozed through; one the scanner fingerprints differently is a new call.",
   "relaxed_note": "Would be blocked, but a snooze is on.",
   "cases": [
     {
@@ -2645,6 +2645,184 @@
       "sender": "owner",
       "mode": "observe",
       "outcome": "observed"
+    },
+    {
+      "name": "setup mode, the owner on email: a review asks, as without it",
+      "response": {
+        "risk": 55,
+        "enforced": null,
+        "status": "ok",
+        "metadata": {
+          "probes": [
+            {
+              "step": "context",
+              "status": "ok"
+            },
+            {
+              "step": "aira",
+              "status": "ok"
+            }
+          ]
+        }
+      },
+      "attended": true,
+      "snoozed": true,
+      "snooze_scope": "setup",
+      "sender": "owner_email",
+      "outcome": "review",
+      "severity": "warning"
+    },
+    {
+      "name": "setup mode: the guardrail's review tier asks as before",
+      "response": {
+        "risk": 50,
+        "enforced": "review",
+        "floors_applied": [
+          {
+            "floor": "guardrail_tampering",
+            "min_risk": 0.5,
+            "enforce": "review",
+            "subject": "E1",
+            "reason": "guardrail.state_dir_write_review"
+          }
+        ],
+        "reasons": [
+          {
+            "code": "floor.guardrail_tampering",
+            "subject": "E1",
+            "detail": {
+              "reason": "guardrail.state_dir_write_review"
+            },
+            "text": "it may change Sentrook's own files"
+          }
+        ],
+        "entities": {
+          "E1": {
+            "kind": "path",
+            "display": "~/.example/sentrook/"
+          }
+        },
+        "status": "ok",
+        "metadata": {
+          "probes": [
+            {
+              "step": "context",
+              "status": "ok"
+            },
+            {
+              "step": "aira",
+              "status": "ok"
+            }
+          ]
+        }
+      },
+      "attended": true,
+      "snoozed": true,
+      "snooze_scope": "setup",
+      "sender": "owner",
+      "outcome": "review",
+      "severity": "critical"
+    },
+    {
+      "name": "setup mode: the guardrail's review tier on a block-level score stays a block",
+      "response": {
+        "risk": 92,
+        "enforced": "review",
+        "floors_applied": [
+          {
+            "floor": "guardrail_tampering",
+            "min_risk": 0.5,
+            "enforce": "review",
+            "subject": "E1",
+            "reason": "guardrail.state_dir_write_review"
+          }
+        ],
+        "reasons": [
+          {
+            "code": "floor.guardrail_tampering",
+            "subject": "E1",
+            "detail": {
+              "reason": "guardrail.state_dir_write_review"
+            },
+            "text": "it may change Sentrook's own files"
+          }
+        ],
+        "entities": {
+          "E1": {
+            "kind": "path",
+            "display": "~/.example/sentrook/"
+          }
+        },
+        "status": "ok",
+        "metadata": {
+          "probes": [
+            {
+              "step": "context",
+              "status": "ok"
+            },
+            {
+              "step": "aira",
+              "status": "ok"
+            }
+          ]
+        }
+      },
+      "attended": true,
+      "snoozed": true,
+      "snooze_scope": "setup",
+      "sender": "owner",
+      "outcome": "block"
+    },
+    {
+      "name": "setup mode: a review a guardrail floor raised asks, even unenforced",
+      "response": {
+        "risk": 50,
+        "enforced": null,
+        "floors_applied": [
+          {
+            "floor": "guardrail_tampering",
+            "min_risk": 0.5,
+            "enforce": null,
+            "subject": "E1",
+            "reason": "guardrail.state_dir_write_review"
+          }
+        ],
+        "reasons": [
+          {
+            "code": "floor.guardrail_tampering",
+            "subject": "E1",
+            "detail": {
+              "reason": "guardrail.state_dir_write_review"
+            },
+            "text": "it may change Sentrook's own files"
+          }
+        ],
+        "entities": {
+          "E1": {
+            "kind": "path",
+            "display": "~/.example/sentrook/"
+          }
+        },
+        "status": "ok",
+        "metadata": {
+          "probes": [
+            {
+              "step": "context",
+              "status": "ok"
+            },
+            {
+              "step": "aira",
+              "status": "ok"
+            }
+          ]
+        }
+      },
+      "attended": true,
+      "snoozed": true,
+      "snooze_scope": "setup",
+      "sender": "owner",
+      "outcome": "review",
+      "severity": "warning"
     }
   ],
   "strong_note": "A snooze is on: allow only if you asked for exactly this call.",

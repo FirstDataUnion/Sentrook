@@ -1,6 +1,7 @@
 // Consent: the text printed after sign-in, the identity service's withdrawal answer, and verify. The owner notice
 // end to end is in hold.test.ts. The texts are shared with the Hermes plugin's tests (integrations/fixtures/consent).
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";

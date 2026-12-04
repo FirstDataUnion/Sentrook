@@ -7,6 +7,7 @@
  * lines are shared with the Hermes plugin (`integrations/fixtures/scheduled-save`).
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";

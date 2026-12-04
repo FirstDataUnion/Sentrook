@@ -82,7 +82,7 @@
   "scripts": {
     "build": "esbuild index.ts --bundle --platform=node --format=esm --outfile=dist/index.js --legal-comments=none",
     "prepack": "npm run build",
-    "test": "SENTROOK_SETUP_WINDOW=off node --experimental-strip-types --expose-gc --test --test-timeout=120000 *.test.ts",
+    "test": "node --experimental-strip-types --expose-gc --test --test-timeout=120000 *.test.ts",
     "typecheck": "tsc --noEmit -p .",
     "pack:check": "npm run build && node --experimental-strip-types packCheck.ts",
     "preview:dashboard": "node --experimental-strip-types dashboardPreview.ts"

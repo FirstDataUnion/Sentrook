@@ -171,20 +171,25 @@ OpenClaw's own guide has the details: [Exec approvals](https://docs.openclaw.ai/
 
 ### Setup mode
 
-A new install starts in setup mode at its first successful scan, for one hour, so the setup conversation is not
-stopped by approval cards that cannot reach you yet. While it is on, a call on your own message that Sentrook would
-ask about is allowed and logged instead (`snoozed`, with `snooze_scope: "setup"` in the traffic log). Blocks still
-stop, and so do reviews the scanner enforces; calls on anyone else's message, cron jobs, subagents, webhooks and
-background saves are as without it. It works like a snooze on every session, so `/sentrook-snooze status` and
-`/sentrook status` show it and `/sentrook-snooze off` ends it at once.
+A new install starts in setup mode at its first successful scan in enforce mode, for one hour, so the setup
+conversation is not stopped by approval cards that cannot reach you yet. While it is on, a call on your own message
+that Sentrook would ask about is allowed and logged instead (`snoozed`, with `snooze_scope: "setup"` in the traffic
+log; `/sentrook-history` and the dashboard say "setup mode"). Blocks still stop, and so do reviews the scanner
+enforces, changes to Sentrook itself and actions you were already asked about with a snooze's warning; calls on anyone
+else's message or on email, SMS, IRC and ntfy (whose senders anyone can claim to be), cron jobs, subagents,
+heartbeats, webhooks and background saves are as without it. It works like a snooze on every session, so
+`/sentrook-snooze status` and `/sentrook status` show it and `/sentrook-snooze off` ends it at once.
 
 It ends early once setup is complete: signed in, not in observe mode, a [notice target](#commands) set, and approval
-cards reaching you in every chat app Sentrook can check. The first reply the agent gives you after it starts, and the
-first after it ends, carry one line from Sentrook: in your own direct message, how long it lasts and how to end it,
-then what is still missing for that chat app; in a room, only that Sentrook is connected or that setup mode ended.
+cards known to reach you in every chat app that is on. A chat app Sentrook cannot check keeps it to its hour. The
+agent's replies to you carry one line from Sentrook when it starts and when it ends: in your own direct message, how
+long it lasts and how to end it, then what is still missing for that chat app; in a room, only that Sentrook is
+connected or that setup mode ended, and the details follow in your direct message.
 
-It comes once per install: signing in again starts no second one, and an install that has scanned before (an
-update) gets none. Set `SENTROOK_SETUP_WINDOW=off` in the gateway's environment to start without it.
+It comes once per install: signing in again starts no second one, and an install that was used before (an update:
+earlier scans, grants, an Always answer, the setup screen applied or a notice target) gets none. In observe mode it
+waits for your first scan in enforce mode. Set `SENTROOK_SETUP_WINDOW=off` in the gateway's environment to start
+without it.
 
 In a chat app, OpenClaw marks a message as yours only when `commands.ownerAllowFrom` names your account on that app.
 OpenClaw fills it when you approve your first pairing in a direct message; if you talk to the agent only in a server

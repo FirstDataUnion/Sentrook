@@ -4,24 +4,28 @@
  * A new owner often goes from install straight to a chat app where approval cards are not set up yet, so every review
  * there waits for an answer nobody can give, and the setup conversation that would fix it is made of reviewed calls.
  * The window lets that conversation through without turning protection off:
- * - It starts on the first successful scan (`begin`), not at install: before sign-in nothing is scanned, so nothing
- *   would stop a block either. Once per install: `setup-window.json` in the state folder records it, so signing in
- *   again never starts another. An install that has scanned before (a session in the state folder holds a scored call)
- *   is an upgrade, not a new install: it gets no window.
+ * - It starts on the first successful scan in a mode that can block (`begin`), not at install: before sign-in nothing
+ *   is scanned, so nothing would stop a block either, and in observe mode nothing asks. Once per install:
+ *   `setup-window.json` in the state folder records it, so signing in again never starts another. An install that
+ *   shows earlier use when it first scans (`usedBefore`: a scored call in a session, a scan in the traffic log,
+ *   grants or bindings, an Always answer, the setup screen applied, a notice target) is an upgrade, not a new
+ *   install: it gets no window.
  * - It is a snooze entry with scope `setup` in `snooze.json`, covering every session for `WINDOW_MS`, so status, the
  *   setup report and `snooze off` see it. It relaxes only what a snooze relaxes on the owner's own message turn: a
  *   review the scanner did not enforce, under the block line, is allowed and logged (`snoozed: true`,
  *   `snooze_scope: "setup"`). It never turns a block into a question: blocks, floors, enforced reviews, anyone else's
- *   turn, unattended runs, sub-agents and background saves are as without it.
- * - It ends at its expiry, with `snooze off`, or as soon as setup is complete (`complete`, `end`).
+ *   turn, a channel whose senders anyone can claim to be, a `guardrail_tampering` floor, an action the session was
+ *   already asked about with the strong warning, unattended runs, sub-agents and background saves are as without it.
+ * - It ends at its expiry, with `snooze off` (`markOff`), or as soon as setup is complete (`complete`, `end`).
  *
- * The owner is told once when it starts and once when it ends, in a line added to the agent's next reply to them
- * (`lineFor`): in a direct chat with what it does and how to end it, or, at the end, what is still missing for the chat
- * they use; in a room only that Sentrook is connected or that setup mode ended. The Hermes plugin keeps the same file,
- * rule and text.
+ * The owner is told when it starts and when it ends, in a line added to the agent's next reply to them (`lineFor`):
+ * in their direct chat with what it does and how to end it, or, at the end, what is still missing for the chat they
+ * use, once each; in a room only that Sentrook is connected or that setup mode ended, once each and only until the
+ * detailed line was shown. A window whose state cannot be read (`unknown`) shows nothing and marks nothing. The Hermes
+ * plugin keeps the same file, rule and text.
  */
 
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, renameSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 
@@ -42,18 +46,24 @@ export function enabled(env: Record<string, string | undefined>): boolean {
 
 export interface Marker {
   version: number;
-  /** When the window started and when it expires (ISO); absent when the install had scanned before (`skipped`). */
+  /** When the window started and when it expires (ISO); absent when the install was used before (`skipped`). */
   started_at?: string;
   expires_at?: string;
   skipped?: string;
-  /** Set when setup was found complete. */
+  /** `observe`: a new install whose scans so far were in observe mode; the first scan that can block starts it. */
+  waiting?: string;
+  /** Set when it ended early: `complete` (setup was found complete) or `off` (the owner's `snooze off`). */
   ended_at?: string;
   end_reason?: string;
+  /** The detailed line was shown in the owner's direct chat (`start_shown`, `end_shown`), or the short one in a room. */
   start_shown?: boolean;
   end_shown?: boolean;
+  start_room_shown?: boolean;
+  end_room_shown?: boolean;
 }
 
-export type Phase = "none" | "live" | "complete" | "expired" | "off";
+export type Phase = "none" | "live" | "complete" | "expired" | "off" | "unknown";
+export type Which = "start" | "start_room" | "end" | "end_room";
 
 const iso = (d: Date) => `${d.toISOString().slice(0, 19)}Z`;
 export const clock = (d: Date) => `${d.toISOString().slice(11, 16)} UTC`;
@@ -86,21 +96,68 @@ function update(stateDir: string, fn: (m: Marker) => boolean): boolean {
   });
 }
 
-/** A session in the state folder holds a scored call: this install has scanned before. */
-export function scannedBefore(stateDir: string): boolean {
+/** How much of the traffic log `usedBefore` reads for a scan record. */
+const LOG_READ_BYTES = 4 * 1024 * 1024;
+
+/** A file's JSON: undefined when it is absent, null when it cannot be read. */
+function readJson(file: string): any {
+  if (!existsSync(file)) return undefined;
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+const listed = (v: unknown): boolean => Array.isArray(v) && v.length > 0;
+
+/**
+ * This install was used before this version first scanned: a session holds a scored call, the traffic log holds a
+ * scored scan, or the owner set grants or bindings, an Always answer, the setup screen or a notice target. Sessions are
+ * pruned after a week and the traffic log can be off, so each counts alone. A file that exists but cannot be read
+ * counts too: it was not this install's first scan that wrote it.
+ */
+export function usedBefore(stateDir: string, opts: { trafficLog?: string | null } = {}): boolean {
   const dir = path.join(stateDir, "sessions");
-  let names: string[];
+  let names: string[] = [];
   try {
     names = readdirSync(dir).filter((n) => n.endsWith(".json"));
   } catch {
-    return false;
+    // no sessions
   }
   for (const n of names) {
+    const s = readJson(path.join(dir, n));
+    if (Array.isArray(s?.history) && s.history.some((e: any) => typeof e?.risk === "number")) return true;
+  }
+  const grants = readJson(path.join(stateDir, "grants.json"));
+  if (grants === null || listed(grants?.grants) || listed(grants?.bindings)) return true;
+  const allows = readJson(path.join(stateDir, "always-allows.json"));
+  if (allows === null || listed(allows?.allows)) return true;
+  const kept = readJson(path.join(stateDir, "setup.json"));
+  if (kept && (kept.applied_at || kept.last_apply)) return true;
+  const notify = readJson(path.join(stateDir, "notify.json"));
+  if (notify?.target) return true;
+  if (opts.trafficLog && existsSync(opts.trafficLog)) {
     try {
-      const s = JSON.parse(readFileSync(path.join(dir, n), "utf8"));
-      if (Array.isArray(s?.history) && s.history.some((e: any) => typeof e?.risk === "number")) return true;
+      const fd = openSync(opts.trafficLog, "r");
+      try {
+        const buf = Buffer.alloc(LOG_READ_BYTES);
+        const n = readSync(fd, buf, 0, LOG_READ_BYTES, 0);
+        for (const line of buf.subarray(0, n).toString("utf8").split("\n")) {
+          if (!line.includes('"scan"')) continue;
+          try {
+            const rec = JSON.parse(line);
+            // a scored scan: a failed one (not signed in yet, the service down) is no sign of earlier use
+            if (rec?.kind === "scan" && typeof rec.response?.risk === "number") return true;
+          } catch {
+            // a torn line says nothing
+          }
+        }
+      } finally {
+        closeSync(fd);
+      }
     } catch {
-      // an unreadable session says nothing
+      // an unreadable log says nothing
     }
   }
   return false;
@@ -117,18 +174,41 @@ export function until(data: SnoozeFile | null, now: Date): Date | null {
   return out;
 }
 
+const started = (now: Date, ends: Date): Marker => ({
+  version: 1,
+  started_at: iso(now),
+  expires_at: iso(ends),
+  start_shown: false,
+  end_shown: false,
+  start_room_shown: false,
+  end_room_shown: false,
+});
+
 /**
  * On a successful scan: start the window if this install never had one. Returns its expiry when it started now.
- * The marker is created exclusively first, so of two processes scanning at once only one starts it.
+ * The first scan decides, once, whether this is a new install (`usedBefore`); in observe mode (`opts.observe`) a new
+ * install only waits for its first scan that can block. The marker is created exclusively, and a waiting one changed
+ * under its lock, so of two processes scanning at once only one starts it.
  */
-export function begin(stateDir: string, now: Date): Date | null {
+export function begin(stateDir: string, now: Date, opts: { observe?: boolean; trafficLog?: string | null } = {}): Date | null {
   const file = path.join(stateDir, FILE);
-  if (existsSync(file)) return null;
-  const earlier = scannedBefore(stateDir);
   const ends = new Date(now.getTime() + WINDOW_MS);
+  if (existsSync(file)) {
+    if (opts.observe || load(stateDir)?.waiting !== "observe") return null;
+    const claimed = update(stateDir, (m) => {
+      if (m.waiting !== "observe" || m.started_at) return false;
+      delete m.waiting;
+      Object.assign(m, started(now, ends));
+      return true;
+    });
+    return claimed ? addEntry(stateDir, now, ends) : null;
+  }
+  const earlier = usedBefore(stateDir, opts);
   const marker: Marker = earlier
-    ? { version: 1, skipped: "scanned_before" }
-    : { version: 1, started_at: iso(now), expires_at: iso(ends), start_shown: false, end_shown: false };
+    ? { version: 1, skipped: "used_before" }
+    : opts.observe
+      ? { version: 1, waiting: "observe" }
+      : started(now, ends);
   let fd: number;
   try {
     fd = openSync(file, "wx", 0o600);
@@ -140,7 +220,11 @@ export function begin(stateDir: string, now: Date): Date | null {
   } finally {
     closeSync(fd);
   }
-  if (earlier) return null;
+  return marker.started_at ? addEntry(stateDir, now, ends) : null;
+}
+
+/** The window's snooze entry, which is what relaxes the owner's reviews. */
+function addEntry(stateDir: string, now: Date, ends: Date): Date {
   const store = new Store(stateDir);
   withFileLock(path.join(stateDir, "snooze.json"), () => {
     const data = store.loadSnooze();
@@ -152,13 +236,18 @@ export function begin(stateDir: string, now: Date): Date | null {
   return ends;
 }
 
-/** Where the window stands: never started, on, or ended (setup complete, expired, or turned off with `snooze off`). */
+/**
+ * Where the window stands: never started, on, or ended (setup complete, turned off with `snooze off`, or expired).
+ * `unknown`: before its expiry the entry cannot be read or is gone with no reason recorded, so it does not relax
+ * anything, but nothing about it is told or marked either.
+ */
 export function phase(m: Marker | null, data: SnoozeFile | null, now: Date): Phase {
   if (!m || !m.started_at) return "none";
   if (m.end_reason === "complete") return "complete";
+  if (m.end_reason === "off") return "off";
   if (until(data, now)) return "live";
   const ends = readTime(m.expires_at);
-  return ends && now.getTime() < ends.getTime() ? "off" : "expired";
+  return ends && now.getTime() < ends.getTime() ? "unknown" : "expired";
 }
 
 /** The parts of the setup report that end the window once they all hold. */
@@ -171,8 +260,8 @@ export interface SetupState {
 }
 
 /**
- * Setup is complete: signed in with valid scan settings, not in observe mode, a notice target set, and no chat app
- * where approval cards cannot reach the owner (one where Sentrook cannot tell does not hold the window open).
+ * Setup is complete: signed in with valid scan settings, not in observe mode, a notice target set, and approval cards
+ * known to reach the owner in every chat app on (one Sentrook cannot check keeps the window to its hour).
  */
 export function complete(s: SetupState): boolean {
   return (
@@ -181,7 +270,7 @@ export function complete(s: SetupState): boolean {
     s.mode !== "observe" &&
     !!s.notice.target &&
     Array.isArray(s.approval_routes) &&
-    s.approval_routes.every((r) => r.ok !== false)
+    s.approval_routes.every((r) => r.ok === true)
   );
 }
 
@@ -205,14 +294,31 @@ export function end(stateDir: string, now: Date): boolean {
   return true;
 }
 
-/** Record that the start or end line was shown (or, for a window turned off by the owner, needs none). */
-export function markShown(stateDir: string, which: "start" | "end"): void {
+/** `snooze off` ended the window's entry: it ended because the owner said so, and they were told there. */
+export function markOff(stateDir: string, now: Date): void {
   update(stateDir, (m) => {
-    const key = which === "start" ? "start_shown" : "end_shown";
+    if (!m.started_at || m.end_reason) return false;
+    m.ended_at = iso(now);
+    m.end_reason = "off";
+    return true;
+  });
+}
+
+/** Record that a line was shown. */
+export function markShown(stateDir: string, which: Which): void {
+  update(stateDir, (m) => {
+    const key = `${which}_shown` as const;
     if (m[key]) return false;
     m[key] = true;
     return true;
   });
+}
+
+/** A line may be due in some chat: the window is on and its detailed start line was not shown, or it ended unshown. */
+export function due(m: Marker | null, data: SnoozeFile | null, now: Date): boolean {
+  const p = phase(m, data, now);
+  if (p === "live") return !m!.start_shown;
+  return (p === "complete" || p === "expired") && !m!.end_shown;
 }
 
 /** What the end line says is still missing for the chat in use. */
@@ -235,22 +341,21 @@ export function lineFor(
   now: Date,
   direct: boolean,
   gaps: Gaps,
-): { which: "start" | "end"; text: string } | null {
+): { which: Which; text: string } | null {
+  if (!m || !due(m, data, now)) return null;
   const p = phase(m, data, now);
-  if (p === "none" || !m) return null;
   if (p === "live") {
-    if (m.start_shown) return null;
+    if (!direct && m.start_room_shown) return null;
     const ends = until(data, now)!;
     return {
-      which: "start",
+      which: direct ? "start" : "start_room",
       text: direct
         ? `Sentrook is connected. Setup mode until ${clock(ends)}: actions you ask for that would need your ` +
           `approval are allowed and logged; blocks still stop. End it now: ${gaps.cmd("snooze")} off.`
         : "Sentrook is connected.",
     };
   }
-  if (m.end_shown || p === "off") return null;
-  if (!direct) return { which: "end", text: "Sentrook setup mode has ended." };
+  if (!direct) return m.end_room_shown ? null : { which: "end_room", text: "Sentrook setup mode has ended." };
   const parts = [
     p === "complete"
       ? "Setup mode ended: setup is complete, so actions that need your approval ask you again."

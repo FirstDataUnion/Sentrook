@@ -1078,6 +1078,9 @@ def win(scripted, monkeypatch):
     monkeypatch.setenv(setup_window.ENV, "on")
     # no chat app without approval prompts unless a test says so
     monkeypatch.setattr(plugin, "_approval_routes", lambda cfg: [])
+    # what one process remembers between turns starts empty in each test
+    monkeypatch.setattr(plugin, "_owner_turns", {})
+    monkeypatch.setattr(plugin, "_setup_checked_at", None)
     as_owner(scripted)
     scripted.state = scripted.dir / "sentrook"
     return scripted
@@ -1174,7 +1177,7 @@ def test_an_install_that_scanned_before_gets_no_setup_window(win, monkeypatch):
     monkeypatch.setenv(setup_window.ENV, "on")
     out, _rec = call(win, "REVIEW tidy")
     assert out["action"] == "approve"
-    assert marker(win) == {"version": 1, "skipped": "scanned_before"}
+    assert marker(win) == {"version": 1, "skipped": "used_before"}
     assert not win.file.exists()
 
 
@@ -1256,14 +1259,193 @@ def test_setup_window_start_line_on_the_owners_next_reply_once(win):
     assert marker(win)["start_shown"] is True
 
 
+def in_room(h):
+    h.facts.update({"chat_type": "group", "chat_id": "g1"})
+
+
 def test_setup_window_lines_in_a_room_say_only_that_sentrook_is_connected(win):
     turn(win)
     call(win, "ls")
-    win.facts.update({"chat_type": "group", "chat_id": "g1"})
+    in_room(win)
     assert reply_to(win, sid="R1") == "Done.\n\n🪶 Sentrook is connected."
+    assert reply_to(win, sid="R1") == "Done."
+    # the detail still reaches the owner's direct chat
+    as_owner(win)
+    win.facts.pop("chat_id", None)
+    assert reply_to(win).startswith("Done.\n\n🪶 Sentrook is connected. Setup mode until ")
     window_ends_in(win, 0)
+    in_room(win)
     assert reply_to(win, sid="R1") == "Done.\n\n🪶 Sentrook setup mode has ended."
     assert reply_to(win, sid="R1") == "Done."
+    as_owner(win)
+    win.facts.pop("chat_id", None)
+    assert reply_to(win).startswith(
+        "Done.\n\n🪶 Setup mode ended: actions that need your approval ask you again."
+    )
+    assert reply_to(win) == "Done."
+    # once the owner has the detail, a room hears nothing more
+    in_room(win)
+    assert reply_to(win, sid="R1") == "Done."
+
+
+def test_setup_window_after_the_detailed_line_a_room_gets_no_short_one(win):
+    turn(win)
+    call(win, "ls")
+    reply_to(win)
+    in_room(win)
+    assert reply_to(win, sid="R1") == "Done."
+
+
+def test_setup_window_starts_inside_the_owners_first_turn_and_that_reply_carries_the_line(win):
+    assert not (win.state / setup_window.FILE).exists()
+    turn(win)
+    call(win, "ls")
+    out = win.ctx.hooks["transform_llm_output"](
+        response_text="Done.", platform="telegram", session_id="S1"
+    )
+    assert out.startswith("Done.\n\n🪶 Sentrook is connected. Setup mode until ")
+    assert marker(win)["start_shown"] is True
+
+
+def test_setup_window_unreadable_or_missing_entry_shows_no_line_and_marks_nothing(win):
+    turn(win)
+    call(win, "ls")
+    good = win.file.read_text()
+    win.file.write_text("{not json")
+    assert reply_to(win) == "Done."
+    win.file.write_text(json.dumps({"version": 1, "snoozes": []}))
+    assert reply_to(win) == "Done."
+    assert (marker(win)["start_shown"], marker(win)["end_shown"]) == (False, False)
+    win.file.write_text(good)
+    assert "🪶 Sentrook is connected. Setup mode until " in reply_to(win)
+    # after its hour, with the entry gone for whatever reason, the end line still comes
+    window_ends_in(win, 0)
+    assert "🪶 Setup mode ended: " in reply_to(win)
+
+
+def test_setup_window_waits_for_a_mode_that_can_block(win, monkeypatch):
+    monkeypatch.setenv("SENTROOK_MODE", "observe")
+    turn(win)
+    call(win, "REVIEW tidy")
+    call(win, "ls")
+    assert "started_at" not in marker(win)
+    monkeypatch.delenv("SENTROOK_MODE")
+    out, rec = call(win, "REVIEW tidy")
+    assert out is None and rec["snooze_scope"] == "setup"
+    assert marker(win)["started_at"]
+
+
+def test_setup_window_other_signs_of_earlier_use_make_it_an_upgrade(tmp_path):
+    now = datetime.now(UTC)
+    signs = [
+        ("grants", "grants.json", json.dumps({"version": 1, "grants": [{"kind": "destination"}]})),
+        (
+            "a binding",
+            "grants.json",
+            json.dumps({"version": 1, "grants": [], "bindings": [{"channel": "x"}]}),
+        ),
+        (
+            "an Always answer",
+            "always-allows.json",
+            json.dumps({"version": 1, "allows": [{"tool": "x"}]}),
+        ),
+        (
+            "the setup screen applied",
+            "setup.json",
+            json.dumps({"version": 1, "applied_at": "2026-10-01T00:00:00Z"}),
+        ),
+        (
+            "a notice target",
+            "settings.json",
+            json.dumps({"version": 1, "notify": {"platform": "telegram", "chat_id": "1"}}),
+        ),
+        (
+            "a scored scan in the traffic log",
+            "traffic.jsonl",
+            '{"kind": "command"}\n{"kind": "scan", "response": {"risk": 5}}\n',
+        ),
+        ("an unreadable grants file", "grants.json", "{not json"),
+    ]
+    for i, (what, name, body) in enumerate(signs):
+        d = tmp_path / str(i)
+        d.mkdir()
+        (d / name).write_text(body)
+        assert setup_window.begin(d, now, traffic_log=d / "traffic.jsonl") is None, what
+        assert setup_window.load(d)["skipped"] == "used_before", what
+    # what a new install may already have: empty files, failed scans and commands in the traffic log
+    d = tmp_path / "new"
+    d.mkdir()
+    (d / "grants.json").write_text(json.dumps({"version": 1, "grants": [], "bindings": []}))
+    (d / "always-allows.json").write_text(json.dumps({"version": 1, "allows": []}))
+    (d / "settings.json").write_text(json.dumps({"version": 1, "attended": []}))
+    (d / "traffic.jsonl").write_text(
+        '{"kind": "command"}\n{"kind": "scan", "response": null, "failure": {"kind": "auth"}}\n'
+    )
+    assert setup_window.begin(d, now, traffic_log=d / "traffic.jsonl") is not None
+
+
+def test_setup_window_on_a_channel_anyone_can_claim_still_asks(win, monkeypatch):
+    turn(win)
+    call(win, "ls")
+    as_sender(win, monkeypatch, "owner_email")
+    turn(win, "E1", platform="email")
+    out, rec = call(win, "REVIEW tidy", "E1")
+    assert out["action"] == "approve" and "snoozed" not in rec
+
+
+def test_setup_window_never_lets_through_an_action_asked_about_with_the_strong_warning(win):
+    turn(win)
+    call(win, "ls")
+    put(win, entry(), entry("setup"))
+    win.reply = {**FLOOR_BLOCK, "action_fingerprint": "afp1:asked"}
+    first, _ = call(win, "run it")
+    assert first["action"] == "approve", "the owner's snooze asks about the block"
+    # the owner's snooze ends; only the setup window is on
+    put(win, entry("setup"))
+    win.reply = {"risk": 55, "enforced": None, "action_fingerprint": "afp1:asked"}
+    out, rec = call(win, "run it")
+    assert out["action"] == "approve" and "snoozed" not in rec
+
+
+@pytest.mark.parametrize(
+    ("sid", "platform"), [("cron-1", "cron"), ("hook-1", "webhook"), ("sub-1", "subagent")]
+)
+def test_setup_window_never_relaxes_cron_webhook_or_subagent_runs(win, sid, platform):
+    turn(win)
+    call(win, "ls")
+    turn(win, sid=sid, platform=platform)
+    out, rec = call(win, "REVIEW tidy", sid)
+    assert out is not None and "snoozed" not in rec
+
+
+def test_setup_window_history_and_dashboard_say_setup_mode(win):
+    from plugin import dashboard, history
+
+    turn(win)
+    call(win, "ls")
+    _out, rec = call(win, "REVIEW tidy")
+    assert rec["snooze_scope"] == "setup"
+    assert history.action_of(rec, None) == "allowed (setup mode)"
+    assert dashboard.scan_model(rec, None)["flags"] == ["setup_mode"]
+    slash(win, "snooze")
+    _out, own = call(win, "REVIEW again")
+    assert history.action_of(own, None) == "allowed (snoozed)"
+    assert dashboard.scan_model(own, None)["flags"] == ["snoozed"]
+
+
+def test_setup_window_a_turn_not_the_owners_reads_no_setup_state(win, monkeypatch):
+    turn(win)
+    call(win, "ls")
+    seen = []
+    real = plugin._report_state
+    monkeypatch.setattr(plugin, "_report_state", lambda *a, **kw: seen.append(1) or real(*a, **kw))
+    win.facts.update({"user_id": "someone"})
+    turn(win, "S2")
+    assert seen == []
+    as_owner(win)
+    turn(win)
+    turn(win)
+    assert seen == [1], "the owner's turn checks once, not on every call in a burst"
 
 
 def test_setup_window_end_line_names_what_is_missing(win):
@@ -1296,7 +1478,9 @@ def test_setup_window_complete_reads_the_reports_own_checks():
         "approval_routes": [],
     }
     assert setup_window.complete(ok)
-    assert setup_window.complete({**ok, "approval_routes": [{"ok": None}]})
+    assert setup_window.complete({**ok, "approval_routes": [{"ok": True}]})
+    # a chat app Sentrook cannot check keeps the window to its hour
+    assert not setup_window.complete({**ok, "approval_routes": [{"ok": None}]})
     assert not setup_window.complete({**ok, "approval_routes": [{"ok": False}]})
     assert not setup_window.complete({**ok, "approval_routes": None})
     assert not setup_window.complete({**ok, "notice": {"target": None}})

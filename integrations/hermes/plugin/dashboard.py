@@ -233,7 +233,12 @@ def scan_model(
         "action": action,
         "review": review_of(action, resolution, scan),
         "bucket": bucket_of(scan, action),
-        "flags": [f for f in FLAGS if scan.get(f) is True],
+        # a review the setup window let through is marked as such, not as snoozed
+        "flags": [
+            "setup_mode" if f == "snoozed" and scan.get("snooze_scope") == "setup" else f
+            for f in FLAGS
+            if scan.get(f) is True
+        ],
         # An approval prompt that had no answer when the log was read: still open if recent (`pending_of`).
         "open_review": resp is not None
         and scan.get("mode") != "observe"
