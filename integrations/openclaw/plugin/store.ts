@@ -628,11 +628,12 @@ export class Store {
   /**
    * Deletes what local retention no longer keeps: files in `AGED_FOLDERS` not modified for more than `KEEP_DAYS` days
    * (and self-edit logs past `SELF_EDIT_KEEP_RUNS`), expired grants, and Always answers past `ALWAYS_MAX_AGE_MS`.
-   * Runs at most once every `PRUNE_EVERY_MS` per process and state directory, unless `force` (at startup).
+   * Runs at most once every `PRUNE_EVERY_MS` per process and state directory, unless `force` (at startup). A clock
+   * that has stepped back since the last prune makes it due, so a corrected clock never holds retention back.
    */
   prune(now = Date.now(), force = false): void {
     const last = PRUNED_AT.get(this.dir);
-    if (!force && last !== undefined && now - last < PRUNE_EVERY_MS) return;
+    if (!force && last !== undefined && now - last >= 0 && now - last < PRUNE_EVERY_MS) return;
     PRUNED_AT.set(this.dir, now);
     const cutoff = now - KEEP_MS;
     for (const folder of AGED_FOLDERS) {

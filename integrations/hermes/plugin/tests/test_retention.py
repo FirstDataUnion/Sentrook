@@ -133,6 +133,20 @@ def test_a_write_prunes_at_most_once_an_hour_and_keeps_what_it_wrote(tmp_path):
     assert not later.exists() and (tmp_path / "turns" / "t1.json").exists()
 
 
+def test_a_clock_that_steps_back_does_not_hold_the_next_prune_back(tmp_path):
+    s = Store(tmp_path)
+    back = NOW - 2 * HOUR
+    s.prune(NOW)
+    old = plant(tmp_path / "turns" / "old-1.json", 8 * 24, back)
+    s.prune(NOW + 10 * 60)
+    assert old.exists()  # forwards within the hour: not pruned again
+    s.prune(back)
+    assert not old.exists()  # the clock stepped back two hours: pruned
+    later = plant(tmp_path / "turns" / "old-2.json", 8 * 24, back)
+    s.prune(back + 10 * 60)
+    assert later.exists()  # within the hour of the new time: not pruned again
+
+
 @pytest.mark.parametrize("write", ["session", "turn", "conversation"])
 def test_each_kind_of_write_prunes(tmp_path, write):
     s = Store(tmp_path)
