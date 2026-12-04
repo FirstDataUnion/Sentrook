@@ -26,6 +26,7 @@ import { CLIENT_ID_VAR, CLIENT_SECRET_VAR, envWithOpenclawDotenv, resolveSecretS
 import { configProblemsSummary, HIDE_SETTING, openclawDir, type PluginConfig, resolveConfig } from "./config.ts";
 import { noticeStatus } from "./backgroundSave.ts";
 import * as alwaysAllow from "./alwaysAllow.ts";
+import { feedbackFor } from "./feedbackHost.ts";
 import * as freeLimit from "./freeLimit.ts";
 import * as grants from "./grants.ts";
 import * as hold from "./hold.ts";
@@ -142,6 +143,14 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
       "--github links a public issue with the summary filled in, --save writes the report and full record to a file to email",
     cliRest: true,
     run: (ctx, rest) => reportText(ctx, rest),
+  },
+  feedback: {
+    command: "sentrook-feedback",
+    args: "[show|on|off|forget]",
+    description:
+      "Feedback mode (daily usage counts, no message or file content): show prints the next upload exactly, off " +
+      "stops collecting and sending, on starts again, forget deletes the local outbox and what our server holds",
+    run: (ctx, rest) => feedbackText(ctx, rest),
   },
   grants: {
     command: "sentrook-grants",
@@ -443,6 +452,29 @@ function reportText(ctx: CommandContext, rest: string): string {
   return report.reply(found, args[1], CMD, cfg.stateDir);
 }
 
+export const FEEDBACK_USAGE = "usage: /sentrook-feedback [show|on|off|forget]";
+
+/** The counter for a command: the host's view is what the command was given (the command line has no version). */
+function feedbackOf(ctx: CommandContext) {
+  const env = envWithOpenclawDotenv(ctx.env);
+  return feedbackFor(resolveConfig(ctx.pluginConfig, env), ctx.pluginConfig, env, () => ({
+    hostConfig: ctx.hostConfig,
+    openclawDir: ctx.openclawDir,
+    hostVersion: ctx.hostVersion,
+  }));
+}
+
+async function feedbackText(ctx: CommandContext, rest: string): Promise<string> {
+  const verb = rest.trim().toLowerCase() || "show";
+  if (!["show", "on", "off", "forget"].includes(verb)) return FEEDBACK_USAGE;
+  if (!ctx.owner) return refusal("feedback");
+  const fb = feedbackOf(ctx);
+  if (verb === "show") return fb.show();
+  ctx.owner.beforeWrite();
+  if (verb === "forget") return await fb.forget();
+  return fb.setOff(verb === "off");
+}
+
 /** Where the owner sees what the short status leaves out. */
 export const SHORT_STATUS_NOTE =
   "The rest (settings, scan host, held calls, where notices go) is shown only to the owner, in their own direct " +
@@ -492,6 +524,7 @@ function statusText(ctx: CommandContext): string {
     `channel bindings: ${bindingCount}`,
     `setup: ${setup.statusLine(setup.appliedAt(cfg.stateDir), CMD)}`,
     `snooze: ${snooze.statusLine(snooze.load(cfg.stateDir), new Date())}`,
+    `feedback mode: ${feedbackOf(ctx).isOff() ? "off" : "on (daily usage counts; /sentrook-feedback show)"}`,
     freeLimit.statusLine(freeLimit.load(cfg.stateDir), new Date()),
     `held calls: ${hold.statusLine(cfg.stateDir, target, new Date())}`,
     `passes: ${passes.counts(cfg.stateDir, new Date())}`,

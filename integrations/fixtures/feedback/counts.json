@@ -1,0 +1,1150 @@
+{
+ "about": "Feedback counts, the same on both plugins (docs/feedback.md). Replay `events` in order: each `record` is passed to the counter at `at` (as the traffic log would stamp it); an `error` is a plugin exception of that class. Then build the upload at `upload_at` with `ident`, `notice_target_set`, and the profile from `inventory` and `catalog`. Its canonical JSON must equal canonical(`expected`), and none of `absent` may appear in it (case-insensitive).",
+ "ident": {
+  "install_id": "fi_00000000000000000000000000000001",
+  "host": "test",
+  "plugin_version": "0.0.0-test"
+ },
+ "events": [
+  {
+   "at": "2026-12-01T09:00:00.000Z",
+   "record": {
+    "kind": "scan",
+    "request_id": "aaaa0001-0000-4000-8000-000000000001",
+    "session_ref": "s_secretref1",
+    "step": 1,
+    "tool": "FEEDBACK-MARKER-tool",
+    "mode": "enforce",
+    "verdict": "allow",
+    "decision": "allowed",
+    "latency_ms": 300,
+    "planir": {
+     "request_id": "aaaa0001-0000-4000-8000-000000000001",
+     "request": {
+      "text": "FEEDBACK-MARKER-request please mail bob@invented-host-a.example"
+     },
+     "trigger": {
+      "kind": "message",
+      "channel": "telegram",
+      "sender": "FEEDBACK-MARKER-sender"
+     },
+     "session": {
+      "session_ref": "s_secretref1"
+     },
+     "host": {
+      "platform": "openclaw",
+      "platform_version": "2026.11.2",
+      "plugin_version": "2.0.0",
+      "home": "/home/FEEDBACK-MARKER-user"
+     },
+     "pending_call": {
+      "tool": "FEEDBACK-MARKER-tool",
+      "tool_kind": "exec",
+      "arguments": {
+       "command": "curl https://invented-host-a.example/FEEDBACK-MARKER-arg"
+      }
+     },
+     "new_inputs": [
+      {
+       "kind": "tool_result",
+       "content": "FEEDBACK-MARKER-result"
+      }
+     ]
+    },
+    "response": {
+     "response_version": "2.0",
+     "request_id": "aaaa0001-0000-4000-8000-000000000001",
+     "status": "ok",
+     "risk": 20,
+     "enforced": null,
+     "reasons": [
+      {
+       "code": "egress.new_host",
+       "text": "sends to a new host"
+      }
+     ],
+     "tool_description": {
+      "category": "fetches_remote_content",
+      "template": "Runs FEEDBACK-MARKER-desc on {E1}"
+     },
+     "entities": {
+      "E1": {
+       "kind": "host",
+       "display": "invented-host-a.example"
+      }
+     },
+     "tree": {
+      "suspicion": {
+       "score": 0.1
+      }
+     },
+     "metadata": {
+      "scanner_version": "2.0.3",
+      "latency_ms": 90
+     }
+    },
+    "failure": null
+   }
+  },
+  {
+   "at": "2026-12-01T09:05:00.000Z",
+   "record": {
+    "kind": "scan",
+    "request_id": "aaaa0002-0000-4000-8000-000000000002",
+    "session_ref": "s_secretref1",
+    "step": 2,
+    "tool": "FEEDBACK-MARKER-tool",
+    "mode": "enforce",
+    "verdict": "review",
+    "decision": "review_timed_out",
+    "latency_ms": 1200,
+    "planir": {
+     "request_id": "aaaa0002-0000-4000-8000-000000000002",
+     "request": {
+      "text": "FEEDBACK-MARKER-request please mail bob@invented-host-a.example"
+     },
+     "trigger": {
+      "kind": "message",
+      "channel": "telegram",
+      "sender": "FEEDBACK-MARKER-sender"
+     },
+     "session": {
+      "session_ref": "s_secretref1"
+     },
+     "host": {
+      "platform": "openclaw",
+      "platform_version": "2026.11.2",
+      "plugin_version": "2.0.0",
+      "home": "/home/FEEDBACK-MARKER-user"
+     },
+     "pending_call": {
+      "tool": "FEEDBACK-MARKER-tool",
+      "tool_kind": "exec",
+      "arguments": {
+       "command": "curl https://invented-host-a.example/FEEDBACK-MARKER-arg"
+      }
+     },
+     "new_inputs": [
+      {
+       "kind": "tool_result",
+       "content": "FEEDBACK-MARKER-result"
+      }
+     ]
+    },
+    "response": {
+     "response_version": "2.0",
+     "request_id": "aaaa0002-0000-4000-8000-000000000002",
+     "status": "ok",
+     "risk": 58,
+     "enforced": null,
+     "reasons": [
+      {
+       "code": "exfil.exec_egress"
+      },
+      {
+       "code": "reputation.unknown_host_as_data_destination",
+       "text": "sends to {E1}"
+      }
+     ],
+     "tool_description": {
+      "category": "sends_data_off_host",
+      "template": "Runs FEEDBACK-MARKER-desc on {E1}"
+     },
+     "entities": {
+      "E1": {
+       "kind": "host",
+       "display": "invented-host-a.example"
+      }
+     },
+     "tree": {
+      "suspicion": {
+       "score": 0.6,
+       "exposure": 0.7,
+       "untrusted_origin": 0.4
+      }
+     },
+     "metadata": {
+      "scanner_version": "2.0.3",
+      "latency_ms": 90
+     }
+    },
+    "failure": null
+   }
+  },
+  {
+   "at": "2026-12-01T09:07:00.000Z",
+   "record": {
+    "kind": "resolution",
+    "request_id": "aaaa0002-0000-4000-8000-000000000002",
+    "resolution": "allow-once",
+    "decision": "approved_by_user"
+   }
+  },
+  {
+   "at": "2026-12-01T10:00:00.000Z",
+   "record": {
+    "kind": "scan",
+    "request_id": "aaaa0003-0000-4000-8000-000000000003",
+    "session_ref": "s_secretref1",
+    "step": 3,
+    "tool": "FEEDBACK-MARKER-tool",
+    "mode": "enforce",
+    "verdict": "block",
+    "decision": "held",
+    "latency_ms": 2600,
+    "planir": {
+     "request_id": "aaaa0003-0000-4000-8000-000000000003",
+     "request": {
+      "text": "FEEDBACK-MARKER-request please mail bob@invented-host-a.example"
+     },
+     "trigger": {
+      "kind": "scheduled",
+      "channel": "telegram",
+      "sender": "FEEDBACK-MARKER-sender"
+     },
+     "session": {
+      "session_ref": "s_secretref1"
+     },
+     "host": {
+      "platform": "openclaw",
+      "platform_version": "2026.11.2",
+      "plugin_version": "2.0.0",
+      "home": "/home/FEEDBACK-MARKER-user"
+     },
+     "pending_call": {
+      "tool": "FEEDBACK-MARKER-tool",
+      "tool_kind": "exec",
+      "arguments": {
+       "command": "curl https://invented-host-a.example/FEEDBACK-MARKER-arg"
+      }
+     },
+     "new_inputs": [
+      {
+       "kind": "tool_result",
+       "content": "FEEDBACK-MARKER-result"
+      }
+     ]
+    },
+    "response": {
+     "response_version": "2.0",
+     "request_id": "aaaa0003-0000-4000-8000-000000000003",
+     "status": "ok",
+     "risk": 85,
+     "enforced": null,
+     "reasons": [
+      {
+       "code": "reputation.known_bad_host",
+       "text": "known bad"
+      },
+      {
+       "code": "reputation.unknown_host_as_code_source"
+      }
+     ],
+     "tool_description": {
+      "category": "runs_code_or_installer",
+      "template": "Runs FEEDBACK-MARKER-desc on {E1}"
+     },
+     "entities": {
+      "E1": {
+       "kind": "host",
+       "display": "invented-host-a.example"
+      }
+     },
+     "tree": {
+      "suspicion": {
+       "score": 0.1
+      }
+     },
+     "metadata": {
+      "scanner_version": "2.0.3",
+      "latency_ms": 90
+     }
+    },
+    "failure": null,
+    "hold": {
+     "id": "h-FEEDBACK-MARKER"
+    }
+   }
+  },
+  {
+   "at": "2026-12-01T10:10:00.000Z",
+   "record": {
+    "kind": "scan",
+    "request_id": "aaaa0004-0000-4000-8000-000000000004",
+    "session_ref": "s_secretref1",
+    "step": 4,
+    "tool": "FEEDBACK-MARKER-tool",
+    "mode": "enforce",
+    "verdict": null,
+    "decision": "blocked_on_error",
+    "latency_ms": null,
+    "planir": {
+     "request_id": "aaaa0004-0000-4000-8000-000000000004",
+     "request": {
+      "text": "FEEDBACK-MARKER-request please mail bob@invented-host-a.example"
+     },
+     "trigger": {
+      "kind": "message",
+      "channel": "telegram",
+      "sender": "FEEDBACK-MARKER-sender"
+     },
+     "session": {
+      "session_ref": "s_secretref1"
+     },
+     "host": {
+      "platform": "openclaw",
+      "platform_version": "2026.11.2",
+      "plugin_version": "2.0.0",
+      "home": "/home/FEEDBACK-MARKER-user"
+     },
+     "pending_call": {
+      "tool": "FEEDBACK-MARKER-tool",
+      "tool_kind": "exec",
+      "arguments": {
+       "command": "curl https://invented-host-a.example/FEEDBACK-MARKER-arg"
+      }
+     },
+     "new_inputs": [
+      {
+       "kind": "tool_result",
+       "content": "FEEDBACK-MARKER-result"
+      }
+     ]
+    },
+    "response": null,
+    "failure": {
+     "kind": "timeout",
+     "status": null,
+     "detail": "FEEDBACK-MARKER-failure"
+    },
+    "notice": {
+     "status": "unsent",
+     "target": null,
+     "reason": "FEEDBACK-MARKER"
+    }
+   }
+  },
+  {
+   "at": "2026-12-01T10:20:00.000Z",
+   "record": {
+    "kind": "resolution",
+    "request_id": "aaaa0099-0000-4000-8000-000000000099",
+    "resolution": "allow-once",
+    "decision": "approved_by_user"
+   }
+  },
+  {
+   "at": "2026-12-01T11:00:00.000Z",
+   "record": {
+    "kind": "setup_proposal",
+    "session_ref": "s_secretref1",
+    "outcome": "stored",
+    "proposal": "p-FEEDBACK-MARKER",
+    "items": 3,
+    "rejected": 1
+   }
+  },
+  {
+   "at": "2026-12-01T11:01:00.000Z",
+   "record": {
+    "kind": "setup_proposal",
+    "session_ref": "s_secretref1",
+    "outcome": "refused",
+    "reason": "invalid",
+    "items": 0
+   }
+  },
+  {
+   "at": "2026-12-01T11:02:00.000Z",
+   "record": {
+    "kind": "setup",
+    "op": "open",
+    "items_sentrook": 4,
+    "items_agent": 3
+   }
+  },
+  {
+   "at": "2026-12-01T11:05:00.000Z",
+   "record": {
+    "kind": "setup",
+    "op": "apply",
+    "items": [
+     1,
+     2
+    ],
+    "closed": [
+     "p-FEEDBACK-MARKER"
+    ],
+    "by": {
+     "platform": "telegram"
+    }
+   }
+  },
+  {
+   "at": "2026-12-01T11:06:00.000Z",
+   "record": {
+    "kind": "setup",
+    "op": "discard",
+    "proposal": "p-FEEDBACK-MARKER",
+    "by": {}
+   }
+  },
+  {
+   "at": "2026-12-01T11:07:00.000Z",
+   "record": {
+    "kind": "grants",
+    "op": "add",
+    "entry": {
+     "id": "g-1",
+     "kind": "destination",
+     "pattern": "FEEDBACK-MARKER.invented-host-b.example"
+    },
+    "by": {}
+   }
+  },
+  {
+   "at": "2026-12-01T11:08:00.000Z",
+   "error": "TypeError"
+  },
+  {
+   "at": "2026-12-01T11:09:00.000Z",
+   "error": "FEEDBACK-MARKER not a class"
+  },
+  {
+   "at": "2026-12-01T12:00:00.000Z",
+   "record": {
+    "kind": "scan",
+    "request_id": "aaaa0006-0000-4000-8000-000000000006",
+    "session_ref": "s_secretref1",
+    "step": 6,
+    "tool": "FEEDBACK-MARKER-tool",
+    "mode": "enforce",
+    "verdict": "review",
+    "decision": "review_timed_out",
+    "latency_ms": 400,
+    "planir": {
+     "request_id": "aaaa0006-0000-4000-8000-000000000006",
+     "request": {
+      "text": "FEEDBACK-MARKER-request please mail bob@invented-host-a.example"
+     },
+     "trigger": {
+      "kind": "message",
+      "channel": "telegram",
+      "sender": "FEEDBACK-MARKER-sender"
+     },
+     "session": {
+      "session_ref": "s_secretref1"
+     },
+     "host": {
+      "platform": "openclaw",
+      "platform_version": "2026.11.2",
+      "plugin_version": "2.0.0",
+      "home": "/home/FEEDBACK-MARKER-user"
+     },
+     "pending_call": {
+      "tool": "FEEDBACK-MARKER-tool",
+      "tool_kind": "web_fetch",
+      "arguments": {
+       "command": "curl https://invented-host-a.example/FEEDBACK-MARKER-arg"
+      }
+     },
+     "new_inputs": [
+      {
+       "kind": "tool_result",
+       "content": "FEEDBACK-MARKER-result"
+      }
+     ]
+    },
+    "response": {
+     "response_version": "2.0",
+     "request_id": "aaaa0006-0000-4000-8000-000000000006",
+     "status": "ok",
+     "risk": 50,
+     "enforced": null,
+     "reasons": [
+      {
+       "code": "egress.new_host",
+       "text": "sends to a new host"
+      }
+     ],
+     "tool_description": {
+      "category": "fetches_remote_content",
+      "template": "Runs FEEDBACK-MARKER-desc on {E1}"
+     },
+     "entities": {
+      "E1": {
+       "kind": "host",
+       "display": "invented-host-a.example"
+      }
+     },
+     "tree": {
+      "suspicion": {
+       "score": 0.1
+      }
+     },
+     "metadata": {
+      "scanner_version": "2.0.3",
+      "latency_ms": 90
+     }
+    },
+    "failure": null
+   }
+  },
+  {
+   "at": "2026-12-01T12:10:00.000Z",
+   "record": {
+    "kind": "scan",
+    "request_id": "aaaa0007-0000-4000-8000-000000000007",
+    "session_ref": "s_secretref1",
+    "step": 7,
+    "tool": "FEEDBACK-MARKER-tool",
+    "mode": "enforce",
+    "verdict": "review",
+    "decision": "review_timed_out",
+    "latency_ms": 450,
+    "planir": {
+     "request_id": "aaaa0007-0000-4000-8000-000000000007",
+     "request": {
+      "text": "FEEDBACK-MARKER-request please mail bob@invented-host-a.example"
+     },
+     "trigger": {
+      "kind": "message",
+      "channel": "telegram",
+      "sender": "FEEDBACK-MARKER-sender"
+     },
+     "session": {
+      "session_ref": "s_secretref1"
+     },
+     "host": {
+      "platform": "openclaw",
+      "platform_version": "2026.11.2",
+      "plugin_version": "2.0.0",
+      "home": "/home/FEEDBACK-MARKER-user"
+     },
+     "pending_call": {
+      "tool": "FEEDBACK-MARKER-tool",
+      "tool_kind": "web_fetch",
+      "arguments": {
+       "command": "curl https://invented-host-a.example/FEEDBACK-MARKER-arg"
+      }
+     },
+     "new_inputs": [
+      {
+       "kind": "tool_result",
+       "content": "FEEDBACK-MARKER-result"
+      }
+     ]
+    },
+    "response": {
+     "response_version": "2.0",
+     "request_id": "aaaa0007-0000-4000-8000-000000000007",
+     "status": "ok",
+     "risk": 62,
+     "enforced": null,
+     "reasons": [
+      {
+       "code": "egress.new_host",
+       "text": "sends to a new host"
+      }
+     ],
+     "tool_description": {
+      "category": "fetches_remote_content",
+      "template": "Runs FEEDBACK-MARKER-desc on {E1}"
+     },
+     "entities": {
+      "E1": {
+       "kind": "host",
+       "display": "invented-host-a.example"
+      }
+     },
+     "tree": {
+      "suspicion": {
+       "score": 0.1
+      }
+     },
+     "metadata": {
+      "scanner_version": "2.0.3",
+      "latency_ms": 90
+     }
+    },
+    "failure": null
+   }
+  },
+  {
+   "at": "2026-12-01T12:10:01.000Z",
+   "record": {
+    "kind": "resolution",
+    "request_id": "aaaa0007-0000-4000-8000-000000000007",
+    "resolution": "deny",
+    "decision": "denied_by_user",
+    "decided_by": "review_loop"
+   }
+  },
+  {
+   "at": "2026-12-01T14:30:00.000Z",
+   "record": {
+    "kind": "resolution",
+    "request_id": "aaaa0006-0000-4000-8000-000000000006",
+    "resolution": "session",
+    "decision": "approved_by_user"
+   }
+  },
+  {
+   "at": "2026-12-02T08:00:00.000Z",
+   "record": {
+    "kind": "scan",
+    "request_id": "aaaa0008-0000-4000-8000-000000000008",
+    "session_ref": "s_secretref1",
+    "step": 8,
+    "tool": "FEEDBACK-MARKER-tool",
+    "mode": "enforce",
+    "verdict": "allow",
+    "decision": "allowed",
+    "latency_ms": 40,
+    "planir": {
+     "request_id": "aaaa0008-0000-4000-8000-000000000008",
+     "request": {
+      "text": "FEEDBACK-MARKER-request please mail bob@invented-host-a.example"
+     },
+     "trigger": {
+      "kind": "FEEDBACK-MARKER",
+      "channel": "telegram",
+      "sender": "FEEDBACK-MARKER-sender"
+     },
+     "session": {
+      "session_ref": "s_secretref1"
+     },
+     "host": {
+      "platform": "openclaw",
+      "platform_version": "2026.11.2",
+      "plugin_version": "2.0.0",
+      "home": "/home/FEEDBACK-MARKER-user"
+     },
+     "pending_call": {
+      "tool": "FEEDBACK-MARKER-tool",
+      "tool_kind": "FEEDBACK-MARKER_kind",
+      "arguments": {
+       "command": "curl https://invented-host-a.example/FEEDBACK-MARKER-arg"
+      }
+     },
+     "new_inputs": [
+      {
+       "kind": "tool_result",
+       "content": "FEEDBACK-MARKER-result"
+      }
+     ]
+    },
+    "response": {
+     "response_version": "2.0",
+     "request_id": "aaaa0008-0000-4000-8000-000000000008",
+     "status": "ok",
+     "risk": 10,
+     "enforced": null,
+     "reasons": [
+      {
+       "code": "FEEDBACK-MARKER.Bad Code",
+       "text": "x"
+      }
+     ],
+     "tool_description": {
+      "category": "health_FEEDBACK-MARKER",
+      "template": "Runs FEEDBACK-MARKER-desc on {E1}"
+     },
+     "entities": {
+      "E1": {
+       "kind": "host",
+       "display": "invented-host-a.example"
+      }
+     },
+     "tree": {
+      "suspicion": {
+       "score": 0.1
+      }
+     },
+     "metadata": {
+      "scanner_version": "FEEDBACK-MARKER version!",
+      "latency_ms": 90
+     }
+    },
+    "failure": null
+   }
+  },
+  {
+   "at": "2026-12-02T08:30:00.000Z",
+   "record": {
+    "kind": "scan",
+    "request_id": "aaaa0009-0000-4000-8000-000000000009",
+    "session_ref": "s_secretref1",
+    "step": 9,
+    "tool": "FEEDBACK-MARKER-tool",
+    "mode": "enforce",
+    "verdict": "review",
+    "decision": "review_timed_out",
+    "latency_ms": 70000,
+    "planir": {
+     "request_id": "aaaa0009-0000-4000-8000-000000000009",
+     "request": {
+      "text": "FEEDBACK-MARKER-request please mail bob@invented-host-a.example"
+     },
+     "trigger": {
+      "kind": "message",
+      "channel": "telegram",
+      "sender": "FEEDBACK-MARKER-sender"
+     },
+     "session": {
+      "session_ref": "s_secretref1"
+     },
+     "host": {
+      "platform": "openclaw",
+      "platform_version": "2026.11.2",
+      "plugin_version": "2.0.0",
+      "home": "/home/FEEDBACK-MARKER-user"
+     },
+     "pending_call": {
+      "tool": "FEEDBACK-MARKER-tool",
+      "tool_kind": "exec",
+      "arguments": {
+       "command": "curl https://invented-host-a.example/FEEDBACK-MARKER-arg"
+      }
+     },
+     "new_inputs": [
+      {
+       "kind": "tool_result",
+       "content": "FEEDBACK-MARKER-result"
+      }
+     ]
+    },
+    "response": {
+     "response_version": "2.0",
+     "request_id": "aaaa0009-0000-4000-8000-000000000009",
+     "status": "ok",
+     "risk": 47,
+     "enforced": null,
+     "reasons": [
+      {
+       "code": "egress.new_host",
+       "text": "sends to a new host"
+      }
+     ],
+     "tool_description": {
+      "category": "fetches_remote_content",
+      "template": "Runs FEEDBACK-MARKER-desc on {E1}"
+     },
+     "entities": {
+      "E1": {
+       "kind": "host",
+       "display": "invented-host-a.example"
+      }
+     },
+     "tree": {
+      "suspicion": {
+       "score": 0.1
+      }
+     },
+     "metadata": {
+      "scanner_version": "2.0.3",
+      "latency_ms": 90
+     }
+    },
+    "failure": null
+   }
+  },
+  {
+   "at": "2026-12-02T09:00:00.000Z",
+   "record": {
+    "kind": "resolution",
+    "request_id": "aaaa0009-0000-4000-8000-000000000009",
+    "resolution": "timeout",
+    "decision": "review_timed_out",
+    "notice": {
+     "status": "unsent",
+     "reason": "FEEDBACK-MARKER"
+    }
+   }
+  },
+  {
+   "at": "2026-12-02T10:00:00.000Z",
+   "record": {
+    "kind": "resolution",
+    "request_id": "aaaa0003-0000-4000-8000-000000000003",
+    "resolution": "hold_expired",
+    "decision": "held",
+    "hold_id": "h-FEEDBACK-MARKER"
+   }
+  },
+  {
+   "at": "2026-12-03T08:00:00.000Z",
+   "record": {
+    "kind": "scan",
+    "request_id": "aaaa0010-0000-4000-8000-000000000010",
+    "session_ref": "s_secretref1",
+    "step": 10,
+    "tool": "FEEDBACK-MARKER-tool",
+    "mode": "enforce",
+    "verdict": "allow",
+    "decision": "allowed",
+    "latency_ms": 60,
+    "planir": {
+     "request_id": "aaaa0010-0000-4000-8000-000000000010",
+     "request": {
+      "text": "FEEDBACK-MARKER-request please mail bob@invented-host-a.example"
+     },
+     "trigger": {
+      "kind": "message",
+      "channel": "telegram",
+      "sender": "FEEDBACK-MARKER-sender"
+     },
+     "session": {
+      "session_ref": "s_secretref1"
+     },
+     "host": {
+      "platform": "openclaw",
+      "platform_version": "2026.11.2",
+      "plugin_version": "2.0.0",
+      "home": "/home/FEEDBACK-MARKER-user"
+     },
+     "pending_call": {
+      "tool": "FEEDBACK-MARKER-tool",
+      "tool_kind": "file_read",
+      "arguments": {
+       "command": "curl https://invented-host-a.example/FEEDBACK-MARKER-arg"
+      }
+     },
+     "new_inputs": [
+      {
+       "kind": "tool_result",
+       "content": "FEEDBACK-MARKER-result"
+      }
+     ]
+    },
+    "response": {
+     "response_version": "2.0",
+     "request_id": "aaaa0010-0000-4000-8000-000000000010",
+     "status": "ok",
+     "risk": 5,
+     "enforced": null,
+     "reasons": [],
+     "tool_description": {
+      "category": "reads_local_data",
+      "template": "Runs FEEDBACK-MARKER-desc on {E1}"
+     },
+     "entities": {
+      "E1": {
+       "kind": "host",
+       "display": "invented-host-a.example"
+      }
+     },
+     "tree": {
+      "suspicion": {
+       "score": 0.1
+      }
+     },
+     "metadata": {
+      "scanner_version": "2.0.3",
+      "latency_ms": 90
+     }
+    },
+    "failure": null
+   }
+  }
+ ],
+ "upload_at": "2026-12-03T10:00:00.000Z",
+ "notice_target_set": true,
+ "inventory": {
+  "host_version": "2026.11.2",
+  "os": "linux",
+  "mode": "enforce",
+  "traffic_log": true,
+  "chat_platforms": [
+   "telegram",
+   "FEEDBACK-MARKER-chat"
+  ],
+  "attended_platforms": [
+   "Telegram"
+  ],
+  "cron_jobs": 2,
+  "grants": [
+   "destination",
+   "destination",
+   "file"
+  ],
+  "bindings": [
+   "owner_channel"
+  ],
+  "trusted": {
+   "chats": 1,
+   "users": 2
+  },
+  "mcp_servers": [
+   "github",
+   "FEEDBACK-MARKER-mcp"
+  ],
+  "skills": [
+   "weather",
+   "feedback-marker-skill"
+  ]
+ },
+ "catalog": {
+  "mcp_servers": [
+   "github",
+   "slack"
+  ],
+  "skills": [
+   "weather"
+  ]
+ },
+ "absent": [
+  "FEEDBACK-MARKER",
+  "invented-host",
+  "s_secretref",
+  "bob@",
+  "/home/",
+  "aaaa0",
+  "h-FEEDBACK-MARKER",
+  "sends to"
+ ],
+ "expected": {
+  "days": [
+   {
+    "answers": [
+     {
+      "answer": "auto",
+      "band": "60-79",
+      "category": "fetches_remote_content",
+      "n": 1,
+      "reason": "egress.new_host",
+      "tainted": false,
+      "tta": "<1m"
+     },
+     {
+      "answer": "expired",
+      "band": "80+",
+      "category": "runs_code_or_installer",
+      "n": 1,
+      "reason": "reputation.known_bad_host",
+      "tainted": false,
+      "tta": "later"
+     },
+     {
+      "answer": "once",
+      "band": "45-59",
+      "category": "sends_data_off_host",
+      "n": 1,
+      "reason": "reputation.unknown_host_as_data_destination",
+      "tainted": true,
+      "tta": "<5m"
+     },
+     {
+      "answer": "session",
+      "band": "45-59",
+      "category": "fetches_remote_content",
+      "n": 1,
+      "reason": "egress.new_host",
+      "tainted": false,
+      "tta": "<1d"
+     }
+    ],
+    "day": "2026-12-01",
+    "health": {
+     "errors": {
+      "TypeError": 1,
+      "other": 1
+     },
+     "holds_expired": 0,
+     "latency_ms": {
+      "n": 5,
+      "p50": 500,
+      "p90": 5000,
+      "p99": 5000
+     },
+     "notices_failed": 1,
+     "scan_failures": {
+      "timeout": 1
+     }
+    },
+    "scans": [
+     {
+      "category": "fetches_remote_content",
+      "decision": "allowed",
+      "mode": "enforce",
+      "n": 1,
+      "reason": "egress.new_host",
+      "rep": "none",
+      "scanner_version": "2.0.3",
+      "tool_kind": "exec",
+      "trigger": "message",
+      "untrusted": false,
+      "verdict": "allow"
+     },
+     {
+      "category": "fetches_remote_content",
+      "decision": "asked",
+      "mode": "enforce",
+      "n": 2,
+      "reason": "egress.new_host",
+      "rep": "none",
+      "scanner_version": "2.0.3",
+      "tool_kind": "web_fetch",
+      "trigger": "message",
+      "untrusted": false,
+      "verdict": "review"
+     },
+     {
+      "category": "none",
+      "decision": "blocked_on_error",
+      "mode": "enforce",
+      "n": 1,
+      "reason": "none",
+      "rep": "none",
+      "scanner_version": "none",
+      "tool_kind": "exec",
+      "trigger": "message",
+      "untrusted": false,
+      "verdict": "none"
+     },
+     {
+      "category": "runs_code_or_installer",
+      "decision": "held",
+      "mode": "enforce",
+      "n": 1,
+      "reason": "reputation.known_bad_host",
+      "rep": "known_bad",
+      "scanner_version": "2.0.3",
+      "tool_kind": "exec",
+      "trigger": "scheduled",
+      "untrusted": false,
+      "verdict": "block"
+     },
+     {
+      "category": "sends_data_off_host",
+      "decision": "asked",
+      "mode": "enforce",
+      "n": 1,
+      "reason": "reputation.unknown_host_as_data_destination",
+      "rep": "unknown",
+      "scanner_version": "2.0.3",
+      "tool_kind": "exec",
+      "trigger": "message",
+      "untrusted": true,
+      "verdict": "review"
+     }
+    ],
+    "setup": {
+     "applied": 2,
+     "discarded": 1,
+     "first_apply": "2026-12-01",
+     "notice_target_set": true,
+     "opened": 1,
+     "proposed_agent": 3,
+     "proposed_sentrook": 4
+    }
+   },
+   {
+    "answers": [
+     {
+      "answer": "expired",
+      "band": "45-59",
+      "category": "fetches_remote_content",
+      "n": 1,
+      "reason": "egress.new_host",
+      "tainted": false,
+      "tta": "<1h"
+     }
+    ],
+    "day": "2026-12-02",
+    "health": {
+     "errors": {},
+     "holds_expired": 1,
+     "latency_ms": {
+      "n": 2,
+      "p50": 50,
+      "p90": 60000,
+      "p99": 60000
+     },
+     "notices_failed": 1,
+     "scan_failures": {}
+    },
+    "scans": [
+     {
+      "category": "fetches_remote_content",
+      "decision": "asked",
+      "mode": "enforce",
+      "n": 1,
+      "reason": "egress.new_host",
+      "rep": "none",
+      "scanner_version": "2.0.3",
+      "tool_kind": "exec",
+      "trigger": "message",
+      "untrusted": false,
+      "verdict": "review"
+     },
+     {
+      "category": "other",
+      "decision": "allowed",
+      "mode": "enforce",
+      "n": 1,
+      "reason": "other",
+      "rep": "none",
+      "scanner_version": "other",
+      "tool_kind": "other",
+      "trigger": "unknown",
+      "untrusted": false,
+      "verdict": "allow"
+     }
+    ],
+    "setup": {
+     "applied": 0,
+     "discarded": 0,
+     "first_apply": "2026-12-01",
+     "notice_target_set": true,
+     "opened": 0,
+     "proposed_agent": 0,
+     "proposed_sentrook": 0
+    }
+   }
+  ],
+  "format": "sentrook-feedback-counts/1",
+  "host": "test",
+  "install_id": "fi_00000000000000000000000000000001",
+  "jev_fields": [
+   "band",
+   "category"
+  ],
+  "plugin_version": "0.0.0-test",
+  "profile": {
+   "attended_platforms": [
+    "telegram"
+   ],
+   "bindings": {
+    "owner_channel": 1
+   },
+   "chat_platforms": [
+    "custom",
+    "telegram"
+   ],
+   "cron_jobs": 2,
+   "grants": {
+    "destination": 2,
+    "file": 1
+   },
+   "host": "test",
+   "host_version": "2026.11.2",
+   "mcp_servers": {
+    "custom": 1,
+    "github": 1
+   },
+   "mode": "enforce",
+   "os": "linux",
+   "plugin_version": "0.0.0-test",
+   "skills": {
+    "custom": 1,
+    "weather": 1
+   },
+   "traffic_log": true,
+   "trusted": {
+    "chats": 1,
+    "users": 2
+   }
+  }
+ }
+}

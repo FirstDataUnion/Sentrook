@@ -1,0 +1,328 @@
+"""Feedback mode: daily usage counts, the shared golden, and the outbox, upload, off and forget."""
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+from plugin import feedback as fb
+from plugin.traffic import TrafficLog
+
+ROOT = Path(__file__).resolve().parents[3]
+GOLDEN = json.loads((ROOT / "fixtures" / "feedback" / "counts.json").read_text())
+PLUGIN_CATALOG = Path(__file__).resolve().parents[1] / "feedback-catalog.json"
+
+
+def at(s: str) -> datetime:
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def replay(events: list) -> dict:
+    box = fb.empty_outbox()
+    for e in events:
+        if "error" in e:
+            fb.note_error(box, e["error"], at(e["at"]))
+        else:
+            fb.observe(box, e["record"], at(e["at"]))
+    return box
+
+
+def golden_body() -> dict:
+    box = replay(GOLDEN["events"])
+    catalog = fb.Catalog(
+        frozenset(GOLDEN["catalog"]["mcp_servers"]), frozenset(GOLDEN["catalog"]["skills"])
+    )
+    ident = fb.Ident(**GOLDEN["ident"])
+    profile = fb.profile_of(GOLDEN["inventory"], catalog, ident)
+    return fb.body(ident, box, at(GOLDEN["upload_at"]), GOLDEN["notice_target_set"], profile)
+
+
+def test_golden_events_build_the_golden_body_byte_for_byte():
+    assert fb.canonical(golden_body()) == fb.canonical(GOLDEN["expected"])
+
+
+def test_must_stay_silent_nothing_from_the_call_in_the_body():
+    text = fb.canonical(golden_body()).lower()
+    for s in GOLDEN["absent"]:
+        assert s.lower() not in text, s
+
+
+def test_an_expired_hold_is_expired_never_deny():
+    body = golden_body()
+    held = [a for d in body["days"] for a in d["answers"] if a["band"] == "80+"]
+    assert [a["answer"] for a in held] == ["expired"]
+    assert body["days"][1]["health"]["holds_expired"] == 1
+
+
+def test_a_tainted_review_is_marked():
+    once = next(a for a in golden_body()["days"][0]["answers"] if a["answer"] == "once")
+    assert once["tainted"] is True
+
+
+def test_an_answer_with_no_counted_scan_is_not_counted():
+    box = fb.empty_outbox()
+    fb.observe(
+        box,
+        {"kind": "resolution", "request_id": "r-1", "resolution": "deny"},
+        at("2026-12-01T10:00:00Z"),
+    )
+    assert box["days"] == {}
+    fb.observe(
+        box,
+        {
+            "kind": "scan",
+            "request_id": "r-2",
+            "decision": "review_timed_out",
+            "verdict": "review",
+            "response": {"risk": 50},
+        },
+        at("2026-12-01T10:00:00Z"),
+    )
+    fb.observe(
+        box,
+        {"kind": "resolution", "request_id": "r-2", "resolution": "deny"},
+        at("2026-12-09T10:00:00Z"),
+    )
+    assert list(box["days"]) == []
+
+
+def test_today_waits_until_the_day_is_over():
+    box = fb.empty_outbox()
+    rec = {"kind": "scan", "decision": "allowed", "verdict": "allow", "response": {"risk": 1}}
+    fb.observe(box, rec, at("2026-12-03T09:00:00Z"))
+    assert fb.completed_days(box, at("2026-12-03T23:59:00Z")) == []
+    assert fb.completed_days(box, at("2026-12-04T00:00:01Z")) == ["2026-12-03"]
+
+
+# ---- state and upload -------------------------------------------------------------------------------
+
+SCAN = {
+    "kind": "scan",
+    "request_id": "r-1",
+    "decision": "allowed",
+    "verdict": "allow",
+    "mode": "enforce",
+    "response": {"risk": 3},
+    "latency_ms": 80,
+}
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = at("2026-12-01T09:00:00Z")
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+def make(tmp_path, status=lambda url: 204):
+    calls: list[dict] = []
+    clock = Clock()
+
+    def post(url: str, data: bytes, headers: dict) -> int:
+        calls.append({"url": url, "body": json.loads(data), "auth": headers.get("authorization")})
+        return status(url)
+
+    f = fb.Feedback(
+        tmp_path / "sentrook",
+        host="hermes",
+        plugin_version="9.9.9",
+        scan_url=lambda: "https://scan.example.test",
+        token=lambda: "tok",
+        inventory=lambda: GOLDEN["inventory"],
+        notice_target_set=lambda: True,
+        catalog_file=PLUGIN_CATALOG,
+        post=post,
+        now=clock,
+    )
+    return f, calls, clock
+
+
+def test_must_fire_a_fresh_install_is_on_and_uploads_counts(tmp_path):
+    f, calls, clock = make(tmp_path)
+    assert f.is_off() is False
+    f.observe(SCAN)
+    clock.now = at("2026-12-02T08:00:00Z")
+    f.upload()
+    assert len(calls) == 1
+    assert calls[0]["url"] == "https://scan.example.test/feedback/v1/counts"
+    assert calls[0]["auth"] == "Bearer tok"
+    iid = calls[0]["body"]["install_id"]
+    assert iid.startswith("fi_") and len(iid) == 35
+    assert iid not in calls[0]["url"]
+    assert calls[0]["body"]["days"][0]["scans"][0]["n"] == 1
+    assert calls[0]["body"]["profile"] is not None
+    clock.now = at("2026-12-02T20:00:00Z")
+    f.upload()
+    assert len(calls) == 1
+    clock.now = at("2026-12-03T09:00:00Z")
+    f.upload()
+    assert len(calls) == 2
+    assert calls[1]["body"]["profile"] is None
+    assert calls[1]["body"]["install_id"] == iid
+
+
+def test_must_stay_silent_with_feedback_off(tmp_path):
+    f, calls, clock = make(tmp_path)
+    f.set_off(True)
+    f.observe(SCAN)
+    clock.now = at("2026-12-02T08:00:00Z")
+    f.upload()
+    assert calls == []
+    assert "2026-12-01" not in f.outbox()["days"]
+    assert "Feedback mode: off" in f.show()
+    f.set_off(False)
+    f.observe(SCAN)
+    clock.now = at("2026-12-03T08:00:00Z")
+    f.upload()
+    assert len(calls) == 1
+
+
+def test_must_fire_off_stops_the_next_upload(tmp_path):
+    f, calls, clock = make(tmp_path)
+    f.observe(SCAN)
+    clock.now = at("2026-12-02T08:00:00Z")
+    f.set_off(True)
+    f.upload()
+    assert calls == []
+
+
+def test_must_fire_forget_empties_the_outbox_and_deletes_on_the_server(tmp_path):
+    f, calls, clock = make(tmp_path)
+    f.observe(SCAN)
+    clock.now = at("2026-12-02T08:00:00Z")
+    f.upload()
+    iid = calls[0]["body"]["install_id"]
+    assert "Deleted the local outbox" in f.forget()
+    assert calls[1]["url"] == "https://scan.example.test/feedback/v1/forget"
+    assert calls[1]["body"] == {"install_id": iid}
+    assert not (f.dir / "outbox.json").exists()
+    assert f.install()["install_id"] is None
+    assert f.install()["forget"] == []
+
+
+def test_a_forget_the_server_did_not_get_is_sent_again(tmp_path):
+    up = {"ok": False}
+    f, calls, clock = make(tmp_path, status=lambda url: 204 if up["ok"] else 503)
+    f.observe(SCAN)
+    clock.now = at("2026-12-02T08:00:00Z")
+    f.upload()
+    iid = calls[0]["body"]["install_id"]
+    assert "sent again" in f.forget()
+    assert f.install()["forget"] == [iid]
+    up["ok"] = True
+    f.observe(SCAN)
+    clock.now = at("2026-12-03T09:00:00Z")
+    f.upload()
+    assert len([c for c in calls if c["url"].endswith("/forget")]) == 2
+    assert f.install()["forget"] == []
+    assert calls[-1]["url"].endswith("/counts")
+    assert calls[-1]["body"]["install_id"] != iid
+
+
+def test_show_prints_the_next_upload_exactly(tmp_path):
+    f, _, clock = make(tmp_path)
+    f.observe(SCAN)
+    clock.now = at("2026-12-02T08:00:00Z")
+    text = f.show()
+    assert "Feedback mode: on" in text
+    assert "exactly as it will be sent" in text
+    assert fb.canonical({**f.pending(), "install_id": "(made at the first upload)"}) in text
+
+
+def test_the_traffic_log_shows_every_record_to_the_counter_even_when_off(tmp_path):
+    seen = []
+    log = TrafficLog(
+        tmp_path / "traffic.jsonl",
+        1 << 20,
+        False,
+        now=lambda: datetime.now(UTC),
+        on_record=lambda r, now: seen.append(r),
+    )
+    log.write({"kind": "scan", "decision": "allowed"})
+    assert len(seen) == 1
+    assert not (tmp_path / "traffic.jsonl").exists()
+
+
+def test_the_bundled_catalog_loads_and_an_unlisted_name_is_custom():
+    catalog = fb.load_catalog(PLUGIN_CATALOG)
+    assert catalog.mcp_servers
+    inv = {**GOLDEN["inventory"], "mcp_servers": ["zz-invented-private-server-7f3a"], "skills": []}
+    p = fb.profile_of(inv, catalog, fb.Ident(**GOLDEN["ident"]))
+    assert p["mcp_servers"] == {"custom": 1}
+
+
+def test_the_bundled_catalog_is_the_shared_one():
+    assert PLUGIN_CATALOG.read_bytes() == (ROOT / "feedback-catalog.json").read_bytes()
+
+
+# ---- in the plugin ----------------------------------------------------------------------------------
+
+
+def _counted_scans(home: Path) -> int:
+    box = json.loads((home / "sentrook" / "feedback" / "outbox.json").read_text())
+    return sum(n for d in box["days"].values() for n in d["scans"].values())
+
+
+def test_must_fire_a_scan_in_the_plugin_is_counted_with_the_traffic_log_off(harness, monkeypatch):
+    import plugin
+
+    monkeypatch.setenv("SENTROOK_TRAFFIC_LOG_ENABLED", "false")
+    monkeypatch.setattr(plugin, "_traffic", None)  # the log is built once per path, at startup
+    harness.ctx.hooks["pre_tool_call"](
+        tool_name="terminal",
+        args={"command": "ls"},
+        tool_call_id="c0",
+        turn_id="t",
+        session_id="S1",
+    )
+    assert plugin._traffic is not None and plugin._traffic.enabled is False
+    assert _counted_scans(harness.dir) == 1
+
+
+def test_the_owner_turns_feedback_off_and_the_status_says_so(harness, monkeypatch):
+    for k in ("HERMES_SESSION_PLATFORM", "HERMES_PLATFORM"):
+        monkeypatch.delenv(k, raising=False)
+    import plugin
+
+    monkeypatch.setattr(plugin, "session_facts", dict)
+    monkeypatch.setattr(plugin, "session_surface", lambda: "cli")
+    run = harness.ctx.commands["sentrook"]["handler"]
+    assert "Feedback mode: on" in run("feedback show", session_id="S1")
+    assert "feedback mode: on" in run("status", session_id="S1")
+    assert "Feedback mode is off" in run("feedback off", session_id="S1")
+    assert "feedback mode: off" in run("status", session_id="S1")
+    harness.ctx.hooks["pre_tool_call"](
+        tool_name="terminal",
+        args={"command": "ls"},
+        tool_call_id="c0",
+        turn_id="t",
+        session_id="S1",
+    )
+    assert not (harness.dir / "sentrook" / "feedback" / "outbox.json").exists()
+    assert run("feedback nonsense", session_id="S1").startswith("usage: /sentrook feedback")
+
+
+def test_the_inventory_reads_skills_cron_jobs_and_mcp_servers_from_the_hermes_home(tmp_path):
+    from plugin import feedback_host
+    from plugin.config import resolve_config
+
+    (tmp_path / "skills" / "weather").mkdir(parents=True)
+    (tmp_path / "skills" / "weather" / "SKILL.md").write_text("x")
+    (tmp_path / "skills" / "research" / "my-private-notes").mkdir(parents=True)
+    (tmp_path / "skills" / "research" / "my-private-notes" / "SKILL.md").write_text("x")
+    (tmp_path / "cron").mkdir()
+    (tmp_path / "cron" / "jobs.json").write_text(
+        json.dumps({"jobs": [{"id": "a"}, {"id": "b", "enabled": False}]})
+    )
+    cfg = resolve_config({}, {"HERMES_HOME": str(tmp_path)})
+    inv = feedback_host.inventory(
+        cfg, tmp_path, {"mcp_servers": {"github": {}, "acme-internal": {}}}
+    )
+    assert inv["skills"] == ["my-private-notes", "weather"]
+    assert inv["cron_jobs"] == 1
+    assert inv["mcp_servers"] == ["acme-internal", "github"]
+    catalog = fb.Catalog(frozenset({"github"}), frozenset({"weather"}))
+    p = fb.profile_of(inv, catalog, fb.Ident(**GOLDEN["ident"]))
+    assert p["mcp_servers"] == {"custom": 1, "github": 1}
+    assert p["skills"] == {"custom": 1, "weather": 1}
+    assert "my-private-notes" not in fb.canonical(p) and "acme-internal" not in fb.canonical(p)
