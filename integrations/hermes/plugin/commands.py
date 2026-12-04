@@ -243,27 +243,35 @@ def run_why(
 
 
 REPORT_USAGE = (
-    "usage: /sentrook report [request_id|last] [--full|--github|--save], with an id (or its start) "
-    "from /sentrook history"
+    "usage: /sentrook report [request_id|last] [--drop <field>]..., with an id (or its start) from "
+    "/sentrook history; then /sentrook report send <code> to send it"
 )
 
 
 def run_report(
     rest: str, settings: dict[str, Any], env: dict[str, str] | None = None, who: Who | None = None
 ) -> str:
+    env = dict(os.environ) if env is None else env
     cfg = resolve_config(settings, env)
-    if not cfg.traffic_log_enabled:
-        return history.LOG_OFF
     args = report.parse_args(rest)
-    match = history.parse_ref(args[0]) if args is not None else None
-    if args is None or match is None:
+    if args is None:
+        return REPORT_USAGE
+    if who is None:
+        return refusal("report")
+    fb = feedback_for(cfg, lambda: settings, env, hermes_home(env), hermes_config)
+    if args.verb == "send":
+        return report.send(args.code, CMD, fb)
+    if not cfg.traffic_log_enabled:
+        return history.LOG_OFF + " Turn it on to send a check: only logged scans can be sent."
+    match = history.parse_ref(args.ref)
+    if match is None:
         return REPORT_USAGE
     found = report.find(cfg.traffic_log_path, match)
     if found is None:
-        if args[0].lower() in ("", "last"):
+        if args.ref.lower() in ("", "last"):
             return history.NO_SCANS
-        return f"No scan {args[0]} in the recent traffic log."
-    return report.reply(found, args[1], CMD, cfg.state_dir)
+        return f"No scan {args.ref} in the recent traffic log."
+    return report.screen(found, args.drops, CMD, fb)
 
 
 def _log(cfg: PluginConfig) -> TrafficLog:
@@ -599,11 +607,10 @@ COMMANDS: dict[str, Subcommand] = {
         owner_only=True,
     ),
     "report": Subcommand(
-        "a report of a scan that looks wrong, to send to Sentrook: --full adds the exact request (send "
-        "it privately), --github links a public issue with the summary filled in, --save writes "
-        "the report and full record to a file to email",
+        "send Sentrook a scan it got wrong: shows the check stripped of personal details, exactly as it "
+        "would be sent; --drop removes more; send <code> sends it",
         run_report,
-        args="[request_id|last] [--full|--github|--save]",
+        args="[request_id|last] [--drop <field>] | send <code>",
         owner_only=True,
         cli_rest=True,
     ),

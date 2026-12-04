@@ -1,17 +1,17 @@
 # Wrong-scan report fixtures
 
-Shared by both plugins' tests: for the same traffic log, `report` builds the same text and links.
+Shared by both plugins' tests: for the same traffic log, `report` builds the same check, byte for byte.
 
 - `traffic.jsonl`: a scored scan with a resolution, host versions, scanner metadata and suggested grants
   (`aaaa1b2c`); a failed scan from another host (`bbbb1b2c`); a bare scan with no PlanIR host (`cccc1b2c`).
-  `PLANIR-BODY-MARKER` and `PRIVATE-PATH-MARKER` appear only in the PlanIR body, reason details and failure
-  details, so they must never reach a summary or a link.
-- `long.jsonl`: a scan with 79 long entities (`dddd1b2c`, the issue link drops entity lines from the end) and
-  one with 120 long reason codes (`eeee1b2c`, too long for a link even without entities: the blank form).
-- `odd.jsonl`: a record the plugins never write, read with `last`: a request id with path characters (the saved file's
-  name keeps letters, digits and dashes only), lone surrogates in the tool and an entity (shown as U+FFFD, so the
-  links encode), and a mode that is not text. Its goldens are `*-odd.txt`.
-- `summary-<id>.txt`: the summary block.
-- `full-<id>.txt`: the full record block; its lines are the log's lines byte for byte.
-- `github-<id>.txt`: how the summary was fitted (`whole`, `trimmed` or `blank`), then the issue link.
-- `mailto-<id>.txt`: the email link (subject and a short note, never the record).
+  `PRIVATE-PATH-MARKER` is the home folder's user name: it must never reach a check.
+  `PLANIR-BODY-MARKER-detail` and `PLANIR-BODY-MARKER-failure` are a reason's details and a failure's details,
+  which a check never holds.
+- `long.jsonl`: a scan with 79 long entities (`dddd1b2c`, cut to the first 40) and one with 120 long reason codes
+  (`eeee1b2c`, cut to the first 40).
+- `odd.jsonl`: a record the plugins never write, read with `last`: a request id with path characters, lone surrogates
+  in the tool and an entity (shown as U+FFFD), and a mode that is not text. Its golden is `case-odd.txt`.
+- `case-<id>.txt`: the check `report` shows and would send, with a trailing newline added.
+
+Stripping itself (people, addresses, home folders, sensitive sentences, content) is tested on planted cases in
+`integrations/fixtures/feedback/strip/`.
