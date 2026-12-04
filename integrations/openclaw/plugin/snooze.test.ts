@@ -1126,6 +1126,44 @@ test("setup window: in a room the lines say only that Sentrook is connected, and
   assert.equal(await replyTo(r, OWNER_ROOM), "Done.");
 });
 
+test("setup window: lines reach the owner with the run context OpenClaw really gives (the chat id in channelId, the platform in messageProvider)", async () => {
+  // OpenClaw 2026.11: at before_agent_run, ctx.channelId is the chat (the owner's id in a DM routed to the main
+  // session, the group id in a room) and the platform is messageProvider / channel; at message_sending, channelId is
+  // the platform and conversationId the chat.
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  const turn = async (ctx: Record<string, string>) =>
+    r.fire("before_agent_run", { runId: "r-real", senderIsOwner: true, prompt: "hi" }, { ...ctx, runId: "r-real", trigger: "user" });
+  const reply = async (sessionKey: string, conversationId: string) =>
+    (await r.fire("message_sending", { to: conversationId, content: "Done." }, { channelId: "telegram", conversationId, sessionKey }))
+      ?.content ?? "Done.";
+  const room = { sessionKey: "agent:main:telegram:group:-100777", channelId: "-100777", senderId: "424242", messageProvider: "telegram", channel: "telegram" };
+  const dm = { sessionKey: "agent:main:main", channelId: "424242", senderId: "424242", messageProvider: "telegram", channel: "telegram" };
+  await turn(room);
+  assert.equal(await reply(room.sessionKey, "-100777"), "Done.\n\n🪶 Sentrook is connected.");
+  await turn(dm);
+  assert.match(await reply(dm.sessionKey, "424242"), /^Done\.\n\n🪶 Sentrook is connected\. Setup mode until \d\d:\d\d UTC: .+ End it now: \/sentrook-snooze off\.$/);
+  assert.equal(marker().start_shown, true);
+});
+
+test("setup window: a Discord direct chat routed to the main session gets the line, though its chat id is not the owner's id", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  await r.fire(
+    "before_agent_run",
+    { runId: "r-dc", senderIsOwner: true, prompt: "hi" },
+    { sessionKey: "agent:main:main", channelId: "1400000000000000001", senderId: "1300000000000000002", messageProvider: "discord", runId: "r-dc", trigger: "user" },
+  );
+  const out = await r.fire(
+    "message_sending",
+    { to: "channel:1400000000000000001", content: "Done." },
+    { channelId: "discord", conversationId: "channel:1400000000000000001", sessionKey: "agent:main:main" },
+  );
+  assert.match(out?.content ?? "Done.", /^Done\.\n\n🪶 Sentrook is connected\. Setup mode until /);
+});
+
 test("setup window: after the detailed line, a room gets no short one", async () => {
   process.env.SENTROOK_SETUP_WINDOW = "on";
   const r = await registered();

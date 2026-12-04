@@ -397,6 +397,18 @@ export interface OwnerTurn {
 const lastPart = (x: unknown): string => String(x ?? "").trim().toLowerCase().split(":").pop() ?? "";
 
 /**
+ * The platform of an agent run's turn (`telegram`, `discord`, …). At `before_agent_run` OpenClaw puts the platform in
+ * `messageProvider` / `channel` and the chat's id in `channelId` (the owner's id in a direct chat routed to the main
+ * session, the group's id in a room), so `channelId` is read last; at `message_sending` it is the platform.
+ */
+export function turnPlatform(ctx: any): string | null {
+  for (const v of [ctx?.messageProvider, ctx?.channel, ctx?.channelId]) {
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  return null;
+}
+
+/**
  * The owner's turn from a run's context: its session key, channel and what the key says about the chat (`kind`, as
  * `chatKindOfTurn` reads it; `room`, the room id when the key names one).
  */
@@ -408,10 +420,13 @@ export function ownerTurnOf(
   now: number,
 ): OwnerTurn | null {
   const sessionKey = typeof ctx?.sessionKey === "string" ? ctx.sessionKey : "";
-  const channel = String(ctx?.channelId ?? ctx?.messageProvider ?? ctx?.channel ?? "").trim().toLowerCase();
+  const channel = (turnPlatform(ctx) ?? "").toLowerCase();
   if (!sessionKey) return null;
   const direct = /(^|:)(direct|dm):([^:]+)/i.exec(sessionKey);
-  const peer = room ? room.toLowerCase() : direct ? direct[3]!.toLowerCase() : lastPart(senderId) || null;
+  // At before_agent_run `channelId` is the chat's own id when it is not the platform: a reply goes to that id (on
+  // Discord a direct chat's id is not the owner's user id), so it names the chat before the sender does.
+  const chatId = typeof ctx?.channelId === "string" && ctx.channelId.trim().toLowerCase() !== channel ? lastPart(ctx.channelId) : "";
+  const peer = room ? room.toLowerCase() : direct ? direct[3]!.toLowerCase() : chatId || lastPart(senderId) || null;
   return { sessionKey, channel, peer, shared: !room && !direct, direct: kind === "direct", at: now };
 }
 

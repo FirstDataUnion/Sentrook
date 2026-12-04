@@ -848,7 +848,7 @@ const plugin = {
       }
       const mayStart = (!m || m.waiting === "observe") && setupWindow.enabled(process.env);
       if (!mayStart && !setupWindow.due(m, store.loadSnooze(), now)) return;
-      const channel = ctx?.channelId ?? ctx?.messageProvider ?? null;
+      const channel = setupWindow.turnPlatform(ctx);
       const kind = chatKindOfTurn(ctx?.sessionKey, typeof channel === "string" ? channel : null, hostConfig());
       const room = groupChatOfKey(ctx?.sessionKey, hostConfig());
       const senderId = ctx?.senderId ?? store.loadRun(runId).messageSender?.id;
