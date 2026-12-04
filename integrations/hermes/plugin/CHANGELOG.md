@@ -6,6 +6,10 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- After `hermes sentrook login` the plugin now also says that usage statistics are on, that `/sentrook feedback off`
+  turns them off, and that `/sentrook feedback show` and `/sentrook feedback forget` show and delete what is waiting.
+  The install guide's "What is sent" and the catalog disclosure no longer say that only the scans are sent: they
+  describe feedback mode, and sending a wrong check with `/sentrook report <id>`.
 - A file grant is now sent with a call that names its file relative to where the agent works: `notes/a.md` or
   `../notes/a.md` read from the command's working folder or else the workspace, or `a.md` after `cd notes` in a
   command. Sentrook resolves these paths now, so such a grant covers them. The install guide says so.

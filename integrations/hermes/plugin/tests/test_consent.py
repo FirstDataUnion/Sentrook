@@ -72,8 +72,18 @@ def test_the_texts_match_the_shared_cases():
 
 def test_the_stop_command_stops_every_scan():
     assert consent.COMMANDS["stop"].startswith("hermes plugins disable sentrook")
-    assert consent.signed_in_lines(None)[-1].startswith(
-        "To stop, run hermes plugins disable sentrook"
+    assert any(
+        line.startswith("To stop, run hermes plugins disable sentrook")
+        for line in consent.signed_in_lines(None)
+    )
+
+
+def test_after_sign_in_the_owner_is_told_usage_statistics_are_on_and_how_to_stop_them():
+    lines = consent.signed_in_lines(None)
+    assert lines[-2] == "Usage statistics are on; /sentrook feedback off turns them off."
+    assert lines[-1] == (
+        "/sentrook feedback show shows what is waiting to be sent, and /sentrook feedback forget "
+        "deletes it on the machine and on our server."
     )
 
 

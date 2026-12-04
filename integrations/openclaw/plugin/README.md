@@ -18,31 +18,41 @@ credentials to the first scan, and covers grants, channel bindings, commands and
 service (sentrook.firstdataunion.org), run by First International Data Union Ltd. Recognised secrets (API keys, tokens,
 passwords) are replaced with placeholders first; other personal data, including other people's, is sent as it is. The
 service may pass the call to OpenRouter and TypeSafe (United States) to judge it. The scanner does not store scan
-content. It mints a short-lived token from identity.firstdataunion.org with the scan credentials kept in OpenClaw's
-~/.openclaw/.env (SENTROOK_SCAN_CLIENT_ID / SENTROOK_SCAN_CLIENT_SECRET). openclaw sentrook login, run by the user,
-signs in through identity.firstdataunion.org in a browser, writes those two lines there and keeps a random id for the
-machine in ~/.openclaw/sentrook/device-id. With skillReview: allow (default) the redacted conversation goes with
-OpenClaw's own background skill and memory saves and is kept redacted on disk for up to 7 days for that. Its session,
-run and message files are deleted 7 days after their last change, and expired grants as they expire. Apart from those
-two lines, writes only its own folder (~/.openclaw/sentrook). Its other network calls: the scan service's health check
-when the user runs openclaw sentrook verify, and, for a folder grant the owner sets with --follow, git ls-remote to that
-repository's own remote at most every 5 minutes; no telemetry beyond the scans. The programs it runs are git, for folder
-grants the owner sets, and OpenClaw's own openclaw cron run, when the owner allows a held cron call; it runs no shell
-commands and starts no background processes. Sentrook is a beta and does not guarantee protection.
+content. Unless turned off, the plugin also sends daily usage statistics, including counts of how the owner answers
+reviews, without message or file content. A short hash prefix of each installed skill and MCP server name is checked
+against our public list; a name is sent only if it is public and widely used. The owner can choose to send a check they
+think was wrong, with personal details removed on their machine first. It mints a short-lived token from
+identity.firstdataunion.org with the scan credentials kept in OpenClaw's ~/.openclaw/.env (SENTROOK_SCAN_CLIENT_ID /
+SENTROOK_SCAN_CLIENT_SECRET). openclaw sentrook login, run by the user, signs in through identity.firstdataunion.org in
+a browser, writes those two lines there and keeps a random id for the machine in ~/.openclaw/sentrook/device-id. With
+skillReview: allow (default) the redacted conversation goes with OpenClaw's own background skill and memory saves and is
+kept redacted on disk for up to 7 days for that. Its session, run and message files are deleted 7 days after their last
+change, and expired grants as they expire. Apart from those two lines, writes only its own folder
+(~/.openclaw/sentrook). Its other network calls: the scan service's health check when the user runs openclaw sentrook
+verify; for a folder grant the owner sets with --follow, git ls-remote to that repository's own remote at most every 5
+minutes; and the scan service's feedback address (sentrook.firstdataunion.org/feedback/v1), for the usage statistics and
+the name lookup unless the owner runs /sentrook-feedback off, for /sentrook-feedback forget, and for a check the owner
+sends. The programs it runs are git, for folder grants the owner sets, and OpenClaw's own openclaw cron run, when the
+owner allows a held cron call; it runs no shell commands and starts no background processes. Sentrook is a beta and does
+not guarantee protection.
 <!-- disclosure: end -->
 
 In short, for anyone deciding whether to install it:
 
-- **Network:** it calls two services run by First Data Union: the scan service (`sentrook.firstdataunion.org`), once
-  per tool call, and the identity service (`identity.firstdataunion.org`), to exchange your scan credentials for a
-  short-lived token. Each scan carries the pending call and its arguments, the request you gave the agent this turn,
-  the tool results since the last scan (capped at 256 KB), a short history of the session's earlier calls, and host
-  facts (platform, versions, home and workspace paths, how OpenClaw is set to run commands). Secrets the plugin
-  recognises (API keys, tokens, passwords, private keys) are replaced with placeholders before anything is sent;
-  other content, including personal data in files and messages, is sent as it is. Its only other network calls are
-  the scan service's health check when you run `openclaw sentrook verify` and, for a folder grant you set with
-  `--follow`, `git ls-remote` to that repository's own remote at most every 5 minutes. No telemetry beyond the scans
-  themselves.
+- **Network:** it calls two services run by First Data Union: the scan service (`sentrook.firstdataunion.org`), once per
+  tool call, and the identity service (`identity.firstdataunion.org`), to exchange your scan credentials for a
+  short-lived token. Each scan carries the pending call and its arguments, the request you gave the agent this turn, the
+  tool results since the last scan (capped at 256 KB), a short history of the session's earlier calls, and host facts
+  (platform, versions, home and workspace paths, how OpenClaw is set to run commands). Secrets the plugin recognises
+  (API keys, tokens, passwords, private keys) are replaced with placeholders before anything is sent; other content,
+  including personal data in files and messages, is sent as it is. Its other network calls are the scan service's health
+  check when you run `openclaw sentrook verify`; for a folder grant you set with `--follow`, `git ls-remote` to that
+  repository's own remote at most every 5 minutes; and the scan service's feedback address: unless you run
+  `/sentrook-feedback off`, once a day usage statistics, including counts of how you answer reviews, without message or
+  file content, and once a week an install profile; `/sentrook-feedback forget`, which deletes what the server holds for
+  this install; and a check you choose to send with `/sentrook-report <id>`, only when you confirm it. A short hash
+  prefix of each installed skill and MCP server name is checked against our public list; a name is sent only if it is
+  public and widely used. `/sentrook-feedback show` prints the next upload exactly as it will be sent.
 - **OpenClaw's own saves:** with `skillReview: allow` (the default), the skill and memory saves OpenClaw makes on its
   own (the Skill Workshop review, the memory flush) are sent with the redacted part of the conversation they came
   from, and the plugin keeps that conversation, redacted, on disk for up to 7 days to send with them. Set `skillReview`

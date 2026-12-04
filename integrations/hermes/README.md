@@ -384,7 +384,8 @@ and `hermes sentrook grant` needs `--persistent` or `--session <ref>`.
 | `status` | Plugin version and running build (and `restart needed` when a Hermes process still runs an older one), mode, thresholds, scan host, whether credentials are set, traffic log, grants, whether setup is done (you have set items from `/sentrook setup`), snooze, today's checks with the AI model against the [free daily limit](#what-is-sent), where notices go, attended platforms, held calls (and the one held most often), passes and denials, and how many of Hermes's own skill and memory saves were allowed, blocked or held. That is for you in a direct message or on the machine; anyone else, and anyone in a group chat or server channel, gets a short form: version, mode and whether the scanner is set up (see below) |
 | `history [n]` | The last n scans (default 10) |
 | `why [request_id\|last]` | One scan in detail: the call itself (secrets masked, long text cut; unless `hide_tool_calls` is on) and the grants that would allow it next time; with the id from a held-call notice, also the hold, the answers it offers and the command of any grant Sentrook suggests |
-| `report [request_id\|last] [--full\|--github\|--save]` | A report of a scan that looks wrong, to send to us (see [Report a wrong scan](#report-a-wrong-scan)) |
+| `report [request_id\|last]` | Send us a scan that looks wrong, stripped on your machine and shown to you before you confirm (see [Report a wrong scan](#report-a-wrong-scan)) |
+| `feedback [show\|on\|off\|forget]` | Usage statistics (see [What is sent](#what-is-sent)): `show` prints the next upload exactly as it will be sent, `off` stops counting and sending, `on` starts again, `forget` deletes the local counts and what our server holds for this install |
 | `grants` | Grants in force: from config (read-only) and set by command |
 | `grant <kind> <pattern> [flags]` | Add a grant. `kind` is `destination`, `file`, `provider`, `repo`, `credential` or `folder`. Flags: `--persistent` (default is this session only, not cron jobs, subagents or other chats; `credential` and `folder` default to persistent), `--session <ref>` (bind to that session instead, ref from `history`), `--allows read,write` (file only), `--follow origin/main` (folder in a git repository only), `--expires 12h` |
 | `revoke <id>` | Remove a grant set by command |
@@ -545,33 +546,30 @@ To hide calls everywhere (the tab, `/sentrook why` and background-save notices):
 hermes config set plugins.entries.sentrook.settings.hide_tool_calls true
 ```
 
-While they are hidden, `/sentrook report <id> --save` writes a scan's full record to a file only you can read. The old
-`dashboard_show_calls` setting is no longer needed and does nothing.
+The old `dashboard_show_calls` setting is no longer needed and does nothing.
 
-Every scan has **Report this scan…**, which opens the report described in [Report a wrong scan](#report-a-wrong-scan):
-the summary to copy, a button for a public GitHub issue with it filled in, and the commands and email address for the
-full record, which the tab does not show.
+Every scan has **Report this scan…**: see [Report a wrong scan](#report-a-wrong-scan).
 
 The tab appears once the plugin is enabled (`plugins.enabled`). After installing or updating the plugin, restart
 `hermes dashboard`. The Hermes desktop app does not show dashboard tabs.
 
 ## Report a wrong scan
 
-If Sentrook stopped something it should have allowed, or let through something it should have stopped, send us a
-report. `/sentrook report <id>` (the id from `/sentrook history`; `last` or nothing for the newest scan) prints the
-scan as `why` shows it, plus the host, plugin and scanner versions, between `BEGIN` and `END` lines. Fill in its last
-two lines (what you expected, what you were doing) where you paste it. It holds no call arguments or conversation
-text. Then:
+If Sentrook stopped something it should have allowed, or let through something it should have stopped, send the check to
+us from the plugin: `/sentrook report <id>` (the id from `/sentrook history`; `last` or nothing for the newest scan).
 
-- **Colleagues:** paste it into Discord or chat. If we ask for the full record, `/sentrook report <id> --full`
-  prints it too.
-- **Everyone else:** `/sentrook report <id> --github` gives a link that opens a GitHub issue with the report filled
-  in. The issue is public: read the report and remove anything private before you submit it.
-- **The full record, privately:** `/sentrook report <id> --save` writes the report and the full record (the exact
-  request Sentrook saw) to a file only you can read, under the plugin's state folder. Email it to
-  sentrook@firstdataunion.org with the subject the command gives. The full record can hold conversation text, file
-  paths, names and addresses: read it first, and never post it in an issue. Email is not end-to-end encrypted; we keep
-  emailed records for up to 30 days, then delete them.
+Personal details are stripped on your machine first: people's names and email addresses become placeholders that stay
+the same within the check, home folder paths and user names are replaced, message bodies and file contents the verdict
+does not depend on are dropped, and passages that look like sensitive information (such as health, beliefs or criminal
+records) are removed and listed. Domains and public hosts are kept, because the verdict depends on them. This is best
+effort.
+
+The send screen then shows the stripped check exactly as it will be uploaded, with the consent you give by sending it.
+You can remove more with `/sentrook report <id> --drop <field>`. Nothing is sent until you run `/sentrook report send
+<code>` with the code the screen gives; until then the check waits on your machine for up to 7 days. A person at FIDU
+checks each sent check and deletes anything the stripping missed. We keep it for up to 30 days to fix Sentrook, and may
+use it as a test case once personal details are removed. `/sentrook feedback forget` deletes it sooner, with everything
+else our server holds for this install.
 
 ## How enforce mode decides
 
@@ -673,8 +671,8 @@ config can change. Every change is written to the traffic log, naming the platfo
 agent from changing who is trusted itself, by its settings file, Hermes's `config.yaml` or an `.env` file.
 
 For the setup report's list of group chats, each scan in a group chat is logged with the chat's id and a keyed
-fingerprint of who wrote (never their id or name). A report you save to send us (`/sentrook report --save`) includes
-that record.
+fingerprint of who wrote (never their id or name). A check you send with `/sentrook report <id>` is built from that
+record and stripped on your machine first; the send screen shows exactly what goes.
 
 A subagent you start from your own direct message on a chat platform, the TUI or the desktop app is attended too:
 Hermes shows its approval prompt in that chat (on a chat platform also after your turn has ended, while the
@@ -1186,22 +1184,50 @@ membership removes the limit: every scan can use the AI model, `/sentrook status
 (paid member)` and no limit notice is sent. A change of membership applies from the scan service's next sign-in token,
 within 30 minutes. The plugin keeps only that count and time, in `~/.hermes/sentrook/free-limit.json`.
 
+**Usage statistics (on; you can turn them off).** Unless turned off, the plugin also sends daily usage statistics,
+including counts of how you answer reviews, without message or file content. Once a day it sends, to the scan service's
+feedback address (`sentrook.firstdataunion.org/feedback/v1`), counts of its scans by reason code, category, tool kind,
+trigger, decision, reputation class and scanner version, and whether untrusted content was in the context; of your
+answers to reviews (such as allow once, always or deny, and reviews that expired unanswered) and how long they took; of
+setup steps; and of plugin errors by type, failed scans, notices not delivered and scan times. The counts hold no
+request text, arguments, messages, file contents, tool results, names, contact details, chat or user ids, grant patterns
+or binding targets, and no id but a random install id the plugin makes for this; each upload is signed in with your scan
+token, so it is linked to your FIDU account. Once a week it adds an install profile: the host and plugin versions,
+operating system, mode, whether the traffic log is on, the chat platforms and the ones you attend, the number of
+scheduled jobs, and grants, bindings and trusted chats and users counted by kind. Installed skills and MCP servers are
+counted too: a short hash prefix of each installed skill and MCP server name is checked against our public list, and a
+name is sent only if it is public and widely used; every other one is counted as `(public)` or `(custom)`, never by
+name.
+
+`/sentrook feedback show` prints the next upload exactly as it will be sent, `/sentrook feedback off` stops counting and
+sending (`on` starts again), and `/sentrook feedback forget` deletes the local counts and what our server holds for this
+install. Turning it off is free and the same for everyone. Counting starts when you install a plugin version with
+feedback mode: nothing from earlier local logs is sent. People at FIDU read the counts to find false alarms; feedback
+never changes the scanner's behaviour automatically.
+
+**A check you send.** If a scan looks wrong, you can send it to us with `/sentrook report <id>`, with personal details
+removed on your machine first; nothing is sent until you confirm. See [Report a wrong scan](#report-a-wrong-scan).
+
 A local copy of each scan (the redacted request and the response) is kept in `~/.hermes/sentrook/traffic.jsonl`,
-readable only by your user and rotated at 50 MB. Records are kept for 30 days: the plugin deletes older ones from it
-and its rotated copy as it writes. The plugin never uploads it. Turn it off with
-`hermes config set plugins.entries.sentrook.settings.traffic_log.enabled false`; the history and why commands then
-have nothing to show.
+readable only by your user and rotated at 50 MB. Records are kept for 30 days: the plugin deletes older ones from it and
+its rotated copy as it writes. The plugin never uploads it; a check you send is a stripped copy of one record, sent only
+when you confirm. Turn it off with `hermes config set plugins.entries.sentrook.settings.traffic_log.enabled false`; the
+history and why commands then have nothing to show.
 
 ## What the plugin does on your machine
 
 In short, for anyone deciding whether to install it:
 
-- **Network:** it calls two services run by First Data Union: the scan service (`sentrook.firstdataunion.org`), once
-  per tool call, with the redacted request described in [What is sent](#what-is-sent), and the identity service
-  (`identity.firstdataunion.org`) to exchange the scan credentials for a short-lived token (and, when you run `hermes sentrook login`, to sign in).
-  Its only other network calls are the scan service's health check (`/healthz`, which carries nothing about you)
-  when you run `hermes sentrook verify`, and, for a [folder grant](#trusted-folders) you set with `--follow`,
-  `git ls-remote` to that repository's own remote at most every 5 minutes. No telemetry beyond the scans themselves.
+- **Network:** it calls two services run by First Data Union: the scan service (`sentrook.firstdataunion.org`), once per
+  tool call, with the redacted request described in [What is sent](#what-is-sent), and the identity service
+  (`identity.firstdataunion.org`) to exchange the scan credentials for a short-lived token (and, when you run `hermes
+  sentrook login`, to sign in). Its other network calls are the scan service's health check (`/healthz`, which carries
+  nothing about you) when you run `hermes sentrook verify`, and, for a [folder grant](#trusted-folders) you set with
+  `--follow`, `git ls-remote` to that repository's own remote at most every 5 minutes. Unless you run `/sentrook
+  feedback off`, it also sends daily usage statistics to the scan service's feedback address, with a weekly install
+  profile and a name lookup that sends only short hash prefixes; `/sentrook feedback forget` asks it to delete what it
+  holds for this install; and it sends a check you choose to send, only when you confirm it (see [What is
+  sent](#what-is-sent)).
 - **Hermes's own saves:** with `skill_review: allow` (the default), the redacted recent conversation goes with each of
   Hermes's background skill and memory saves, and a redacted copy of recent messages is kept on disk to send with
   them. Set it to `review` to stop both.

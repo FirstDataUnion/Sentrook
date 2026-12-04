@@ -21,6 +21,13 @@ def test_the_disclosure_says_what_every_listing_must():
         "including other people's, is sent as it is",
         "OpenRouter and TypeSafe (United States)",
         "The scanner does not store scan content.",
+        # feedback mode: on unless turned off, no content, names only by a hashed lookup, an owner-sent check
+        "Unless turned off, the plugin also sends daily usage statistics, including counts of how the owner answers "
+        "reviews, without message or file content.",
+        "A short hash prefix of each installed skill and MCP server name is checked against our public list; a name "
+        "is sent only if it is public and widely used.",
+        "The owner can choose to send a check they think was wrong, with personal details removed on their machine "
+        "first.",
     ):
         assert fact in plain, fact
     # The plugin's details sit between the shared part and the closing sentence.
@@ -58,8 +65,30 @@ def test_the_guides_say_what_is_sent():
             "Other personal data, including other people's, is sent as it is",
             "OpenRouter and TypeSafe (United States)",
             "does not store scan content",
+            "Unless turned off, the plugin also sends daily usage statistics, including counts of how you answer "
+            "reviews, without message or file content.",
+            "a short hash prefix of each installed skill and MCP server name is checked against our public list",
+            "a name is sent only if it is public and widely used",
+            "Turning it off is free and the same for everyone.",
+            "nothing is sent until you confirm",
         ):
             assert fact in sent, (rel, fact)
+
+
+def test_the_guides_report_a_wrong_scan_only_through_the_send_screen():
+    """The email route and the public issue form are retired: a wrong scan goes only through the plugin's send."""
+    for rel in docs.GUIDES:
+        text = (docs.REPO / rel).read_text()
+        report = " ".join(docs.section(text, "Report a wrong scan").split())
+        assert "report <id>" in report and "send screen" in report, rel
+        for retired in (
+            "--github",
+            "--save",
+            "--full",
+            "sentrook@firstdataunion.org",
+            "wrong_scan",
+        ):
+            assert retired not in text, (rel, retired)
 
 
 def test_a_stale_block_is_replaced_and_a_missing_one_refused():
@@ -101,6 +130,8 @@ def test_the_shipped_text_never_says_sentrook_changes_by_itself():
         "Personal data is anonymised.",
         "Sentrook meticulously checks every call.",
         "Sentrook is fail-closed.",
+        "No telemetry beyond the scans themselves.",
+        "- Telemetry: none beyond the scans themselves.",
         "It asks less as it gets to know your work.",
         "Approve a few calls and Sentrook gets used to them.",
     ],
