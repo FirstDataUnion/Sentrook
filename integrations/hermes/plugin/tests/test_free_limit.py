@@ -26,6 +26,7 @@ OVER = {
     "resets_at": "2026-12-04T00:00:00Z",
 }
 UNDER = {"off": None, "scans_today": 12, "daily_limit": 300, "resets_at": "2026-12-04T00:00:00Z"}
+PAID = {"off": None, "unlimited": True, "resets_at": "2026-12-04T00:00:00Z"}
 
 
 def _resp(block):
@@ -66,6 +67,9 @@ def test_status_line(case):
         {**UNDER, "resets_at": "tomorrow"},
         "limit_reached",
         [OVER],
+        {**PAID, "unlimited": "true"},
+        {**PAID, "unlimited": 1},
+        {"off": None, "unlimited": True},
     ],
 )
 def test_a_malformed_block_is_neither_kept_nor_shown(bad):
@@ -92,6 +96,17 @@ def test_the_count_is_kept_and_the_owner_is_told_once_per_utc_day(tmp_path):
     assert free_limit.keep(tmp_path, _resp(later)) is True
     kept = json.loads((tmp_path / free_limit.FILE).read_text())
     assert sorted(kept) == ["told_until", "usage", "version"]
+
+
+def test_a_paid_member_is_kept_as_unlimited_and_never_told(tmp_path):
+    assert free_limit.usage_of(_resp(PAID)) == PAID
+    assert free_limit.keep(tmp_path, _resp(OVER)) is True
+    assert free_limit.keep(tmp_path, _resp(PAID)) is False
+    assert free_limit.load(tmp_path) == PAID
+    assert free_limit.keep(tmp_path, _resp({**PAID, "off": "no_key"})) is False
+    # back on the free tier: the next count replaces it
+    assert free_limit.keep(tmp_path, _resp(UNDER)) is False
+    assert free_limit.load(tmp_path) == UNDER
 
 
 def test_a_response_without_a_count_keeps_nothing(tmp_path):

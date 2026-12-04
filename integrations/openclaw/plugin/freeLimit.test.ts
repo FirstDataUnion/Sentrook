@@ -17,10 +17,11 @@ const FIXTURE = JSON.parse(
 const resp = (block: unknown) => ({ response_version: "2.0", status: "degraded", ai_model: block }) as any;
 const OVER = { off: "limit_reached", scans_today: 300, daily_limit: 300, resets_at: "2026-12-04T00:00:00Z" };
 const UNDER = { off: null, scans_today: 12, daily_limit: 300, resets_at: "2026-12-04T00:00:00Z" };
+const PAID = { off: null, unlimited: true, resets_at: "2026-12-04T00:00:00Z" };
 
 test("the notice matches the shared text", () => {
   assert.equal(freeLimit.NOTICE, FIXTURE.notice);
-  assert.equal(freeLimit.noticeText(freeLimit.usageOf(resp(OVER))!), FIXTURE.notice.replace("{limit}", "300"));
+  assert.equal(freeLimit.noticeText(freeLimit.usageOf(resp(OVER)) as freeLimit.Counted), FIXTURE.notice.replace("{limit}", "300"));
 });
 
 for (const c of FIXTURE.why) {
@@ -43,6 +44,9 @@ test("a malformed block is neither kept nor shown", () => {
     { ...UNDER, resets_at: "tomorrow" },
     "limit_reached",
     [OVER],
+    { ...PAID, unlimited: "true" },
+    { ...PAID, unlimited: 1 },
+    { off: null, unlimited: true },
   ]) {
     assert.equal(freeLimit.usageOf(resp(bad)), null, JSON.stringify(bad));
   }
@@ -65,6 +69,18 @@ test("the count is kept and the owner is told once per UTC day", () => {
   // only counts and times are kept
   const kept = JSON.parse(readFileSync(path.join(dir, freeLimit.FILE), "utf8"));
   assert.deepEqual(Object.keys(kept).sort(), ["told_until", "usage", "version"]);
+});
+
+test("a paid member is kept as unlimited and never told", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "sentrook-free-limit-"));
+  assert.deepEqual(freeLimit.usageOf(resp(PAID)), PAID);
+  assert.equal(freeLimit.keep(dir, resp(OVER)), true);
+  assert.equal(freeLimit.keep(dir, resp(PAID)), false);
+  assert.deepEqual(freeLimit.load(dir), PAID);
+  assert.equal(freeLimit.keep(dir, resp({ ...PAID, off: "no_key" })), false);
+  // back on the free tier: the next count replaces it
+  assert.equal(freeLimit.keep(dir, resp(UNDER)), false);
+  assert.deepEqual(freeLimit.load(dir), UNDER);
 });
 
 test("a response without a count keeps nothing and tells nothing", () => {

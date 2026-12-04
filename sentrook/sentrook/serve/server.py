@@ -142,6 +142,7 @@ def make_handler(runtime: ServeRuntime) -> type[BaseHTTPRequestHandler]:
         def _begin(self) -> None:
             self._started = time.perf_counter()
             self._caller: str | None = None
+            self._paid = False
             self._path = self.path.split("?", 1)[0].rstrip("/") or "/"
 
         def _drain(self) -> None:
@@ -199,6 +200,8 @@ def make_handler(runtime: ServeRuntime) -> type[BaseHTTPRequestHandler]:
             self._caller = (
                 (result.caller_id or "").strip() or None if result.method == "oidc" else None
             )
+            # A paid member has no free daily limit: their scans are not counted.
+            self._paid = result.method == "oidc" and result.paid
             if decision is not None and not decision.allowed:
                 self._drain()
                 self._write(
@@ -245,6 +248,10 @@ def make_handler(runtime: ServeRuntime) -> type[BaseHTTPRequestHandler]:
                 return
             allowance: list[Allowance] = []
             limit, caller = runtime.free_limit, self._caller
+            # A paid member: no gate, so the scan is not counted; the response says there is no limit until then.
+            unlimited_until = limit.resets_at() if limit is not None and self._paid else None
+            if unlimited_until is not None:
+                limit = None
 
             def model_gate() -> str | None:
                 # asked once, just before the model would be: counts this scan, or turns the model off
@@ -264,6 +271,11 @@ def make_handler(runtime: ServeRuntime) -> type[BaseHTTPRequestHandler]:
             )
             if allowance:
                 _add_usage(result.response, allowance[0])
+            elif unlimited_until is not None:
+                use = result.response.ai_model or AiModel()
+                use.unlimited = True
+                use.resets_at = unlimited_until.strftime("%Y-%m-%dT%H:%M:%SZ")
+                result.response.ai_model = use
             record_scan(result.response)
             status = 422 if result.response.status is ScanStatus.ERROR else 200
             self._write(status, result.response.model_dump(mode="json"))

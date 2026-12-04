@@ -1940,7 +1940,7 @@ const plugin = {
         if (!(err instanceof hold.LockTimeoutError)) api.logger.warn(`${LOG} could not keep the free-limit count: ${String(err)}`);
         return null;
       }
-      if (usage.off !== freeLimit.LIMIT_REACHED) return null;
+      if (freeLimit.isUnlimited(usage) || usage.off !== freeLimit.LIMIT_REACHED) return null;
       if (!target) return { status: "unsent", target: null, reason: hold.NOTIFY_UNSET };
       if (!outbound?.loadAdapter) return { status: "unsent", target: null, reason: "this OpenClaw has no outbound adapters for plugins" };
       if (!tell) return null;

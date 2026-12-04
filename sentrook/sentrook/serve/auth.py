@@ -20,6 +20,7 @@ from .oidc import (
     caller_id_from_claims,
     decode_oidc_token,
     looks_like_jwt,
+    paid_member_from_claims,
     require_scan_scope,
 )
 
@@ -29,6 +30,8 @@ class ScanAuthResult:
     ok: bool
     method: str | None = None  # oidc | None (open mode)
     caller_id: str | None = None
+    #: The token says the caller is a paid FIDU member (`fidu_paid`): no free daily limit applies.
+    paid: bool = False
     error: str | None = None  # unauthorized | insufficient_scope
 
 
@@ -53,7 +56,12 @@ def verify_scan_auth(config: ServeConfig, headers: Mapping[str, str]) -> ScanAut
         return ScanAuthResult(ok=False, error="insufficient_scope")
     except OIDCError:
         return ScanAuthResult(ok=False, error="unauthorized")
-    return ScanAuthResult(ok=True, method="oidc", caller_id=caller_id_from_claims(claims))
+    return ScanAuthResult(
+        ok=True,
+        method="oidc",
+        caller_id=caller_id_from_claims(claims),
+        paid=paid_member_from_claims(claims),
+    )
 
 
 def www_authenticate(result: ScanAuthResult) -> str:
