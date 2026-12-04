@@ -137,10 +137,10 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
   },
   report: {
     command: "sentrook-report",
-    args: "[request_id|last] [--full|--github|--save]",
+    args: "[request_id|last] [--drop <field>] | send <code>",
     description:
-      "A report of a scan that looks wrong, to send to Sentrook: --full adds the exact request (send it privately), " +
-      "--github links a public issue with the summary filled in, --save writes the report and full record to a file to email",
+      "Send Sentrook a scan it got wrong: shows the check stripped of personal details, exactly as it would be sent; " +
+      "--drop removes more; send <code> sends it",
     cliRest: true,
     run: (ctx, rest) => reportText(ctx, rest),
   },
@@ -437,19 +437,27 @@ function whyText(ctx: CommandContext, rest: string): string {
 }
 
 export const REPORT_USAGE =
-  "usage: /sentrook-report [request_id|last] [--full|--github|--save], with an id (or its start) from /sentrook-history";
+  "usage: /sentrook-report [request_id|last] [--drop <field>]..., with an id (or its start) from /sentrook-history; " +
+  "then /sentrook-report send <code> to send it";
 
-function reportText(ctx: CommandContext, rest: string): string {
-  const cfg = resolveConfig(ctx.pluginConfig, envWithOpenclawDotenv(ctx.env));
-  if (!cfg.trafficLog.enabled) return LOG_OFF;
+async function reportText(ctx: CommandContext, rest: string): Promise<string> {
   const args = report.parseArgs(rest);
-  const match = args === null ? null : parseRef(args[0]);
-  if (args === null || match === null) return REPORT_USAGE;
+  if (args === null) return REPORT_USAGE;
+  if (!ctx.owner) return refusal("report");
+  const cfg = resolveConfig(ctx.pluginConfig, envWithOpenclawDotenv(ctx.env));
+  const fb = feedbackOf(ctx);
+  if (args.verb === "send") {
+    ctx.owner.beforeWrite();
+    return report.send(args.code, CMD, fb);
+  }
+  if (!cfg.trafficLog.enabled) return `${LOG_OFF} Turn it on to send a check: only logged scans can be sent.`;
+  const match = parseRef(args.ref);
+  if (match === null) return REPORT_USAGE;
   const found = report.find(cfg.trafficLog.path, match);
   if (found === null) {
-    return args[0] === "" || args[0].toLowerCase() === "last" ? NO_SCANS : `No scan ${args[0]} in the recent traffic log.`;
+    return args.ref === "" || args.ref.toLowerCase() === "last" ? NO_SCANS : `No scan ${args.ref} in the recent traffic log.`;
   }
-  return report.reply(found, args[1], CMD, cfg.stateDir);
+  return report.screen(found, args.drops, CMD, fb);
 }
 
 export const FEEDBACK_USAGE = "usage: /sentrook-feedback [show|on|off|forget]";

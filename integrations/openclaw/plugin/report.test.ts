@@ -1,54 +1,84 @@
 import assert from "node:assert/strict";
-import { closeSync, copyFileSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, unlinkSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
 
 import { REPORT_USAGE } from "./commands.ts";
-import { SUPPORT_EMAIL, WRONG_SCAN_ISSUE_URL } from "./config.ts";
-import { formatWhy, LOG_OFF, NO_SCANS, parseRef } from "./history.ts";
+import { Feedback } from "./feedback.ts";
+import { LOG_OFF, NO_SCANS, parseRef } from "./history.ts";
 import plugin from "./index.ts";
 import * as report from "./report.ts";
 import { keepAllRecordsForTests } from "./traffic.ts";
 
-/** Shared with the Hermes plugin's tests: both hosts build the same report for the same log. */
+/** Shared with the Hermes plugin's tests: both hosts build the same check for the same log. */
 const FIXTURES = fileURLToPath(new URL("../../fixtures/traffic-log/report/", import.meta.url));
-const ISSUE_FORM = fileURLToPath(new URL("../../../.github/ISSUE_TEMPLATE/wrong_scan.yml", import.meta.url));
-/** Strings that appear only in the PlanIR body, reason details and failure details in the fixture. */
-const PRIVATE = ["PLANIR-BODY-MARKER", "PRIVATE-PATH-MARKER"];
-const IDS = ["aaaa1b2c", "bbbb1b2c", "cccc1b2c"];
-const LONG_IDS = ["dddd1b2c", "eeee1b2c"];
+/** The home folder's user name, reason details and failure details in the fixture: never in a check. */
+const PRIVATE = ["PRIVATE-PATH-MARKER", "PLANIR-BODY-MARKER-detail", "PLANIR-BODY-MARKER-failure"];
 const CASES: Array<[string, string]> = [
-  ...IDS.map((i): [string, string] => ["traffic.jsonl", i]),
-  ...LONG_IDS.map((i): [string, string] => ["long.jsonl", i]),
+  ["traffic.jsonl", "aaaa1b2c"],
+  ["traffic.jsonl", "bbbb1b2c"],
+  ["traffic.jsonl", "cccc1b2c"],
+  ["long.jsonl", "dddd1b2c"],
+  ["long.jsonl", "eeee1b2c"],
   ["odd.jsonl", "odd"],
 ];
 
 const golden = (name: string) => readFileSync(path.join(FIXTURES, name), "utf8").replace(/\n+$/, "");
 const found = (logName: string, ref: string) => report.find(path.join(FIXTURES, logName), parseRef(ref === "odd" ? "last" : ref)!)!;
-const hasPrivate = (s: string) => PRIVATE.some((m) => s.includes(m));
 
 const ENV_KEYS = ["OPENCLAW_STATE_DIR", "SENTROOK_SCAN_CLIENT_ID", "SENTROOK_SCAN_CLIENT_SECRET", "SENTROOK_MODE"];
 const savedEnv: Record<string, string | undefined> = {};
+const realFetch = globalThis.fetch;
 let logFile = "";
+/** Checks uploaded, and the answer the service gives the next one. */
+let sent: Array<{ url: string; body: any }> = [];
+let answer: () => Response = () => Response.json({ case_id: "cs_1" }, { status: 201 });
+
 beforeEach(() => {
   // The fixture logs were recorded on a fixed date; writing the audit record must not age them out.
   keepAllRecordsForTests(true);
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
   for (const k of ENV_KEYS) delete process.env[k];
   process.env.OPENCLAW_STATE_DIR = mkdtempSync(path.join(tmpdir(), "sentrook-report-"));
+  process.env.SENTROOK_SCAN_CLIENT_ID = "report-test-client";
+  process.env.SENTROOK_SCAN_CLIENT_SECRET = "report-test-secret";
   logFile = path.join(process.env.OPENCLAW_STATE_DIR, "sentrook", "traffic.jsonl");
   mkdirSync(path.dirname(logFile), { recursive: true });
   copyFileSync(path.join(FIXTURES, "traffic.jsonl"), logFile);
+  sent = [];
+  answer = () => Response.json({ case_id: "cs_1" }, { status: 201 });
+  // Sign-in and the case upload, with nothing leaving this machine.
+  globalThis.fetch = (async (input: string | URL, init?: any) => {
+    const url = String(input);
+    if (url.endsWith("/.well-known/openid-configuration")) return Response.json({ token_endpoint: `${new URL(url).origin}/token` });
+    if (url.endsWith("/token")) return Response.json({ access_token: "tok", expires_in: 3600, token_type: "Bearer" });
+    if (url.endsWith("/feedback/v1/cases")) {
+      sent.push({ url, body: JSON.parse(init.body) });
+      return answer();
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
 });
 afterEach(() => {
+  globalThis.fetch = realFetch;
   keepAllRecordsForTests(false);
   for (const k of ENV_KEYS) {
     if (savedEnv[k] === undefined) delete process.env[k];
     else process.env[k] = savedEnv[k];
   }
 });
+
+/** The owner, in the Control UI. */
+const OWNER = {
+  senderId: "",
+  channel: "webchat",
+  senderIsOwner: true,
+  gatewayClientScopes: ["operator.read", "operator.write", "operator.admin"],
+  assertOwnerCurrent: () => undefined,
+};
 
 /** Registers the plugin with fake host registrars and returns its chat commands and CLI actions. */
 async function registered(pluginConfig: Record<string, unknown> = {}) {
@@ -86,15 +116,7 @@ async function registered(pluginConfig: Record<string, unknown> = {}) {
 
 async function run(args: string, pluginConfig: Record<string, unknown> = {}) {
   const { commands } = await registered(pluginConfig);
-  const ctx = {
-    senderId: "",
-    channel: "webchat",
-    senderIsOwner: true,
-    gatewayClientScopes: ["operator.read", "operator.write", "operator.admin"],
-    assertOwnerCurrent: () => undefined,
-    args,
-  };
-  return (await commands["sentrook-report"].handler(ctx)).text as string;
+  return (await commands["sentrook-report"].handler({ ...OWNER, args })).text as string;
 }
 
 async function captureLog(fn: () => Promise<void> | void): Promise<string> {
@@ -109,121 +131,137 @@ async function captureLog(fn: () => Promise<void> | void): Promise<string> {
   return lines.join("\n");
 }
 
-/** The issue form's field ids, read from its YAML without a YAML parser. */
-function formFieldIds(): Set<string> {
-  return new Set([...readFileSync(ISSUE_FORM, "utf8").matchAll(/^ {4}id: (\S+)$/gm)].map((m) => m[1]!));
+/** The check between the fences of a send screen, and the code to send it. */
+function shown(out: string): [string, string] {
+  const lines = out.split("\n");
+  const a = lines.indexOf("```");
+  const b = lines.indexOf("```", a + 1);
+  const code = out.split(" send ").at(-1)!.split("\n")[0]!;
+  return [lines.slice(a + 1, b).join("\n"), code];
 }
 
 for (const [logName, ref] of CASES) {
-  test(`${ref}: the report matches the shared goldens`, () => {
-    const f = found(logName, ref);
-    assert.equal(report.summary(f.scan, f.resolution), golden(`summary-${ref}.txt`));
-    assert.equal(report.fullRecord(f), golden(`full-${ref}.txt`));
-    const [url, fitted] = report.githubLink(f.scan, f.resolution);
-    assert.equal(`${fitted || "whole"}\n${url}`, golden(`github-${ref}.txt`));
-    assert.equal(report.mailto(f.scan), golden(`mailto-${ref}.txt`));
+  test(`${ref}: the check matches the shared golden`, () => {
+    const { text, missing } = report.checkOf(found(logName, ref));
+    assert.deepEqual(missing, []);
+    assert.equal(text, golden(`case-${ref}.txt`));
+    assert.ok(!PRIVATE.some((m) => text.includes(m)), ref);
   });
 }
 
-test("the full record is the log lines byte for byte", () => {
-  const lines = readFileSync(path.join(FIXTURES, "traffic.jsonl"), "utf8").split("\n");
-  assert.deepEqual(report.fullRecord(found("traffic.jsonl", "aaaa1b2c")).split("\n"), [report.FULL_BEGIN, lines[0], lines[1], report.FULL_END]);
-});
-
-test("summaries and links hold no private content", () => {
-  for (const [logName, ref] of CASES) {
-    const f = found(logName, ref);
-    const [url] = report.githubLink(f.scan, f.resolution);
-    for (const out of [report.summary(f.scan, f.resolution), url, report.mailto(f.scan)]) assert.ok(!hasPrivate(out), ref);
-  }
-  assert.ok(hasPrivate(report.fullRecord(found("traffic.jsonl", "aaaa1b2c"))));
-});
-
-test("grant suggestions stay out of the summary", () => {
-  const f = found("traffic.jsonl", "aaaa1b2c");
-  assert.ok(formatWhy(f.scan, f.resolution).includes("grants that would allow"));
-  assert.ok(!report.summary(f.scan, f.resolution).includes("grant"));
-});
-
-test("links fit and name the form's fields", () => {
-  const fields = formFieldIds();
-  for (const [logName, ref] of CASES) {
-    const f = found(logName, ref);
-    const [url, fitted] = report.githubLink(f.scan, f.resolution);
-    assert.ok(url.length <= report.URL_MAX);
-    assert.ok(url.startsWith(WRONG_SCAN_ISSUE_URL));
-    const params = new URL(url).searchParams;
-    for (const key of params.keys()) assert.ok(key === "template" || key === "title" || fields.has(key), key);
-    assert.equal(params.get("template"), "wrong_scan.yml");
-    assert.equal(params.has("report"), fitted !== "blank");
-    const mail = report.mailto(f.scan);
-    assert.ok(mail.startsWith(`mailto:${SUPPORT_EMAIL}?`) && mail.length < 500);
-    assert.ok(new URLSearchParams(mail.split("?")[1]).get("subject")!.includes(f.scan.request_id.slice(0, 8)));
-  }
-  const trimmed = new URL(golden("github-dddd1b2c.txt").split("\n")[1]!).searchParams.get("report")!;
-  assert.ok(trimmed.includes("  (trimmed, 28 more)") && trimmed.endsWith(report.END));
-});
-
-test("report replies", async () => {
+test("must fire: the send screen shows the exact bytes and the consent", async () => {
   const out = await run("aaaa1b2c");
-  assert.ok(out.startsWith(`${golden("summary-aaaa1b2c.txt")}\n\n`));
-  assert.ok(out.includes("/sentrook-report aaaa1b2c --github") && out.includes(SUPPORT_EMAIL));
-  assert.ok((await run("")).startsWith(golden("summary-cccc1b2c.txt")));
+  const [text, code] = shown(out);
+  assert.equal(text, golden("case-aaaa1b2c.txt"));
+  assert.equal(code, createHash("sha256").update(text, "utf8").digest("hex").slice(0, 8));
+  assert.ok(out.includes(report.CONSENT) && out.includes(report.INTRO));
+  assert.ok(out.includes("/sentrook-report aaaa1b2c --drop <field>"));
+  assert.deepEqual(sent, []);
   assert.equal(await run("last"), await run(""));
-  assert.equal(await run("aaaa1b2c --full"), [golden("summary-aaaa1b2c.txt"), report.FULL_WARNING, golden("full-aaaa1b2c.txt")].join("\n\n"));
-  const gh = await run("bbbb --github");
-  assert.ok(gh.split("\n").includes(golden("github-bbbb1b2c.txt").split("\n")[1]!) && gh.includes("The issue is public"));
-  assert.ok(gh.includes("/sentrook-report bbbb1b2c --save"));
-  for (const o of [out, await run("aaaa1b2c --github")]) assert.ok(!hasPrivate(o));
+  assert.equal(shown(await run(""))[0], golden("case-cccc1b2c.txt"));
 });
 
-test("--save writes a file only the owner can read", async () => {
-  const out = await run("aaaa1b2c --save");
-  const file = out.split(" to ")[1]!.split(" (readable")[0]!;
-  assert.equal(path.dirname(file), path.join(path.dirname(logFile), "reports"));
-  // One handle for the mode and the content, so both describe the same file.
-  const fd = openSync(file, "r");
-  try {
-    assert.equal(fstatSync(fd).mode & 0o777, 0o600);
-    assert.equal(readFileSync(fd, "utf8"), `${[golden("summary-aaaa1b2c.txt"), report.FULL_WARNING, golden("full-aaaa1b2c.txt")].join("\n\n")}\n`);
-  } finally {
-    closeSync(fd);
-  }
-  assert.ok(out.includes(SUPPORT_EMAIL) && out.includes('"Sentrook wrong scan aaaa1b2c"'));
-  assert.ok(!hasPrivate(out));
+test("must fire: send uploads the bytes shown with the consent", async () => {
+  const [text, code] = shown(await run("aaaa1b2c"));
+  const out = await run(`send ${code}`);
+  assert.ok(out.startsWith("Sent (case cs_1). FIDU keeps this check for up to 30 days"), out);
+  assert.ok(out.includes("/sentrook-feedback forget"));
+  assert.equal(sent.length, 1);
+  const { url, body } = sent[0]!;
+  assert.ok(url.endsWith("/feedback/v1/cases"));
+  assert.equal(body.case, text);
+  assert.equal(body.format, "sentrook-feedback-case/1");
+  assert.equal(body.consent.notice_version, report.NOTICE_VERSION);
+  assert.ok(!Number.isNaN(Date.parse(body.consent.at)));
+  assert.match(body.install_id, /^fi_[0-9a-f]{32}$/);
+  // Sent once: the same code again finds nothing waiting.
+  assert.ok((await run(`send ${code}`)).startsWith(`No check ${code} is waiting`));
+  assert.equal(sent.length, 1);
+});
+
+test("drop removes more and changes the code", async () => {
+  const [, code] = shown(await run("aaaa1b2c"));
+  const out = await run("aaaa1b2c --drop call.arguments.command --drop scan.entities");
+  const [dropped, code2] = shown(out);
+  assert.notEqual(code2, code);
+  const case_ = JSON.parse(dropped);
+  assert.deepEqual(case_.call.arguments, {});
+  assert.ok(!("entities" in case_.scan));
+  assert.ok(case_.removed.some((r: any) => r.field === "scan.entities" && r.why === "you"));
+  assert.ok(out.includes("--drop call.arguments.command --drop scan.entities --drop <field>"));
+  assert.ok((await run("aaaa1b2c --drop nope.field")).startsWith("This check has no field nope.field"));
+  await run(`send ${code2}`);
+  assert.equal(sent.at(-1)!.body.case, dropped);
+});
+
+test("a failed send keeps the check for another try", async () => {
+  const [, code] = shown(await run("aaaa1b2c"));
+  answer = () => new Response(null, { status: 503 });
+  assert.ok((await run(`send ${code}`)).includes("Could not send the check (the service answered 503)"));
+  answer = () => Response.json({ case_id: "cs_2" }, { status: 201 });
+  assert.ok((await run(`send ${code}`)).startsWith("Sent (case cs_2)"));
+});
+
+test("a check waits seven days, then is gone", async () => {
+  const fb = new Feedback({
+    stateDir: path.join(process.env.OPENCLAW_STATE_DIR!, "sentrook"),
+    host: "openclaw",
+    pluginVersion: "x",
+    scanUrl: () => null,
+    token: async () => "t",
+    inventory: () => ({}) as any,
+    noticeTargetSet: () => null,
+  });
+  const code = fb.holdCase("{}", new Date("2026-12-01T00:00:00Z"));
+  assert.equal(fb.heldCase(code, new Date("2026-12-07T23:00:00Z")), "{}");
+  assert.equal(fb.heldCase(code, new Date("2026-12-08T00:00:01Z")), null);
+  // A check shown and never sent goes with the daily upload tick, even if report is not run again.
+  const code2 = fb.holdCase('{"a": 1}', new Date("2026-12-01T00:00:00Z"));
+  await fb.maybeUpload(new Date("2026-12-08T00:00:01Z"));
+  assert.ok(!existsSync(path.join(fb.dir, "cases", `${code2}.json`)));
+});
+
+test("forget deletes checks waiting to be sent", async () => {
+  const [, code] = shown(await run("aaaa1b2c"));
+  const { commands } = await registered();
+  const reply = (await commands["sentrook-feedback"].handler({ ...OWNER, args: "forget" })).text as string;
+  assert.ok(reply.startsWith("Deleted the checks waiting to be sent."), reply);
+  assert.ok((await run(`send ${code}`)).startsWith(`No check ${code} is waiting`));
 });
 
 test("bad arguments, unknown ids and a missing or disabled log", async () => {
-  for (const bad of ["aaaa --bogus", "aaaa --full --github", "aaaa bbbb", "../../etc", "--full --save"]) {
+  for (const bad of [
+    "aaaa --bogus",
+    "aaaa --full",
+    "aaaa --github",
+    "aaaa --save",
+    "aaaa bbbb",
+    "aaaa --drop",
+    "aaaa --drop ../x/$y",
+    "send",
+    "send 12",
+    "send ZZZZZZZZ",
+    "send 0123abcd extra",
+    "../../etc",
+  ]) {
     assert.equal(await run(bad), REPORT_USAGE, bad);
   }
   assert.equal(await run("abcdef12"), "No scan abcdef12 in the recent traffic log.");
-  assert.ok((await run("--full")).startsWith(golden("summary-cccc1b2c.txt")));
+  assert.ok((await run("send 0123abcd")).startsWith("No check 0123abcd is waiting"));
   unlinkSync(logFile);
   assert.equal(await run(""), NO_SCANS);
-  assert.equal(await run("", { trafficLog: { enabled: false } }), LOG_OFF);
+  assert.ok((await run("", { trafficLog: { enabled: false } })).startsWith(LOG_OFF));
 });
 
 test("the CLI form matches the chat form", async () => {
   const { cliActions } = await registered();
   const action = cliActions["sentrook report [args...]"]!;
-  assert.equal(await captureLog(() => action(["aaaa1b2c", "--full"])), await run("aaaa1b2c --full"));
+  assert.equal(await captureLog(() => action(["aaaa1b2c"])), await run("aaaa1b2c"));
+  assert.equal(await captureLog(() => action(["aaaa1b2c", "--drop", "scan.entities"])), await run("aaaa1b2c --drop scan.entities"));
   assert.equal(await captureLog(() => action([])), await run(""));
 });
 
-test("a malformed record still reports, and --save stays inside the reports folder", async () => {
+test("a malformed record still makes a check", async () => {
   copyFileSync(path.join(FIXTURES, "odd.jsonl"), logFile);
-  assert.ok((await run("")).startsWith(golden("summary-odd.txt")));
-  assert.ok((await run("--github")).includes(golden("github-odd.txt").split("\n")[1]!));
-  const out = await run("--save");
-  const file = out.split(" to ")[1]!.split(" (readable")[0]!;
-  assert.equal(path.dirname(file), path.join(path.dirname(logFile), "reports"));
-  assert.ok(path.basename(file).startsWith("sentrook-report-_______x-"));
-});
-
-test("the CLI takes a flag without an id", async () => {
-  const { cliActions } = await registered();
-  const action = cliActions["sentrook report [args...]"]!;
-  assert.equal(await captureLog(() => action(["--full"])), await run("--full"));
-  assert.equal(await captureLog(() => action(["--full", "aaaa1b2c"])), await run("aaaa1b2c --full"));
+  assert.equal(shown(await run(""))[0], golden("case-odd.txt"));
 });

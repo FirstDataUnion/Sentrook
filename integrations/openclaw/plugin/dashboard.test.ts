@@ -934,9 +934,9 @@ test("report: buildModel adds the asked-for scan's report panel only when asked,
   const m = await buildModel(cfg(), queryOf(new URLSearchParams("n=10")), new Date(), "aaaa1b2c");
   const found = report.find(logFile, (id) => id.startsWith("aaaa1b2c"))!;
   assert.deepStrictEqual(m.report, report.model(found, (v) => `/sentrook-${v}`));
-  assert.deepStrictEqual(m.report.full_commands, ["/sentrook-report aaaa1b2c --save", "/sentrook-report aaaa1b2c --full"]);
+  // Only the command: the page never holds the check, which is not limited to the owner on every host.
+  assert.deepStrictEqual(m.report, { id: "aaaa1b2c-0000-4000-8000-00000000000a", command: "/sentrook-report aaaa1b2c" });
   assert.ok(!/PLANIR-BODY-MARKER|PRIVATE-PATH-MARKER/.test(JSON.stringify(withoutCalls(m))));
-  assert.equal(m.report.summary, readFileSync(path.join(REPORT_FIXTURES, "summary-aaaa1b2c.txt"), "utf8").trimEnd());
   for (const ref of ["abcdef12", "last", "../etc"]) {
     assert.deepStrictEqual((await buildModel(cfg(), queryOf(new URLSearchParams("")), new Date(), ref)).report, { id: ref, missing: true }, ref);
   }
@@ -964,29 +964,18 @@ test("report: every scan offers a report button that keeps the search and adds t
   assert.equal(qs.get("risk"), "40");
 });
 
-test("report: the panel shows the summary, the GitHub and email links, the full record behind a warning, and Close", () => {
+test("report: the panel shows only the command, with Copy, and Close", () => {
   copyFileSync(path.join(REPORT_FIXTURES, "traffic.jsonl"), logFile);
   const found = report.find(logFile, (id) => id.startsWith("aaaa1b2c"))!;
   const panel = report.model(found, (v) => `/sentrook-${v}`);
   const { root, window } = drawViewWith({ ...viewModel(), query: { limit: 10, tool: "web" }, report: panel });
   const box = root.byClass("srk-report")[0]!;
   assert.equal(root.children.indexOf(box), 1); // right under the header
-  const areas = box.all().filter((n) => n.tag === "textarea");
-  assert.deepStrictEqual(areas.map((a) => a.textContent), [panel.summary]);
-  assert.equal(areas[0]!.attrs.readonly, "readonly");
-  const links = box.all().filter((n) => n.tag === "a");
-  assert.deepStrictEqual(links.map((a) => a.attrs.href), [panel.github, panel.mailto]);
-  assert.equal(links[0]!.attrs.target, "_blank");
-  assert.match(links[0]!.attrs.rel!, /noopener/);
-  // The full record sits in a collapsed section after the warning.
-  const details = box.all().find((n) => n.tag === "details")!;
-  assert.equal(details.attrs.open, undefined);
-  assert.ok(details.textContent.includes(panel.full_warning));
-  const codes = details.all().filter((n) => n.tag === "code").map((n) => n.textContent);
-  assert.deepStrictEqual(codes, ["/sentrook-report aaaa1b2c --save", "/sentrook-report aaaa1b2c --full"]);
-  assert.equal(root.all().filter((n) => n.tag === "form").length, 0);
+  assert.deepStrictEqual(box.all().filter((n) => n.tag === "code").map((n) => n.textContent), ["/sentrook-report aaaa1b2c"]);
+  for (const tag of ["textarea", "a", "details", "form"]) assert.equal(box.all().filter((n) => n.tag === tag).length, 0, tag);
+  assert.ok(!/--save|--full|--github|mailto|@firstdataunion/.test(box.textContent));
   // Copy falls back without a clipboard (the test window has none), and Close keeps the search.
-  box.all().find((n) => n.tag === "button" && n.textContent === "Copy report")!.click();
+  box.all().find((n) => n.tag === "button" && n.textContent === "Copy")!.click();
   box.all().find((n) => n.tag === "button" && n.textContent === "Close")!.click();
   const qs = new URLSearchParams(window.location.search.slice(1));
   assert.equal(qs.get("report"), null);
@@ -1071,7 +1060,7 @@ test("the view: with calls hidden, Show the call says how to show them; by defau
   assert.equal(section.tag, "details");
   assert.equal(section.getAttribute("open"), null, "collapsed");
   assert.match(section.textContent, /openclaw config set plugins\.entries\.sentrook\.config\.hideToolCalls false/);
-  assert.match(section.textContent, /\/sentrook-report ca110013 --save/);
+  assert.ok(!section.textContent.includes("--save"));
 
   const model = await buildModel(resolveConfig({}, process.env), queryOf(new URLSearchParams("n=50&tool=edit")));
   const root = drawView(model);

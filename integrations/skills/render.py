@@ -54,10 +54,9 @@ SUMMARIES: dict[str, tuple[str, str]] = {
         "through; with a held call's id, also the hold, the answers it offers and the grant Sentrook suggests",
     ),
     "report": (
-        "[request_id|last] [--full|--github|--save]",
-        "a report of a scan that looks wrong, to send to the Sentrook team: `--full` adds the exact request (send "
-        "it privately), `--github` opens a public issue with the summary filled in, `--save` writes the report and "
-        "the full record to a file to email",
+        "[request_id|last] [--drop <field>] | send <code>",
+        "sends the Sentrook team a scan it got wrong: shows the check with personal details stripped on this machine, "
+        "exactly as it would be sent; `--drop` removes more; `send <code>` sends it, with the owner's consent",
     ),
     "grants": ("", "every grant in force, from config (read-only) and set by command"),
     "grant": (
@@ -209,6 +208,7 @@ HOSTS: dict[str, dict] = {
             "feedback on",
             "feedback off",
             "feedback forget",
+            "report send",
         ),
         "values": {
             "host": "Hermes",
@@ -362,6 +362,7 @@ HOSTS: dict[str, dict] = {
             "feedback on",
             "feedback off",
             "feedback forget",
+            "report send",
         ),
         "values": {
             "host": "OpenClaw",

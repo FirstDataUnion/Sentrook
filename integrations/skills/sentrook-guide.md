@@ -98,8 +98,8 @@ the owner's: ask the owner to type it ({{owner_commands_where_short}}).
 
 Point the owner to `{{cmd history}}` to find the scan and `{{cmd why}} <id>` to see the call itself (secrets
 masked), the score, the reasons, the hosts and files Sentrook found, and the grant that would let calls like it through. If the owner thinks Sentrook got it
-wrong, `{{cmd report}} <id>` prints a report to send to the Sentrook team: `--github` opens a public issue with it
-filled in, and `--save` writes the full record to a private file to email (the command gives the address).
+wrong, `{{cmd report}} <id>` shows the check with personal details stripped on their machine, exactly as it would be
+sent to the Sentrook team, and the command that sends it. Only the owner sends it: never run `{{cmd report}} send`.
 
 ## Working well with Sentrook
 
