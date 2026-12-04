@@ -2,6 +2,7 @@
  * Store metadata ClawHub validates, kept in step with the guide and the plugin's own version constant.
  * The tarball side (every declared entry is packed) is in packCheck.ts.
  */
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";

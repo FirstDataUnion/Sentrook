@@ -120,6 +120,29 @@ lowered (or that they changed nothing) and which parts of the score no grant cov
 
 If the history is empty, the agent has not made a tool call since the restart.
 
+### Setup mode
+
+A new install starts in setup mode at its first successful scan in enforce mode, for one hour, so the setup
+conversation is not stopped by approval prompts that cannot reach you yet. While it is on, a call on your own message
+that Sentrook would ask about is allowed and logged instead (`snoozed`, with `snooze_scope: "setup"` in the traffic
+log; `/sentrook history` and the dashboard say "setup mode"). Blocks still stop, and so do reviews the scanner
+enforces, changes to Sentrook itself and actions you were already asked about with a snooze's warning; calls on anyone
+else's message or on email, SMS, IRC and ntfy (whose senders anyone can claim to be), cron jobs, subagents, webhooks,
+background runs and Hermes's own skill and memory saves are as without it. It works like a snooze on every session,
+so `/sentrook snooze status` and `/sentrook status` show it and `/sentrook snooze off` ends it at once.
+
+It ends early once setup is complete: signed in, not in observe mode, a [notice target](#where-notices-go) set, and
+approval prompts known to reach you on every chat platform that is on. A chat platform Sentrook cannot check (Feishu
+before its card callback is set up included) keeps it to its hour; webhooks, the API server and unattended runs, where
+nobody answers prompts, do not count unless you listed them as attended. The agent's replies to you carry one line from Sentrook when it starts and when it ends: in your own direct
+message, how long it lasts and how to end it, then what is still missing for that platform; in a group chat or server
+channel, only that Sentrook is connected or that setup mode ended, and the details follow in your direct message.
+
+It comes once per install: signing in again starts no second one, and an install that was used before (an update:
+earlier scans, grants, an Always answer, the setup screen applied or a notice target) gets none. In observe mode it
+waits for your first scan in enforce mode. Set `SENTROOK_SETUP_WINDOW=off` in the environment Hermes runs in to start
+without it.
+
 ## 5. Tell Sentrook what is normal for you
 
 First, tell Sentrook where to reach you. When a scheduled job or another run nobody watches tries something

@@ -274,7 +274,10 @@ function baseAction(scan: Rec, resolution: Rec | null): string {
   if (scan.mode === "observe") return verdict === "review" || verdict === "block" ? `observed (would ${verdict})` : "allowed";
   if (verdict === "block") return "blocked";
   if (verdict === "review") {
-    if (decision === "allowed" && scan.snoozed === true) return "allowed (snoozed)";
+    if (decision === "allowed" && scan.snoozed === true) {
+      // a new install's setup window (setupWindow.ts), not a snooze the owner set
+      return scan.snooze_scope === "setup" ? "allowed (setup mode)" : "allowed (snoozed)";
+    }
     if (decision === "allowed" && scan.lenient === true) return "allowed (let through)";
     if (decision === "held") return "held";
     // settled by the owner's pass or denial for this job (passes.ts)

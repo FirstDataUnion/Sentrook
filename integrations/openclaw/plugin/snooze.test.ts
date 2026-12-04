@@ -1,3 +1,4 @@
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -9,9 +10,11 @@ import { afterEach, beforeEach, test } from "node:test";
 
 import { clearScanTokenCache } from "./auth.ts";
 import { helpText } from "./commands.ts";
+import { scanModel } from "./dashboard.ts";
 import { actionOf, recentScans, reviewOf } from "./history.ts";
 import plugin from "./index.ts";
 import { refusal } from "./owner.ts";
+import * as setupWindow from "./setupWindow.ts";
 import * as snooze from "./snooze.ts";
 import { readTime, Store } from "./store.ts";
 
@@ -39,6 +42,7 @@ const ENV_KEYS = [
   "SENTROOK_SCAN_CLIENT_ID",
   "SENTROOK_SCAN_CLIENT_SECRET",
   "SENTROOK_MODE",
+  "SENTROOK_SETUP_WINDOW",
 ];
 const savedEnv: Record<string, string | undefined> = {};
 const realFetch = globalThis.fetch;
@@ -101,7 +105,7 @@ afterEach(() => {
 });
 
 /** Registers the plugin with fake host registrars: its chat commands, CLI actions and hooks. */
-async function registered(pluginConfig: Record<string, unknown> = {}) {
+async function registered(pluginConfig: Record<string, unknown> = {}, host: Record<string, unknown> = {}) {
   const commands: Record<string, any> = {};
   const cliActions: Record<string, (...args: unknown[]) => Promise<void> | void> = {};
   const on: Record<string, Array<(e: any, c: any) => any>> = {};
@@ -122,7 +126,7 @@ async function registered(pluginConfig: Record<string, unknown> = {}) {
   plugin.register({
     pluginConfig,
     registrationMode: "full",
-    config: { tools: { exec: { mode: "full" } } },
+    config: { tools: { exec: { mode: "full" } }, ...host },
     logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
     on: (hook: string, h: any) => (on[hook] ??= []).push(h),
     registerCli: (r: any) => {
@@ -151,7 +155,7 @@ async function registered(pluginConfig: Record<string, unknown> = {}) {
     const out = await fire("before_tool_call", { toolName: "exec", toolCallId: `c${scans.length}`, runId, params: { command } }, ctx);
     return { out, rec: records("scan").at(-1) };
   };
-  return { commands, cliActions, scan };
+  return { commands, cliActions, scan, fire };
 }
 
 type Registered = Awaited<ReturnType<typeof registered>>;
@@ -224,6 +228,17 @@ test("the fixture renders", () => {
   assert.equal(snooze.formatStatus(data, S1, NOW), golden("status-session.txt"));
   assert.equal(snooze.formatStatus(data, null, NOW), golden("status-no-session.txt"));
   assert.equal(snooze.statusLine(data, NOW), golden("status-line.txt"));
+});
+
+test("the setup window's fixture renders: status and the status line show setup mode", () => {
+  mkdirSync(stateDir, { recursive: true });
+  copyFileSync(path.join(FIXTURES, "snooze-setup.json"), file);
+  const data = snooze.load(stateDir);
+  assert.equal(snooze.formatStatus(data, S1, NOW), golden("status-setup.txt"));
+  assert.equal(snooze.statusLine(data, NOW), golden("status-setup-line.txt"));
+  // the window is not a snooze the owner set: it never counts as one
+  assert.equal(snooze.active(data, snooze.sessionRef("S2", TEST_SALT), NOW), false);
+  assert.equal(setupWindow.until(data, NOW)?.toISOString(), "2026-10-29T12:45:00.000Z");
 });
 
 test("entries that must never apply: expired, too far away, no or unreadable expiry, unknown scope", () => {
@@ -417,7 +432,7 @@ const RELAX = RELAX_DOC.cases as {
   attended: boolean;
   snoozed: boolean;
   sender: "owner" | "other" | "owner_in_group" | "other_in_group" | "unknown" | "owner_email";
-  snooze_scope?: "all";
+  snooze_scope?: "all" | "setup";
   mode?: "observe";
   outcome: "allow" | "snoozed" | "review" | "block" | "held" | "observed";
   severity?: "warning" | "critical";
@@ -493,7 +508,9 @@ const ANSWERS: Record<string, string> = { once: "allow-once", always: "allow-alw
 for (const c of RELAX) {
   test(`snooze outcome: ${c.name}`, async () => {
     const sid = c.attended ? "S1" : "C1";
-    if (c.snoozed) put(c.snooze_scope === "all" ? entry("all") : entry("session", snooze.sessionRef(sid, TEST_SALT)));
+    if (c.snoozed) {
+      put(c.snooze_scope ? entry(c.snooze_scope) : entry("session", snooze.sessionRef(sid, TEST_SALT)));
+    }
     if (c.mode === "observe") process.env.SENTROOK_MODE = "observe";
     override = { ceiling: null, ...c.response };
     const r = await registered();
@@ -502,6 +519,8 @@ for (const c of RELAX) {
     const { out, rec } = await r.scan("run it", sid, trigger, extra);
     if (c.attended) assert.deepEqual(rec.planir.trigger.sender, WANT_SENDER[c.sender]);
     assertOutcome(out, rec, c, c.name);
+    // only a review the setup window alone let through says so
+    assert.equal(rec.snooze_scope, c.outcome === "snoozed" && c.snooze_scope === "setup" ? "setup" : undefined, c.name);
     if (c.then) {
       await out.requireApproval.onResolution(ANSWERS[c.then.answer]);
       override = { ceiling: null, ...c.then.response };
@@ -884,4 +903,407 @@ test("a snooze off whose file stays locked says so and changes nothing", () => {
   assert.equal(r.change, null);
   assert.match(r.reply, /is locked by another process; no snooze was changed/);
   assert.equal(readFileSync(file, "utf8"), before);
+});
+
+// ---- the setup window (setupWindow.ts) ------------------------------------------------------------------------------
+
+const scanFlags = (rec: any): string[] => scanModel(rec, null).flags;
+const windowFile = () => path.join(stateDir, setupWindow.FILE);
+const marker = () => JSON.parse(readFileSync(windowFile(), "utf8"));
+/** The owner's direct chat on Telegram, as OpenClaw names it to the agent run and to a message it sends there. */
+const OWNER_DM = { sessionKey: "agent:main:telegram:direct:424242", channelId: "telegram", senderId: "424242" };
+const OWNER_ROOM = { sessionKey: "agent:main:telegram:group:-100777", channelId: "telegram", senderId: "424242" };
+
+/** The owner's turn in `chat`, as OpenClaw starts the agent run for it. */
+async function ownerTurn(r: Registered, chat: Record<string, string>) {
+  await r.fire("before_agent_run", { runId: "r-turn", senderIsOwner: true, prompt: "hi" }, { ...chat, runId: "r-turn", trigger: "user" });
+}
+
+/** The agent's reply to `target`: the text the chat would show. */
+async function send(r: Registered, target: Record<string, string>, text = "Done.") {
+  const conv = (target.sessionKey.split(":").pop() ?? "").replace(/^/, `${target.channelId}:`);
+  const out = await r.fire(
+    "message_sending",
+    { to: conv, content: text },
+    { channelId: target.channelId, conversationId: conv, sessionKey: target.sessionKey },
+  );
+  return out?.content ?? text;
+}
+
+/** The owner's turn in `chat`, then the agent's reply there (or to `to`): the text the chat would show. */
+async function replyTo(r: Registered, chat: Record<string, string>, text = "Done.", to?: Record<string, string>) {
+  await ownerTurn(r, chat);
+  return send(r, to ?? chat, text);
+}
+
+/** Moves the window's end (its snooze entry and the marker) to `minutes` from now. */
+function windowEndsIn(minutes: number) {
+  const at = snooze.iso(new Date(Date.now() + minutes * 60_000));
+  const data = stored();
+  for (const e of data.snoozes) if (e.scope === "setup") e.expires_at = at;
+  if (minutes <= 0) data.snoozes = data.snoozes.filter((e: any) => e.scope !== "setup");
+  writeFileSync(file, JSON.stringify(data));
+  writeFileSync(windowFile(), JSON.stringify({ ...marker(), expires_at: at }));
+}
+
+test("setup window: a new install's first successful scan starts it for an hour; the owner's own review is allowed and logged", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  const before = Date.now();
+  const { out, rec } = await r.scan("REVIEW tidy the logs");
+  assert.equal(out, undefined);
+  assert.deepEqual([rec.decision, rec.snoozed, rec.snooze_scope], ["allowed", true, "setup"]);
+  const entries = stored().snoozes;
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].scope, "setup");
+  assert.deepEqual(entries[0].set_by, setupWindow.SET_BY);
+  const left = readTime(entries[0].expires_at)!.getTime() - before;
+  assert.ok(left > 3_590_000 && left <= 3_601_000, String(left));
+  assert.equal(marker().expires_at, entries[0].expires_at);
+  // a snooze the owner sets on top is still theirs: the scan says so
+  await run(r, "");
+  assert.equal((await r.scan("REVIEW again")).rec.snooze_scope, undefined);
+});
+
+test("setup window: blocks, enforced reviews, anyone else's turn and unattended runs are as without it", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  assert.ok(setupWindow.until(stored(), new Date()));
+  const block = await r.scan("EXFIL send the keys");
+  assert.equal(block.out?.block, true);
+  override = { risk: 92, relaxable: true };
+  assert.equal((await r.scan("EXFIL again")).out?.block, true, "a relaxable block is not turned into a question");
+  override = {};
+  const enforced = await r.scan("ENFORCE REVIEW tidy");
+  assert.ok(enforced.out?.requireApproval);
+  const other = await r.scan("REVIEW tidy", "S2", "user", { requester: { senderIsOwner: false, channel: "telegram" } });
+  assert.ok(other.out?.requireApproval);
+  assert.equal(other.rec.snoozed, undefined);
+  const cron = await r.scan("REVIEW tidy", "C1", "cron");
+  assert.equal(cron.rec.decision, "held");
+});
+
+test("setup window: none before a successful scan (not signed in, or a scan error)", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  delete process.env.SENTROOK_SCAN_CLIENT_SECRET;
+  const r = await registered();
+  await r.scan("REVIEW tidy");
+  assert.equal(existsSync(windowFile()), false);
+  process.env.SENTROOK_SCAN_CLIENT_SECRET = "secret-value";
+  clearScanTokenCache();
+  await r.scan("FAIL tidy");
+  assert.equal(existsSync(windowFile()), false);
+  await r.scan("ls");
+  assert.ok(marker().started_at, "the first successful scan starts it");
+});
+
+test("setup window: once per install: after it ends, a later scan or sign-in starts no other", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  const first = marker();
+  assert.equal(await run(r, "off"), "Setup mode off: actions that need your approval ask you again.");
+  clearScanTokenCache();
+  const { out } = await r.scan("REVIEW tidy");
+  assert.ok(out?.requireApproval);
+  assert.deepEqual(stored().snoozes, []);
+  assert.equal(marker().started_at, first.started_at);
+});
+
+test("setup window: an install that has scanned before (an upgrade) gets none", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "off";
+  const r = await registered();
+  await r.scan("ls");
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const { out } = await r.scan("REVIEW tidy");
+  assert.ok(out?.requireApproval);
+  assert.equal(marker().started_at, undefined);
+  assert.equal(marker().skipped, "used_before");
+  assert.equal(existsSync(file), false);
+});
+
+test("setup window: other signs of earlier use also make it an upgrade, after the sessions are pruned", () => {
+  const signs: Array<[string, string, string]> = [
+    ["grants", "grants.json", JSON.stringify({ version: 1, grants: [{ kind: "destination", pattern: "api.example.com" }], bindings: [] })],
+    ["a binding", "grants.json", JSON.stringify({ version: 1, grants: [], bindings: [{ channel: "telegram" }] })],
+    ["an Always answer", "always-allows.json", JSON.stringify({ version: 1, allows: [{ tool: "x" }] })],
+    ["the setup screen applied", "setup.json", JSON.stringify({ version: 1, applied_at: "2026-10-01T00:00:00Z" })],
+    ["a notice target", "notify.json", JSON.stringify({ version: 1, target: { channel: "telegram", to: "424242" } })],
+    ["a scored scan in the traffic log", "traffic.jsonl", '{"kind": "command"}\n{"kind": "scan", "request_id": "x", "response": {"risk": 5}}\n'],
+    ["an unreadable grants file", "grants.json", "{not json"],
+  ];
+  for (const [what, name, body] of signs) {
+    const dir = mkdtempSync(path.join(tmpdir(), "sentrook-window-upgrade-"));
+    writeFileSync(path.join(dir, name), body);
+    assert.equal(setupWindow.begin(dir, NOW, { trafficLog: path.join(dir, "traffic.jsonl") }), null, what);
+    assert.equal(setupWindow.load(dir)?.skipped, "used_before", what);
+  }
+  // what a new install may already have: empty files, and only commands in the traffic log
+  const dir = mkdtempSync(path.join(tmpdir(), "sentrook-window-new-"));
+  writeFileSync(path.join(dir, "grants.json"), JSON.stringify({ version: 1, grants: [], bindings: [] }));
+  writeFileSync(path.join(dir, "always-allows.json"), JSON.stringify({ version: 1, allows: [] }));
+  writeFileSync(path.join(dir, "notify.json"), JSON.stringify({ version: 1, target: null }));
+  writeFileSync(path.join(dir, "traffic.jsonl"), '{"kind": "command", "note": "kind: scan"}\n{"kind": "scan", "response": null, "failure": {"kind": "auth"}}\n');
+  assert.ok(setupWindow.begin(dir, NOW, { trafficLog: path.join(dir, "traffic.jsonl") }));
+});
+
+test("setup window: SENTROOK_SETUP_WINDOW=off starts none", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "off";
+  const r = await registered();
+  assert.ok((await r.scan("REVIEW tidy")).out?.requireApproval);
+  assert.equal(existsSync(windowFile()), false);
+});
+
+test("setup window: snooze off ends it with the owner's other snoozes, and status shows it while on", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  const status = await run(r, "status");
+  assert.match(status, /^Snooze: off\nSetup mode: on until \d{4}-\d\d-\d\d \d\d:\d\d UTC \((1h|59m)\b/);
+  assert.ok(status.includes(snooze.SETUP_RULE));
+  assert.match(snooze.statusLine(stored(), new Date()), /^setup mode until /);
+  await run(r, "");
+  assert.equal(await run(r, "off"), "Snooze off: ended 1 snooze and setup mode.");
+  assert.ok((await r.scan("REVIEW tidy")).out?.requireApproval);
+});
+
+test("setup window: ends as soon as setup is complete (an owner command sets the last missing piece)", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  // nothing else is missing here: signed in, enforce mode, and no chat app without approval cards
+  const DM = { ...ownerCtx("here"), channel: "telegram", senderId: "424242", accountId: "default", sessionKey: OWNER_DM.sessionKey };
+  const reply = (await r.commands["sentrook-notify"].handler(DM)).text as string;
+  assert.match(reply, /^Held-call notices now go to you/);
+  assert.equal(setupWindow.until(stored(), new Date()), null);
+  assert.equal(marker().end_reason, "complete");
+  assert.ok((await r.scan("REVIEW tidy")).out?.requireApproval);
+  // and the owner is told once, on their next reply
+  const shown = await replyTo(r, OWNER_DM);
+  assert.match(shown, /\n\n🪶 Setup mode ended: setup is complete, so actions that need your approval ask you again\.$/);
+  assert.equal(await replyTo(r, OWNER_DM), "Done.");
+});
+
+test("setup window: a chat app without approval cards keeps it open", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered({}, { channels: { telegram: { enabled: true } } });
+  await r.scan("ls");
+  const DM = { ...ownerCtx("here"), channel: "telegram", senderId: "424242", accountId: "default", sessionKey: OWNER_DM.sessionKey };
+  await r.commands["sentrook-notify"].handler(DM);
+  assert.ok(setupWindow.until(stored(), new Date()));
+});
+
+test("setup window: the start line goes on the owner's next reply in their direct chat, once", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  const ends = setupWindow.clock(setupWindow.until(stored(), new Date())!);
+  // a reply to someone else's chat gets nothing
+  assert.equal(await replyTo(r, OWNER_DM, "Sent.", { sessionKey: "agent:main:telegram:direct:999", channelId: "telegram" }), "Sent.");
+  assert.equal(
+    await replyTo(r, OWNER_DM),
+    `Done.\n\n🪶 Sentrook is connected. Setup mode until ${ends}: actions you ask for that would need your approval ` +
+      "are allowed and logged; blocks still stop. End it now: /sentrook-snooze off.",
+  );
+  assert.equal(await replyTo(r, OWNER_DM), "Done.");
+  assert.equal(marker().start_shown, true);
+});
+
+test("setup window: in a room the lines say only that Sentrook is connected, and that setup mode ended; the detail still reaches the owner's direct chat", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  assert.equal(await replyTo(r, OWNER_ROOM), "Done.\n\n🪶 Sentrook is connected.");
+  assert.equal(await replyTo(r, OWNER_ROOM), "Done.");
+  assert.match(await replyTo(r, OWNER_DM), /^Done\.\n\n🪶 Sentrook is connected\. Setup mode until \d\d:\d\d UTC: .+ End it now: \/sentrook-snooze off\.$/);
+  windowEndsIn(0);
+  assert.equal(await replyTo(r, OWNER_ROOM), "Done.\n\n🪶 Sentrook setup mode has ended.");
+  assert.equal(await replyTo(r, OWNER_ROOM), "Done.");
+  assert.match(await replyTo(r, OWNER_DM), /^Done\.\n\n🪶 Setup mode ended: actions that need your approval ask you again\./);
+  assert.equal(await replyTo(r, OWNER_DM), "Done.");
+  // once the owner has the detail, a room hears nothing more
+  assert.equal(await replyTo(r, OWNER_ROOM), "Done.");
+});
+
+test("setup window: lines reach the owner with the run context OpenClaw really gives (the chat id in channelId, the platform in messageProvider)", async () => {
+  // OpenClaw 2026.11: at before_agent_run, ctx.channelId is the chat (the owner's id in a DM routed to the main
+  // session, the group id in a room) and the platform is messageProvider / channel; at message_sending, channelId is
+  // the platform and conversationId the chat.
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  const turn = async (ctx: Record<string, string>) =>
+    r.fire("before_agent_run", { runId: "r-real", senderIsOwner: true, prompt: "hi" }, { ...ctx, runId: "r-real", trigger: "user" });
+  const reply = async (sessionKey: string, conversationId: string) =>
+    (await r.fire("message_sending", { to: conversationId, content: "Done." }, { channelId: "telegram", conversationId, sessionKey }))
+      ?.content ?? "Done.";
+  const room = { sessionKey: "agent:main:telegram:group:-100777", channelId: "-100777", senderId: "424242", messageProvider: "telegram", channel: "telegram" };
+  const dm = { sessionKey: "agent:main:main", channelId: "424242", senderId: "424242", messageProvider: "telegram", channel: "telegram" };
+  await turn(room);
+  assert.equal(await reply(room.sessionKey, "-100777"), "Done.\n\n🪶 Sentrook is connected.");
+  await turn(dm);
+  assert.match(await reply(dm.sessionKey, "424242"), /^Done\.\n\n🪶 Sentrook is connected\. Setup mode until \d\d:\d\d UTC: .+ End it now: \/sentrook-snooze off\.$/);
+  assert.equal(marker().start_shown, true);
+});
+
+test("setup window: a Discord direct chat routed to the main session gets the line, though its chat id is not the owner's id", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  await r.fire(
+    "before_agent_run",
+    { runId: "r-dc", senderIsOwner: true, prompt: "hi" },
+    { sessionKey: "agent:main:main", channelId: "1400000000000000001", senderId: "1300000000000000002", messageProvider: "discord", runId: "r-dc", trigger: "user" },
+  );
+  const out = await r.fire(
+    "message_sending",
+    { to: "channel:1400000000000000001", content: "Done." },
+    { channelId: "discord", conversationId: "channel:1400000000000000001", sessionKey: "agent:main:main" },
+  );
+  assert.match(out?.content ?? "Done.", /^Done\.\n\n🪶 Sentrook is connected\. Setup mode until /);
+});
+
+test("setup window: after the detailed line, a room gets no short one", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  await replyTo(r, OWNER_DM);
+  assert.equal(await replyTo(r, OWNER_ROOM), "Done.");
+});
+
+test("setup window: the window starts inside the owner's first turn, and the reply to that turn carries the start line", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  assert.equal(existsSync(windowFile()), false);
+  await ownerTurn(r, OWNER_DM);
+  await r.scan("ls");
+  assert.match(await send(r, OWNER_DM), /^Done\.\n\n🪶 Sentrook is connected\. Setup mode until /);
+  assert.equal(marker().start_shown, true);
+});
+
+test("setup window: an unreadable snooze file or a missing entry shows no line and marks nothing", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  const good = readFileSync(file, "utf8");
+  writeFileSync(file, "{not json");
+  assert.equal(await replyTo(r, OWNER_DM), "Done.");
+  writeFileSync(file, JSON.stringify({ version: 1, snoozes: [] }));
+  assert.equal(await replyTo(r, OWNER_DM), "Done.");
+  assert.deepEqual([marker().start_shown, marker().end_shown], [false, false]);
+  writeFileSync(file, good);
+  assert.match(await replyTo(r, OWNER_DM), /🪶 Sentrook is connected\. Setup mode until /);
+  // after its hour, with the entry gone for whatever reason, the end line still comes
+  windowEndsIn(0);
+  assert.match(await replyTo(r, OWNER_DM), /🪶 Setup mode ended: /);
+});
+
+test("setup window: not started (or used up) in observe mode; the first scan in a mode that can block starts it", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  process.env.SENTROOK_MODE = "observe";
+  const r = await registered();
+  await r.scan("REVIEW tidy");
+  await r.scan("ls");
+  assert.equal(setupWindow.until(existsSync(file) ? stored() : null, new Date()), null);
+  assert.equal(marker().started_at, undefined);
+  delete process.env.SENTROOK_MODE;
+  const { out, rec } = await r.scan("REVIEW tidy");
+  assert.equal(out, undefined);
+  assert.equal(rec.snooze_scope, "setup");
+  assert.ok(marker().started_at);
+});
+
+test("setup window: on a channel whose senders anyone can claim, the owner's review still asks", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  const { out, rec } = await r.scan("REVIEW tidy", "E1", "user", SENDERS.owner_email);
+  assert.ok(out?.requireApproval);
+  assert.equal(rec.snoozed, undefined);
+});
+
+test("setup window: an action the owner was asked about with the strong warning is not let through silently", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  put(entry(), entry("setup"));
+  override = { ...FLOOR_BLOCK, action_fingerprint: "fp-asked" };
+  const first = await r.scan("run it", "S1", "user", OWNER);
+  assert.ok(first.out?.requireApproval, "the owner's snooze asks about the block");
+  // the owner's snooze ends; only the setup window is on
+  put(entry("setup"));
+  override = { risk: 55, enforced: null, status: "ok", action_fingerprint: "fp-asked" };
+  const again = await r.scan("run it", "S1", "user", OWNER);
+  assert.ok(again.out?.requireApproval, "asks again");
+  assert.equal(again.rec.snoozed, undefined);
+});
+
+test("setup window: cron, subagent, heartbeat and webhook runs are never relaxed by it", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  for (const [sid, trigger] of [["C1", "cron"], ["SUB", "subagent"], ["H1", "heartbeat"], ["W1", "event"]] as const) {
+    // the owner's own requester, as OpenClaw may attach to a run it starts: the run is still not attended
+    const { out, rec } = await r.scan("REVIEW tidy", sid, trigger, { requester: { senderIsOwner: true, channel: "webchat" } });
+    assert.ok(out?.block || out?.requireApproval, trigger);
+    assert.equal(rec.snoozed, undefined, trigger);
+  }
+});
+
+test("setup window: history and the dashboard say setup mode, not snoozed", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  const { rec } = await r.scan("REVIEW tidy");
+  assert.equal(rec.snooze_scope, "setup");
+  const [scan, res] = recentScans(path.join(stateDir, "traffic.jsonl"), 1)[0]!;
+  assert.equal(actionOf(scan, res), "allowed (setup mode)");
+  assert.deepEqual(scanFlags(rec), ["setup_mode"]);
+  await run(r, "");
+  const own = (await r.scan("REVIEW again")).rec;
+  assert.deepEqual(scanFlags(own), ["snoozed"]);
+});
+
+test("setup window: at expiry the end line names what is still missing for the chat in use", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered({}, { channels: { telegram: { enabled: true } } });
+  await r.scan("ls");
+  await replyTo(r, OWNER_DM);
+  windowEndsIn(0);
+  const shown = await replyTo(r, OWNER_DM);
+  assert.match(
+    shown,
+    /^Done\.\n\n🪶 Setup mode ended: actions that need your approval ask you again\. Approval cards do not reach you in telegram yet: .+ No notice target is set: send \/sentrook-notify here in this chat\.$/,
+  );
+  assert.ok((await r.scan("REVIEW tidy")).out?.requireApproval);
+});
+
+test("setup window: after the owner turns it off, no end line", async () => {
+  process.env.SENTROOK_SETUP_WINDOW = "on";
+  const r = await registered();
+  await r.scan("ls");
+  await run(r, "off");
+  assert.equal(await replyTo(r, OWNER_DM), "Done.");
+  windowEndsIn(-1);
+  assert.equal(await replyTo(r, OWNER_DM), "Done.");
+});
+
+test("setup window: complete reads the setup report's own checks", () => {
+  const ok = { scan_ok: true, credentials_missing: [], mode: "enforce", notice: { target: "a direct message" }, approval_routes: [] };
+  assert.equal(setupWindow.complete(ok), true);
+  assert.equal(setupWindow.complete({ ...ok, approval_routes: [{ ok: true }] }), true);
+  assert.equal(setupWindow.complete({ ...ok, approval_routes: [{ ok: null }] }), false, "an app Sentrook cannot check keeps the window to its hour");
+  // a route where nobody is expected to approve is left out; every other must be known to work
+  const nobody = { app: "webhook", ok: null };
+  const skip = (app: string) => app === "webhook";
+  assert.equal(setupWindow.complete({ ...ok, approval_routes: [nobody, { app: "telegram", ok: true }] }, skip), true);
+  assert.equal(setupWindow.complete({ ...ok, approval_routes: [nobody, { app: "matrix", ok: null }] }, skip), false);
+  assert.equal(setupWindow.complete({ ...ok, approval_routes: [nobody] }), false, "without the rule, an unknown route holds it");
+  assert.equal(setupWindow.complete({ ...ok, approval_routes: [{ ok: false }] }), false);
+  assert.equal(setupWindow.complete({ ...ok, approval_routes: null }), false);
+  assert.equal(setupWindow.complete({ ...ok, notice: { target: null } }), false);
+  assert.equal(setupWindow.complete({ ...ok, mode: "observe" }), false);
+  assert.equal(setupWindow.complete({ ...ok, credentials_missing: ["SENTROOK_SCAN_CLIENT_ID"] }), false);
+  assert.equal(setupWindow.complete({ ...ok, scan_ok: false }), false);
 });

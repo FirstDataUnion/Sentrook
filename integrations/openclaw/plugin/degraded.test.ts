@@ -5,6 +5,7 @@
  * (`integrations/fixtures/degraded`). Through the plugin: `hold.test.ts`.
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";

@@ -1,5 +1,6 @@
 // `openclaw sentrook login`: the shared golden cases (integrations/fixtures/login), the device id, and the `.env`.
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

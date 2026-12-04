@@ -167,7 +167,8 @@ export function scanModel(scan: Rec, resolution: Rec | null, withCall = false): 
     action,
     review: reviewOf(action, resolution),
     bucket: bucketOf(scan, action),
-    flags: FLAGS.filter((f) => scan[f] === true),
+    // a review the setup window let through is marked as such, not as snoozed
+    flags: FLAGS.filter((f) => scan[f] === true).map((f) => (f === "snoozed" && scan.snooze_scope === "setup" ? "setup_mode" : f)),
     // An approval prompt that had no answer when the log was read: still open if it is recent (`pendingOf`).
     open_review: resp !== null && scan.mode !== "observe" && scan.verdict === "review" && scan.decision === "review_timed_out" && resolution === null,
     failure: resp === null ? (str(obj(scan.failure).kind, 40) ?? "unknown") : null,

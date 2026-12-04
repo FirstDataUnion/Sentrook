@@ -3,6 +3,7 @@
  * parses with the grant command's own parser, each binding is set by the bind command, each trust reference parses
  * and is left unconfirmed so the owner reads the trust warning first.
  */
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";

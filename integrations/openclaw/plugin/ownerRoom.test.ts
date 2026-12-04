@@ -4,6 +4,7 @@
  * there (and in a chat it cannot tell from a room).
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";

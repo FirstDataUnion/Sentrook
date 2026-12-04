@@ -6,6 +6,21 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- Setup mode: a new install's first hour starts at its first successful scan in enforce mode. While it is on, a call
+  on your own message that Sentrook would ask about is allowed and logged instead (`snooze_scope: "setup"` in the
+  traffic log, "allowed (setup mode)" in `/sentrook history` and the dashboard), so the setup conversation is not
+  stopped by approval prompts that cannot reach you yet. Blocks, enforced reviews, changes to Sentrook itself, actions
+  you were already asked about with a snooze's warning, anyone else's messages, email, SMS, IRC and ntfy, cron jobs,
+  sub-agents, webhooks, background runs and Hermes's own saves are unchanged. It ends after the hour, with
+  `/sentrook snooze off`, or as soon as setup is complete (signed in, not in observe mode, a notice target set,
+  approval prompts known to reach you on every chat platform that is on; webhooks, the API server and unattended runs
+  do not count). The agent's replies to you carry one line from
+  Sentrook when it starts and when it ends: in your direct message what it does, until when and what is still
+  missing; in a group or channel only that Sentrook is connected or that setup mode ended, with the details following
+  in your direct message. `/sentrook status`, `/sentrook snooze status` and the setup report show it. It comes once
+  per install; an install used before (earlier scans, grants, an Always answer, the setup screen applied or a notice
+  target) gets none, observe mode waits for the first scan in enforce mode, and `SENTROOK_SETUP_WINDOW=off` turns it
+  off. The plugin now also registers Hermes's `transform_llm_output` hook, for that line only.
 - A snooze now covers only your own messages. A review on someone else's message in a group or channel room, or on a
   message whose sender Hermes cannot tell, asks as it would without a snooze; before, a snooze of every session (or of
   a shared room's session) let those through too. Your own messages are covered as before, in a direct chat and in a

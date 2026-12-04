@@ -81,6 +81,11 @@ RULE = (
         "other blocks, enforced reviews and unattended runs are never snoozed."
     )
 )
+#: What the setup window (`setup_window`) does, in status.
+SETUP_RULE = (
+    "A review of your own message is allowed and logged; blocks, enforced reviews, anyone else's messages and "
+    "unattended runs are as without it. It ends when setup is complete, or with snooze off."
+)
 #: The tail of the reply to a snooze that was set.
 SET_RULE = (
     (
@@ -138,7 +143,7 @@ def _live(e: Any, now: datetime) -> datetime | None:
     if e.get("scope") == "session":
         if not isinstance(e.get("session_ref"), str) or not e["session_ref"]:
             return None
-    elif e.get("scope") != "all":
+    elif e.get("scope") not in ("all", "setup"):
         return None
     at = read_time(e.get("expires_at"))
     return at if at is not None and now < at <= now + MAX else None
@@ -149,12 +154,14 @@ def _entries(data: dict[str, Any] | None, now: datetime) -> list[tuple[dict[str,
 
 
 def _applies_to(e: dict[str, Any], ref: str | None) -> bool:
-    return e["scope"] == "all" or (ref is not None and e.get("session_ref") == ref)
+    """The setup window's entry (`setup_window`) applies everywhere, so any `off` ends it too."""
+    return e["scope"] in ("all", "setup") or (ref is not None and e.get("session_ref") == ref)
 
 
 def active(data: dict[str, Any] | None, ref: str, now: datetime) -> bool:
-    """Whether a snooze covers the session `ref` now."""
-    return any(_applies_to(e, ref) for e, _ in _entries(data, now))
+    """Whether a snooze the owner set covers the session `ref` now. The setup window is not counted: it only relaxes a
+    review on the owner's own turn (`setup_window.until`), never a block."""
+    return any(e["scope"] != "setup" and _applies_to(e, ref) for e, _ in _entries(data, now))
 
 
 def covering(data: dict[str, Any] | None, ref: str, now: datetime) -> str:
@@ -163,7 +170,7 @@ def covering(data: dict[str, Any] | None, ref: str, now: datetime) -> str:
         sorted(
             f"{e['scope']}:{e.get('session_ref') or ''}:{e.get('expires_at')}"
             for e, _ in _entries(data, now)
-            if _applies_to(e, ref)
+            if e["scope"] != "setup" and _applies_to(e, ref)
         )
     )
 
@@ -308,6 +315,11 @@ def format_status(data: dict[str, Any] | None, ref: str | None, now: datetime) -
         )
     if not here and not every:
         lines.append("Snooze: off")
+    setup = max((at for e, at in live if e["scope"] == "setup"), default=None)
+    if setup:
+        lines.append(
+            f"Setup mode: on until {_show(setup)} ({_left(setup - now)} left). {SETUP_RULE}"
+        )
     others = len({e["session_ref"] for e, _ in live if e["scope"] == "session"} - {ref})
     if others:
         lines.append(f"{'Other sessions' if ref else 'Sessions'} snoozed: {others}")
@@ -324,6 +336,9 @@ def status_line(data: dict[str, Any] | None, now: datetime) -> str:
     every = max((at for e, at in live if e["scope"] == "all"), default=None)
     if every:
         parts.append(f"every session until {_show(every)}")
+    setup = max((at for e, at in live if e["scope"] == "setup"), default=None)
+    if setup:
+        parts.append(f"setup mode until {_show(setup)}")
     n = len({e["session_ref"] for e, _ in live if e["scope"] == "session"})
     if n:
         parts.append(f"{n} session{'' if n == 1 else 's'}")
@@ -402,6 +417,17 @@ def run(
     return reply, record
 
 
+def _off_reply(ended: list[dict[str, Any]]) -> str:
+    """The reply to `off`: the snoozes it ended, and setup mode when it ended the setup window."""
+    n = sum(1 for e in ended if e["scope"] != "setup")
+    if not n:
+        return "Setup mode off: actions that need your approval ask you again."
+    setup = len(ended) > n
+    return (
+        f"Snooze off: ended {n} snooze{'' if n == 1 else 's'}{' and setup mode' if setup else ''}."
+    )
+
+
 def _change(
     store: Store,
     state_dir: Path,
@@ -425,11 +451,12 @@ def _change(
             return "No snooze was on.", None
         data["snoozes"] = [e for e in kept if not any(e is x for x in ended)]
         store.save_snooze(data)
-        n = len(ended)
-        return f"Snooze off: ended {n} snooze{'' if n == 1 else 's'}.", {
-            "op": "off",
-            "entries": ended,
-        }
+        if any(e["scope"] == "setup" for e in ended):
+            # the setup window ended because the owner said so: no end line later
+            from . import setup_window  # it imports this module
+
+            setup_window.mark_off(state_dir, now)
+        return _off_reply(ended), {"op": "off", "entries": ended}
     e: dict[str, Any] = {"scope": "all" if parsed["all"] else "session"}
     if not parsed["all"]:
         e["session_ref"] = ref

@@ -49,6 +49,13 @@ still needs doing and never start "Just installed" on your own: follow it only w
    install guide's "Check the setup" table; never ask for the scan credentials or handle them yourself. If Sentrook
    is not signed in, the owner runs `{{cli login}}` in a terminal on this machine; never run it yourself (Sentrook
    blocks it). {{restart_after_install}}
+
+   If `{{cli status}}` or the setup report says setup mode is on, a new install's first hour is running: until it
+   ends, a call on the owner's own message that Sentrook would ask about goes through and is logged, and blocks still
+   stop. It ends by itself once setup is complete (signed in, not in observe mode, a notice target set, approval cards
+   known to reach the owner in every chat app; one Sentrook cannot check keeps it to its hour), or with
+   `{{cmd snooze}} off`. If the owner asks, say that in a sentence; never call it Sentrook
+   being off, and do not wait for it to end before carrying on.
 3. **Notices, before anything else is set.** Ask the owner to send `{{cmd notify}} here`
    as a direct message to you in the chat app where they want to hear about held calls (not in a group or channel,
    where Sentrook refuses it, and not here, if this is the terminal or app). Do this first, even if the rest of setup waits: a scheduled job whose calls

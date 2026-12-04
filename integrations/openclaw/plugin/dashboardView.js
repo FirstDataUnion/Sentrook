@@ -80,6 +80,7 @@
 
   var FLAG_HINTS = {
     snoozed: ["snoozed", "A snooze was on, so this review was allowed without asking."],
+    setup_mode: ["setup mode", "A new install's first hour: this review of your own message was allowed without asking."],
     relaxed: ["snooze asked instead", "A snooze turned a block into a question."],
     skill_review: ["background save", "A save to skills or memory made by the host's own background review."],
     self_edit: ["self-edit", "The agent changed its own skills, memory or config."],

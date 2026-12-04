@@ -169,6 +169,38 @@ Restart the gateway if the command says so (`openclaw gateway restart`). The set
 [Agent skills](#agent-skills)) checks this first and gives you the commands; it never changes these settings itself.
 OpenClaw's own guide has the details: [Exec approvals](https://docs.openclaw.ai/tools/exec-approvals).
 
+### Setup mode
+
+A new install starts in setup mode at its first successful scan in enforce mode, for one hour, so the setup
+conversation is not stopped by approval cards that cannot reach you yet. While it is on, a call on your own message
+that Sentrook would ask about is allowed and logged instead (`snoozed`, with `snooze_scope: "setup"` in the traffic
+log; `/sentrook-history` and the dashboard say "setup mode"). Blocks still stop, and so do reviews the scanner
+enforces, changes to Sentrook itself and actions you were already asked about with a snooze's warning; calls on anyone
+else's message or on email, SMS, IRC and ntfy (whose senders anyone can claim to be), cron jobs, subagents,
+heartbeats, webhooks and background saves are as without it. It works like a snooze on every session, so
+`/sentrook-snooze status` and `/sentrook status` show it and `/sentrook-snooze off` ends it at once.
+
+It ends early once setup is complete: signed in, not in observe mode, a [notice target](#commands) set, and approval
+cards known to reach you in every chat app that is on. A chat app Sentrook cannot check keeps it to its hour. The
+agent's replies to you carry one line from Sentrook when it starts and when it ends: in your own direct message, how
+long it lasts and how to end it, then what is still missing for that chat app; in a room, only that Sentrook is
+connected or that setup mode ended, and the details follow in your direct message.
+
+It comes once per install: signing in again starts no second one, and an install that was used before (an update:
+earlier scans, grants, an Always answer, the setup screen applied or a notice target) gets none. In observe mode it
+waits for your first scan in enforce mode. Set `SENTROOK_SETUP_WINDOW=off` in the gateway's environment to start
+without it.
+
+In a chat app, OpenClaw marks a message as yours only when `commands.ownerAllowFrom` names your account on that app.
+OpenClaw fills it when you approve your first pairing in a direct message; if you talk to the agent only in a server
+channel or group, add yourself before you start, or setup mode (like a snooze) does not cover your messages there:
+
+```bash
+openclaw config set commands.ownerAllowFrom '["discord:<your Discord user id>"]'
+```
+
+The Control UI and the terminal count as you without it.
+
 ## 6. Tell Sentrook what is normal for you
 
 Sentrook doesn't know which destinations and files are routine for your deployment, and it does not work this out

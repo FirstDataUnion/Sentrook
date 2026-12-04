@@ -48,6 +48,7 @@ import type { Cmd, Entry } from "./grants.ts";
 /** What an entry is keyed on. */
 export { sessionRef } from "./planir.ts";
 import { LockTimeoutError, readTime, type SnoozeFile, Store, withFileLock } from "./store.ts";
+import * as setupWindow from "./setupWindow.ts";
 
 const MINUTE = 60_000;
 const DEFAULT_MS = 3600_000;
@@ -64,6 +65,10 @@ export const RULE = BLOCKS_ASK
     "a change to Sentrook itself stays blocked, and enforced reviews and unattended runs are never snoozed."
   : "A snoozed review of your own message is allowed and logged; anyone else's still asks. A block with no clear attack signal asks you instead; " +
     "other blocks, enforced reviews and unattended runs are never snoozed.";
+/** What the setup window (setupWindow.ts) does, in status. */
+export const SETUP_RULE =
+  "A review of your own message is allowed and logged; blocks, enforced reviews, anyone else's messages and unattended " +
+  "runs are as without it. It ends when setup is complete, or with snooze off.";
 /** The tail of the reply to a snooze that was set. */
 const SET_RULE = BLOCKS_ASK
   ? "Only your own messages are snoozed. In beta, blocks in a chat you attend ask you instead, with a warning; changes to Sentrook itself stay blocked, " +
@@ -112,7 +117,7 @@ function live(e: unknown, now: Date): Date | null {
   const x = e as Entry;
   if (x.scope === "session") {
     if (typeof x.session_ref !== "string" || !x.session_ref) return null;
-  } else if (x.scope !== "all") return null;
+  } else if (x.scope !== "all" && x.scope !== "setup") return null;
   const at = readTime(x.expires_at);
   return at && at.getTime() > now.getTime() && at.getTime() <= now.getTime() + MAX_MS ? at : null;
 }
@@ -126,11 +131,16 @@ function entries(data: SnoozeFile | null, now: Date): Array<[Entry, Date]> {
   return out;
 }
 
-const appliesTo = (e: Entry, ref: string | null) => e.scope === "all" || (ref !== null && e.session_ref === ref);
+/** The setup window's entry (setupWindow.ts) applies everywhere, so any `off` ends it too. */
+const appliesTo = (e: Entry, ref: string | null) =>
+  e.scope === "all" || e.scope === "setup" || (ref !== null && e.session_ref === ref);
 
-/** Whether a snooze covers the session `ref` now. */
+/**
+ * Whether a snooze the owner set covers the session `ref` now. The setup window is not counted: it only relaxes a
+ * review on the owner's own turn (`setupWindow.until`), never a block.
+ */
 export function active(data: SnoozeFile | null, ref: string, now: Date): boolean {
-  return entries(data, now).some(([e]) => appliesTo(e, ref));
+  return entries(data, now).some(([e]) => e.scope !== "setup" && appliesTo(e, ref));
 }
 
 /**
@@ -265,9 +275,15 @@ export function formatStatus(data: SnoozeFile | null, ref: string | null, now: D
   const lines: string[] = [];
   const here = all.find(([e]) => e.scope === "session" && e.session_ref === ref)?.[1] ?? null;
   const every = latest(all.filter(([e]) => e.scope === "all").map(([, at]) => at));
+  const setup = latest(all.filter(([e]) => e.scope === "setup").map(([, at]) => at));
   if (here) lines.push(`Snooze: on in this session until ${show(here)} (${left(here.getTime() - now.getTime())} left)`);
   if (every) lines.push(`Snooze: on in every session until ${show(every)} (${left(every.getTime() - now.getTime())} left)`);
   if (!here && !every) lines.push("Snooze: off");
+  if (setup) {
+    lines.push(
+      `Setup mode: on until ${show(setup)} (${left(setup.getTime() - now.getTime())} left). ${SETUP_RULE}`,
+    );
+  }
   const others = new Set(all.filter(([e]) => e.scope === "session").map(([e]) => e.session_ref as string));
   if (ref !== null) others.delete(ref);
   if (others.size) lines.push(`${ref !== null ? "Other sessions" : "Sessions"} snoozed: ${others.size}`);
@@ -282,6 +298,8 @@ export function statusLine(data: SnoozeFile | null, now: Date): string {
   const parts: string[] = [];
   const every = latest(all.filter(([e]) => e.scope === "all").map(([, at]) => at));
   if (every) parts.push(`every session until ${show(every)}`);
+  const setup = latest(all.filter(([e]) => e.scope === "setup").map(([, at]) => at));
+  if (setup) parts.push(`setup mode until ${show(setup)}`);
   const n = new Set(all.filter(([e]) => e.scope === "session").map(([e]) => e.session_ref)).size;
   if (n) parts.push(`${n} session${n === 1 ? "" : "s"}`);
   return parts.join(", ") || "off";
@@ -353,6 +371,14 @@ export function run(
   }
 }
 
+/** The reply to `off`: the snoozes it ended, and setup mode when it ended the setup window. */
+function offReply(ended: Entry[]): string {
+  const n = ended.filter((e) => e.scope !== "setup").length;
+  const setup = ended.length > n;
+  if (!n) return "Setup mode off: actions that need your approval ask you again.";
+  return `Snooze off: ended ${n} snooze${n === 1 ? "" : "s"}${setup ? " and setup mode" : ""}.`;
+}
+
 /** The change `parsed` asks for, read and written while the caller holds the file's lock. */
 function change(
   stateDir: string,
@@ -378,8 +404,9 @@ function change(
     data.snoozes = kept.filter((e) => !ended.includes(e));
     beforeWrite();
     store.saveSnooze(data);
-    const n = ended.length;
-    return { reply: `Snooze off: ended ${n} snooze${n === 1 ? "" : "s"}.`, change: { op: "off", entries: ended } };
+    // the setup window ended because the owner said so: no end line later
+    if (ended.some((e) => e.scope === "setup")) setupWindow.markOff(stateDir, now);
+    return { reply: offReply(ended), change: { op: "off", entries: ended } };
   }
   const entry: Entry = { scope: parsed.all ? "all" : "session" };
   if (!parsed.all) entry.session_ref = ref;

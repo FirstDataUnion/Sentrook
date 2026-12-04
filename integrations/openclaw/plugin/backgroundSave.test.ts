@@ -5,6 +5,7 @@
  * the policy for unattended runs. Every outcome but a plain allow sends the owner a notice where held-call notices go.
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";

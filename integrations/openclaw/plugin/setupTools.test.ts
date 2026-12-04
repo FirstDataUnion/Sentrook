@@ -2,6 +2,7 @@
  * The agent's setup tools under OpenClaw's tool policy: the manifest lists them for every tool profile, and
  * `openclaw sentrook verify` warns when an allow or deny list in OpenClaw's config would still hide them.
  */
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";

@@ -8,6 +8,7 @@
  *
  * The analysis has no time limits (only step limits), so its verdict does not depend on the machine.
  */
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";

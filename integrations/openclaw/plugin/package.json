@@ -54,6 +54,7 @@
     "setup.ts",
     "setupReport.ts",
     "setupTools.ts",
+    "setupWindow.ts",
     "snooze.ts",
     "store.ts",
     "text.ts",

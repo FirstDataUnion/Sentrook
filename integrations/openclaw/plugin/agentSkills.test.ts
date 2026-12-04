@@ -6,6 +6,7 @@
  * That the files are the shared templates rendered is checked by the Hermes plugin's tests, which run the renderer.
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

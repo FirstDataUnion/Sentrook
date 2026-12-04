@@ -5,6 +5,7 @@
  * The rules, the screen and what applying does are shared with the Hermes plugin's tests (`integrations/fixtures/setup`).
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

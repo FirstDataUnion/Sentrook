@@ -452,7 +452,13 @@ HOSTS: dict[str, dict] = {
             "local_places": "the Control UI (`openclaw dashboard`) or the terminal (`openclaw tui`) on the machine",
             "chat_app_reason": (
                 "until step 4 shows that approval cards reach this chat app, a step Sentrook asks about here is "
-                "refused, which could leave you both stuck; once they do, cards work here as anywhere"
+                "refused, which could leave you both stuck; once they do, cards work here as anywhere. If the owner "
+                "works with you from a server channel or group, also say: OpenClaw counts their messages there as "
+                "theirs only when `commands.ownerAllowFrom` names their account on that app, which OpenClaw fills when "
+                "they approve their first pairing in a direct message; until then setup mode and a snooze do not cover "
+                "their messages there, so they send you one direct message and approve the pairing, or set it in a "
+                "terminal on this machine with `openclaw config set commands.ownerAllowFrom "
+                "'[\"<app>:<their user id>\"]'` (read it first with `openclaw config get commands.ownerAllowFrom`)"
             ),
             "approval_route": (
                 "OpenClaw shows Sentrook's approval cards in Discord, Telegram, WhatsApp and Signal only once that app "
