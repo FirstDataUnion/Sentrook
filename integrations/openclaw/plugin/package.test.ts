@@ -70,9 +70,13 @@ test("the package README discloses what leaves the machine, what the plugin can 
     "redacted",
     "observe",
     "openclaw plugins disable sentrook",
-    "No telemetry",
+    "usage statistics",
+    "/sentrook-feedback off",
+    "/sentrook-report <id>",
     "https://github.com/FirstDataUnion/Sentrook/tree/main/integrations/openclaw",
   ]) {
     assert.ok(packageReadme.includes(needle), `package README mentions ${needle}`);
   }
+  // Feedback mode sends usage statistics unless turned off, so the README must not say only scans leave.
+  assert.ok(!/no telemetry/i.test(packageReadme), "package README says no telemetry");
 });

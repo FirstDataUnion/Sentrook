@@ -6,6 +6,10 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- After `hermes sentrook login` the plugin now also says that usage statistics are on, that `/sentrook feedback off`
+  turns them off, and that `/sentrook feedback show` and `/sentrook feedback forget` show and delete what is waiting.
+  The install guide's "What is sent" and the catalog disclosure no longer say that only the scans are sent: they
+  describe feedback mode, and sending a wrong check with `/sentrook report <id>`.
 - Feedback mode, on by default: once a day the plugin sends usage counts to the Sentrook service, so false alarms
   on real installs can be found. Each count is a fixed field (which check fired, its category and risk band, how you
   answered and how long it took, setup-screen counts, scan errors and latency) with a number. No request text,

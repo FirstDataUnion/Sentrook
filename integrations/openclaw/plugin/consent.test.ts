@@ -35,7 +35,16 @@ test("the texts match the shared cases", () => {
 
 test("the stop command stops every scan", () => {
   assert.match(consent.COMMANDS.stop, /^openclaw plugins disable sentrook/);
-  assert.match(consent.signedInLines(null).at(-1)!, /^To stop, run openclaw plugins disable sentrook/);
+  assert.ok(consent.signedInLines(null).some((line) => line.startsWith("To stop, run openclaw plugins disable sentrook")));
+});
+
+test("after sign-in the owner is told usage statistics are on and how to see, stop and delete them", () => {
+  const lines = consent.signedInLines(null);
+  assert.equal(lines.at(-2), "Usage statistics are on; /sentrook-feedback off turns them off.");
+  assert.equal(
+    lines.at(-1),
+    "/sentrook-feedback show shows what is waiting to be sent, and /sentrook-feedback forget deletes it on the machine and on our server.",
+  );
 });
 
 test("accepted terms are read only when plain", () => {

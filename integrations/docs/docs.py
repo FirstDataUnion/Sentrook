@@ -6,7 +6,7 @@
    sent" sections say the same in more detail. A listing or guide that lacks any of `REQUIRED_PHRASES` must not be
    published.
 2. Wording: the guides, skills, agent rules, manifests and listing text must not say Sentrook learns, improves or
-   changes by itself, nor use words that promise more than redaction does. Today only what the owner sets (bindings
+   changes by itself, nor use words that promise more than redaction does, nor say nothing is sent but the scans. Today only what the owner sets (bindings
    and grants, by command or by answering Always on a review) carries over; a sentence that says otherwise describes
    behaviour that does not exist.
 
@@ -29,7 +29,7 @@ REPO = HERE.parents[1]
 DISCLOSURE_FILE = HERE / "disclosure.md"
 
 #: What every listing's disclosure must say (case aside).
-REQUIRED_PHRASES = ("other personal data", "OpenRouter", "TypeSafe", "beta")
+REQUIRED_PHRASES = ("other personal data", "OpenRouter", "TypeSafe", "beta", "usage statistics")
 
 #: The install guides, whose "What is sent" section must say the same.
 GUIDES = ("integrations/hermes/README.md", "integrations/openclaw/README.md")
@@ -46,8 +46,11 @@ LISTING_DETAILS = {
         "redacted on disk for up to 7 days for that. Its session, run and message files are deleted 7 days after "
         "their last change, and expired grants as they expire. Apart from those two lines, writes only its own folder "
         "(~/.openclaw/sentrook). Its other network calls: the scan service's health check when the user runs "
-        "openclaw sentrook verify, and, for a folder grant the owner sets with --follow, git ls-remote to that "
-        "repository's own remote at most every 5 minutes; no telemetry beyond the scans. The programs it runs "
+        "openclaw sentrook verify; for a folder grant the owner sets with --follow, git ls-remote to that "
+        "repository's own remote at most every 5 minutes; and the scan service's feedback address "
+        "(sentrook.firstdataunion.org/feedback/v1), for the usage statistics and the name lookup unless the owner "
+        "runs /sentrook-feedback off, for /sentrook-feedback forget, and for a check the owner sends. The programs it "
+        "runs "
         "are git, for folder grants the owner sets, and OpenClaw's own openclaw cron run, when the owner allows a "
         "held cron call; it runs no shell commands and starts no background processes."
     ),
@@ -140,10 +143,11 @@ WORDING_FILES = (
 )
 
 #: Words that describe Sentrook changing by itself (including the phrase the setup skill used to tell the agent),
-#: and words that promise more than it does: redaction is best effort and leaves other personal data as it is.
+#: and words that promise more than it does: redaction is best effort and leaves other personal data as it is, and
+#: feedback mode sends usage statistics unless the owner turns it off.
 FLAGGED = re.compile(
     r"learn\w*|improv\w*|smarter|on its own|once it knows|asks? less|gets? used to"
-    r"|scrubb\w*|anonymi[sz]\w*|meticulous\w*|fail[- ]closed",
+    r"|scrubb\w*|anonymi[sz]\w*|meticulous\w*|fail[- ]closed|no telemetry|telemetry: none",
     re.I,
 )
 
