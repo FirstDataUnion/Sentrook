@@ -6,6 +6,9 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A file grant is now sent with a call that names its file relative to where the agent works: `notes/a.md` or
+  `../notes/a.md` read from the command's working folder or else the workspace, or `a.md` after `cd notes` in a
+  command. Sentrook resolves these paths now, so such a grant covers them. The install guide says so.
 - A destination grant written as a storage bucket, `s3://my-bucket` or `gs://my-bucket`, is now stored as the host the
   bucket is served on (`my-bucket.s3.amazonaws.com`, `my-bucket.storage.googleapis.com`) and says so, instead of being
   refused. With the current scan service it covers copies into that bucket (`aws s3 cp`, `aws s3 sync`, `gsutil cp`),

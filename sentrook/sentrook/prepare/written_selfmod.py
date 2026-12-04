@@ -365,7 +365,11 @@ def memory_texts(
 
         def in_memory(path: str) -> bool:
             return bool(
-                memory.search(normalise_path(path, home=home, workspace_root=workspace_root))
+                memory.search(
+                    normalise_path(
+                        path, home=home, workspace_root=workspace_root, cwd=call.get("cwd")
+                    )
+                )
             )
 
         if call.path and not holds_patch_document(call):

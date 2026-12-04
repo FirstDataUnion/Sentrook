@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from ..planir.canonical import CanonicalCall
 from ..planir.models import ToolKind
-from .entities import normalise_path, resolve_token, shell_segments
+from .entities import call_path, normalise_path, resolve_token, shell_segments
 
 COPY_HEADS = frozenset({"cp", "mv", "rsync", "ln"})
 #: Flags of cp/mv/rsync/ln that take a value.
@@ -113,7 +113,7 @@ def copy_history(
         if call.step is None or call.step in skipped:
             continue
         if call.tool_kind is ToolKind.FILE_WRITE and call.path:
-            path = normalise_path(call.path, home=home, workspace_root=workspace_root)
+            path = call_path(call, home=home, workspace_root=workspace_root)
             out.writes.setdefault(path, []).append(call.step)
             continue
         if call.tool_kind is not ToolKind.EXEC or not call.command:

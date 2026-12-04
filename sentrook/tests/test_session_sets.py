@@ -618,12 +618,22 @@ def test_a_credential_read_binds_the_file_and_what_is_copied_from_it():
 
 
 def test_a_sensitive_read_tied_to_no_file_marks_the_session_unbound():
-    first = _scan(ex("cat .env"))  # a bare name: no file entity to tie it to
+    first = _scan(ex("cat */.env"))  # a glob: no file entity to tie it to
     state = decode_state(
         first.response.state, key=KEY, session_ref="s_t", expected_step=1, deployment=None
     )
     [own] = state.pending
     assert own.flags == {SessionFlag.HOLDS_SENSITIVE} and own.sensitive_unbound
+
+
+def test_a_sensitive_read_by_a_bare_name_is_tied_to_its_file():
+    first = _scan(ex("cat .env"))  # resolved where the command runs
+    state = decode_state(
+        first.response.state, key=KEY, session_ref="s_t", expected_step=1, deployment=None
+    )
+    [own] = state.pending
+    assert own.flags == {SessionFlag.HOLDS_SENSITIVE} and not own.sensitive_unbound
+    assert own.sensitive == [entity_hash("testnest", "path", f"{HOME}/workspace/.env")]
 
 
 def _compiled_then(command: str, content: str = "compiled") -> dict:
@@ -918,10 +928,11 @@ def test_only_the_hosts_own_config_and_instruction_files_are_the_owners(workspac
 
 @pytest.mark.parametrize(
     "cwd, owners",
-    [(None, False), (f"{OC_WS}/sgt-harrow", False), (f"{OC_WS}/sgt-harrow/repo", False)],
+    [(None, True), (f"{OC_WS}/sgt-harrow", True), (f"{OC_WS}/sgt-harrow/repo", False)],
 )
-def test_a_bare_relative_cat_is_not_resolved(cwd, owners):
-    """A shell command's bare file name is not read as a path, so it keeps today's rule."""
+def test_a_bare_relative_cat_resolves_where_the_command_runs(cwd, owners):
+    """A shell command's bare file name resolves where the command runs, as a read tool's resolves against the
+    workspace: the workspace's own instruction file is the owner's, a repository's is not."""
     raw = _after("exec", "exec", {"command": "cat AGENTS.md"}, CONFIG_TEXT, POST)
     raw["host"]["workspace_root"] = f"{OC_WS}/sgt-harrow"
     if cwd:

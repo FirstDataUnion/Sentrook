@@ -58,7 +58,11 @@ def test_a_known_good_destination_from_clean_content_is_relieved_when_the_parame
     off, relieved_off = _scan(case, BASE)
     on, relieved_on = _scan(case, ON)
     assert not relieved_off and off.tree.suspicion.untrusted_origin == 1.0
-    assert relieved_on and on.tree.suspicion.untrusted_origin in (None, 0.0)
+    # The host no longer counts as content-supplied; the file it uploads (`customers.csv`, which the agent
+    # named) keeps the weight of an entity the agent chose.
+    assert relieved_on and on.tree.suspicion.untrusted_origin in (None, 0.0, 0.2)
+    codes = {r.code for r in on.reasons}
+    assert "origin.agent_generated" in codes and not codes & {"origin.only_in_untrusted"}
     assert on.risk < off.risk
 
 

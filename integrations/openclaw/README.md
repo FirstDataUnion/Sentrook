@@ -320,6 +320,8 @@ review is caused by such a key going to its own service, the prompt suggests thi
 MY_SERVICE_TOKEN@api.myservice.example --persistent --expires 30d`).
 
 A file grant can use the full path or `~` for your home folder (`~/notes/*`). A `*` matches anything, including `/`.
+It also covers a path the agent writes relative to where it works (`notes/a.md`, `../notes/a.md`, or `a.md` after
+`cd notes`), read from the command's working folder or else the workspace.
 A pattern ending in `/` covers that folder and everything in it. `--allows` must name everything the call does to
 the file: deleting it (`rm`, or moving it away) needs `delete`. Without `--allows` a file grant allows reading only.
 A provider pattern is the server's package as `/sentrook-why` shows it, for example `npm:@yourteam/notes-mcp@1.4.0`;
