@@ -73,7 +73,7 @@ SUMMARIES: dict[str, tuple[str, str]] = {
     ),
     "snooze": (
         "[duration|off|status] [--all]",
-        "lets review prompts through without asking in this session (`--all`: every session) for a while, default "
+        "lets review prompts on the owner's own messages through without asking in this session (`--all`: every session) for a while, default "
         "1h, at most 24h; in beta, a block in the owner's own chat asks instead, with a warning, except a change to "
         "Sentrook itself; never reviews Sentrook enforces or unattended runs; `off` ends it",
     ),
@@ -271,8 +271,8 @@ HOSTS: dict[str, dict] = {
                 "or server channel, also say: their own messages there count as theirs when they are listed in "
                 "Hermes's allowed users, other members' messages and the channel history do not (unless the owner "
                 'trusts the chat or the person: see "Group chats"), and reviews there ask in the channel, where '
-                "anyone the bot lets in can answer, so a snooze and remembered grants only work in a direct message "
-                "or the terminal"
+                "anyone the bot lets in can answer, so remembered grants only work in a direct message or the terminal, "
+                "and a snooze covers only the owner's own messages there, never other members'"
             ),
             "approval_route": (
                 "Hermes shows its approval buttons in the chat itself on Telegram, Discord, Slack and most other chat "

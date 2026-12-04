@@ -6,6 +6,12 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A snooze now covers only your own messages. A review on someone else's message in a group or channel room, or on a
+  message whose sender Hermes cannot tell, asks as it would without a snooze; before, a snooze of every session (or of
+  a shared room's session) let those through too. Your own messages are covered as before, in a direct chat and in a
+  group or channel room. Blocks, enforced reviews and unattended runs are unchanged. Also no longer snoozed: turns
+  Hermes starts itself in your chat (a delegated task's result, a standing instruction), a sub-agent asking in its
+  parent chat, and an owner Hermes lets in by pairing, role or allow-all rather than by its allowed-users list.
 - A file grant is now sent with a call that names its file relative to where the agent works: `notes/a.md` or
   `../notes/a.md` read from the command's working folder or else the workspace, or `a.md` after `cd notes` in a
   command. Sentrook resolves these paths now, so such a grant covers them. The install guide says so.

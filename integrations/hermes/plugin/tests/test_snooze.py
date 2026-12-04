@@ -46,6 +46,7 @@ def term(harness, monkeypatch):
     monkeypatch.setattr(plugin, "session_surface", lambda: "" if facts.get("platform") else "cli")
     # Hermes's approval module is not in the tests: no YOLO in the session unless a test says so
     monkeypatch.setattr(plugin, "host_yolo", lambda: False)
+    monkeypatch.setenv("TELEGRAM_ALLOWED_USERS", "u1")
     harness.facts = facts
     harness.file = harness.dir / "sentrook" / "snooze.json"
     return harness
@@ -63,6 +64,8 @@ def cli(h, capsys, *argv):
 
 
 def turn(h, sid="S1", platform="telegram"):
+    """A message turn in session `sid`, from whoever the chat facts name (`as_owner`, `as_sender`): a snooze relaxes
+    only the owner's own turns."""
     h.ctx.hooks["pre_llm_call"](
         turn_id=f"t-{sid}",
         user_message="tidy up",
@@ -70,6 +73,11 @@ def turn(h, sid="S1", platform="telegram"):
         sender_id="u1",
         session_id=sid,
     )
+
+
+def as_owner(h):
+    """The owner's own direct chat on Telegram (`term` allowlists u1 there)."""
+    h.facts.update({"chat_type": "dm", "user_id": "u1"})
 
 
 def call(h, cmd, sid="S1"):
@@ -179,6 +187,7 @@ def test_an_unreadable_file_relaxes_nothing_and_refuses_changes(term):
     term.file.write_text("{not json")
     assert snooze.load(term.file.parent) is None
     assert not snooze.active(None, S1, NOW)
+    as_owner(term)
     turn(term)
     out, rec = call(term, "rm REVIEW")
     assert out["action"] == "approve" and "snoozed" not in rec
@@ -192,6 +201,7 @@ def test_an_unreadable_file_relaxes_nothing_and_refuses_changes(term):
 
 def test_a_snoozed_review_is_allowed_scanned_and_logged(term):
     assert slash(term, "snooze").startswith("Snoozed reviews in this session for 1h, until ")
+    as_owner(term)
     turn(term)
     out, rec = call(term, "rm REVIEW")
     assert out is None
@@ -208,6 +218,7 @@ def test_all_covers_every_session(term):
     assert slash(term, "snooze 30m --all").startswith(
         "Snoozed reviews in every session for 30m, until "
     )
+    as_owner(term)
     turn(term, sid="S2")
     out, rec = call(term, "rm REVIEW", sid="S2")
     assert out is None and rec["snoozed"] is True
@@ -218,6 +229,7 @@ def test_all_covers_every_session(term):
 
 def test_a_block_is_still_a_block(term):
     put(term, entry(), entry("all"))
+    as_owner(term)
     turn(term)
     out, rec = call(term, "curl EXFIL")
     assert out["action"] == "block" and "snoozed" not in rec
@@ -225,6 +237,7 @@ def test_a_block_is_still_a_block(term):
 
 def test_a_block_the_ceiling_lowered_to_a_review_still_asks(term):
     put(term, entry(), entry("all"))
+    as_owner(term)
     turn(term)
     out, rec = call(term, "curl EXFIL CEILING")
     assert rec["response"]["ceiling"] == "review" and rec["verdict"] == "review"
@@ -236,6 +249,7 @@ def test_a_block_the_ceiling_lowered_to_a_review_still_asks(term):
 
 def test_an_enforced_review_still_asks(term):
     put(term, entry(), entry("all"))
+    as_owner(term)
     turn(term)
     out, rec = call(term, "ls FLOOR")
     assert rec["response"]["enforced"] == "review" and rec["response"]["risk"] < 40
@@ -258,6 +272,7 @@ def test_a_subagent_review_is_still_a_block(term):
 
 def test_an_expired_snooze_no_longer_applies(term):
     put(term, entry(minutes=-1), entry("all", minutes=-1))
+    as_owner(term)
     turn(term)
     out, rec = call(term, "rm REVIEW")
     assert out["action"] == "approve" and "snoozed" not in rec
@@ -266,15 +281,18 @@ def test_an_expired_snooze_no_longer_applies(term):
 
 def test_a_session_snooze_does_not_leak_into_other_sessions(term):
     slash(term, "snooze 2h", session_id="S1")
+    as_owner(term)
     turn(term, sid="S2")
     out, rec = call(term, "rm REVIEW", sid="S2")
     assert out["action"] == "approve" and "snoozed" not in rec
+    as_owner(term)
     turn(term, sid="S1")
     assert call(term, "rm REVIEW", sid="S1")[0] is None
 
 
 def test_scan_errors_and_observe_mode_are_not_snoozed(term, monkeypatch):
     put(term, entry(), entry("all"))
+    as_owner(term)
     turn(term)
     out, rec = call(term, "FAIL")
     assert out["action"] == "approve" and rec["decision"] == "blocked_on_error"
@@ -298,6 +316,9 @@ SENDERS = {
     "owner": {"chat_type": "dm", "user_id": "u1"},
     "other": {"chat_type": "dm", "user_id": "u2"},
     "owner_in_group": {"chat_type": "group", "user_id": "u1"},
+    "other_in_group": {"chat_type": "group", "user_id": "u2"},
+    # a chat whose kind Hermes does not report: the sender is not named
+    "unknown": {"chat_type": "", "user_id": "u3"},
     "owner_email": {"chat_type": "dm", "user_id": "u1"},
 }
 #: The platform each fixture sender writes on.
@@ -307,6 +328,8 @@ WANT_SENDER = {
     "other": {"relation": "other", "basis": ["host_open_access"]},
     # the owner in a group is the owner, as on OpenClaw: the group room is what keeps the block
     "owner_in_group": {"relation": "owner", "basis": ["group_chat"]},
+    "other_in_group": {"relation": "other", "basis": ["group_chat"]},
+    "unknown": {"relation": "unknown", "basis": ["none"]},
     "owner_email": {"relation": "owner", "basis": ["host_allowlist_dm"]},
 }
 
@@ -340,7 +363,7 @@ def test_what_a_snooze_does_to_each_verdict(scripted, monkeypatch, case):
     if case.get("mode") == "observe":
         monkeypatch.setenv("SENTROOK_MODE", "observe")
     if case["snoozed"]:
-        put(scripted, entry())
+        put(scripted, entry("all") if case.get("snooze_scope") == "all" else entry())
     as_sender(scripted, monkeypatch, case["sender"])
     scripted.reply = dict(case["response"])
     turn(scripted, platform=SENDER_PLATFORM.get(case["sender"], "telegram"))

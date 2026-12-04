@@ -1283,11 +1283,12 @@ const plugin = {
           hook = { block: true, blockReason: blockReason(resp) };
           if (bgSave) notice = backgroundNotice(cfg, "blocked", built, resp, event.toolName, bgSave, triggerKind, run);
         } else if (
-          // Only a human's message: a run whose trigger is unknown or not a message is never snoozed,
-          // whatever the approval timeout policy calls attended.
+          // Only the owner's own message: a run whose trigger is unknown or not a message is never snoozed,
+          // whatever the approval timeout policy calls attended, and nor is anyone else's turn in the same chat.
           !relaxed &&
           triggerKind === "message" &&
           !unattended &&
+          snooze.ownTurn(built.planir) &&
           snooze.applies(resp, cfg.blockAt) &&
           snooze.active(store.loadSnooze(), built.planir.session.session_ref, new Date())
         ) {

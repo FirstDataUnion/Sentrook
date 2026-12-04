@@ -249,7 +249,7 @@ that for people they know:
   than a trusted chat when only a few members are known. {{trusted_roles}}
 
 Explain plainly that trusted is not the owner: grants, settings and Sentrook's commands stay the owner's, Sentrook
-still checks every call, and a snooze does not work in groups. Ids are the chat app's own: in Discord, turn on
+still checks every call, and a snooze covers only the owner's own messages, never a trusted person's. Ids are the chat app's own: in Discord, turn on
 Developer Mode and use **Copy Channel ID**, **Copy Server ID** (right-click the server icon) or **Copy User ID**; in Slack, the channel or member id from its details;
 in Telegram, the numeric chat or user id. The setup report's "Group chats" lists the group chats Sentrook has seen you
 used in, with how many people wrote there.

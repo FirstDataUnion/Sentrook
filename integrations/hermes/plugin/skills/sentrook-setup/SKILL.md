@@ -42,7 +42,7 @@ still needs doing and never start "Just installed" on your own: follow it only w
 ## Just installed
 
 1. **Where you are talking.** If this chat is a chat app (Telegram, Discord, Slack, WhatsApp and so on) and not
-   the terminal (`hermes chat`, or `hermes --tui` for the TUI) or the Hermes desktop app on the machine, say once, in one or two sentences, that setup goes best there: the owner commands setup ends with (such as `/sentrook setup apply`) are refused in group chats and server channels, and a long setup is easier to follow there. If the owner works with you from a group or server channel, also say: their own messages there count as theirs when they are listed in Hermes's allowed users, other members' messages and the channel history do not (unless the owner trusts the chat or the person: see "Group chats"), and reviews there ask in the channel, where anyone the bot lets in can answer, so a snooze and remembered grants only work in a direct message or the terminal. Give the
+   the terminal (`hermes chat`, or `hermes --tui` for the TUI) or the Hermes desktop app on the machine, say once, in one or two sentences, that setup goes best there: the owner commands setup ends with (such as `/sentrook setup apply`) are refused in group chats and server channels, and a long setup is easier to follow there. If the owner works with you from a group or server channel, also say: their own messages there count as theirs when they are listed in Hermes's allowed users, other members' messages and the channel history do not (unless the owner trusts the chat or the person: see "Group chats"), and reviews there ask in the channel, where anyone the bot lets in can answer, so remembered grants only work in a direct message or the terminal, and a snooze covers only the owner's own messages there, never other members'. Give the
    command to open it, then carry on here if the owner prefers.
 2. **Check that it works.** Run `hermes sentrook verify` (you may run it, and `hermes sentrook status`). Wait for it to finish; do not stop it early. Every line
    should start with `ok` and the policy should say `mode=enforce`. Explain any `FAIL` line in one sentence and send the owner to the
@@ -250,7 +250,7 @@ that for people they know:
   than a trusted chat when only a few members are known. Hermes does not tell plugins which roles a member has, so a role cannot be trusted: trust the chat, or each person.
 
 Explain plainly that trusted is not the owner: grants, settings and Sentrook's commands stay the owner's, Sentrook
-still checks every call, and a snooze does not work in groups. Ids are the chat app's own: in Discord, turn on
+still checks every call, and a snooze covers only the owner's own messages, never a trusted person's. Ids are the chat app's own: in Discord, turn on
 Developer Mode and use **Copy Channel ID**, **Copy Server ID** (right-click the server icon) or **Copy User ID**; in Slack, the channel or member id from its details;
 in Telegram, the numeric chat or user id. The setup report's "Group chats" lists the group chats Sentrook has seen you
 used in, with how many people wrote there.

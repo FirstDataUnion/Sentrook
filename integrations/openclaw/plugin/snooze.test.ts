@@ -140,11 +140,13 @@ async function registered(pluginConfig: Record<string, unknown> = {}) {
   };
   /**
    * One scan of `command` in session `sid`, from a run with `trigger` (null: not recorded) and
-   * `extra` run context: the hook's result and the scan's traffic record.
+   * `extra` run context: the hook's result and the scan's traffic record. A user turn is the owner's own (the host's
+   * owner flag on the requester) unless `extra` says who sent it: a snooze relaxes only the owner's own turns.
    */
   const scan = async (command: string, sid = "S1", trigger: string | null = "user", extra: Record<string, unknown> = {}) => {
     const runId = `r-${sid}`;
-    const ctx = { sessionKey: `agent:main:${sid}`, sessionId: sid, agentId: "main", runId, ...(trigger ? { trigger } : {}), ...extra };
+    const owner = trigger === "user" && !("requester" in extra) ? { requester: { senderIsOwner: true, channel: "webchat" } } : {};
+    const ctx = { sessionKey: `agent:main:${sid}`, sessionId: sid, agentId: "main", runId, ...(trigger ? { trigger } : {}), ...owner, ...extra };
     await fire("before_prompt_build", { runId, prompt: trigger === "cron" ? "[cron:abc nightly] run" : "tidy up" }, ctx);
     const out = await fire("before_tool_call", { toolName: "exec", toolCallId: `c${scans.length}`, runId, params: { command } }, ctx);
     return { out, rec: records("scan").at(-1) };
@@ -313,7 +315,8 @@ test("an enforced review still asks", async () => {
 test("an unattended review is not snoozed", async () => {
   put(entry("session", snooze.sessionRef("C1", TEST_SALT)), entry("all"));
   const r = await registered();
-  const { out, rec } = await r.scan("rm REVIEW", "C1", "cron");
+  // flagged as the owner's, as OpenClaw may flag a run: only the unattended run keeps the snooze off
+  const { out, rec } = await r.scan("rm REVIEW", "C1", "cron", { requester: { senderIsOwner: true, channel: "webchat" } });
   assert.equal(scans.at(-1).trigger.kind, "scheduled");
   // Held for the owner (hold.test.ts), never snoozed.
   assert.equal(out.block, true);
@@ -335,7 +338,8 @@ test("a subagent review is not snoozed, even where the approval policy leaves su
 test("a run whose trigger was not recorded is not snoozed", async () => {
   put(entry(), entry("all"));
   const r = await registered();
-  const { out, rec } = await r.scan("rm REVIEW", "S1", null);
+  // the owner's flag on it: only the missing trigger keeps the snooze off
+  const { out, rec } = await r.scan("rm REVIEW", "S1", null, { requester: { senderIsOwner: true, channel: "webchat" } });
   assert.equal(scans.at(-1).trigger.kind, "unknown");
   assert.ok(out.requireApproval);
   assert.equal(rec.snoozed, undefined);
@@ -412,7 +416,8 @@ const RELAX = RELAX_DOC.cases as {
   response: Record<string, unknown>;
   attended: boolean;
   snoozed: boolean;
-  sender: "owner" | "other" | "owner_in_group" | "owner_email";
+  sender: "owner" | "other" | "owner_in_group" | "other_in_group" | "unknown" | "owner_email";
+  snooze_scope?: "all";
   mode?: "observe";
   outcome: "allow" | "snoozed" | "review" | "block" | "held" | "observed";
   severity?: "warning" | "critical";
@@ -424,12 +429,17 @@ const SENDERS: Record<string, Record<string, unknown>> = {
   owner: { sessionKey: "agent:main:direct:owner", requester: { senderIsOwner: true, channel: "webchat" } },
   other: { sessionKey: "agent:main:direct:someone", requester: { senderIsOwner: false, channel: "telegram" } },
   owner_in_group: { sessionKey: "agent:main:telegram:group:g1", requester: { senderIsOwner: true, channel: "telegram" } },
+  other_in_group: { sessionKey: "agent:main:telegram:group:g1", requester: { senderIsOwner: false, channel: "telegram" } },
+  // a message turn the host names no sender for: no requester and no owner flag on the run
+  unknown: { sessionKey: "agent:main:direct:someone", requester: undefined },
   owner_email: { sessionKey: "agent:main:email:direct:owner", requester: { senderIsOwner: true, channel: "email" } },
 };
 const WANT_SENDER: Record<string, unknown> = {
   owner: { relation: "owner", basis: ["host_owner_flag"] },
   other: { relation: "other", basis: ["none"] },
   owner_in_group: { relation: "owner", basis: ["group_chat"] },
+  other_in_group: { relation: "other", basis: ["group_chat"] },
+  unknown: { relation: "unknown", basis: ["none"] },
   owner_email: { relation: "owner", basis: ["host_owner_flag"] },
 };
 
@@ -483,7 +493,7 @@ const ANSWERS: Record<string, string> = { once: "allow-once", always: "allow-alw
 for (const c of RELAX) {
   test(`snooze outcome: ${c.name}`, async () => {
     const sid = c.attended ? "S1" : "C1";
-    if (c.snoozed) put(entry("session", snooze.sessionRef(sid, TEST_SALT)));
+    if (c.snoozed) put(c.snooze_scope === "all" ? entry("all") : entry("session", snooze.sessionRef(sid, TEST_SALT)));
     if (c.mode === "observe") process.env.SENTROOK_MODE = "observe";
     override = { ceiling: null, ...c.response };
     const r = await registered();

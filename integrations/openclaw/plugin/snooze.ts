@@ -9,6 +9,8 @@
  * - a review the scanner enforces (`enforced` is review or block);
  * - any run not started by a human message (cron, heartbeat, subagent, hook, or a trigger the plugin
  *   could not tell), where the review stands;
+ * - anyone else's turn, in a direct chat or a group room (someone the owner trusts included), or a turn whose
+ *   sender OpenClaw does not name: only the owner's own message is snoozed (`ownTurn`);
  * - a scan error, or observe mode.
  *
  * In a chat the owner attends, a snooze also turns a block the scanner marks `relaxable` (the owner
@@ -58,15 +60,15 @@ const DURATION = /^(\d{1,5})([mh])$/;
  */
 export const BLOCKS_ASK: boolean = true;
 export const RULE = BLOCKS_ASK
-  ? "A snoozed review is allowed and logged. In beta, a block in a chat you attend asks you instead, with a warning; " +
+  ? "A snoozed review of your own message is allowed and logged; anyone else's still asks. In beta, a block in a chat you attend asks you instead, with a warning; " +
     "a change to Sentrook itself stays blocked, and enforced reviews and unattended runs are never snoozed."
-  : "A snoozed review is allowed and logged. A block with no clear attack signal asks you instead; " +
+  : "A snoozed review of your own message is allowed and logged; anyone else's still asks. A block with no clear attack signal asks you instead; " +
     "other blocks, enforced reviews and unattended runs are never snoozed.";
 /** The tail of the reply to a snooze that was set. */
 const SET_RULE = BLOCKS_ASK
-  ? "In beta, blocks in a chat you attend ask you instead, with a warning; changes to Sentrook itself stay blocked, " +
+  ? "Only your own messages are snoozed. In beta, blocks in a chat you attend ask you instead, with a warning; changes to Sentrook itself stay blocked, " +
     "and enforced reviews and unattended runs are not snoozed."
-  : "Blocks with no clear attack signal ask you instead; other blocks, enforced reviews and unattended runs are not snoozed.";
+  : "Only your own messages are snoozed. Blocks with no clear attack signal ask you instead; other blocks, enforced reviews and unattended runs are not snoozed.";
 /** Sender bases of a room others can write to, and bases that say nothing about how the sender was known. */
 const SHARED_BASIS = new Set(["group_chat", "host_open_access"]);
 const NO_BASIS = new Set(["none", "unknown"]);
@@ -131,7 +133,6 @@ export function active(data: SnoozeFile | null, ref: string, now: Date): boolean
   return entries(data, now).some(([e]) => appliesTo(e, ref));
 }
 
-/** A snooze may relax this review: the scanner did not enforce it. */
 /**
  * A snooze may relax this review: the scanner did not enforce it, and its score is under the block line (a block
  * the scanner's ceiling lowered to a review always asks).
@@ -139,6 +140,15 @@ export function active(data: SnoozeFile | null, ref: string, now: Date): boolean
 export function applies(resp: { enforced?: string | null; risk?: number | null }, blockAt: number): boolean {
   if (resp.enforced === "review" || resp.enforced === "block") return false;
   return (resp.risk ?? 0) < blockAt;
+}
+
+/**
+ * The turn is the owner's own: a snooze relaxes a review only then, in a direct chat or a group room. Anyone else's
+ * turn (someone the owner trusts included), and a turn whose sender the host does not name, asks as without a snooze:
+ * the owner snoozed their own prompts, not everyone's.
+ */
+export function ownTurn(planir: any): boolean {
+  return planir?.trigger?.sender?.relation === "owner";
 }
 
 /**
