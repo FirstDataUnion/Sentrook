@@ -71,8 +71,6 @@ export interface ChatLoginRun {
   apply: (values: Record<string, string>) => void;
   /** Sends one message to the owner's direct message; null where there is none to send to (the Control UI). */
   tell: ((text: string) => void) | null;
-  /** Checks again, just before saving, that the sender is still the owner; throws when not. */
-  beforeWrite?: () => void;
   /** Writes one record to the traffic log (no link, code or account). */
   record?: (record: Record<string, unknown>) => void;
   /** The status command to point to where nothing can be sent. */
@@ -332,12 +330,8 @@ export async function chatLogin(rest: string, run: ChatLoginRun): Promise<string
       return finished(outcome, message, detail);
     }
     // The credentials are handed over: the identity service has replaced this machine's earlier ones, so they are
-    // saved even after a late cancel. Only a sender who is no longer the owner stops it here.
-    try {
-      run.beforeWrite?.();
-    } catch {
-      return finished("refused", null);
-    }
+    // saved even after a late cancel. The owner was checked when the command ran; OpenClaw's owner check holds only
+    // while the command runs, so it cannot be asked again here, and refusing now would leave the machine signed out.
     try {
       deps.save(signedIn.values);
     } catch (err) {

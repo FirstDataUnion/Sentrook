@@ -380,7 +380,6 @@ async function loginText(ctx: CommandContext, rest: string): Promise<string> {
     deps: ctx.loginDeps ?? defaultLoginDeps(env),
     apply: ctx.applyCredentials ?? ((values) => applyToGateway(values)),
     tell,
-    beforeWrite: o.beforeWrite,
     record: (record) => o.record({ ...record, by: o.by }),
     statusCmd: "/sentrook status",
   });

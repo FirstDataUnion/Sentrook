@@ -231,22 +231,26 @@ test("a cancel while a poll is out that comes back still waiting changes nothing
   assert.deepEqual(h.records.map((r) => r.outcome), ["started", "cancelled"]);
 });
 
-test("an owner demoted while the sign-in waits gets nothing written", async () => {
+test("the save after approval does not ask the host's owner check again: OpenClaw's lasts only while the command runs", async () => {
+  // The host's assertOwnerCurrent throws once the command handler has returned. Asking it from the background save
+  // refused every real sign-in, after the identity service had already replaced this machine's earlier credentials.
+  let returned = false;
   let checks = 0;
   const h = harness([approved({ account: "m…@example.com" })], {
     ownerChecks: () => {
       checks += 1;
-      if (checks > 1) throw new Error("owner authority changed");
+      if (returned) throw new Error("owner authority ended with the command");
     },
   });
   assert.ok((await h.login()).includes(LINK));
+  returned = true;
   await waitForChatLogins();
-  assert.equal(checks, 2, "checked again just before saving");
-  assert.deepEqual(h.saved, []);
-  assert.deepEqual(h.applied, []);
-  assert.deepEqual(h.sent, []);
-  assert.equal(loadAccount(h.stateDir, ID), null);
-  assert.deepEqual(h.records.map((r) => r.outcome), ["started", "refused"]);
+  assert.equal(checks, 1, "checked once, while the command ran");
+  assert.equal(h.saved.length, 1);
+  assert.equal(h.applied.length, 1);
+  assert.equal(h.sent.length, 1);
+  assert.ok(h.sent[0]!.text.includes("m…@example.com"));
+  assert.deepEqual(h.records.map((r) => r.outcome), ["started", "connected"]);
 });
 
 test("asking again from another chat keeps the first chat's wording: the answer goes where the sign-in started", async () => {
