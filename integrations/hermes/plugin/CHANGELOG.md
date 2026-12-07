@@ -9,6 +9,9 @@ since the version the catalog pins.
 - The traffic log now records, for each scan, whether the plugin read the session as attended (`attended`: a review
   there is asked; false: it is held for you) and the surface it read (`surface`, such as `cli`, `telegram` or `cron`),
   which explains why a call was held.
+- A turn Hermes starts in your `hermes chat` session itself (a sub-agent's result, a background process's notice, a
+  /loop tick, a heartbeat) asks its review in the terminal while Hermes can show the prompt there, instead of holding
+  it. Where Hermes has nothing to show it on (a side task, or a turn that has ended) it is still held.
 - The owner is recognised in a gateway that serves several Hermes profiles. Hermes then admits a sender by the
   allowed-users lists in the turn's own profile, not the process environment, so an owner listed only in that
   profile's `.env` lost owner status: sub-agent questions, the snooze and owner-only commands. The plugin now reads
