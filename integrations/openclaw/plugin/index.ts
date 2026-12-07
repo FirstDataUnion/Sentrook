@@ -1263,7 +1263,8 @@ const plugin = {
       // the run. That holds for every call of the run, not only its saves (backgroundSave.ts). Nor in a subagent's run,
       // even one the owner's own chat started: OpenClaw refuses a plugin's approval request from a subagent's run (its
       // gateway identity has no approvals scope), so its reviews are held, bound to the parent session (`runSource`),
-      // whatever `approval.scheduledIntentKinds` says.
+      // whatever `approval.scheduledIntentKinds` says. A person's message in a conversation bound to a subagent's
+      // session is not the subagent's run: it is a chat message (`isBoundChatTurn`), asked like any other.
       // A chat the owner trusts with --owner-only (trust.ts): a review there on anyone's turn but the owner's is held for
       // the owner, bound to the exact call, as on a run nobody can answer. Elsewhere reviews are answered as before.
       const trustedHold =

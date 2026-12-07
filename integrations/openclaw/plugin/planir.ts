@@ -325,10 +325,27 @@ export function isSubagentSession(sessionKey: unknown): boolean {
 /** Input provenance kinds that say a turn's message came from another session or from the host, not a person. */
 const INTERNAL_PROVENANCE = new Set(["inter_session", "internal_system"]);
 
-export function triggerKind(run: RunContext, sessionKey?: unknown): string {
+/**
+ * A person's own message in a conversation OpenClaw bound to a subagent's session. `sessions_spawn` with `thread: true`
+ * can bind the chat it was called from to the child session, and later messages in that chat run under the child's key
+ * (`agent:<id>:subagent:<uuid>`), with trigger `user`. Only a person's inbound message carries a sender id
+ * (`requester.senderId`, or the run's): the child's own run, started with the parent agent's task, has none, and its
+ * owner flag differs between OpenClaw releases, so it says nothing here. A message another session or the host wrote
+ * says so in its provenance and is never a person's.
+ */
+export function isBoundChatTurn(run: RunContext, sessionKey: unknown, requester?: any): boolean {
+  if (!isSubagentSession(sessionKey) || run.trigger !== "user") return false;
+  if (run.inputProvenance?.sourceRole === "subagent" || INTERNAL_PROVENANCE.has(run.inputProvenance?.kind)) return false;
+  const id = requester?.senderId ?? run.senderId;
+  return (typeof id === "string" && id.trim() !== "") || typeof id === "number";
+}
+
+export function triggerKind(run: RunContext, sessionKey?: unknown, requester?: any): string {
   // OpenClaw starts a subagent's run with trigger `user` and no provenance: its session key says what it is. Its
-  // message is the parent agent's task, not the owner's.
-  if (run.inputProvenance?.sourceRole === "subagent" || isSubagentSession(sessionKey)) return "subagent";
+  // message is the parent agent's task, not the owner's. A person's message in a conversation bound to the subagent's
+  // session is a chat message like any other (`isBoundChatTurn`).
+  if (run.inputProvenance?.sourceRole === "subagent") return "subagent";
+  if (isSubagentSession(sessionKey) && !isBoundChatTurn(run, sessionKey, requester)) return "subagent";
   // The host writes its own lines into these turns ([proposal-resolved], [ui-context]): not an owner's chat message.
   if (isSystemAgentTurn(run)) return "system";
   switch (run.trigger) {
@@ -1014,6 +1031,8 @@ export function buildPlanir(b: BuildInput): Built {
   sess.nextStep += 1;
 
   const sessionKey = ctx.sessionKey;
+  // The session is a subagent's. `subRun` below: the turn is the subagent's own run too, not a person's message in a
+  // conversation bound to that session.
   const isSub = isSubagentSession(sessionKey);
   const parent = isSub ? b.parents[sessionKey!] : undefined;
   const assistant = b.assistant;
@@ -1068,7 +1087,8 @@ export function buildPlanir(b: BuildInput): Built {
   const channel = isSystemAgentTurn(run)
     ? "chat"
     : (channelOf(ctx.requester?.channel) ?? channelOf(run.channel) ?? channelOf(run.messageProvider));
-  const kind = triggerKind(run, sessionKey);
+  const kind = triggerKind(run, sessionKey, ctx.requester);
+  const subRun = isSub && kind === "subagent";
   const chatKind = isSystemAgentTurn(run) ? "direct" : chatKindOfTurn(sessionKey, channel, b.hostConfig);
   const sendPlatform = isSystemAgentTurn(run)
     ? null
@@ -1086,7 +1106,7 @@ export function buildPlanir(b: BuildInput): Built {
   // A short message from the owner goes with the agent's message before it, as the agent's text (never in `text`).
   const prior =
     !b.hostProcess &&
-    !isSub &&
+    !subRun &&
     kind === "message" &&
     sender.relation === "owner" &&
     typeof run.priorAgentText === "string" &&
@@ -1098,7 +1118,7 @@ export function buildPlanir(b: BuildInput): Built {
   const owner = ownerHint(
     b.hostProcess ? SELF_EDIT_TRIGGER.sender : sender,
     // a chat message only: a cron or heartbeat run's requester is its delivery channel and the agent's own account
-    isSub || b.hostProcess || kind !== "message" ? null : (ctx.requester?.senderId ?? run.senderId),
+    subRun || b.hostProcess || kind !== "message" ? null : (ctx.requester?.senderId ?? run.senderId),
     run.messageSender,
     b.ownerAddresses ?? [],
   );
@@ -1186,7 +1206,7 @@ export function buildPlanir(b: BuildInput): Built {
     sentInputs,
     trustedChat: inTrusted,
     group:
-      room && !isSub && kind === "message" && parseRef(`${room.platform}:${room.id}`)
+      room && !subRun && kind === "message" && parseRef(`${room.platform}:${room.id}`)
         ? {
             chat: `${room.platform}:${room.id}`,
             senderId: (() => {
