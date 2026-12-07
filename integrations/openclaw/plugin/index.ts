@@ -1644,6 +1644,11 @@ const plugin = {
               acts: passes.acts(built.toolKind, resp),
               jobRun: null,
               trustedChat: null,
+              // the session is still there: allow on a hold with no job or source tells its agent it may retry
+              retry:
+                jobId === null && source === null && !["subagent", "heartbeat", "scheduled"].includes(triggerKind)
+                  ? retryTargetOf(ctx)
+                  : null,
               runLabel: CANCELLED_RUN,
             });
           };
