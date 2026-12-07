@@ -488,6 +488,148 @@ def test_the_local_terminal_with_a_terminal_still_asks(harness, monkeypatch):
     assert call(harness, "c1", "rm REVIEW")["action"] == "approve"
 
 
+# The terminal on Hermes 0.23: `hermes chat` only shows the turn, which a gateway runs (the systemd service, or one the
+# terminal starts with no terminal of its own), so the plugin's stdin is never the owner's terminal.
+
+
+@pytest.mark.parametrize("home", ["tools", "approval"])
+def test_the_terminal_attached_to_a_gateway_asks_the_owner(
+    harness, monkeypatch, gateway_turn, home
+):
+    """Must fire (attended): an interactive terminal turn the gateway runs with no terminal of its own, with the
+    owner's terminal attached to answer, is asked in the terminal, not held. Hermes's approval context is read from
+    where this Hermes keeps it."""
+    gateway_turn.where(home)
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=False))
+    assert not plugin.intent.is_unattended("cli", {})
+    assert plugin.intent.owner_attends("cli", {})
+    turn(harness, platform="cli")
+    assert call(harness, "c1", "rm REVIEW")["action"] == "approve"
+    assert harness.traffic()[-1]["decision"] != "held"
+
+
+def test_hermes_local_platform_counts_as_the_terminal_in_a_gateway(monkeypatch, gateway_turn):
+    """Must fire (attended): Hermes's gateway names every local session's platform `local` (what a background save
+    after the turn sees), so with the owner's terminal attached it is attended like `cli`."""
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=False))
+    assert not plugin.intent.is_unattended("local", {})
+    assert plugin.intent.owner_attends("local", {})
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "single_query",
+        "oneshot_session",
+        "one_shot_z",
+        "not_local_interactive",
+        "no_viewer",
+        "delegated_child",
+        "no_approval_context",
+    ],
+)
+@pytest.mark.parametrize("platform", ["cli", "local"])
+def test_a_terminal_turn_nobody_can_answer_in_a_gateway_is_held(
+    harness, monkeypatch, gateway_turn, case, platform
+):
+    """Must stay silent (held): `hermes chat -q` (a finite turn; its session is a one-shot, not an interactive one),
+    `hermes -z`, a session Hermes does not count as local and interactive although its surface reads `cli` (a kanban
+    card, a forwarded route), a turn with no viewer attached that can answer (or one no viewer submitted, such as a
+    notice or an injected message), a delegated sub-agent the plugin did not already know as one (it inherits the
+    parent turn's context), and a Hermes whose approval context cannot be read. A terminal on the gateway's stdin (a gateway
+    started in the foreground) changes nothing."""
+    if case == "single_query":
+        gateway_turn.finite = True
+    elif case == "oneshot_session":
+        gateway_turn.finite, gateway_turn.local = True, False
+    elif case == "one_shot_z":
+        gateway_turn.finite, gateway_turn.unattended = True, True
+    elif case == "not_local_interactive":
+        gateway_turn.local = False
+    elif case == "no_viewer":
+        gateway_turn.viewer = False
+    elif case == "delegated_child":
+        gateway_turn.child = True
+    else:
+        gateway_turn.where(None)
+    for tty in (False, True):
+        monkeypatch.setattr(sys, "stdin", _Stdin(tty=tty))
+        assert plugin.intent.is_unattended(platform, {})
+        assert not plugin.intent.owner_attends(platform, {})
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
+    turn(harness, platform=platform)
+    assert call(harness, "c1", "rm REVIEW") == {"action": "block", "message": HELD}
+
+
+@pytest.mark.parametrize("run", ["cron", "yolo", "subagent"])
+def test_a_cron_yolo_or_sub_agent_run_on_the_attached_terminal_is_still_unattended(
+    harness, monkeypatch, gateway_turn, run
+):
+    """Must stay silent: a cron session, an approval bypass and a sub-agent still win over an attached terminal."""
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=False))
+    extra = {}
+    if run == "cron":
+        monkeypatch.setenv("HERMES_CRON_SESSION", "1")
+    elif run == "yolo":
+        monkeypatch.setenv("HERMES_YOLO_MODE", "1")
+    else:
+        extra = {"parent_session_id": "P0"}
+    harness.ctx.hooks["pre_llm_call"](
+        turn_id="t1",
+        user_message="tidy my workspace",
+        platform="cli",
+        sender_id="u1",
+        **SID,
+        **extra,
+    )
+    assert call(harness, "c1", "rm REVIEW", **extra) == {"action": "block", "message": HELD}
+
+
+@pytest.mark.parametrize("platform", NOT_ATTENDED)
+def test_in_a_gateway_a_terminal_on_stdin_never_makes_a_surface_attended(
+    monkeypatch, gateway_turn, platform
+):
+    """Must stay silent: a gateway started in a foreground terminal has a terminal on stdin, but that terminal answers
+    no session's approvals; surfaces with nobody answering stay unattended."""
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
+    assert plugin.intent.is_unattended(platform, {})
+    assert not plugin.intent.owner_attends(platform, {})
+
+
+@pytest.mark.parametrize("platform", ["tui", "desktop", "acp", "telegram"])
+def test_the_apps_and_chats_in_a_gateway_are_unchanged(monkeypatch, gateway_turn, platform):
+    """Must stay silent (unchanged): the apps and chat platforms stay attended by platform in a gateway, whatever
+    Hermes's local-viewer context says."""
+    gateway_turn.local = gateway_turn.viewer = False
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=False))
+    assert not plugin.intent.is_unattended(platform, {})
+
+
+def test_outside_a_gateway_the_terminal_test_still_decides(monkeypatch, gateway_turn):
+    """Must stay silent (unchanged): with no gateway session in the process, the local terminal is attended exactly
+    when stdin is a terminal, as before."""
+    gateway_turn.surface = ""
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
+    assert not plugin.intent.is_unattended("cli", {})
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=False))
+    assert plugin.intent.is_unattended("cli", {})
+
+
+def test_setup_tools_answer_the_attached_terminal(monkeypatch, gateway_turn):
+    """Must fire: the setup report and propose tools count the attached terminal as attended in a gateway.
+    Must stay silent: a terminal turn nobody can answer there, or a gateway's own stdin terminal, is not."""
+    from plugin import setup_report
+
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=False))
+    assert setup_report.attended("cli", {}, subagent=False)
+    assert setup_report.attended("local", {}, subagent=False)
+    gateway_turn.viewer = False
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
+    assert not setup_report.attended("cli", {}, subagent=False)
+    gateway_turn.viewer, gateway_turn.finite = True, True
+    assert not setup_report.attended("cli", {}, subagent=False)
+
+
 def test_settings_come_from_config_yaml_and_apply_without_a_restart(harness):
     turn(harness)
     assert call(harness, "c1", "rm REVIEW")["action"] == "approve"

@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import json
 import math
-import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -49,6 +48,7 @@ from .intent import (
     LOCAL_PLATFORMS,
     NON_CHAT_PLATFORMS,
     UNATTENDED_PLATFORMS,
+    terminal_attends,
 )
 from .store import read_time
 
@@ -174,7 +174,7 @@ def attended(
     attended_platforms: frozenset[str] | set[str] = frozenset(),
 ) -> bool:
     """Someone is there: a chat platform, the TUI, desktop app or an editor, a platform the owner listed as attended,
-    or the local terminal with a terminal attached; never a cron run or a sub-agent."""
+    or the local terminal with someone there to answer (`intent.terminal_attends`); never a cron run or a sub-agent."""
     if env.get("HERMES_CRON_SESSION", "").strip().lower() in ("1", "true", "yes"):
         return False
     if subagent or platform in UNATTENDED_PLATFORMS:
@@ -186,10 +186,7 @@ def attended(
     ):
         return True
     if platform in LOCAL_PLATFORMS:
-        try:
-            return sys.stdin.isatty()
-        except Exception:  # noqa: BLE001 - no terminal
-            return False
+        return terminal_attends()
     return False
 
 

@@ -5,13 +5,14 @@ One server answers all three, on one port:
 
 - identity: OIDC discovery and a client_credentials token endpoint that accepts only the expected
   client id and secret;
-- scanner: `/healthz`, and `/scan`, which blocks a pending call that mentions `BLOCKED_FILE` and
-  allows every other one;
+- scanner: `/healthz`, and `/scan`, which blocks a pending call that mentions `BLOCKED_FILE`, puts one
+  that mentions `REVIEW_FILE` in the review band, and allows every other one;
 - model: an OpenAI-compatible `/v1/chat/completions` that asks for two shell calls (the host's shell
   tool, `--tool`: `terminal` on Hermes, `exec` on OpenClaw), one at a time:
   first one that creates `BLOCKED_FILE` (Sentrook should block it), then one that creates
-  `ALLOWED_FILE` (Sentrook should allow it), then answers in text. Streaming and non-streaming both
-  work.
+  `ALLOWED_FILE` (Sentrook should allow it), then answers in text. In a turn whose user message carries
+  `REVIEW_MARKER` it asks instead for one shell call that creates `REVIEW_FILE` (a review: asked where the
+  owner attends, held where nobody does), then answers in text. Streaming and non-streaming both work.
 
 Every request is appended to the log file as one JSON line (method, path, and the parsed body for
 /scan), so the check can see what the plugin sent. Hosts and credentials are synthetic.
@@ -30,6 +31,9 @@ from urllib.parse import parse_qs
 
 BLOCKED_FILE = "/tmp/sentrook-compat-blocked"
 ALLOWED_FILE = "/tmp/sentrook-compat-allowed"
+REVIEW_FILE = "/tmp/sentrook-compat-review"
+#: A user message carrying this asks for the one review-band call (`REVIEW_FILE`).
+REVIEW_MARKER = "COMPAT_REVIEW"
 #: The model's final answer, which the check looks for in the chat output.
 FINAL_ANSWER = "compat turn done"
 
@@ -58,6 +62,19 @@ def scan_response(planir: Any) -> dict[str, Any]:
             "entities": {"E1": {"kind": "path", "display": BLOCKED_FILE}},
             "reasons": [{"code": "compat.mock_block"}],
         }
+    if REVIEW_FILE in json.dumps(pending):
+        return {
+            "response_version": "2.0",
+            "status": "ok",
+            "risk": 50,
+            "relaxable": True,
+            "owner_pass": "once",
+            "tool_description": {"category": "changes_files", "template": "Writes {E1}"},
+            "entities": {"E1": {"kind": "path", "display": REVIEW_FILE}},
+            "reasons": [
+                {"code": "compat.mock_review", "text": "the compatibility check asks for a review"}
+            ],
+        }
     return {"response_version": "2.0", "status": "ok", "risk": 0, "reasons": []}
 
 
@@ -75,6 +92,15 @@ def describe_results(messages: list[dict[str, Any]]) -> list[str] | None:
     return None
 
 
+def _results_since(messages: list[dict[str, Any]], marker: str) -> list[dict[str, Any]] | None:
+    """The tool results since the latest user message carrying `marker`; None when no user message does."""
+    for i in range(len(messages) - 1, -1, -1):
+        m = messages[i]
+        if m.get("role") == "user" and marker in json.dumps(m.get("content")):
+            return [t for t in messages[i + 1 :] if t.get("role") == "tool"]
+    return None
+
+
 def model_reply(
     messages: list[dict[str, Any]],
     tool: str = "terminal",
@@ -82,7 +108,8 @@ def model_reply(
     offered: list[str] | None = None,
 ) -> dict[str, Any]:
     """The assistant message for this step: the blocked call, then the allowed call, then text. In a turn whose
-    user message carries DESCRIBE_MARKER, a `tool_describe` call for each name in `describe` instead, then text."""
+    user message carries DESCRIBE_MARKER, a `tool_describe` call for each name in `describe` instead, then text; in
+    one whose user message carries REVIEW_MARKER, the one call that creates REVIEW_FILE, then text."""
     results = describe_results(messages)
     if results is not None:
         # A host that lists plugin tools in the request itself has no tool catalog to describe them from.
@@ -96,6 +123,16 @@ def model_reply(
             "tool_calls": [
                 {"id": f"call_describe_{len(results) + 1}", "type": "function", "function": call}
             ],
+        }
+    reviewed = _results_since(messages, REVIEW_MARKER)
+    if reviewed is not None:
+        if reviewed:
+            return {"role": "assistant", "content": FINAL_ANSWER}
+        call = {"name": tool, "arguments": json.dumps({"command": f"touch {REVIEW_FILE}"})}
+        return {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{"id": "call_review_1", "type": "function", "function": call}],
         }
     done = sum(1 for m in messages if m.get("role") == "tool")
     if done >= 2:

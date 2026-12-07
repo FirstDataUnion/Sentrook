@@ -83,6 +83,19 @@ open(p, "w").write(text.replace('        "teams",\n', "", 1))
 PY2
 expect_fail unclassified-platform platforms "unclassified teams" "$work/unclassified-platform"
 
+# A plugin that decides whether the terminal is attended by its own process's stdin, which on Hermes 0.23 is the
+# gateway's (no terminal), holds the review the owner at the terminal should be asked.
+copy_plugin "$work/terminal-unattended"
+python3 - "$work/terminal-unattended/intent.py" <<'PY3'
+import sys
+p = sys.argv[1]
+text = open(p).read()
+old = "def terminal_attends() -> bool:\n"
+assert old in text
+open(p, "w").write(text.replace(old, old + "    return sys.stdin.isatty()\n", 1))
+PY3
+expect_fail terminal-unattended "attended terminal" "no Sentrook approval card" "$work/terminal-unattended"
+
 # verify must fail when the identity service refuses the token mint.
 expect_fail token-mint verify "token mint" "$root/integrations/hermes/plugin" COMPAT_CLIENT_SECRET=wrong-secret
 
