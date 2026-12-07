@@ -2,7 +2,9 @@
 
 Hermes has no owner flag; its gateway allowlist is a yes/no admission gate. The mapping used here:
 - owner (basis `host_allowlist_dm`): a direct message from a sender individually on
-  `<PLATFORM>_ALLOWED_USERS` or `GATEWAY_ALLOWED_USERS`, or a local CLI/TUI turn;
+  `<PLATFORM>_ALLOWED_USERS` or `GATEWAY_ALLOWED_USERS`, or a local CLI/TUI turn. Both lists are read as Hermes reads
+  them for the turn: from the turn's own profile when one gateway serves several, under the platform's own variable
+  name (`_allowlisted`);
 - owner (basis `group_chat`): a group, channel or thread message from a sender individually on one of those lists,
   as the OpenClaw plugin sends an owner in a group. The basis keeps what needs the owner alone in the room off:
   the scanner's attended-owner ceiling, the snooze, remembered Session answers and grants, owner commands;
@@ -484,12 +486,39 @@ def sender_name(facts: dict[str, str]) -> str:
     return ""
 
 
+def _allowed_users_name(platform: str) -> str:
+    """The variable that holds `platform`'s allowed users, as Hermes names it (not always the upper-cased platform:
+    `qqbot` reads `QQ_ALLOWED_USERS`); `<PLATFORM>_ALLOWED_USERS` when Hermes names none or cannot say."""
+    try:
+        from gateway.platform_env import authz_field
+
+        name = authz_field(platform, "allowed_users_env", None)
+    except Exception:
+        name = None
+    return name if isinstance(name, str) and name.strip() else f"{platform.upper()}_ALLOWED_USERS"
+
+
+def _gate_set(env: dict[str, str], name: str) -> set[str]:
+    """The ids on allowlist `name` as Hermes reads it for this turn: one gateway can serve several profiles, and then
+    Hermes reads the turn's own profile, never the process environment (which may hold another profile's list).
+    `env` decides when Hermes's reader is missing or fails."""
+    try:
+        from gateway.platforms._shared import platform_gate_env
+
+        value = platform_gate_env(name)
+    except Exception:
+        return _env_set(env, name)
+    if not isinstance(value, str):
+        return _env_set(env, name)
+    return _env_set({name: value}, name)
+
+
 def _allowlisted(platform: str, facts: dict[str, str], sender_id: Any, env: dict[str, str]) -> bool:
-    """The sender (`_sender_id`) is individually on `<PLATFORM>_ALLOWED_USERS` or `GATEWAY_ALLOWED_USERS`."""
-    up = platform.upper()
+    """The sender (`_sender_id`) is individually on the platform's allowed users (`_allowed_users_name`) or
+    `GATEWAY_ALLOWED_USERS`, each read as Hermes reads it for this turn (`_gate_set`)."""
     uid = _sender_id(facts, sender_id)
     return bool(uid) and uid in (
-        _env_set(env, f"{up}_ALLOWED_USERS") | _env_set(env, "GATEWAY_ALLOWED_USERS")
+        _gate_set(env, _allowed_users_name(platform)) | _gate_set(env, "GATEWAY_ALLOWED_USERS")
     )
 
 
