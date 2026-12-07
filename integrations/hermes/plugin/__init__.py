@@ -73,11 +73,14 @@ from .decision import (
 from .feedback import Feedback
 from .feedback_host import feedback_for
 from .intent import (
+    approval_notifier_registered,
     asks_for_children,
+    child_asks_in_parent_chat,
     children_auto_approved,
     conversation_sender_of,
     hermes_config,
     host_yolo,
+    in_gateway,
     is_unattended,
     owner_attends,
     resolve_platform,
@@ -868,7 +871,8 @@ def _scan_one(
         and not children_auto_approved(host_cfg, env)
         else None
     )
-    in_parent_chat = parent_chat is not None and not is_unattended(
+    # It asks there only while Hermes can show its prompt in that chat (`child_asks_in_parent_chat`).
+    in_parent_chat = parent_chat is not None and child_asks_in_parent_chat(
         parent_chat, env, attended_platforms=attendance["attended_platforms"]
     )
     sender = (planir.get("trigger") or {}).get("sender") or {}
@@ -928,6 +932,14 @@ def _scan_one(
             body=json.dumps(planir, ensure_ascii=False, default=str).encode(),
             timeout_ms=cfg.timeout_ms,
         )
+
+    # The parent's turn may have ended while the scan ran: a sub-agent asks in its parent's chat only while Hermes can
+    # still show the prompt there. Otherwise Hermes would deny it with nobody asked, so the call is held instead. (A
+    # turn that ends between this check and Hermes's own is left to Hermes's answer, which falls back to a hold.)
+    if in_parent_chat and in_gateway() and not approval_notifier_registered():
+        in_parent_chat = False
+        unattended = True
+        sess["children"] = {"ask": False, "platform": built["platform"]}
 
     entry: dict[str, Any] = {
         "step": built["step"],
@@ -1347,6 +1359,11 @@ def _scan_one(
             "mode": cfg.mode,
             "verdict": verdict,
             "decision": entry["decision"],
+            # Whether a review of this call would be asked (someone there to answer) or held, and the surface the
+            # plugin read the session as (`intent.is_unattended`): what the compatibility check's attendance rows
+            # assert, and what explains a hold.
+            "attended": not unattended,
+            "surface": built["platform"],
             **({"snoozed": True} if snoozed else {}),
             **({"snooze_scope": "setup"} if snoozed and setup_snoozed else {}),
             **({"lenient": True} if let_through else {}),

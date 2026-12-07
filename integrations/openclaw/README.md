@@ -865,13 +865,32 @@ Details: /sentrook-why 3f9c2a1b
 ### Held calls in cron jobs and subagents
 
 Nobody is there to answer a review in a cron job, a heartbeat, a subagent, or a run OpenClaw starts from an event (a
-webhook or mapped hook, or the agent joining a channel). There the call is **held** instead. Which runs count is set
-by `approval.scheduledIntentKinds` (default `cron` and `subagent`); heartbeats and event runs count as `cron`.
+webhook or mapped hook, or the agent joining a channel). There the call is **held** instead. OpenClaw shows no
+prompt in any of these runs (see below), so they are held whatever `approval.scheduledIntentKinds` says (default
+`cron` and `subagent`; heartbeats and event runs count as `cron`). The setting can only add runs: `user` holds reviews
+in chats too, and `system` holds them in turns the host wrote, such as a subagent handing its result back.
 
 A subagent's review is held even when your own direct chat started it: OpenClaw (2026.11) refuses a plugin's
 approval request from a subagent's run, so no prompt could reach you there. The hold is bound to the chat that
 started the subagent (see below). This holds whatever `approval.scheduledIntentKinds` says: a prompt OpenClaw refuses
 would only block the call, with no hold and no notice.
+
+OpenClaw also refuses to show a plugin's prompt, before asking anyone, in any run it did not start from a message: a
+turn of its own system agent in the Control UI, the side chat next to a session and active-memory recall included. It
+refuses too in a run started from the command line with no chat channel, such as `openclaw agent --local`. A review
+in such a run is held the same way, whatever `approval.scheduledIntentKinds` says, and the notice names it as a "run
+OpenClaw cannot ask in"; a block stays a block, and a snooze you set (`/sentrook-snooze`) still lets your own reviews
+through there. If OpenClaw cancels a prompt Sentrook did show (a chat it cannot route a prompt to, or a run that was
+stopped while the prompt was open), the call is held too and you get a notice naming a "run whose prompt OpenClaw
+cancelled", instead of the call being stopped with no word to you; the agent is then told OpenClaw's own reason, not
+Sentrook's. `/sentrook-allow <id>` on such a hold lets the next call with exactly the same arguments through once
+within 7 days, in a chat too, without asking again. A prompt you deny, or leave unanswered until it times out, stays
+your answer.
+
+A conversation OpenClaw binds to a subagent (`sessions_spawn` with `thread: true`) is different: a message someone
+writes there runs in the subagent's session but is a chat message in the chat that started the subagent (or a thread
+of that room), and a review on it asks as on any other message there, with the same rules for you, for someone else,
+for group rooms and for trusted chats. Only the subagent's own run, which no person's message started, is held.
 
 - The call does not run. The agent is told it is held for your approval and not to retry it in this run.
 - You get one notice as a direct message. It says only that a call was held, which run (a cron job by its id, and
@@ -1090,8 +1109,9 @@ A scan gives no usable answer when the scan service returns an error, does not a
 seconds), cannot be reached, or rate-limits the scan. The call is then not scanned, and with the default setting
 (`onScanError`: `review`):
 
-- **In a cron job, a heartbeat, a subagent or a run started from an event** (`approval.scheduledIntentKinds`) nobody
-  is there to answer, so the call is blocked. The agent is told that Sentrook did not scan the call, that this is a
+- **In a cron job, a heartbeat, a subagent, a run started from an event** (`approval.scheduledIntentKinds`) **or a
+  run OpenClaw cannot ask in** (see [Held calls](#held-calls-in-cron-jobs-and-subagents)) nobody is there to answer,
+  so the call is blocked. The agent is told that Sentrook did not scan the call, that this is a
   service problem rather than a security block, and that the call did not run. The call is not held, so there is
   nothing to approve, but you get a notice where held-call notices go (`/sentrook-notify here`). It names the run as
   a held-call notice does (the cron job, or a heartbeat's agent or a subagent's parent session), the tool and the

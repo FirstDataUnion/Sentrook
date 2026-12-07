@@ -193,10 +193,32 @@ export function serverIdentity(cfg: any): { identity: string | null; transport: 
 /**
  * A turn of OpenClaw's built-in system agent (the Control UI's setup and repair assistant): run with
  * trigger `manual` on message provider `openclaw`. OpenClaw serves that chat only to an `operator.admin`
- * client, the same test it uses to flag a chat sender as the owner, so the operator typed this turn.
+ * client, the same test it uses to flag a chat sender as the owner, so the operator typed this turn. It is still not a
+ * turn anyone can be asked in: OpenClaw refuses a plugin's approval request in any run whose trigger is not `user`
+ * (`approvalRefused`), so a review there is held.
  */
 export function isSystemAgentTurn(run: RunContext): boolean {
   return run.trigger === "manual" && run.messageProvider === "openclaw";
+}
+
+/**
+ * OpenClaw refuses a plugin's approval request in this run before asking anyone, and resolves it as `cancelled`
+ * (2026.9 and 2026.12 alike): when the run's trigger is set and is not `user` ("<trigger> runs have no
+ * approval-capable initiating surface"), which takes in every `manual` run (a system agent turn, the side chat,
+ * active-memory recall) as well as cron, heartbeat and event runs; and when the trigger is `user` but the run has no
+ * message channel or provider and no reviewer device (a non-interactive CLI run, such as `openclaw agent --local`).
+ * With no trigger at all OpenClaw checks nothing, and neither does this. The run's own record comes first, then the
+ * tool call's context (OpenClaw 2026.12 puts the trigger there too). A channel is read wherever the plugin sees one
+ * (the run's, which may have come from the conversation id alone, or the requester's), so this can say "asks" where
+ * OpenClaw would still refuse: a prompt it cancels is held too.
+ */
+export function approvalRefused(run: RunContext, ctx?: any): boolean {
+  const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const trigger = text(run.trigger) || text(ctx?.trigger);
+  if (!trigger) return false;
+  if (trigger !== "user") return true;
+  const surfaces = [run.channel, run.messageProvider, ctx?.requester?.channel, run.requesterDeviceId, ctx?.requesterDeviceId];
+  return !surfaces.some((v) => text(v) !== "");
 }
 
 /** Host-authored marker lines OpenClaw prefixes to a system agent turn (not the operator's words). */
@@ -325,10 +347,27 @@ export function isSubagentSession(sessionKey: unknown): boolean {
 /** Input provenance kinds that say a turn's message came from another session or from the host, not a person. */
 const INTERNAL_PROVENANCE = new Set(["inter_session", "internal_system"]);
 
-export function triggerKind(run: RunContext, sessionKey?: unknown): string {
+/**
+ * A person's own message in a conversation OpenClaw bound to a subagent's session. `sessions_spawn` with `thread: true`
+ * can bind the chat it was called from to the child session, and later messages in that chat run under the child's key
+ * (`agent:<id>:subagent:<uuid>`), with trigger `user`. Only a person's inbound message carries a sender id
+ * (`requester.senderId`, or the run's): the child's own run, started with the parent agent's task, has none, and its
+ * owner flag differs between OpenClaw releases, so it says nothing here. A message another session or the host wrote
+ * says so in its provenance and is never a person's.
+ */
+export function isBoundChatTurn(run: RunContext, sessionKey: unknown, requester?: any): boolean {
+  if (!isSubagentSession(sessionKey) || run.trigger !== "user") return false;
+  if (run.inputProvenance?.sourceRole === "subagent" || INTERNAL_PROVENANCE.has(run.inputProvenance?.kind)) return false;
+  const id = requester?.senderId ?? run.senderId;
+  return (typeof id === "string" && id.trim() !== "") || typeof id === "number";
+}
+
+export function triggerKind(run: RunContext, sessionKey?: unknown, requester?: any): string {
   // OpenClaw starts a subagent's run with trigger `user` and no provenance: its session key says what it is. Its
-  // message is the parent agent's task, not the owner's.
-  if (run.inputProvenance?.sourceRole === "subagent" || isSubagentSession(sessionKey)) return "subagent";
+  // message is the parent agent's task, not the owner's. A person's message in a conversation bound to the subagent's
+  // session is a chat message like any other (`isBoundChatTurn`).
+  if (run.inputProvenance?.sourceRole === "subagent") return "subagent";
+  if (isSubagentSession(sessionKey) && !isBoundChatTurn(run, sessionKey, requester)) return "subagent";
   // The host writes its own lines into these turns ([proposal-resolved], [ui-context]): not an owner's chat message.
   if (isSystemAgentTurn(run)) return "system";
   switch (run.trigger) {
@@ -1014,6 +1053,8 @@ export function buildPlanir(b: BuildInput): Built {
   sess.nextStep += 1;
 
   const sessionKey = ctx.sessionKey;
+  // The session is a subagent's. `subRun` below: the turn is the subagent's own run too, not a person's message in a
+  // conversation bound to that session.
   const isSub = isSubagentSession(sessionKey);
   const parent = isSub ? b.parents[sessionKey!] : undefined;
   const assistant = b.assistant;
@@ -1068,13 +1109,18 @@ export function buildPlanir(b: BuildInput): Built {
   const channel = isSystemAgentTurn(run)
     ? "chat"
     : (channelOf(ctx.requester?.channel) ?? channelOf(run.channel) ?? channelOf(run.messageProvider));
-  const kind = triggerKind(run, sessionKey);
-  const chatKind = isSystemAgentTurn(run) ? "direct" : chatKindOfTurn(sessionKey, channel, b.hostConfig);
+  const kind = triggerKind(run, sessionKey, ctx.requester);
+  const subRun = isSub && kind === "subagent";
+  // A subagent's key names no chat. A person's message in a conversation bound to the subagent is in the chat whose
+  // session started the subagent (the same chat, or a thread of that room), as the spawn reported it: its kind, room and
+  // server are that chat's, so the group and trusted-chat rules apply there as anywhere.
+  const placeKey = isSub && !subRun && parent ? parent : sessionKey;
+  const chatKind = isSystemAgentTurn(run) ? "direct" : chatKindOfTurn(placeKey, channel, b.hostConfig);
   const sendPlatform = isSystemAgentTurn(run)
     ? null
     : sendPlatformOf(event.params, tk, b.hostConfig, ctx.requester?.channel ?? run.channel ?? run.messageProvider);
   const trust = b.trust ?? fromConfig(cfg);
-  const room = chatKind === "group" && !b.hostProcess ? groupChatOfKey(sessionKey, b.hostConfig) : null;
+  const room = chatKind === "group" && !b.hostProcess ? groupChatOfKey(placeKey, b.hostConfig) : null;
   const rawChannel = ctx.requester?.channel ?? run.channel ?? run.messageProvider;
   const server = room && b.serverOf ? b.serverOf(room) : null;
   const sender = senderOf(ctx.requester, run, cfg, chatKind, kind, {
@@ -1086,7 +1132,7 @@ export function buildPlanir(b: BuildInput): Built {
   // A short message from the owner goes with the agent's message before it, as the agent's text (never in `text`).
   const prior =
     !b.hostProcess &&
-    !isSub &&
+    !subRun &&
     kind === "message" &&
     sender.relation === "owner" &&
     typeof run.priorAgentText === "string" &&
@@ -1098,7 +1144,7 @@ export function buildPlanir(b: BuildInput): Built {
   const owner = ownerHint(
     b.hostProcess ? SELF_EDIT_TRIGGER.sender : sender,
     // a chat message only: a cron or heartbeat run's requester is its delivery channel and the agent's own account
-    isSub || b.hostProcess || kind !== "message" ? null : (ctx.requester?.senderId ?? run.senderId),
+    subRun || b.hostProcess || kind !== "message" ? null : (ctx.requester?.senderId ?? run.senderId),
     run.messageSender,
     b.ownerAddresses ?? [],
   );
@@ -1186,7 +1232,7 @@ export function buildPlanir(b: BuildInput): Built {
     sentInputs,
     trustedChat: inTrusted,
     group:
-      room && !isSub && kind === "message" && parseRef(`${room.platform}:${room.id}`)
+      room && !subRun && kind === "message" && parseRef(`${room.platform}:${room.id}`)
         ? {
             chat: `${room.platform}:${room.id}`,
             senderId: (() => {

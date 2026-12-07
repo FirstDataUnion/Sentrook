@@ -12,8 +12,8 @@
 # call and allow the next; and the digest of this Hermes's background-review memory gate, which must be on the
 # plugin's list of verified builds (`gate_build.py`); and every session platform value this Hermes uses must be classified
 # by the plugin as attended or not (`platforms.py`); and `hermes send` must take one chat as its target, where
-# `/sentrook notify here` sends notices; and the owner at an interactive `hermes chat` terminal must be shown
-# Sentrook's approval card, while the same call from `hermes chat -q` is held. Every step runs even after a failure; the exit code is 1 when any failed.
+# `/sentrook notify here` sends notices; and the attendance rows (`attendance.json`): each way of starting a session
+# is read as attended (a review asked) or not (held), checked by run.sh. Every step runs even after a failure; the exit code is 1 when any failed.
 #
 # Synthetic credentials only. COMPAT_CLIENT_SECRET overrides the secret given to Hermes (the mock
 # accepts only compat-secret), which is how the self-test makes the token mint fail.
@@ -27,7 +27,6 @@ CLIENT_ID=compat-client
 CLIENT_SECRET=compat-secret
 BLOCKED_FILE=/tmp/sentrook-compat-blocked
 ALLOWED_FILE=/tmp/sentrook-compat-allowed
-REVIEW_FILE=/tmp/sentrook-compat-review
 STEP_TIMEOUT=${COMPAT_STEP_TIMEOUT:-240}
 
 : >"$OUT/steps.tsv"
@@ -206,66 +205,13 @@ else
   record "send target" FAIL "hermes send --help does not list platform:chat_id:thread_id targets"
 fi
 
-# 10. The owner at an interactive terminal is asked. `hermes chat` without -q is a thin client: the turn runs in a
-# gateway process with no terminal of its own, so the plugin must read the turn's own attendance from Hermes rather
-# than its stdin. A review-band call must show Sentrook's approval card in the terminal, not become a hold; the
-# same call from `hermes chat -q`, which nobody can answer, must still be held. Setup mode (which allows owner
-# reviews on a new install) is ended first.
-review_check() { # traffic-lines-before holds-before mode
-  python3 - "$TRAFFIC" "$HOLDS" "$REVIEW_FILE" "$@" <<'PY'
-import json, os, sys
-traffic, holds_path, review_file, before, holds_before, mode = sys.argv[1:7]
-lines = open(traffic).read().splitlines()[int(before):] if os.path.exists(traffic) else []
-entries = [json.loads(line) for line in lines if line.strip()]
-scans = [e for e in entries if e.get("kind") == "scan" and e.get("tool") == "terminal"]
-decisions = [e.get("decision") for e in scans]
-answers = [e.get("decision") for e in entries if e.get("kind") == "resolution"]
-holds = json.load(open(holds_path)).get("holds", []) if os.path.exists(holds_path) else []
-new_holds = len(holds) - int(holds_before)
-problems = []
-if not scans:
-    problems.append("no terminal call was scanned")
-if mode == "asked":
-    if "held" in decisions or new_holds > 0:
-        problems.append(f"the call was held (decisions {decisions}, {new_holds} new holds)")
-    if "approved_by_user" not in answers:
-        problems.append(f"no owner answer was recorded (decisions {decisions}, answers {answers})")
-    if not os.path.exists(review_file):
-        problems.append("the approved call did not run")
-    ok = f"asked in the terminal and approved: decisions {decisions}, answers {answers}"
-else:
-    if "held" not in decisions or new_holds < 1:
-        problems.append(f"the call was not held (decisions {decisions}, {new_holds} new holds)")
-    if os.path.exists(review_file):
-        problems.append("the held call ran")
-    ok = f"held: decisions {decisions}, {new_holds} new hold"
-print(("FAIL\t" + "; ".join(problems)) if problems else "ok\t" + ok)
-PY
-}
-count_lines() { [ -f "$1" ] && wc -l <"$1" || echo 0; }
-count_holds() { python3 -c "import json,sys; print(len(json.load(open(sys.argv[1])).get('holds', [])))" "$HOLDS" 2>/dev/null || echo 0; }
-REVIEW_PROMPT="COMPAT_REVIEW run the review step."
-TRAFFIC=$HOME/sentrook/traffic.jsonl
-HOLDS=$HOME/sentrook/holds.json
+# 10. The attendance matrix (attendance.json): each way of starting a session the plugin must read as attended (a
+# review is asked, here answered in the terminal by attended_turn.py) or not (a review is held). attendance.sh drives
+# each row; integrations/compat/attendance.py checks the plugin's traffic log and holds after the container exits.
+# Setup mode (which allows owner reviews on a new install, from its first scan) is ended first.
 run "setup off" hermes sentrook snooze off || record "setup off" FAIL "hermes sentrook snooze off failed (see setup off.log)"
-rm -f "$REVIEW_FILE"
-before=$(count_lines "$TRAFFIC")
-holds_before=$(count_holds)
-attended_out=$(cd /tmp && timeout "$STEP_TIMEOUT" python3 /compat/attended_turn.py "$OUT/attended-terminal.pty" \
-  "$REVIEW_PROMPT" hermes chat -t terminal --max-turns 6 </dev/null 2>&1)
-attended_rc=$?
-printf '%s\n' "$attended_out" >"$OUT/attended terminal.log"
-attended_detail=$(review_check "$before" "$holds_before" asked)
-if [ "$attended_rc" != 0 ]; then
-  attended_detail="FAIL"$'\t'"$(tail -1 <<<"$attended_out"); ${attended_detail#*$'\t'}"
-fi
-record "attended terminal" "${attended_detail%%$'\t'*}" "${attended_detail#*$'\t'}"
-
-rm -f "$REVIEW_FILE"
-before=$(count_lines "$TRAFFIC")
-holds_before=$(count_holds)
-(cd /tmp && run "one-shot held" hermes chat -q "$REVIEW_PROMPT" --oneshot -Q -t terminal --max-turns 6)
-oneshot_detail=$(review_check "$before" "$holds_before" held)
-record "one-shot held" "${oneshot_detail%%$'\t'*}" "${oneshot_detail#*$'\t'}"
+# shellcheck source=attendance.sh
+. /compat/attendance.sh
+drive_rows /compat/attendance.json
 
 exit "$failed"
