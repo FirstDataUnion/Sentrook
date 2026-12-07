@@ -8,5 +8,6 @@ recall, as well as cron, heartbeat and event runs) and in a `user` run with no c
 device (such as `openclaw agent --local`); it then cancels the prompt, and the call was stopped with no hold and no
 notice. The plugin now applies the same rule first and holds such a review, with the usual notice, whatever
 `approval.scheduledIntentKinds` says. A prompt OpenClaw cancels anyway (`cancelled`, not a scan failure, a deny or a
-timeout) becomes a hold with a notice too. A turn of the Control UI's system agent was treated as one the operator
-could answer; it is held now as well.
+timeout) becomes a hold with a notice too, and allowing that hold lets the same call through once without asking
+again. Blocks stay blocks, and a snooze still lets the owner's own reviews through. A turn of the Control UI's system
+agent was treated as one the operator could answer; it is held now as well.

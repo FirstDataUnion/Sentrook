@@ -12,7 +12,7 @@
 
 import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +21,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { clearScanTokenCache } from "./auth.ts";
 import * as hold from "./hold.ts";
 import plugin from "./index.ts";
+import * as snooze from "./snooze.ts";
 
 const FIXTURES = JSON.parse(readFileSync(fileURLToPath(new URL("../../fixtures/hold/cases.json", import.meta.url)), "utf8"));
 const SEND = FIXTURES.notices[0];
@@ -42,6 +43,7 @@ const realFetch = globalThis.fetch;
 let stateDir = "";
 let scans: any[] = [];
 let scanFails = false;
+let override: Record<string, unknown> = {};
 
 beforeEach(() => {
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
@@ -58,6 +60,7 @@ beforeEach(() => {
   stateDir = path.join(dir, "sentrook");
   scans = [];
   scanFails = false;
+  override = {};
   clearScanTokenCache();
   globalThis.fetch = (async (input: any, init?: RequestInit) => {
     const url = String(input);
@@ -68,7 +71,7 @@ beforeEach(() => {
       const planir = JSON.parse(String(init?.body));
       scans.push(planir);
       if (scanFails) return json(503, { error: "unavailable" });
-      return json(200, { ...SEND.response, ...NAMED, request_id: planir.request_id, state: `state-${planir.session.step}` });
+      return json(200, { ...SEND.response, ...NAMED, ...override, request_id: planir.request_id, state: `state-${planir.session.step}` });
     }
     throw new Error(`unexpected fetch ${url}`);
   }) as typeof fetch;
@@ -140,7 +143,18 @@ async function registered(pluginConfig: Record<string, unknown> = {}) {
   };
   const command = async (name: string, args: string) => (await commands[name].handler({ ...DM, args })).text as string;
   await command("sentrook-notify", "here");
+  r_commands = command;
   return { sent, records, call, command };
+}
+
+let r_commands: (name: string, args: string) => Promise<string> = async () => "";
+
+/** A snooze of every session for an hour, as `/sentrook-snooze` writes it. */
+function snoozeAll() {
+  mkdirSync(stateDir, { recursive: true });
+  const now = new Date();
+  const until = new Date(now.getTime() + 3_600_000);
+  writeFileSync(path.join(stateDir, "snooze.json"), JSON.stringify({ version: 1, snoozes: [{ scope: "all", set_at: snooze.iso(now), expires_at: snooze.iso(until) }] }));
 }
 
 const holds = () => {
@@ -201,8 +215,18 @@ for (const [what, run] of [
     assert.equal(rec.decision, "held");
     assert.equal(holds().length, 1);
     assert.equal(r.sent.length, before + 1, "the owner is told");
+    assert.match(holds()[0].where, /^run OpenClaw cannot ask in, session /);
   });
 }
+
+test("a block in a run OpenClaw refuses to ask in stays a block", async () => {
+  override = { risk: 92 };
+  const r = await registered();
+  const { out, rec } = await r.call(SIDE_CHAT);
+  assert.equal(out?.block, true);
+  assert.equal(rec.decision, "blocked");
+  assert.deepEqual(holds(), []);
+});
 
 test("a review whose prompt OpenClaw cancels becomes a hold with a notice", async () => {
   const r = await registered();
@@ -221,6 +245,45 @@ test("a review whose prompt OpenClaw cancels becomes a hold with a notice", asyn
   assert.equal(resolution.hold.id, entry.id);
   // the owner's allow is offered, bound to the exact call
   assert.match(String(r.sent.at(-1).text), new RegExp(`/sentrook-allow ${entry.id}`));
+  assert.match(entry.where, /^run whose prompt OpenClaw cancelled, session /);
+  // and the notice's why command finds it
+  assert.match(await r_commands("sentrook-why", entry.id), new RegExp(`hold: waiting`));
+});
+
+test("the owner's allow on a cancelled prompt's hold lets the same call through once, then it asks again", async () => {
+  const r = await registered();
+  const first = await r.call(OWNER_DM);
+  await first.out.requireApproval.onResolution("cancelled");
+  await hold.waitForNotices();
+  await r_commands("sentrook-allow", holds()[0].id);
+  const again = await r.call({ ...OWNER_DM, agent: { ...OWNER_DM.agent, runId: "r-dm-2" } });
+  assert.equal(again.out, undefined);
+  assert.equal(again.rec.decision, "allowed_by_pass");
+  const third = await r.call({ ...OWNER_DM, agent: { ...OWNER_DM.agent, runId: "r-dm-3" } });
+  assert.ok(third.out?.requireApproval, "used up");
+});
+
+test("an owner's snooze still lets a review in a CLI run through without asking", async () => {
+  snoozeAll();
+  const r = await registered();
+  const { out, rec } = await r.call(LOCAL_CLI);
+  assert.equal(out, undefined);
+  assert.equal(rec.decision, "allowed");
+  assert.equal(rec.snoozed, true);
+  assert.deepEqual(holds(), []);
+});
+
+test("a cancelled prompt for a block a snooze turned into a question stays a block, with no hold", async () => {
+  snoozeAll();
+  override = { risk: 92, relaxable: true, reasons: [] };
+  const r = await registered();
+  const { out, rec } = await r.call(OWNER_DM);
+  assert.ok(out?.requireApproval, "the snooze asks instead of blocking");
+  assert.equal(rec.relaxed, true);
+  await out.requireApproval.onResolution("cancelled");
+  await hold.waitForNotices();
+  assert.deepEqual(holds(), []);
+  assert.equal(r.records("resolution")[0].decision, "blocked");
 });
 
 // ---- must stay silent (asked, or the answer as before) -----------------------------------------------------------

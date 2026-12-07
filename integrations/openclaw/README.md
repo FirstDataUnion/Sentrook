@@ -875,13 +875,16 @@ started the subagent (see below). This holds whatever `approval.scheduledIntentK
 would only block the call, with no hold and no notice.
 
 OpenClaw also refuses to show a plugin's prompt, before asking anyone, in any run it did not start from a message: a
-turn of its own system agent in the Control UI, the side chat next to a session and active-memory recall included.
-It refuses too in a run started from the command line with no chat channel, such as `openclaw agent --local`. A
-review in such a run is held the same way, whatever `approval.scheduledIntentKinds` says, and the notice names it as
-a "run OpenClaw cannot ask in". If OpenClaw cancels a prompt Sentrook did show (a chat it cannot route a prompt to,
-or a run that was stopped while the prompt was open), the call is held too and you get a notice, instead of the call
-being stopped with no word to you; the agent is then told OpenClaw's own reason, not Sentrook's. A prompt you deny,
-or leave unanswered until it times out, stays your answer.
+turn of its own system agent in the Control UI, the side chat next to a session and active-memory recall included. It
+refuses too in a run started from the command line with no chat channel, such as `openclaw agent --local`. A review
+in such a run is held the same way, whatever `approval.scheduledIntentKinds` says, and the notice names it as a "run
+OpenClaw cannot ask in"; a block stays a block, and a snooze you set (`/sentrook-snooze`) still lets your own reviews
+through there. If OpenClaw cancels a prompt Sentrook did show (a chat it cannot route a prompt to, or a run that was
+stopped while the prompt was open), the call is held too and you get a notice naming a "run whose prompt OpenClaw
+cancelled", instead of the call being stopped with no word to you; the agent is then told OpenClaw's own reason, not
+Sentrook's. `/sentrook-allow <id>` on such a hold lets the next call with exactly the same arguments through once
+within 7 days, in a chat too, without asking again. A prompt you deny, or leave unanswered until it times out, stays
+your answer.
 
 A conversation OpenClaw binds to a subagent (`sessions_spawn` with `thread: true`) is different: a message someone
 writes there runs in the subagent's session but is a chat message in the chat that started the subagent (or a thread
