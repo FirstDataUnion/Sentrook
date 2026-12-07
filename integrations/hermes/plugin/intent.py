@@ -283,15 +283,36 @@ def in_gateway() -> bool:
         return False
 
 
+def approval_notifier_registered() -> bool:
+    """Hermes has an approval notifier registered for the session this call runs in: its prompt can be shown to a
+    viewer of the session now. Hermes registers one for each turn of a session and drops it when the turn ends, so a
+    side task or a delegated sub-agent still running after its parent's turn has none (Hermes then denies the prompt
+    with nobody asked). False when it cannot be read."""
+    try:
+        try:
+            from tools.approval import _gateway_notify_cb
+            from tools.approval_context import get_current_session_key
+        except ImportError:  # newer Hermes keeps them in the `approval` package
+            from approval.context import get_current_session_key
+            from approval.gate import _gateway_notify_cb
+        return _gateway_notify_cb(get_current_session_key()) is not None
+    except Exception:  # noqa: BLE001 - another Hermes
+        return False
+
+
 def terminal_viewer_attends() -> bool:
-    """In a gateway, a terminal turn has someone there to answer, as Hermes's own approval gate decides it: an
-    interactive local session (not a one-shot `chat -q` or `-z` run, a kanban card or a cron run), a turn its viewer
-    submitted (not an injected message, a notice or a loop tick), and a viewer that can answer approvals attached now;
-    never a finite turn, and never a delegated sub-agent (it inherits the parent turn's context, but Hermes does not
-    show its prompts in the terminal). False when Hermes's approval context cannot be read: the review is then held
-    for the owner."""
+    """In a gateway, a terminal turn has someone there to answer, read from Hermes's own approval state. Never a
+    finite turn (a one-shot `chat -q` or `-z` run), a session that is not local and interactive (a kanban card, a cron
+    run) or a delegated sub-agent (it inherits the parent turn's context; `asks_for_children` decides for it). Then:
+    - a turn the viewer submitted: attended while a viewer that can answer approvals is attached; with none attached
+      now (the window closed mid-turn) nobody can answer, and the review is held;
+    - a turn Hermes started in the session itself (a sub-agent's result, a notice, a /loop tick, a heartbeat):
+      Hermes shows its prompt to whoever is attached but cannot say whether anyone is, so it is attended while the
+      session has an approval notifier (`approval_notifier_registered`): asked rather than held when unsure.
+    False when Hermes's approval context cannot be read: the review is then held for the owner."""
     try:
         from agent.delegation_context import is_delegated_child_process_context
+        from gateway.session_ingress import viewer_turn
 
         try:
             from tools.approval_context import (
@@ -302,11 +323,16 @@ def terminal_viewer_attends() -> bool:
             from approval.context import is_local_interactive_session, is_viewer_turn_with_approver
         if single_query({}) or unattended_turn():
             return False
-        return (
-            is_local_interactive_session() is True
-            and is_viewer_turn_with_approver() is True
-            and is_delegated_child_process_context() is False
-        )
+        if (
+            is_local_interactive_session() is not True
+            or is_delegated_child_process_context() is not False
+        ):
+            return False
+        if is_viewer_turn_with_approver() is True:
+            return True
+        if viewer_turn.get() is not None:
+            return False  # the viewer's own turn, with nobody attached now who can answer
+        return approval_notifier_registered()
     except Exception:  # noqa: BLE001 - another Hermes: nobody known to be there
         return False
 
