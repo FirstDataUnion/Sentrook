@@ -1172,7 +1172,7 @@ export const ADMIT_WAIT_MS = 5_000;
 
 /**
  * Asks OpenClaw (`runtime.system`) to post `text` into the session `target`, by what this OpenClaw has:
- * - `enqueueSessionEvent` (2026.12): an event turn in that session, which the agent answers. Never with
+ * - `enqueueSessionEvent` (OpenClaw 2026.11.5 and newer): an event turn in that session, which the agent answers. Never with
  *   `createIfMissing`: a session that is gone is refused, not made anew. `posted` once OpenClaw admits it (or while
  *   admission is still pending after `waitMs`), else `refused`.
  * - otherwise `unsupported`, and nothing is posted. Older OpenClaw only queues a system line for the session's next turn
@@ -1183,7 +1183,8 @@ export const ADMIT_WAIT_MS = 5_000;
 export async function postNote(system: any, target: { sessionKey: string; agentId: string }, text: string, waitMs = ADMIT_WAIT_MS): Promise<NoteResult> {
   try {
     if (typeof system?.enqueueSessionEvent === "function") {
-      const receipt = system.enqueueSessionEvent(text, { agentId: target.agentId, sessionKey: target.sessionKey });
+      // documented to return the receipt at once; awaited too, so a host that returns a promise of it still counts
+      const receipt = await system.enqueueSessionEvent(text, { agentId: target.agentId, sessionKey: target.sessionKey });
       // the turn's own outcome is not waited for; a rejection of it must not go unhandled
       Promise.resolve(receipt?.settled).catch(() => undefined);
       const accepted = receipt?.accepted;

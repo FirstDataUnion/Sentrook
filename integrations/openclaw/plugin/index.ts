@@ -1514,8 +1514,12 @@ const plugin = {
           const source = jobId === null ? runSource(triggerKind, ctx, built) : null;
           const match = passes.matchOf(event.toolName, resp, event?.params ?? {}, store.salt(), jobId === null && source === null);
           // With no job or source, allow is a pass for the exact call and also tells the agent in this session that it
-          // may retry (`hold.retryNote`): only in a session of the agent's own run, never a sub-agent's or a heartbeat's.
-          const retry = jobId === null && source === null && jobRun === null && triggerKind !== "subagent" && triggerKind !== "heartbeat" ? retryTargetOf(ctx) : null;
+          // may retry (`hold.retryNote`): only in a session of the agent's own run, never a sub-agent's, a heartbeat's or a
+          // cron run's (one whose job id OpenClaw did not give).
+          const retry =
+            jobId === null && source === null && jobRun === null && !["subagent", "heartbeat", "scheduled"].includes(triggerKind)
+              ? retryTargetOf(ctx)
+              : null;
           // A run the plugin started for an owner's allow (runNow.ts): its pass serves this run only, its sub-agents
           // included.
           const rerun = jobId ? startedRun(cfg, jobId, jobRunId) : null;

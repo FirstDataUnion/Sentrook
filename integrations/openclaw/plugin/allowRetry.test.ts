@@ -195,7 +195,7 @@ test("the retry note: the shared texts, the tool and description cleaned of chat
 
 // ---- must fire ---------------------------------------------------------------------------------------------------
 
-test("OpenClaw 2026.12: allow posts one note into the held session; the retry passes once and the next call is held", async () => {
+test("OpenClaw 2026.11.5 and newer: allow posts one note into the held session; the retry passes once and the next call is held", async () => {
   const calls: Calls = [];
   const r = await withNotify(sessionEvents(calls));
   let { out, rec } = await r.hook(1);
@@ -340,11 +340,13 @@ test("answered from the command line: the pass is set, and the reply says only a
   assert.deepEqual(calls, []);
 });
 
-test("holds on a cron job, from a heartbeat or a sub-agent keep no session key and post nothing", async () => {
+test("holds on a cron job, a cron run with no job id, a heartbeat or a sub-agent keep no session key and post nothing", async () => {
   const calls: Calls = [];
   const r = await withNotify(sessionEvents(calls));
   const cron = await r.send({ sessionKey: "agent:main:cron:c1", sessionId: "cron-1", agentId: "main", runId: "r-cron", trigger: "cron", inputProvenance: { kind: "cron", jobId: "job-j" } });
   const beat = await r.send({ sessionKey: "agent:main:main", sessionId: "beat-1", agentId: "main", runId: "r-beat", trigger: "heartbeat" });
+  // a cron run whose job id OpenClaw did not give: no job to bind to, but still a cron run, never a session to post into
+  const nojob = await r.send({ sessionKey: "agent:main:cron:c2", sessionId: "cron-2", agentId: "main", runId: "r-cron-2", trigger: "cron" });
   // a sub-agent whose spawn OpenClaw did not report: no source either, but its session is not its own agent's
   const sub = await r.send({
     sessionKey: "agent:main:subagent:none-1",
@@ -354,10 +356,10 @@ test("holds on a cron job, from a heartbeat or a sub-agent keep no session key a
     trigger: "user",
     inputProvenance: { kind: "inter_session", sourceRole: "subagent" },
   });
-  for (const made of [cron, beat, sub]) assert.deepEqual(made.out, HELD);
+  for (const made of [cron, beat, nojob, sub]) assert.deepEqual(made.out, HELD);
   assert.deepEqual(sub.rec.hold.offers, ["allow"]);
   for (const h of holds()) assert.deepEqual([h.session_key, h.agent_id, h.session_id], [undefined, undefined, undefined], h.where);
-  for (const made of [cron, beat, sub]) await r.command("sentrook-allow", made.rec.hold.id);
+  for (const made of [cron, beat, nojob, sub]) await r.command("sentrook-allow", made.rec.hold.id);
   assert.deepEqual(calls, []);
   assert.deepEqual(r.records("retry_note"), []);
 });
@@ -397,4 +399,9 @@ test("postNote: an admission still pending after the wait counts as posted; a re
   const odd = { enqueueSessionEvent: () => ({}) };
   assert.equal(await hold.postNote(odd, { sessionKey: KEY, agentId: "main" }, "note", 20), "refused");
   assert.equal(await hold.postNote(null, { sessionKey: KEY, agentId: "main" }, "note", 20), "unsupported");
+  // a host that returns a promise of the receipt: still read; one that rejects is refused, never left unhandled
+  const later = { enqueueSessionEvent: async () => ({ accepted: Promise.resolve({ ok: true }), settled: new Promise(() => undefined) }) };
+  assert.equal(await hold.postNote(later, { sessionKey: KEY, agentId: "main" }, "note", 20), "posted");
+  const rejects = { enqueueSessionEvent: () => Promise.reject(new Error("replaced")) };
+  assert.equal(await hold.postNote(rejects, { sessionKey: KEY, agentId: "main" }, "note", 20), "refused");
 });
