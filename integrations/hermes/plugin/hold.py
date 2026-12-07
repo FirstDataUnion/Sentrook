@@ -111,6 +111,7 @@ from typing import TYPE_CHECKING, Any
 from . import grants, notice_retry, passes
 from .config import HIDE_SETTING
 from .decision import BLOCK_CATEGORIES, block_category, describe
+from .intent import platform_allowed_users
 from .store import Store, file_lock, read_time
 
 if TYPE_CHECKING:
@@ -1549,15 +1550,13 @@ def job_delivery_target(job: Any, homes: list[str]) -> str | None:
 def owner_dm_target(env: dict[str, str], connected: list[str]) -> str | None:
     """The owner's direct message, as `hermes send --to` takes it, when Hermes's allowlist names exactly one person
     on a connected platform where a user id is also their chat with the bot (`_DM_BY_USER_ID`); else None. Several
-    people on the list, a wildcard, or `GATEWAY_ALLOWED_USERS` (not tied to one platform) name no one owner."""
+    people on the list, a wildcard, or `GATEWAY_ALLOWED_USERS` (not tied to one platform) name no one owner. The list
+    is read as the owner check reads it (`intent.platform_allowed_users`): the turn's own profile when one gateway
+    serves several, under Hermes's name for the platform's variable; `env` when Hermes cannot say."""
     for platform, user_id in sorted(_DM_BY_USER_ID.items()):
         if platform not in connected:
             continue
-        ids = {
-            s.strip()
-            for s in env.get(f"{platform.upper()}_ALLOWED_USERS", "").split(",")
-            if s.strip()
-        }
+        ids = platform_allowed_users(platform, env)
         if len(ids) == 1 and user_id.fullmatch(only := next(iter(ids))):
             return f"{platform}:{only}"
     return None

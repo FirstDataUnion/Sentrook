@@ -9,6 +9,17 @@ since the version the catalog pins.
 - The traffic log now records, for each scan, whether the plugin read the session as attended (`attended`: a review
   there is asked; false: it is held for you) and the surface it read (`surface`, such as `cli`, `telegram` or `cron`),
   which explains why a call was held.
+- The owner is recognised in a gateway that serves several Hermes profiles. Hermes then admits a sender by the
+  allowed-users lists in the turn's own profile, not the process environment, so an owner listed only in that
+  profile's `.env` lost owner status: sub-agent questions, the snooze and owner-only commands. The plugin now reads
+  `<PLATFORM>_ALLOWED_USERS` and `GATEWAY_ALLOWED_USERS` the way Hermes does for the turn, and takes each platform's
+  variable name from Hermes (a platform a plugin adds included), so a QQ owner on `QQ_ALLOWED_USERS` counts too. A
+  held call's notice with no target set finds the owner's direct message from the same list. Only a sender listed by
+  id is the owner, as before; a wildcard, pairing and roles still are not.
+- Whether Hermes approves every prompt by itself because it was started with `HERMES_YOLO_MODE` is now read from the
+  value Hermes fixed at start, as Hermes does, not from the environment at the time of the call. Setting the variable
+  in a running Hermes no longer makes every review a hold, and clearing it no longer has Sentrook ask where Hermes
+  would approve its prompt without asking anyone.
 - A review in an interactive `hermes chat` terminal is asked there again. On Hermes 0.23, `hermes chat` runs each turn
   in a gateway process with no terminal of its own, so the plugin took every terminal turn for an unattended run and
   held a call it should have asked about. For a terminal turn it now asks Hermes whether the turn is an interactive

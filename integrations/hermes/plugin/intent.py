@@ -2,7 +2,9 @@
 
 Hermes has no owner flag; its gateway allowlist is a yes/no admission gate. The mapping used here:
 - owner (basis `host_allowlist_dm`): a direct message from a sender individually on
-  `<PLATFORM>_ALLOWED_USERS` or `GATEWAY_ALLOWED_USERS`, or a local CLI/TUI turn;
+  `<PLATFORM>_ALLOWED_USERS` or `GATEWAY_ALLOWED_USERS`, or a local CLI/TUI turn. Both lists are read as Hermes reads
+  them for the turn: from the turn's own profile when one gateway serves several, under the platform's own variable
+  name (`_allowlisted`);
 - owner (basis `group_chat`): a group, channel or thread message from a sender individually on one of those lists,
   as the OpenClaw plugin sends an owner in a group. The basis keeps what needs the owner alone in the room off:
   the scanner's attended-owner ceiling, the snooze, remembered Session answers and grants, owner commands;
@@ -241,14 +243,31 @@ def host_yolo() -> bool:
         return True
 
 
+def process_yolo(env: dict[str, str]) -> bool:
+    """YOLO for the whole process: Hermes reads HERMES_YOLO_MODE once, when its approval module is first imported, and
+    from then on only that frozen value decides (a gateway an operator started with it approves every session's
+    prompts). The environment can change afterwards (set or cleared in-process), so the frozen value is read from
+    Hermes's approval module; only when that cannot be read (another host or version) does the environment decide."""
+    try:
+        try:
+            from tools.approval import _YOLO_MODE_FROZEN as frozen
+        except ImportError:  # newer Hermes keeps it in the `approval` package
+            from approval.gate import _YOLO_MODE_FROZEN as frozen
+        if isinstance(frozen, bool):
+            return frozen
+    except Exception:  # noqa: BLE001 - another host or version: the environment decides
+        pass
+    return env.get("HERMES_YOLO_MODE", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _approval_bypass(env: dict[str, str]) -> bool:
     """True when Hermes would auto-approve an `approve` directive: approvals are off in the config, the
-    process itself runs with HERMES_YOLO_MODE (a gateway an operator started with it), a `-z` turn
+    process itself runs with YOLO (`process_yolo`, a gateway an operator started with HERMES_YOLO_MODE), a `-z` turn
     (`unattended_turn`), or a single-query run (`single_query`) where `approvals.single_query_mode` is approve. YOLO
     the owner switches on for a session (`/yolo` in a chat, `hermes chat --yolo`, which the gateway applies per
     session) is not part of Hermes's public API, so there the owner's YOLO choice also covers Sentrook's review
     prompts; a snooze's strong prompt reads it from Hermes's approval module instead (`host_yolo`)."""
-    if env.get("HERMES_YOLO_MODE", "").strip().lower() in ("1", "true", "yes", "on"):
+    if process_yolo(env):
         return True
     if unattended_turn():
         return True
@@ -493,12 +512,56 @@ def sender_name(facts: dict[str, str]) -> str:
     return ""
 
 
+def _registry_entry(platform: str) -> Any:
+    """Hermes's platform registry entry for `platform` (where a platform a plugin adds names its lists), or None."""
+    try:
+        from gateway.platform_registry import platform_registry
+
+        return platform_registry.get(platform)
+    except Exception:
+        return None
+
+
+def _allowed_users_name(platform: str) -> str:
+    """The variable that holds `platform`'s allowed users, as Hermes names it: the platform's registry entry, else the
+    bundled name (not always the upper-cased platform: `qqbot` reads `QQ_ALLOWED_USERS`); `<PLATFORM>_ALLOWED_USERS`
+    when Hermes names none or cannot say."""
+    try:
+        from gateway.platform_env import authz_field
+
+        name = authz_field(platform, "allowed_users_env", _registry_entry(platform))
+    except Exception:
+        name = None
+    return name if isinstance(name, str) and name.strip() else f"{platform.upper()}_ALLOWED_USERS"
+
+
+def _gate_set(env: dict[str, str], name: str) -> set[str]:
+    """The ids on allowlist `name` as Hermes reads it for this turn: one gateway can serve several profiles, and then
+    Hermes reads the turn's own profile, never the process environment (which may hold another profile's list).
+    `env` decides when Hermes's reader is missing or fails."""
+    try:
+        from gateway.platforms._shared import platform_gate_env
+
+        value = platform_gate_env(name)
+    except Exception:
+        return _env_set(env, name)
+    if not isinstance(value, str):
+        return _env_set(env, name)
+    return _env_set({name: value}, name)
+
+
+def platform_allowed_users(platform: str, env: dict[str, str]) -> set[str]:
+    """The entries on `platform`'s own allowed users (`_allowed_users_name`), read as Hermes reads them for this turn
+    (`_gate_set`). Outside a turn's profile Hermes reads the process environment, as `env` usually is."""
+    return _gate_set(env, _allowed_users_name(platform))
+
+
 def _allowlisted(platform: str, facts: dict[str, str], sender_id: Any, env: dict[str, str]) -> bool:
-    """The sender (`_sender_id`) is individually on `<PLATFORM>_ALLOWED_USERS` or `GATEWAY_ALLOWED_USERS`."""
-    up = platform.upper()
+    """The sender (`_sender_id`) is individually on the platform's allowed users (`platform_allowed_users`) or
+    `GATEWAY_ALLOWED_USERS`, each read as Hermes reads it for this turn (`_gate_set`)."""
     uid = _sender_id(facts, sender_id)
     return bool(uid) and uid in (
-        _env_set(env, f"{up}_ALLOWED_USERS") | _env_set(env, "GATEWAY_ALLOWED_USERS")
+        platform_allowed_users(platform, env) | _gate_set(env, "GATEWAY_ALLOWED_USERS")
     )
 
 
