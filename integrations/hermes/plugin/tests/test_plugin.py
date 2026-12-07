@@ -508,6 +508,21 @@ def test_the_terminal_attached_to_a_gateway_asks_the_owner(
     assert harness.traffic()[-1]["decision"] != "held"
 
 
+@pytest.mark.parametrize("home", ["tools", "approval"])
+def test_a_turn_hermes_starts_in_the_terminal_session_asks_while_it_can_show_the_prompt(
+    harness, monkeypatch, gateway_turn, home
+):
+    """Must fire (attended): a turn Hermes starts in the owner's terminal session itself (a sub-agent's result, a
+    notice, a /loop tick) is no viewer turn, but Hermes shows its prompt to the attached terminal. Hermes cannot say
+    whether anyone is attached then, so while the session has an approval notifier the review is asked, not held."""
+    gateway_turn.where(home)
+    gateway_turn.viewer_turn = False
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=False))
+    assert not plugin.intent.is_unattended("cli", {})
+    turn(harness, platform="cli")
+    assert call(harness, "c1", "rm REVIEW")["action"] == "approve"
+
+
 def test_hermes_local_platform_counts_as_the_terminal_in_a_gateway(monkeypatch, gateway_turn):
     """Must fire (attended): Hermes's gateway names every local session's platform `local` (what a background save
     after the turn sees), so with the owner's terminal attached it is attended like `cli`."""
@@ -524,6 +539,7 @@ def test_hermes_local_platform_counts_as_the_terminal_in_a_gateway(monkeypatch, 
         "one_shot_z",
         "not_local_interactive",
         "no_viewer",
+        "injected_without_notifier",
         "delegated_child",
         "no_approval_context",
     ],
@@ -534,8 +550,9 @@ def test_a_terminal_turn_nobody_can_answer_in_a_gateway_is_held(
 ):
     """Must stay silent (held): `hermes chat -q` (a finite turn; its session is a one-shot, not an interactive one),
     `hermes -z`, a session Hermes does not count as local and interactive although its surface reads `cli` (a kanban
-    card, a forwarded route), a turn with no viewer attached that can answer (or one no viewer submitted, such as a
-    notice or an injected message), a delegated sub-agent the plugin did not already know as one (it inherits the
+    card, a forwarded route), a turn its viewer submitted with no viewer attached now that can answer (the window closed
+    mid-turn), a turn Hermes started itself with no approval notifier for the session (nothing can show the prompt),
+    a delegated sub-agent the plugin did not already know as one (it inherits the
     parent turn's context), and a Hermes whose approval context cannot be read. A terminal on the gateway's stdin (a gateway
     started in the foreground) changes nothing."""
     if case == "single_query":
@@ -548,6 +565,8 @@ def test_a_terminal_turn_nobody_can_answer_in_a_gateway_is_held(
         gateway_turn.local = False
     elif case == "no_viewer":
         gateway_turn.viewer = False
+    elif case == "injected_without_notifier":
+        gateway_turn.viewer_turn, gateway_turn.notifier = False, False
     elif case == "delegated_child":
         gateway_turn.child = True
     else:
