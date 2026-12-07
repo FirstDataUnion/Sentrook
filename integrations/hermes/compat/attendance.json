@@ -19,7 +19,8 @@
     "expect": {
       "attended": true,
       "outcome": "asked",
-      "answered": true
+      "answered": true,
+      "surface": "subagent"
     }
   },
   {
@@ -29,7 +30,8 @@
     "call": "review",
     "expect": {
       "attended": false,
-      "outcome": "held"
+      "outcome": "held",
+      "surface": "subagent"
     }
   },
   {
