@@ -6,6 +6,13 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- The owner is recognised in a gateway that serves several Hermes profiles. Hermes then admits a sender by the
+  allowed-users lists in the turn's own profile, not the process environment, so an owner listed only in that
+  profile's `.env` lost owner status: sub-agent questions, the snooze and owner-only commands. The plugin now reads
+  `<PLATFORM>_ALLOWED_USERS` and `GATEWAY_ALLOWED_USERS` the way Hermes does for the turn, and takes each platform's
+  variable name from Hermes (a platform a plugin adds included), so a QQ owner on `QQ_ALLOWED_USERS` counts too. A
+  held call's notice with no target set finds the owner's direct message from the same list. Only a sender listed by
+  id is the owner, as before; a wildcard, pairing and roles still are not.
 - Whether Hermes approves every prompt by itself because it was started with `HERMES_YOLO_MODE` is now read from the
   value Hermes fixed at start, as Hermes does, not from the environment at the time of the call. Setting the variable
   in a running Hermes no longer makes every review a hold, and clearing it no longer has Sentrook ask where Hermes
