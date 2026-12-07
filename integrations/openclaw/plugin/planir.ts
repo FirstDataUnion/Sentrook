@@ -1089,12 +1089,16 @@ export function buildPlanir(b: BuildInput): Built {
     : (channelOf(ctx.requester?.channel) ?? channelOf(run.channel) ?? channelOf(run.messageProvider));
   const kind = triggerKind(run, sessionKey, ctx.requester);
   const subRun = isSub && kind === "subagent";
-  const chatKind = isSystemAgentTurn(run) ? "direct" : chatKindOfTurn(sessionKey, channel, b.hostConfig);
+  // A subagent's key names no chat. A person's message in a conversation bound to the subagent is in the chat whose
+  // session started the subagent (the same chat, or a thread of that room), as the spawn reported it: its kind, room and
+  // server are that chat's, so the group and trusted-chat rules apply there as anywhere.
+  const placeKey = isSub && !subRun && parent ? parent : sessionKey;
+  const chatKind = isSystemAgentTurn(run) ? "direct" : chatKindOfTurn(placeKey, channel, b.hostConfig);
   const sendPlatform = isSystemAgentTurn(run)
     ? null
     : sendPlatformOf(event.params, tk, b.hostConfig, ctx.requester?.channel ?? run.channel ?? run.messageProvider);
   const trust = b.trust ?? fromConfig(cfg);
-  const room = chatKind === "group" && !b.hostProcess ? groupChatOfKey(sessionKey, b.hostConfig) : null;
+  const room = chatKind === "group" && !b.hostProcess ? groupChatOfKey(placeKey, b.hostConfig) : null;
   const rawChannel = ctx.requester?.channel ?? run.channel ?? run.messageProvider;
   const server = room && b.serverOf ? b.serverOf(room) : null;
   const sender = senderOf(ctx.requester, run, cfg, chatKind, kind, {

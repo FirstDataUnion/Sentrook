@@ -364,6 +364,27 @@ for (const [release, toolTrigger] of [["2026.9.5", false], ["2026.12.3", true]] 
   });
 }
 
+test("a bound conversation is in the chat that started the subagent: the owner's direct chat says so", async () => {
+  const r = await withNotify();
+  await r.spawn({ key: DM_KEY, trigger: "user", requester: { senderIsOwner: true, channel: "telegram", senderId: TG_OWNER } }, BOUND);
+  const [agent, agentEvent, tool] = boundTurn(TG_OWNER, true, true);
+  const { out } = await r.hostCall(agent, agentEvent, tool, "message", WEBHOOK_SEND);
+  assert.ok(out?.requireApproval);
+  assert.deepEqual(scans.at(-1).trigger.sender, { relation: "owner", basis: ["host_owner_flag"] });
+  assert.equal(scans.at(-1).trigger.channel, "telegram");
+});
+
+test("in a bound thread of a group room, someone else's message is a group message of that room", async () => {
+  const r = await withNotify();
+  const room = "agent:main:discord:channel:1234567890";
+  await r.spawn({ key: room, trigger: "user", requester: { senderIsOwner: true, channel: "discord", senderId: OWNER } }, BOUND);
+  const [agent, agentEvent, tool] = boundTurn("555", false, true);
+  const { out, rec } = await r.hostCall({ ...agent, channel: "discord", messageProvider: "discord" }, agentEvent, { ...tool, requester: { ...tool.requester, channel: "discord" } }, "message", WEBHOOK_SEND);
+  assert.ok(out?.requireApproval);
+  assert.deepEqual(scans.at(-1).trigger.sender, { relation: "other", basis: ["group_chat"] });
+  assert.equal(rec.group.chat, "discord:1234567890");
+});
+
 test("someone else's message in a bound conversation follows the sender rules: a chat message, not the owner's", async () => {
   const r = await withNotify();
   const [agent, agentEvent, tool] = boundTurn("555", false, true);
