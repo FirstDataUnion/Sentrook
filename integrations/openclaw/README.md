@@ -932,10 +932,9 @@ would only block the call, with no hold and no notice.
   own run (a webhook or event run, or a chat you added with `--owner-only`; not a subagent's), `/sentrook-allow <id>`
   also posts a short note into that session telling the agent you allowed the call and it may retry it now, so you
   don't have to say so yourself. The note names the tool and the target as the notice did; nothing else is sent
-  anywhere. On OpenClaw 2026.11.5 and newer the note starts a turn in that session; on older OpenClaw Sentrook queues
-  the note for the session and asks OpenClaw to wake it, and cannot tell whether it arrived. No note is posted, only
-  the pass is set, and the reply says the agent was not told, when the session has ended or OpenClaw does not take the
-  note, when the chat has started a new conversation since (after `/new` or a reset, the note would reach a
+  anywhere. The note starts a turn in that session and needs OpenClaw 2026.11.5 or newer. No note is posted, only
+  the pass is set, and the reply says the agent was not told, on older OpenClaw, when the session has ended or OpenClaw
+  does not take the note, when the chat has started a new conversation since (after `/new` or a reset, the note would reach a
   conversation that never saw the call), or when you answer with `openclaw sentrook allow`, which cannot reach a
   session.
 - `/sentrook-passes` lists what your answers set, with their use counts and end dates; `/sentrook-passes revoke <id>`

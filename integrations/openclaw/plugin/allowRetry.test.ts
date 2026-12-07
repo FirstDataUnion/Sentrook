@@ -3,9 +3,9 @@
  *
  * Such a hold offers `allow` alone: a one-use pass for the exact call, from any unattended run with no job or source.
  * The hold keeps the session key and agent id of the session it was held in (in holds.json only), and
- * `/sentrook-allow <id>` also posts a short note there: through `runtime.system.enqueueSessionEvent` where OpenClaw
- * has it, else by queueing a system event and asking for a targeted wake of that session. When the note cannot be
- * posted, only the pass is set and the reply says the agent was not told. A hold on a cron job or with a source, a
+ * `/sentrook-allow <id>` also posts a short note there through `runtime.system.enqueueSessionEvent` (OpenClaw 2026.11.5
+ * and newer). Older OpenClaw has no way to start a turn in the session that the pass would cover, so nothing is posted
+ * there. When the note cannot be posted, only the pass is set and the reply says the agent was not told. A hold on a cron job or with a source, a
  * sub-agent's or heartbeat's hold, `deny` and older holds post nothing. The note's text is shared with the Hermes
  * plugin (`integrations/fixtures/hold/cases.json`, `retry`).
  */
@@ -106,7 +106,7 @@ function sessionEvents(calls: Calls, admit: () => Promise<{ ok: boolean; error?:
   };
 }
 
-/** OpenClaw 2026.9's system events and heartbeat wake. */
+/** OpenClaw 2026.9's system events and heartbeat wake, which the plugin never uses for the note. */
 function systemEvents(calls: Calls, queued = true, wake: "requestHeartbeat" | "requestHeartbeatNow" | null = "requestHeartbeat") {
   const system: Record<string, unknown> = {
     enqueueSystemEvent: (...args: unknown[]) => {
@@ -223,22 +223,26 @@ test("OpenClaw 2026.12: allow posts one note into the held session; the retry pa
   assert.equal(calls.length, 1, "nothing more is posted");
 });
 
-for (const wake of ["requestHeartbeat", "requestHeartbeatNow"] as const) {
-  test(`OpenClaw 2026.9: allow queues the note for the held session, then asks for a targeted wake of it (${wake})`, async () => {
+test("OpenClaw before session events: nothing is posted, the reply says so, and the pass still works", async () => {
+  // A queued system line and a heartbeat wake would run the retry as a heartbeat, which the exact pass does not cover.
+  const systems: Array<[string, unknown]> = [
+    ["system events and heartbeat wake (2026.9)", "events"],
+    ["no session-event or system-event method", {}],
+    ["no runtime.system at all", undefined],
+  ];
+  for (const [name, given] of systems) {
     const calls: Calls = [];
-    const r = await withNotify(systemEvents(calls, true, wake));
-    const { rec } = await r.hook(1);
-    const [entry] = holds();
+    const system = given === "events" ? systemEvents(calls, true, "requestHeartbeat") : given;
+    const r = await withNotify(system);
+    const { rec } = await r.hook(1, `${KEY}-${name.length}`);
     const answer = await r.command("sentrook-allow", rec.hold.id);
-    const [p] = stored();
-    assert.equal(answer, replyOf("woken", p));
-    assert.deepEqual(calls, [
-      ["enqueueSystemEvent", noteFor(entry), { sessionKey: KEY }],
-      [wake, { source: "hook", intent: "immediate", reason: "hook:sentrook-allow", agentId: "main", sessionKey: KEY }],
-    ]);
-    assert.equal(r.records("retry_note")[0].outcome, "posted");
-  });
-}
+    const p = stored().at(-1);
+    assert.equal(answer, replyOf("unsupported", p), name);
+    assert.deepEqual(calls, [], name);
+    assert.equal(r.records("retry_note").at(-1).outcome, "unsupported", name);
+    assert.equal((await r.hook(2, `${KEY}-${name.length}`)).out, undefined, name);
+  }
+});
 
 test("the agent id comes from the session key when the hook context has none", async () => {
   const calls: Calls = [];
@@ -253,8 +257,6 @@ test("the agent id comes from the session key when the hook context has none", a
 
 test("a note OpenClaw does not take: the pass is set and the reply says the agent was not told", async () => {
   const systems: Array<[string, unknown]> = [
-    ["no session-event or system-event method", {}],
-    ["no runtime.system at all", undefined],
     ["admission refused", sessionEvents([], async () => ({ ok: false, error: "Session event origin is missing" }))],
     ["admission rejects", sessionEvents([], () => Promise.reject(new Error("gone")))],
     [
@@ -265,8 +267,6 @@ test("a note OpenClaw does not take: the pass is set and the reply says the agen
         },
       },
     ],
-    ["system event not queued", systemEvents([], false)],
-    ["no way to wake the session", systemEvents([], true, null)],
   ];
   for (const [name, system] of systems) {
     const r = await withNotify(system);
@@ -279,14 +279,6 @@ test("a note OpenClaw does not take: the pass is set and the reply says the agen
     // the pass works as before
     assert.equal((await r.hook(2, `${KEY}-${name.length}`)).out, undefined, name);
   }
-});
-
-test("a queued note with no way to wake the session is not queued at all", async () => {
-  const calls: Calls = [];
-  const r = await withNotify(systemEvents(calls, true, null));
-  const { rec } = await r.hook(1);
-  await r.command("sentrook-allow", rec.hold.id);
-  assert.deepEqual(calls, []);
 });
 
 test("a hold that kept no session key (an earlier version's): the old reply and no record", async () => {
@@ -404,5 +396,5 @@ test("postNote: an admission still pending after the wait counts as posted; a re
   assert.equal(await hold.postNote(pending, { sessionKey: KEY, agentId: "main" }, "note", 20), "posted");
   const odd = { enqueueSessionEvent: () => ({}) };
   assert.equal(await hold.postNote(odd, { sessionKey: KEY, agentId: "main" }, "note", 20), "refused");
-  assert.equal(await hold.postNote(null, { sessionKey: KEY, agentId: "main" }, "note", 20), "refused");
+  assert.equal(await hold.postNote(null, { sessionKey: KEY, agentId: "main" }, "note", 20), "unsupported");
 });

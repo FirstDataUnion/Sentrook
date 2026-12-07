@@ -1097,12 +1097,13 @@ export const RETRY_REPLIES: Record<string, string> = {
     "The next identical call from an unattended run may go through once, until {until}. Sentrook asked OpenClaw to " +
     "tell the agent in the session the call was held in that it may retry the call now; Sentrook does not run the " +
     "held call itself. Undo: {passes} revoke {pass}.",
-  // OpenClaw before session events: the note is queued for the session and a wake requested, unconfirmed
-  woken:
-    "The next identical call from an unattended run may go through once, until {until}. Sentrook asked OpenClaw to " +
-    "wake the session the call was held in with a note that the agent may retry the call now. This OpenClaw does not " +
-    "say whether the session got it: if the agent does not retry, tell it that it may. Sentrook does not run the held " +
-    "call itself. Undo: {passes} revoke {pass}.",
+  // OpenClaw before session events (before 2026.11.5): a plugin cannot start a turn in a session there. A queued line
+  // and a heartbeat wake would run as a heartbeat, which the exact-call pass does not cover, so nothing is posted.
+  unsupported:
+    "The next identical call from an unattended run may go through once, until {until}. This OpenClaw cannot let " +
+    "Sentrook post into a session (that needs OpenClaw 2026.11.5 or newer), so the agent was not told: if the session " +
+    "is still open, tell it that it may retry. Sentrook does not run the held call itself. Undo: {passes} revoke " +
+    "{pass}.",
   refused:
     "The next identical call from an unattended run may go through once, until {until}. OpenClaw did not take " +
     "Sentrook's note for the session the call was held in, so the agent was not told: the session has ended or could " +
@@ -1127,20 +1128,19 @@ export function retryNoteText(found: { tool?: unknown; description?: unknown }):
 }
 
 /**
- * What became of a note `post` was asked to post: `posted` (OpenClaw admitted it into the session), `woken` (an
- * OpenClaw with no session events queued it and was asked to wake the session; nothing confirms the session got it),
- * or `refused`.
+ * What became of a note `post` was asked to post: `posted` (OpenClaw admitted it into the session), `unsupported` (an
+ * OpenClaw with no session events: nothing was posted), or `refused`.
  */
-export type NoteResult = "posted" | "woken" | "refused";
+export type NoteResult = "posted" | "unsupported" | "refused";
 /** Posts `text` into the session `target` names; never throws. */
 export type PostNote = (target: { sessionKey: string; agentId: string }, text: string) => Promise<NoteResult>;
 
 /**
  * Posts the retry note into the session an allowed hold with no job or source was held in, and records what became
  * of it (`kind: retry_note`, outcome `posted`, `refused`, `moved` (the key has run another conversation since: the
- * note would reach that one, which never saw the call) or `no_route` (this process cannot post into a session)).
- * Returns the reply's key: one of those, `woken` for a queued note (recorded as `posted`), or `none` when the hold kept
- * no session (nothing is recorded then). The session key, agent id and conversation id are never recorded.
+ * note would reach that one, which never saw the call), `unsupported` (this OpenClaw has no session events) or
+ * `no_route` (this process cannot post into a session)). Returns the reply's key: one of those, or `none` when the hold
+ * kept no session (nothing is recorded then). The session key, agent id and conversation id are never recorded.
  */
 async function retryNote(stateDir: string, found: Entry, entry: Entry, post: PostNote | null, by: Entry, record: RecordFn): Promise<string> {
   const key = found.session_key;
@@ -1161,9 +1161,9 @@ async function retryNote(stateDir: string, found: Entry, entry: Entry, post: Pos
     } catch {
       outcome = "refused";
     }
-    if (outcome !== "posted" && outcome !== "woken") outcome = "refused";
+    if (outcome !== "posted" && outcome !== "unsupported") outcome = "refused";
   }
-  record({ kind: "retry_note", hold_id: found.id ?? null, pass_id: entry.id, outcome: outcome === "woken" ? "posted" : outcome, by });
+  record({ kind: "retry_note", hold_id: found.id ?? null, pass_id: entry.id, outcome, by });
   return outcome;
 }
 
@@ -1175,10 +1175,10 @@ export const ADMIT_WAIT_MS = 5_000;
  * - `enqueueSessionEvent` (2026.12): an event turn in that session, which the agent answers. Never with
  *   `createIfMissing`: a session that is gone is refused, not made anew. `posted` once OpenClaw admits it (or while
  *   admission is still pending after `waitMs`), else `refused`.
- * - otherwise `enqueueSystemEvent` (2026.9), which only queues the text for the session's next turn, then a wake of
- *   that one session (`requestHeartbeat`, else `requestHeartbeatNow`, as a hook would ask for it, so it runs even where
- *   heartbeats are off): `woken`. Nothing is queued when the session cannot be woken.
- * `refused` for anything else, a throw included. Never another route (no gateway chat send or sub-agent run).
+ * - otherwise `unsupported`, and nothing is posted. Older OpenClaw only queues a system line for the session's next turn
+ *   and can wake it with a heartbeat, but that turn runs as a heartbeat, which the exact-call pass does not cover: the
+ *   retry would be held again.
+ * `refused` for a throw. Never another route (no gateway chat send or sub-agent run).
  */
 export async function postNote(system: any, target: { sessionKey: string; agentId: string }, text: string, waitMs = ADMIT_WAIT_MS): Promise<NoteResult> {
   try {
@@ -1200,13 +1200,7 @@ export async function postNote(system: any, target: { sessionKey: string; agentI
         clearTimeout(timer);
       }
     }
-    if (typeof system?.enqueueSystemEvent === "function") {
-      const wake = typeof system.requestHeartbeat === "function" ? "requestHeartbeat" : typeof system.requestHeartbeatNow === "function" ? "requestHeartbeatNow" : null;
-      if (!wake) return "refused";
-      if (system.enqueueSystemEvent(text, { sessionKey: target.sessionKey }) !== true) return "refused";
-      system[wake]({ source: "hook", intent: "immediate", reason: "hook:sentrook-allow", agentId: target.agentId, sessionKey: target.sessionKey });
-      return "woken";
-    }
+    return "unsupported";
   } catch {
     // the pass stands; the reply says the agent was not told
   }
