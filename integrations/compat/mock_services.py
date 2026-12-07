@@ -42,6 +42,13 @@ ROW_MARKER = "COMPAT_ROW"
 #: `row=<id>` after either marker names an attendance row: its call then carries the id (`REVIEW_FILE.<id>`,
 #: `compat-row-<id>`), so the check can tell each row's scans apart.
 ROW_ID = re.compile(r"\brow=([a-z0-9][a-z0-9-]*)")
+#: A turn whose user message carries DELEGATE_MARKER delegates the row to a sub-agent (`delegate_task`), whose brief
+#: carries CHILD_MARKER: the sub-agent waits `child_wait=<s>` and makes the row's review-band call, then answers
+#: CHILD_ANSWER; the parent waits `parent_wait=<s>` after the delegation returns, then answers.
+DELEGATE_MARKER = "COMPAT_DELEGATE"
+CHILD_MARKER = "COMPAT_CHILD"
+CHILD_ANSWER = "compat child done"
+WAIT = re.compile(r"\b(parent_wait|child_wait)=(\d+)")
 #: The model's final answer, which the check looks for in the chat output.
 FINAL_ANSWER = "compat turn done"
 
@@ -131,6 +138,47 @@ def _one_call(tool: str, command: str, call_id: str) -> dict[str, Any]:
     }
 
 
+def _waits(text: str) -> dict[str, int]:
+    return {k: int(v) for k, v in WAIT.findall(text)}
+
+
+def _delegation_reply(messages: list[dict[str, Any]], tool: str) -> dict[str, Any] | None:
+    """The step of a delegation row (DELEGATE_MARKER), or None for any other turn. A sub-agent is told apart by its
+    first user message, its brief: a turn Hermes later starts in the parent's session (the sub-agent's result) keeps
+    the parent's own first message."""
+    first = next((m for m in messages if m.get("role") == "user"), None)
+    first_text = json.dumps(first.get("content")) if first else ""
+    if CHILD_MARKER in first_text:
+        if any(m.get("role") == "tool" for m in messages):
+            return {"role": "assistant", "content": CHILD_ANSWER}
+        row = ROW_ID.search(first_text)
+        time.sleep(_waits(first_text).get("child_wait", 0))
+        return _one_call(
+            tool, f"touch {REVIEW_FILE}.{row.group(1) if row else 'none'}", "call_child_1"
+        )
+    for i in range(len(messages) - 1, -1, -1):
+        m = messages[i]
+        text = json.dumps(m.get("content"))
+        if m.get("role") == "user" and DELEGATE_MARKER in text:
+            row = ROW_ID.search(text)
+            waits = _waits(text)
+            if not any(t.get("role") == "tool" for t in messages[i + 1 :]):
+                goal = f"{CHILD_MARKER} row={row.group(1) if row else 'none'} child_wait={waits.get('child_wait', 0)}"
+                call = {
+                    "name": "delegate_task",
+                    "arguments": json.dumps({"goal": f"{goal} run the review step."}),
+                }
+                return {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [{"id": "call_delegate_1", "type": "function", "function": call}],
+                }
+            if messages[-1].get("role") == "tool":
+                time.sleep(waits.get("parent_wait", 0))
+            return {"role": "assistant", "content": FINAL_ANSWER}
+    return None
+
+
 def model_reply(
     messages: list[dict[str, Any]],
     tool: str = "terminal",
@@ -140,7 +188,8 @@ def model_reply(
     """The assistant message for this step: the blocked call, then the allowed call, then text. In a turn whose
     user message carries DESCRIBE_MARKER, a `tool_describe` call for each name in `describe` instead, then text; in
     one whose user message carries REVIEW_MARKER, the one call that creates REVIEW_FILE (`REVIEW_FILE.<row>` for
-    `row=<row>`), then text; in one that carries ROW_MARKER, one allowed call (`echo compat-row-<row>`), then text."""
+    `row=<row>`), then text; in one that carries ROW_MARKER, one allowed call (`echo compat-row-<row>`), then text; in
+    one that carries DELEGATE_MARKER, a delegation whose sub-agent makes the review call (`_delegation_reply`)."""
     results = describe_results(messages)
     if results is not None:
         # A host that lists plugin tools in the request itself has no tool catalog to describe them from.
@@ -155,6 +204,9 @@ def model_reply(
                 {"id": f"call_describe_{len(results) + 1}", "type": "function", "function": call}
             ],
         }
+    delegated = _delegation_reply(messages, tool)
+    if delegated is not None:
+        return delegated
     reviewed = _marked(messages, REVIEW_MARKER)
     if reviewed is not None:
         results, row = reviewed
