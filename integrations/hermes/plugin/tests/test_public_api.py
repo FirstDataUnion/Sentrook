@@ -1,6 +1,7 @@
 """The plugin reads Hermes through its public plugin API where one exists: the owner check uses
 `ctx.session_surface()` and the approval-bypass check reads the config and the process env."""
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -74,9 +75,45 @@ def test_the_interactive_terminal_is_the_owner(term, monkeypatch):
     ],
 )
 def test_approval_bypass_reads_the_config_and_the_process_env(monkeypatch, cfg, env, bypass):
+    # Outside Hermes (no approval module to read the frozen value from), the environment decides.
     monkeypatch.setattr(intent, "hermes_config", lambda: cfg)
     assert intent._approval_bypass(env) is bypass
     # A bypass makes a review a block: nobody would be asked.
+    assert intent.is_unattended("telegram", env) is bypass
+
+
+@pytest.mark.parametrize("home", ["tools.approval", "approval.gate"])
+@pytest.mark.parametrize(
+    ("frozen", "env", "bypass"),
+    [
+        (False, {"HERMES_YOLO_MODE": "1"}, False),  # set after Hermes started: Hermes still asks
+        (True, {}, True),  # started with it, cleared since: Hermes still approves by itself
+        (True, {"HERMES_YOLO_MODE": "0"}, True),
+        (False, {}, False),
+    ],
+)
+def test_process_yolo_is_the_value_hermes_froze_not_the_live_env(
+    monkeypatch, home, frozen, env, bypass
+):
+    """Hermes reads HERMES_YOLO_MODE once, at start, and only that value decides whether it approves a prompt by
+    itself. The plugin reads the same frozen value, from wherever this Hermes keeps it, not the environment now."""
+    import types
+
+    monkeypatch.setattr(intent, "hermes_config", lambda: {})
+    package, _, name = home.partition(".")
+    if package not in sys.modules:
+        pkg = types.ModuleType(package)
+        pkg.__path__ = []
+        monkeypatch.setitem(sys.modules, package, pkg)
+    for other in ("tools.approval", "approval.gate"):
+        monkeypatch.delitem(sys.modules, other, raising=False)
+    mod = types.ModuleType(home)
+    mod._YOLO_MODE_FROZEN = frozen
+    monkeypatch.setitem(sys.modules, home, mod)
+    assert intent.process_yolo(env) is bypass
+    assert intent._approval_bypass(env) is bypass
+    # Must fire: a chat that Hermes asks in is attended whatever the environment says now; must stay silent: a
+    # process Hermes runs with YOLO is unattended even once the variable is gone.
     assert intent.is_unattended("telegram", env) is bypass
 
 

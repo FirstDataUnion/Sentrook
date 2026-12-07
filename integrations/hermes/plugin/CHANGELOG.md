@@ -6,6 +6,10 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- Whether Hermes approves every prompt by itself because it was started with `HERMES_YOLO_MODE` is now read from the
+  value Hermes fixed at start, as Hermes does, not from the environment at the time of the call. Setting the variable
+  in a running Hermes no longer makes every review a hold, and clearing it no longer has Sentrook ask where Hermes
+  would approve its prompt without asking anyone.
 - A review in an interactive `hermes chat` terminal is asked there again. On Hermes 0.23, `hermes chat` runs each turn
   in a gateway process with no terminal of its own, so the plugin took every terminal turn for an unattended run and
   held a call it should have asked about. For a terminal turn it now asks Hermes whether the turn is an interactive
