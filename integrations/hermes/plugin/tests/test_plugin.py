@@ -505,7 +505,10 @@ def test_the_terminal_attached_to_a_gateway_asks_the_owner(
     assert plugin.intent.owner_attends("cli", {})
     turn(harness, platform="cli")
     assert call(harness, "c1", "rm REVIEW")["action"] == "approve"
-    assert harness.traffic()[-1]["decision"] != "held"
+    scan = [e for e in harness.traffic() if e.get("kind") == "scan"][-1]
+    assert scan["decision"] != "held"
+    # The traffic log records the attendance the plugin read, for the compatibility check and for explaining a hold.
+    assert scan["attended"] is True and scan["surface"] == "cli"
 
 
 @pytest.mark.parametrize("home", ["tools", "approval"])
@@ -578,6 +581,8 @@ def test_a_terminal_turn_nobody_can_answer_in_a_gateway_is_held(
     monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
     turn(harness, platform=platform)
     assert call(harness, "c1", "rm REVIEW") == {"action": "block", "message": HELD}
+    scan = [e for e in harness.traffic() if e.get("kind") == "scan"][-1]
+    assert scan["attended"] is False and scan["surface"] == platform
 
 
 @pytest.mark.parametrize("run", ["cron", "yolo", "subagent"])

@@ -12,7 +12,9 @@ One server answers all three, on one port:
   first one that creates `BLOCKED_FILE` (Sentrook should block it), then one that creates
   `ALLOWED_FILE` (Sentrook should allow it), then answers in text. In a turn whose user message carries
   `REVIEW_MARKER` it asks instead for one shell call that creates `REVIEW_FILE` (a review: asked where the
-  owner attends, held where nobody does), then answers in text. Streaming and non-streaming both work.
+  owner attends, held where nobody does), then answers in text; one carrying `ROW_MARKER`, one call the scanner
+  allows. `row=<id>` after either marker puts the id in the call, for the attendance rows (`attendance.py`).
+  Streaming and non-streaming both work.
 
 Every request is appended to the log file as one JSON line (method, path, and the parsed body for
 /scan), so the check can see what the plugin sent. Hosts and credentials are synthetic.
@@ -23,6 +25,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -34,6 +37,11 @@ ALLOWED_FILE = "/tmp/sentrook-compat-allowed"
 REVIEW_FILE = "/tmp/sentrook-compat-review"
 #: A user message carrying this asks for the one review-band call (`REVIEW_FILE`).
 REVIEW_MARKER = "COMPAT_REVIEW"
+#: A user message carrying this asks for one call the scanner allows (`echo compat-row-<row>`).
+ROW_MARKER = "COMPAT_ROW"
+#: `row=<id>` after either marker names an attendance row: its call then carries the id (`REVIEW_FILE.<id>`,
+#: `compat-row-<id>`), so the check can tell each row's scans apart.
+ROW_ID = re.compile(r"\brow=([a-z0-9][a-z0-9-]*)")
 #: The model's final answer, which the check looks for in the chat output.
 FINAL_ANSWER = "compat turn done"
 
@@ -92,13 +100,35 @@ def describe_results(messages: list[dict[str, Any]]) -> list[str] | None:
     return None
 
 
-def _results_since(messages: list[dict[str, Any]], marker: str) -> list[dict[str, Any]] | None:
-    """The tool results since the latest user message carrying `marker`; None when no user message does."""
+def _marked(
+    messages: list[dict[str, Any]], marker: str
+) -> tuple[list[dict[str, Any]], str | None] | None:
+    """The tool results since the latest user message carrying `marker`, and the row id it names (`row=<id>`, or
+    None); None when no user message carries it."""
     for i in range(len(messages) - 1, -1, -1):
         m = messages[i]
-        if m.get("role") == "user" and marker in json.dumps(m.get("content")):
-            return [t for t in messages[i + 1 :] if t.get("role") == "tool"]
+        text = json.dumps(m.get("content"))
+        if m.get("role") == "user" and marker in text:
+            row = ROW_ID.search(text)
+            return [t for t in messages[i + 1 :] if t.get("role") == "tool"], row.group(
+                1
+            ) if row else None
     return None
+
+
+def _results_since(messages: list[dict[str, Any]], marker: str) -> list[dict[str, Any]] | None:
+    """The tool results since the latest user message carrying `marker`; None when no user message does."""
+    found = _marked(messages, marker)
+    return None if found is None else found[0]
+
+
+def _one_call(tool: str, command: str, call_id: str) -> dict[str, Any]:
+    call = {"name": tool, "arguments": json.dumps({"command": command})}
+    return {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [{"id": call_id, "type": "function", "function": call}],
+    }
 
 
 def model_reply(
@@ -109,7 +139,8 @@ def model_reply(
 ) -> dict[str, Any]:
     """The assistant message for this step: the blocked call, then the allowed call, then text. In a turn whose
     user message carries DESCRIBE_MARKER, a `tool_describe` call for each name in `describe` instead, then text; in
-    one whose user message carries REVIEW_MARKER, the one call that creates REVIEW_FILE, then text."""
+    one whose user message carries REVIEW_MARKER, the one call that creates REVIEW_FILE (`REVIEW_FILE.<row>` for
+    `row=<row>`), then text; in one that carries ROW_MARKER, one allowed call (`echo compat-row-<row>`), then text."""
     results = describe_results(messages)
     if results is not None:
         # A host that lists plugin tools in the request itself has no tool catalog to describe them from.
@@ -124,16 +155,19 @@ def model_reply(
                 {"id": f"call_describe_{len(results) + 1}", "type": "function", "function": call}
             ],
         }
-    reviewed = _results_since(messages, REVIEW_MARKER)
+    reviewed = _marked(messages, REVIEW_MARKER)
     if reviewed is not None:
-        if reviewed:
+        results, row = reviewed
+        if results:
             return {"role": "assistant", "content": FINAL_ANSWER}
-        call = {"name": tool, "arguments": json.dumps({"command": f"touch {REVIEW_FILE}"})}
-        return {
-            "role": "assistant",
-            "content": None,
-            "tool_calls": [{"id": "call_review_1", "type": "function", "function": call}],
-        }
+        target = f"{REVIEW_FILE}.{row}" if row else REVIEW_FILE
+        return _one_call(tool, f"touch {target}", "call_review_1")
+    plain = _marked(messages, ROW_MARKER)
+    if plain is not None:
+        results, row = plain
+        if results:
+            return {"role": "assistant", "content": FINAL_ANSWER}
+        return _one_call(tool, f"echo compat-row-{row or 'none'}", "call_row_1")
     done = sum(1 for m in messages if m.get("role") == "tool")
     if done >= 2:
         return {"role": "assistant", "content": FINAL_ANSWER}

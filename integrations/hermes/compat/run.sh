@@ -5,8 +5,9 @@
 #   e.g. integrations/hermes/compat/run.sh nousresearch/hermes-agent:v0.23.2
 #
 # Copies the plugin as a user gets it (no tests), runs container_check.sh in the image (validator,
-# install, credentials, verify, status, one agent turn against the mock services), then compares the
-# validator's warnings with warnings-baseline.txt. Exit 1 when any step fails. Needs Docker and python3.
+# install, credentials, verify, status, one agent turn against the mock services, the attendance rows), then
+# compares the validator's warnings with warnings-baseline.txt and checks the attendance rows (attendance.json).
+# Exit 1 when any step fails. Needs Docker and python3.
 # COMPAT_CLIENT_SECRET is passed through (see container_check.sh).
 set -euo pipefail
 
@@ -42,6 +43,13 @@ else
   printf 'warnings\tFAIL\t%s\n' "$(grep '^FAIL' <<<"$warnings" | sed 's/^FAIL *//' | paste -sd ';' -)" >>"$out/steps.tsv"
 fi
 echo "$warnings"
+
+# The attendance rows the container drove: what the plugin recorded for each way of starting a session.
+if ! attendance=$(python3 "$root/integrations/compat/attendance.py" check "$here/attendance.json" "$out"); then
+  status=1
+fi
+printf '%s\n' "$attendance" >>"$out/steps.tsv"
+awk -F'\t' '{ printf "%-4s %s: %s\n", $2, $1, $3 }' <<<"$attendance"
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   {
