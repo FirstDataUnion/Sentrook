@@ -56,6 +56,7 @@ from ..planir.models import (
     PlanIR,
     ProviderKind,
     ResultStatus,
+    SelfEditStore,
     ToolKind,
 )
 from ..planir.validate import InvalidPlanIR, Warning_, check, warnings
@@ -457,6 +458,33 @@ class Prepared:
         ):
             return True
         return entity_hash(self.state.salt, kind.value, value) in self.prior_untrusted
+
+    def carried_from_own_skill(self, ent: Entity) -> bool:
+        """A self-edit save into the agent's skills writes text that only mentions this entity, and the only content
+        that named it is this turn's reads of the agent's installed skills that the session has not changed from
+        content (`own_store_inputs`, the reads the exposure probe leaves out) and that nothing else named
+        (`skill_named`). The save carries over what the skill already held: the entity counts as the owner's own
+        configuration, not as content the agent read, and an unknown host is not charged as new. A host the call
+        itself uses, a save into memory, a host an earlier turn's content named (`in_session_untrusted`) and a host
+        a changed skill shows keep their origin and reputation."""
+        se = self.planir.self_edit
+        refs = ent.origins.get(Origin.UNTRUSTED_INPUT) or ()
+        return (
+            ent.skill_named
+            and not ent.in_session_untrusted
+            and self.planir.is_self_edit
+            and se is not None
+            and se.store is SelfEditStore.SKILLS
+            and ent.roles == {Role.MENTIONED}
+            and not ent.future_roles
+            and bool(refs)
+            and all(
+                r.startswith("input:")
+                and r.removeprefix("input:").isdigit()
+                and int(r.removeprefix("input:")) in self.own_store_inputs
+                for r in refs
+            )
+        )
 
     def provider_switched_from(self, ent: Entity) -> str | None:
         """The provider an earlier step of this session called the pending call's tool through, when the
