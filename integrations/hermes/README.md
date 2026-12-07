@@ -673,7 +673,8 @@ of yours (`[Recent channel messages]`, thread context): they are sent as content
 
 A review there asks in the channel, where Hermes shows its approval prompt. Anyone Hermes admits to the channel
 (listed users, allowed roles, allow-all, paired users) can press its buttons, so the answer is not known to be yours,
-and some things stay for a direct message or the terminal: a snooze does not apply and a block stays a block;
+and some things stay for a direct message or the terminal: a block stays a block (a snooze still lets a review on
+your own message there through, never a block);
 **Always** and **Session** never set a suggested grant (the prompt shows the command instead); **Session** covers only
 the exact action; a subagent's reviews are held for you; and owner commands (`/sentrook …` other than `status` and
 `help`) are refused. A private channel counts as a group too.
@@ -692,7 +693,8 @@ A chat or user is written `<platform>:<id>`, with the ids the chat app uses (in 
 **Copy Channel ID** or **Copy User ID**). Without `--confirm` the command shows its warning and changes nothing.
 Every member's message in a trusted chat (a thread in it included), and a trusted user's message in any chat, is sent
 to Sentrook as from someone you trust: scored well below a stranger's, above your own. Trusted is never you: grants,
-settings and owner commands stay yours, a snooze still does not apply in groups, and Sentrook's floors still apply.
+settings and owner commands stay yours, a snooze covers only your own messages (never a trusted member's), and
+Sentrook's floors still apply.
 Hermes does not tell plugins a member's roles, so a role cannot be trusted; trust the chat or each person.
 
 To trust a whole Discord server, every channel and thread in it including ones created later, write
@@ -1065,7 +1067,7 @@ and adding memory entries (alone or in one batch). These stay held and are lost,
 Changing or removing memory entries is held too, except on Hermes builds Sentrook has verified. Hermes itself never
 lets its unattended background review change or remove memory entries: it puts the change in its pending list
 instead. Sentrook checks the code of that safeguard in the Hermes it runs in against a list of Hermes builds it has
-verified (at present Hermes 0.23.0 to 0.23.2). On those builds it leaves the change to Hermes, and the notice says
+verified (at present Hermes 0.23.0 to 0.23.6). On those builds it leaves the change to Hermes, and the notice says
 what Hermes did: staged it (with its id), or, if Hermes reports otherwise, that it may have been saved without your
 approval; after that, Sentrook holds such changes until Hermes restarts. On any other Hermes build the change is held
 and lost as before.
