@@ -56,6 +56,7 @@ from . import (
     trust,
     trust_hints,
 )
+from . import intent as _intent
 from .auth import CREDENTIAL_VARS, resolve_oidc_credentials
 from .auth import missing_credentials as auth_missing_credentials
 from .commands import OWNER_CHAT
@@ -327,6 +328,10 @@ def session_surface() -> str:
     except Exception:  # noqa: BLE001 - unreadable reads as no session
         value = ""
     return value if isinstance(value, str) else ""
+
+
+# Whether a call runs for a session's turn in a gateway is read through the same public API (`intent.in_gateway`).
+_intent.read_session_surface = lambda: session_surface()
 
 
 def owner_command(

@@ -6,6 +6,13 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- A review in an interactive `hermes chat` terminal is asked there again. On Hermes 0.23, `hermes chat` runs each turn
+  in a gateway process with no terminal of its own, so the plugin took every terminal turn for an unattended run and
+  held a call it should have asked about. For a terminal turn it now asks Hermes whether the turn is an interactive
+  local one, submitted by a viewer who is attached and can answer approvals; a `hermes chat -q` or `-z` run, a
+  delegated sub-agent and a turn nobody attached to the gateway can answer are still held. The TUI, desktop app and
+  chat platforms are unchanged. Inside a gateway, the gateway's own standard input no longer decides whether any
+  session is attended, and the setup report reads the terminal the same way.
 - Setup mode: a new install's first hour starts at its first successful scan in enforce mode. While it is on, a call
   on your own message that Sentrook would ask about is allowed and logged instead (`snooze_scope: "setup"` in the
   traffic log, "allowed (setup mode)" in `/sentrook history` and the dashboard), so the setup conversation is not

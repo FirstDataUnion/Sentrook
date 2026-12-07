@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Callable
 from typing import Any
 
 # Every platform value Hermes uses is in ATTENDED_PLATFORMS, NOT_ATTENDED_PLATFORMS or LOCAL_PLATFORMS. The Hermes
@@ -257,6 +258,70 @@ def _approval_bypass(env: dict[str, str]) -> bool:
     return single_query(env) and single_query_approves(cfg)
 
 
+#: The local terminal: the classic `hermes chat` (`cli`), and `local`, the platform Hermes's gateway gives every local
+#: session's context (what a call that names no platform of its own, such as a background save, reads).
+TERMINAL_PLATFORMS = frozenset({"cli", "local"})
+
+
+def _no_session_surface() -> str:
+    return ""
+
+
+#: The calling session's client or platform as Hermes reports it through its public plugin API
+#: (`ctx.session_surface()`, read by the plugin's `session_surface`, which sets this at import): "" outside a session.
+read_session_surface: Callable[[], str] = _no_session_surface
+
+
+def in_gateway() -> bool:
+    """The call runs for a session's turn in a Hermes gateway, which runs every surface's turns (the terminal's
+    included: `hermes chat` only shows the turn, and starts a gateway of its own when none runs): Hermes reports the
+    calling session's surface. The process's stdin there is the gateway's (nothing, under a service manager), never the
+    owner's terminal. False outside a session or where the surface cannot be read."""
+    try:
+        return bool(read_session_surface())
+    except Exception:  # noqa: BLE001 - unreadable reads as no session
+        return False
+
+
+def terminal_viewer_attends() -> bool:
+    """In a gateway, a terminal turn has someone there to answer, as Hermes's own approval gate decides it: an
+    interactive local session (not a one-shot `chat -q` or `-z` run, a kanban card or a cron run), a turn its viewer
+    submitted (not an injected message, a notice or a loop tick), and a viewer that can answer approvals attached now;
+    never a finite turn, and never a delegated sub-agent (it inherits the parent turn's context, but Hermes does not
+    show its prompts in the terminal). False when Hermes's approval context cannot be read: the review is then held
+    for the owner."""
+    try:
+        from agent.delegation_context import is_delegated_child_process_context
+
+        try:
+            from tools.approval_context import (
+                is_local_interactive_session,
+                is_viewer_turn_with_approver,
+            )
+        except ImportError:  # newer Hermes keeps it in the `approval` package
+            from approval.context import is_local_interactive_session, is_viewer_turn_with_approver
+        if single_query({}) or unattended_turn():
+            return False
+        return (
+            is_local_interactive_session() is True
+            and is_viewer_turn_with_approver() is True
+            and is_delegated_child_process_context() is False
+        )
+    except Exception:  # noqa: BLE001 - another Hermes: nobody known to be there
+        return False
+
+
+def terminal_attends() -> bool:
+    """The local terminal has someone there to answer a review: in a gateway, Hermes's own view of the turn
+    (`terminal_viewer_attends`); elsewhere, a terminal on stdin."""
+    if in_gateway():
+        return terminal_viewer_attends()
+    try:
+        return sys.stdin.isatty()
+    except Exception:  # noqa: BLE001 - no terminal
+        return False
+
+
 def is_unattended(
     platform: str,
     env: dict[str, str],
@@ -266,7 +331,9 @@ def is_unattended(
 ) -> bool:
     """Contexts where a review cannot reach a human (or would be auto-approved): reviews become blocks.
     `attended_platforms` adds surfaces this deployment knows have a human answering approvals (for
-    example an API-server front end that shows Hermes's approval prompts)."""
+    example an API-server front end that shows Hermes's approval prompts). The local terminal is attended when
+    someone is there to answer (`terminal_attends`). In a gateway any other surface is not: a terminal on the
+    gateway's own stdin (one started in the foreground) answers no session's approvals."""
     if env.get("HERMES_CRON_SESSION", "").strip().lower() in ("1", "true", "yes"):
         return True
     if _approval_bypass(env):
@@ -279,6 +346,10 @@ def is_unattended(
         or platform in attended_platforms
     ):
         return False
+    if platform in TERMINAL_PLATFORMS:
+        return not terminal_attends()
+    if in_gateway():
+        return True
     try:
         return not sys.stdin.isatty()
     except Exception:  # noqa: BLE001
@@ -293,9 +364,10 @@ def owner_attends(
     attended_platforms: frozenset[str] | set[str] = frozenset(),
 ) -> bool:
     """The session is one the owner attends, from a positive list only: a chat platform, the TUI or the desktop app,
-    the local terminal (with a terminal), or a platform in `attended_platforms`, and not a run `is_unattended` names. Any other platform (the
-    curator, webhooks, the API server, an empty or unknown one) is not, whatever stdin is: the curator runs inside
-    the terminal's process, and a gateway may run in a foreground terminal. Used for Hermes's background saves, whose
+    the local terminal with someone there to answer (`terminal_attends`), or a platform in `attended_platforms`, and
+    not a run `is_unattended` names. Any other platform (the curator, webhooks, the API server, an empty or unknown
+    one) is not, whatever stdin is: the curator runs inside the terminal's process, and a gateway may run in a
+    foreground terminal. Used for Hermes's background saves, whose
     snooze must never reach an unattended run; ordinary calls keep `is_unattended`."""
     if is_unattended(platform, env, subagent=subagent, attended_platforms=attended_platforms):
         return False

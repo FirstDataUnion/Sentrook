@@ -660,8 +660,8 @@ commands that change a setting stay yours to type.
 
 Reviews use Hermes's approval prompt, which needs a person on the other end. Chat platforms (every one Hermes's
 gateway ships except Raft, whose adapter sends nothing into the chat), the Hermes TUI, the Hermes desktop app (also when
-it connects to a gateway on another machine), an editor connected over ACP and the local terminal count as attended. Elsewhere, including the API
-server, cron, webhooks and A2A peers, a review holds the call instead
+it connects to a gateway on another machine), an editor connected over ACP and an interactive `hermes chat` in the local terminal count as
+attended. Elsewhere, including `hermes chat -q` and `-z` runs, the API server, cron, webhooks and A2A peers, a review holds the call instead
 (see [Held calls](#held-calls-on-unattended-runs)).
 
 ### Group chats and server channels

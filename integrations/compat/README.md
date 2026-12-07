@@ -63,6 +63,10 @@ versions). Inside the image, as the `hermes` user, it runs:
    bump to a Hermes that adds a platform fails here until someone decides whether a human answers approvals there.
 8. `hermes send --help` must list `platform:chat_id:thread_id` targets: `/sentrook notify here` stores the chat it
    was sent in and sends notices there that way.
+9. the owner at an interactive terminal: with setup mode ended, `attended_turn.py` drives `hermes chat` in a
+   pseudo-terminal and asks for one call the mock scanner puts in the review band. Sentrook's approval card must show
+   in the terminal and the approved call must run; the same call from `hermes chat -q` must be held. On Hermes 0.23
+   `hermes chat` runs the turn in a gateway process with no terminal, so this is where a wrong attended check shows.
 
 Results land in the output directory (`steps.tsv`, `validate.json`, a log per step, and the mock's request log).
 
