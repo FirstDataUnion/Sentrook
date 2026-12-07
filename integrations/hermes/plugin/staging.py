@@ -290,9 +290,12 @@ GATE_FUNCTIONS = ("_background_delete_gate", "_memory_tool", "memory_tool", "des
 #: checking the gate still stages every destructive change of an unattended review; the host compatibility check
 #: fails until it does.
 VERIFIED_GATES = {
-    # Hermes 0.23.0 and 0.23.2 (the tested floor and latest), and main as of 2026-11-05: the four functions are the
-    # same text in all three. 0.22.4 differs.
-    "821d3b9ff07b7bbf021d9310b7b23c8f1165b14992a7f83b46225b3cb2b70b34": "Hermes 0.23.0 to 0.23.2",
+    # Hermes 0.23.0 to 0.23.5: the four functions are the same text in all of them. 0.22.4 differs.
+    "821d3b9ff07b7bbf021d9310b7b23c8f1165b14992a7f83b46225b3cb2b70b34": "Hermes 0.23.0 to 0.23.5",
+    # Hermes 0.23.6, and main as of 2026-12-06: Hermes moved `tools.write_approval` to `approval.write_approval`
+    # (the old name is a shim that hands back the new module), and `_background_delete_gate` imports it from there.
+    # That import is the only change to the four functions, and the moved module's code is unchanged.
+    "fc34244e065178573b2b5c1160cf9db436b6267d5f6b964271537841250e94c0": "Hermes 0.23.6",
 }
 #: Set once a change left to Hermes's gate was saved, or may have been, without the owner: from then on this process
 #: holds such changes, whatever the build.
