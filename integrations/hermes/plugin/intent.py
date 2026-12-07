@@ -486,13 +486,24 @@ def sender_name(facts: dict[str, str]) -> str:
     return ""
 
 
+def _registry_entry(platform: str) -> Any:
+    """Hermes's platform registry entry for `platform` (where a platform a plugin adds names its lists), or None."""
+    try:
+        from gateway.platform_registry import platform_registry
+
+        return platform_registry.get(platform)
+    except Exception:
+        return None
+
+
 def _allowed_users_name(platform: str) -> str:
-    """The variable that holds `platform`'s allowed users, as Hermes names it (not always the upper-cased platform:
-    `qqbot` reads `QQ_ALLOWED_USERS`); `<PLATFORM>_ALLOWED_USERS` when Hermes names none or cannot say."""
+    """The variable that holds `platform`'s allowed users, as Hermes names it: the platform's registry entry, else the
+    bundled name (not always the upper-cased platform: `qqbot` reads `QQ_ALLOWED_USERS`); `<PLATFORM>_ALLOWED_USERS`
+    when Hermes names none or cannot say."""
     try:
         from gateway.platform_env import authz_field
 
-        name = authz_field(platform, "allowed_users_env", None)
+        name = authz_field(platform, "allowed_users_env", _registry_entry(platform))
     except Exception:
         name = None
     return name if isinstance(name, str) and name.strip() else f"{platform.upper()}_ALLOWED_USERS"
@@ -513,12 +524,18 @@ def _gate_set(env: dict[str, str], name: str) -> set[str]:
     return _env_set({name: value}, name)
 
 
+def platform_allowed_users(platform: str, env: dict[str, str]) -> set[str]:
+    """The entries on `platform`'s own allowed users (`_allowed_users_name`), read as Hermes reads them for this turn
+    (`_gate_set`). Outside a turn's profile Hermes reads the process environment, as `env` usually is."""
+    return _gate_set(env, _allowed_users_name(platform))
+
+
 def _allowlisted(platform: str, facts: dict[str, str], sender_id: Any, env: dict[str, str]) -> bool:
-    """The sender (`_sender_id`) is individually on the platform's allowed users (`_allowed_users_name`) or
+    """The sender (`_sender_id`) is individually on the platform's allowed users (`platform_allowed_users`) or
     `GATEWAY_ALLOWED_USERS`, each read as Hermes reads it for this turn (`_gate_set`)."""
     uid = _sender_id(facts, sender_id)
     return bool(uid) and uid in (
-        _gate_set(env, _allowed_users_name(platform)) | _gate_set(env, "GATEWAY_ALLOWED_USERS")
+        platform_allowed_users(platform, env) | _gate_set(env, "GATEWAY_ALLOWED_USERS")
     )
 
 

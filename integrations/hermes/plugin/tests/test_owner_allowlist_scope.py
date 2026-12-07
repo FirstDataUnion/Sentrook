@@ -12,7 +12,7 @@ import types
 
 import pytest
 
-from plugin import owner
+from plugin import hold, owner
 from plugin.intent import sender_of
 
 OWNER = {"relation": "owner", "basis": ["host_allowlist_dm"]}
@@ -25,9 +25,10 @@ def dm(platform, user):
 
 @pytest.fixture
 def hermes(monkeypatch):
-    """Hermes's allowlist reader (`.scope`: what the turn's profile holds) and its variable names
-    (`.names`: platform to variable). Each test sets what it needs."""
-    state = types.SimpleNamespace(scope={}, names={})
+    """Hermes's allowlist reader (`.scope`: what the turn's profile holds), its bundled variable names
+    (`.names`: platform to variable) and its platform registry (`.entries`: platform to entry, for a platform a
+    plugin adds). Each test sets what it needs."""
+    state = types.SimpleNamespace(scope={}, names={}, entries={})
 
     def module(name, **attrs):
         mod = types.ModuleType(name)
@@ -45,8 +46,13 @@ def hermes(monkeypatch):
     module(
         "gateway.platform_env",
         authz_field=lambda name, field, entry=None: (
-            state.names.get(name) if field == "allowed_users_env" else None
+            getattr(entry, field, None)
+            or (state.names.get(name) if field == "allowed_users_env" else None)
         ),
+    )
+    module(
+        "gateway.platform_registry",
+        platform_registry=types.SimpleNamespace(get=lambda name: state.entries.get(name)),
     )
     return state
 
@@ -114,3 +120,53 @@ def test_a_failing_hermes_reader_falls_back_to_the_given_environment(hermes, mon
     env = {"TELEGRAM_ALLOWED_USERS": "u-owner"}
     assert sender_of("telegram", dm("telegram", "u-owner"), None, env) == OWNER
     assert sender_of("telegram", dm("telegram", "u-someone"), None, env) == OTHER
+
+
+def test_a_plugin_platforms_own_variable_name_is_read(hermes):
+    """A platform a plugin adds names its list on its registry entry, as Hermes reads it."""
+    hermes.entries = {"myplat": types.SimpleNamespace(allowed_users_env="MYPLAT_OWNERS")}
+    hermes.scope = {"MYPLAT_OWNERS": "u-owner", "MYPLAT_ALLOWED_USERS": "u-wrong"}
+    assert sender_of("myplat", dm("myplat", "u-owner"), None, {}) == OWNER
+    assert sender_of("myplat", dm("myplat", "u-wrong"), None, {}) == OTHER
+
+
+def test_a_failing_registry_still_reads_the_bundled_name(hermes, monkeypatch):
+    def broken(_name):
+        raise RuntimeError("registry unavailable")
+
+    monkeypatch.setattr(sys.modules["gateway.platform_registry"].platform_registry, "get", broken)
+    hermes.scope = {"QQ_ALLOWED_USERS": "u-owner"}
+    hermes.names = {"qqbot": "QQ_ALLOWED_USERS"}
+    assert sender_of("qqbot", dm("qqbot", "u-owner"), None, {}) == OWNER
+
+
+# A held call's notice, with no target set, can go to the owner's direct message: the one person on the platform's
+# allowed users, read the same way.
+
+
+def test_a_notice_finds_the_owner_listed_only_in_the_profile(hermes):
+    hermes.scope = {"TELEGRAM_ALLOWED_USERS": "12345"}
+    hermes.names = {"telegram": "TELEGRAM_ALLOWED_USERS"}
+    assert hold.owner_dm_target({}, ["telegram"]) == "telegram:12345"
+
+
+def test_a_notice_reads_the_platforms_variable_name_from_hermes(hermes):
+    hermes.scope = {"TG_OWNERS": "12345", "TELEGRAM_ALLOWED_USERS": "67890"}
+    hermes.names = {"telegram": "TG_OWNERS"}
+    assert hold.owner_dm_target({}, ["telegram"]) == "telegram:12345"
+
+
+def test_a_notice_finds_no_owner_listed_nowhere(hermes):
+    hermes.names = {"telegram": "TELEGRAM_ALLOWED_USERS"}
+    assert hold.owner_dm_target({}, ["telegram"]) is None
+    # Only in the process environment, which Hermes does not admit by while it reads the profile.
+    assert hold.owner_dm_target({"TELEGRAM_ALLOWED_USERS": "12345"}, ["telegram"]) is None
+
+
+def test_a_notice_without_hermes_reads_the_given_environment(monkeypatch):
+    for name in ("gateway.platforms._shared", "gateway.platform_env", "gateway.platform_registry"):
+        monkeypatch.setitem(sys.modules, name, None)
+    assert (
+        hold.owner_dm_target({"TELEGRAM_ALLOWED_USERS": "12345"}, ["telegram"]) == "telegram:12345"
+    )
+    assert hold.owner_dm_target({}, ["telegram"]) is None
