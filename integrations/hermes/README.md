@@ -661,7 +661,8 @@ commands that change a setting stay yours to type.
 Reviews use Hermes's approval prompt, which needs a person on the other end. Chat platforms (every one Hermes's
 gateway ships except Raft, whose adapter sends nothing into the chat), the Hermes TUI, the Hermes desktop app (also when
 it connects to a gateway on another machine), an editor connected over ACP and an interactive `hermes chat` in the local terminal count as
-attended. Elsewhere, including `hermes chat -q` and `-z` runs, the API server, cron, webhooks and A2A peers, a review holds the call instead
+attended, unless Hermes says nobody there can answer: the window was closed during your own turn, or a turn Hermes
+starts in the session itself (a subagent's result, a notice) has nothing to show its prompt on. Elsewhere, including `hermes chat -q` and `-z` runs, the API server, cron, webhooks and A2A peers, a review holds the call instead
 (see [Held calls](#held-calls-on-unattended-runs)).
 
 ### Group chats and server channels
@@ -727,15 +728,16 @@ For the setup report's list of group chats, each scan in a group chat is logged 
 fingerprint of who wrote (never their id or name). A check you send with `/sentrook report <id>` is built from that
 record and stripped on your machine first; the send screen shows exactly what goes.
 
-A subagent you start from your own direct message on a chat platform, the TUI or the desktop app is attended too:
-Hermes shows its approval prompt in that chat (on a chat platform also after your turn has ended, while the
-subagent still runs), and you answer it there as you would any other. So is a subagent started in a turn Hermes
+A subagent you start from your own direct message on a chat platform, the TUI, the desktop app, an editor over ACP or
+an interactive `hermes chat` is attended too: Hermes shows its approval prompt in that chat while your turn runs, and
+you answer it there as you would any other. After your turn has ended, while the subagent still runs, only a chat
+platform on a Hermes that can still deliver it shows the prompt; anywhere else the subagent's review is held for you
+straight away, bound to the chat that started it, rather than denied by Hermes with nobody asked. So is a subagent started in a turn Hermes
 starts in that chat itself, for example when a background process you started there finishes, as long as your own
 last message there was one whose subagents ask. A prompt nobody answers in time, one Hermes cannot show or withdraws,
 or one the subagent's own thread answers because no chat could show it, holds the call instead, bound to the chat
-that started the subagent. In the local terminal and over ACP Hermes answers a subagent's prompts itself, so there a
-subagent's reviews are held, and so they are everywhere while `delegation.subagent_auto_approve` is on (Hermes would
-approve them with nobody asked). A subagent of a cron job, a webhook, the API server, a group chat (your own message there included) or
+that started the subagent. A subagent's reviews are held everywhere while `delegation.subagent_auto_approve` is on
+(Hermes would approve them with nobody asked once no chat can show the prompt). A subagent of a cron job, a webhook, the API server, a group chat (your own message there included) or
 someone else's message, and a subagent of such a subagent, is unattended. If a UI in front of the API server shows Hermes's approval
 prompts, add it with `/sentrook attended add api_server --confirm` (see [Attended platforms](#attended-platforms)). Hermes's own background skill and memory saves
 never ask, wherever they run (see [Background skill and memory saves](#background-skill-and-memory-saves)).

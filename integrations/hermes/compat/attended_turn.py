@@ -6,6 +6,10 @@ Waits for the prompt line (declining Hermes's first-run metrics offer if it show
 Sentrook's approval card appears answers it with the first choice (allow once). Ends when the mock model's closing
 text appears, then exits the chat. Prints one line and exits 0 when the card was shown and the turn finished;
 otherwise exits 1 saying which part did not happen. The raw terminal output goes to <transcript>.
+
+With `ATTENDED_NO_CARD=<seconds>` it expects no card instead: it waits for the closing text, keeps the chat open
+that many seconds more (for a sub-agent still running after the turn), and exits 0 when no card was shown in all
+that time, 1 when one was (it is not answered).
 """
 
 from __future__ import annotations
@@ -94,6 +98,14 @@ def main() -> int:
     pump(1)
     mark = len(plain())
     os.write(fd, b"\r")
+    linger = os.environ.get("ATTENDED_NO_CARD")
+    if linger:
+        if not pump(DONE_WAIT, DONE, mark):
+            return finish(1, "the turn did not finish")
+        pump(float(linger))
+        if CARD in plain()[mark:]:
+            return finish(1, "a Sentrook approval card was shown in the terminal")
+        return finish(0, "the turn finished and no card was shown in the terminal")
     if not pump(CARD_WAIT, CARD, mark):
         return finish(1, "no Sentrook approval card was shown in the terminal")
     pump(1)

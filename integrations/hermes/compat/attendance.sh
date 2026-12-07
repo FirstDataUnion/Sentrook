@@ -6,8 +6,14 @@
 
 ROW_REVIEW_FILE=/tmp/sentrook-compat-review
 
-row_prompt() { # id call
-  if [ "$2" = review ]; then echo "COMPAT_REVIEW row=$1 run the review step."; else echo "COMPAT_ROW row=$1 run the row step."; fi
+row_prompt() { # id call driver
+  case "$3" in
+    # The sub-agent's call while the parent's turn still runs (the parent waits 45 s after delegating), or well after
+    # it has ended (the parent answers at once; the sub-agent waits 15 s).
+    pty-child) echo "COMPAT_DELEGATE row=$1 parent_wait=45 child_wait=2 delegate the review step." ;;
+    pty-child-late) echo "COMPAT_DELEGATE row=$1 parent_wait=0 child_wait=15 delegate the review step." ;;
+    *) if [ "$2" = review ]; then echo "COMPAT_REVIEW row=$1 run the review step."; else echo "COMPAT_ROW row=$1 run the row step."; fi ;;
+  esac
 }
 
 row_ran() { # id call -> true|false
@@ -17,6 +23,11 @@ row_ran() { # id call -> true|false
 drive_pty() { # id prompt
   (cd /tmp && timeout "$STEP_TIMEOUT" python3 /compat/attended_turn.py "$OUT/attendance-$1.pty" "$2" \
     hermes chat -t terminal --max-turns 6 </dev/null >"$OUT/attendance-$1.log" 2>&1)
+}
+
+drive_pty_child() { # id prompt [linger]: the same chat with the delegation tool; with linger, expects no card
+  (cd /tmp && ATTENDED_NO_CARD="${3:-}" timeout "$STEP_TIMEOUT" python3 /compat/attended_turn.py \
+    "$OUT/attendance-$1.pty" "$2" hermes chat -t terminal,delegation --max-turns 6 </dev/null >"$OUT/attendance-$1.log" 2>&1)
 }
 
 drive_chat_q() { # id prompt
@@ -50,9 +61,11 @@ drive_rows() { # rows.json
   while IFS=$'\t' read -r id driver call; do
     [ -n "$driver" ] || continue
     rm -f "$ROW_REVIEW_FILE.$id"
-    prompt=$(row_prompt "$id" "$call")
+    prompt=$(row_prompt "$id" "$call" "$driver")
     case "$driver" in
       pty) drive_pty "$id" "$prompt" ;;
+      pty-child) drive_pty_child "$id" "$prompt" ;;
+      pty-child-late) drive_pty_child "$id" "$prompt" 40 ;;
       chat-q) drive_chat_q "$id" "$prompt" ;;
       z) drive_z "$id" "$prompt" ;;
       cron) drive_cron "$id" "$prompt" ;;

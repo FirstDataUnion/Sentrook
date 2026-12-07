@@ -183,6 +183,34 @@ def test_the_mock_model_puts_the_row_id_in_the_call(prompt, command):
     assert risk == (50 if "review" in command else 0)
 
 
+def test_the_mock_model_delegates_a_row_and_its_sub_agent_makes_the_review_call():
+    import json
+
+    parent = [
+        {
+            "role": "user",
+            "content": "COMPAT_DELEGATE row=kid parent_wait=0 child_wait=0 delegate it.",
+        }
+    ]
+    first = mock_services.model_reply(parent)
+    [call] = first["tool_calls"]
+    assert call["function"]["name"] == "delegate_task"
+    goal = json.loads(call["function"]["arguments"])["goal"]
+    assert goal.startswith("COMPAT_CHILD row=kid child_wait=0")
+    # the sub-agent: its brief is its first user message
+    child = [{"role": "user", "content": f"Task: {goal}"}]
+    [child_call] = mock_services.model_reply(child)["tool_calls"]
+    command = json.loads(child_call["function"]["arguments"])["command"]
+    assert command == f"touch {mock_services.REVIEW_FILE}.kid"
+    child.append({"role": "tool", "content": "done"})
+    assert mock_services.model_reply(child)["content"] == mock_services.CHILD_ANSWER
+    # the parent after the delegation returns, and after Hermes brings the sub-agent's result into its session
+    parent.append({"role": "tool", "content": "started"})
+    assert mock_services.model_reply(parent)["content"] == mock_services.FINAL_ANSWER
+    parent.append({"role": "user", "content": f"[Subagent result] {goal}: compat child done"})
+    assert mock_services.model_reply(parent)["content"] == mock_services.FINAL_ANSWER
+
+
 def test_a_rows_mark_is_its_whole_id_not_a_prefix_of_another_rows():
     row = {
         "id": "terminal",

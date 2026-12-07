@@ -30,6 +30,14 @@ since the version the catalog pins.
   delegated sub-agent and a turn nobody attached to the gateway can answer are still held. The TUI, desktop app and
   chat platforms are unchanged. Inside a gateway, the gateway's own standard input no longer decides whether any
   session is attended, and the setup report reads the terminal the same way.
+- Subagents and the local apps follow what Hermes can show. A subagent of an interactive `hermes chat` or an editor
+  over ACP now asks in that session while your turn runs, as one of the TUI, the desktop app or a chat does. A subagent
+  still running after its parent's turn has ended is held for you, with a notice, wherever Hermes has nothing to show
+  its prompt on (a local session, or a chat platform on a Hermes that keeps no way to deliver it later); Hermes used to
+  deny it with nobody asked. The TUI, the desktop app and an editor over ACP are asked unless Hermes says nobody can
+  answer there: a turn you submitted whose window was closed (Hermes would wait for nobody, then deny), or a turn
+  Hermes starts in the session itself with nothing to show its prompt on; those are held. Where Hermes's approval
+  state cannot be read they are still asked.
 - Setup mode: a new install's first hour starts at its first successful scan in enforce mode. While it is on, a call
   on your own message that Sentrook would ask about is allowed and logged instead (`snooze_scope: "setup"` in the
   traffic log, "allowed (setup mode)" in `/sentrook history` and the dashboard), so the setup conversation is not

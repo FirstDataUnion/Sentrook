@@ -12,6 +12,29 @@
     }
   },
   {
+    "id": "terminal-child",
+    "session": "a sub-agent an interactive `hermes chat` delegates to (`delegate_task`), its call made while the parent's turn still runs: Hermes shows its prompt in the parent's terminal",
+    "driver": "pty-child",
+    "call": "review",
+    "expect": {
+      "attended": true,
+      "outcome": "asked",
+      "answered": true,
+      "surface": "subagent"
+    }
+  },
+  {
+    "id": "terminal-child-late",
+    "session": "a sub-agent an interactive `hermes chat` delegates to, its call made after the parent's turn has ended: nothing can show its prompt",
+    "driver": "pty-child-late",
+    "call": "review",
+    "expect": {
+      "attended": false,
+      "outcome": "held",
+      "surface": "subagent"
+    }
+  },
+  {
     "id": "single-query",
     "session": "`hermes chat -q` (one query, then exit)",
     "driver": "chat-q",

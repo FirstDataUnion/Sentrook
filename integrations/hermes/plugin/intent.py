@@ -96,8 +96,9 @@ UNATTENDED_PLATFORMS = frozenset({"cron", "subagent"})
 LOCAL_PLATFORMS = frozenset({"cli", "tui", "local", "desktop", "acp"})
 # Local front ends with their own approval card: the TUI talks to Hermes over a pipe, the desktop app talks to a
 # gateway that may run as a service with no terminal (on this machine or a remote one), and an editor (ACP) talks to
-# Hermes over stdio and shows its permission prompt. None has a terminal on stdin, so they are attended by platform, not
-# by the terminal test the plain CLI keeps.
+# Hermes over stdio and shows its permission prompt. None has a terminal on stdin, so they are attended by platform
+# unless Hermes's own approval state says nobody can answer (`app_attends`), not by the terminal test the plain CLI
+# keeps outside a gateway.
 APP_PLATFORMS = frozenset({"tui", "desktop", "acp"})
 NON_CHAT_PLATFORMS = frozenset({"cron", "subagent", "api_server", "webhook", ""})
 TRIGGER_BY_PLATFORM = {
@@ -302,11 +303,11 @@ def in_gateway() -> bool:
         return False
 
 
-def approval_notifier_registered() -> bool:
+def approval_notifier_state() -> bool | None:
     """Hermes has an approval notifier registered for the session this call runs in: its prompt can be shown to a
     viewer of the session now. Hermes registers one for each turn of a session and drops it when the turn ends, so a
     side task or a delegated sub-agent still running after its parent's turn has none (Hermes then denies the prompt
-    with nobody asked). False when it cannot be read."""
+    with nobody asked). None when it cannot be read."""
     try:
         try:
             from tools.approval import _gateway_notify_cb
@@ -316,19 +317,24 @@ def approval_notifier_registered() -> bool:
             from approval.gate import _gateway_notify_cb
         return _gateway_notify_cb(get_current_session_key()) is not None
     except Exception:  # noqa: BLE001 - another Hermes
-        return False
+        return None
 
 
-def terminal_viewer_attends() -> bool:
-    """In a gateway, a terminal turn has someone there to answer, read from Hermes's own approval state. Never a
-    finite turn (a one-shot `chat -q` or `-z` run), a session that is not local and interactive (a kanban card, a cron
-    run) or a delegated sub-agent (it inherits the parent turn's context; `asks_for_children` decides for it). Then:
+def approval_notifier_registered() -> bool:
+    """`approval_notifier_state`, with a notifier that cannot be read counted as none."""
+    return approval_notifier_state() is True
+
+
+def viewer_attends() -> bool | None:
+    """In a gateway, whether a local session's turn (the terminal, the TUI, the desktop app or an editor) has someone
+    there to answer, read from Hermes's own approval state; None when that state cannot be read. Never a finite turn
+    (a one-shot `chat -q` or `-z` run), a session that is not local and interactive (a kanban card, a cron run) or a
+    delegated sub-agent (it inherits the parent turn's context; `child_asks_in_parent_chat` decides for it). Then:
     - a turn the viewer submitted: attended while a viewer that can answer approvals is attached; with none attached
       now (the window closed mid-turn) nobody can answer, and the review is held;
     - a turn Hermes started in the session itself (a sub-agent's result, a notice, a /loop tick, a heartbeat):
       Hermes shows its prompt to whoever is attached but cannot say whether anyone is, so it is attended while the
-      session has an approval notifier (`approval_notifier_registered`): asked rather than held when unsure.
-    False when Hermes's approval context cannot be read: the review is then held for the owner."""
+      session has an approval notifier (`approval_notifier_registered`): asked rather than held when unsure."""
     try:
         from agent.delegation_context import is_delegated_child_process_context
         from gateway.session_ingress import viewer_turn
@@ -351,9 +357,25 @@ def terminal_viewer_attends() -> bool:
             return True
         if viewer_turn.get() is not None:
             return False  # the viewer's own turn, with nobody attached now who can answer
-        return approval_notifier_registered()
-    except Exception:  # noqa: BLE001 - another Hermes: nobody known to be there
-        return False
+        return approval_notifier_state()
+    except Exception:  # noqa: BLE001 - another Hermes: unknown
+        return None
+
+
+def terminal_viewer_attends() -> bool:
+    """In a gateway, a terminal turn has someone there to answer (`viewer_attends`). When Hermes's approval state
+    cannot be read nobody is known to be there: the review is held for the owner."""
+    return viewer_attends() is True
+
+
+def app_attends() -> bool:
+    """The TUI, the desktop app or an editor (ACP) has someone there to answer a review. Each shows Hermes's approval
+    card, so it is attended unless Hermes's own approval state (`viewer_attends`) says nobody can answer: the viewer's
+    own turn with no viewer attached that can answer, a one-shot run, or a delegated sub-agent. Outside a gateway, or
+    where that state cannot be read, it is attended."""
+    if not in_gateway():
+        return True
+    return viewer_attends() is not False
 
 
 def terminal_attends() -> bool:
@@ -367,6 +389,15 @@ def terminal_attends() -> bool:
         return False
 
 
+def _never_attended(env: dict[str, str]) -> bool:
+    """A cron session, or approvals Hermes approves by itself (`_approval_bypass`): no review is asked anywhere."""
+    return env.get("HERMES_CRON_SESSION", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    ) or _approval_bypass(env)
+
+
 def is_unattended(
     platform: str,
     env: dict[str, str],
@@ -377,19 +408,16 @@ def is_unattended(
     """Contexts where a review cannot reach a human (or would be auto-approved): reviews become blocks.
     `attended_platforms` adds surfaces this deployment knows have a human answering approvals (for
     example an API-server front end that shows Hermes's approval prompts). The local terminal is attended when
-    someone is there to answer (`terminal_attends`). In a gateway any other surface is not: a terminal on the
+    someone is there to answer (`terminal_attends`), and the TUI, desktop app and editors unless Hermes says nobody
+    can answer there (`app_attends`). In a gateway any other surface is not: a terminal on the
     gateway's own stdin (one started in the foreground) answers no session's approvals."""
-    if env.get("HERMES_CRON_SESSION", "").strip().lower() in ("1", "true", "yes"):
-        return True
-    if _approval_bypass(env):
+    if _never_attended(env):
         return True
     if subagent or platform in UNATTENDED_PLATFORMS:
         return True
-    if (
-        platform in ATTENDED_PLATFORMS
-        or platform in APP_PLATFORMS
-        or platform in attended_platforms
-    ):
+    if platform in APP_PLATFORMS:
+        return not app_attends()
+    if platform in ATTENDED_PLATFORMS or platform in attended_platforms:
         return False
     if platform in TERMINAL_PLATFORMS:
         return not terminal_attends()
@@ -424,11 +452,40 @@ def owner_attends(
 
 
 #: Where Hermes shows a delegated child's approval prompt in its parent's chat. A child runs on a worker thread that
-#: keeps the parent's session context, so on the gateway (the chat platforms, and the TUI and desktop app through their
-#: own gateway) the child's prompt joins the parent chat's approval queue and is answered there. The classic terminal
-#: and ACP answer a child's prompt on the worker thread with nobody asked: deny, or approve with
+#: keeps the parent's session context, so on the gateway the child's prompt joins the parent session's approval queue
+#: and is answered there, while the session has an approval notifier (`child_asks_in_parent_chat`). Every Hermes
+#: surface runs in a gateway, the local ones (the terminal, the TUI, the desktop app and editors) included; a classic
+#: terminal outside one answers a child's prompt on the worker thread with nobody asked: deny, or approve with
 #: `delegation.subagent_auto_approve`.
 CHILD_PROMPT_PLATFORMS = ATTENDED_PLATFORMS | frozenset({"tui", "desktop"})
+
+
+def shows_child_prompts(platform: str) -> bool:
+    """Hermes shows a delegated child's prompt in this platform's chat: a chat platform, the TUI or the desktop app,
+    and in a gateway any local session (`CHILD_PROMPT_PLATFORMS`)."""
+    return platform in CHILD_PROMPT_PLATFORMS or (platform in LOCAL_PLATFORMS and in_gateway())
+
+
+def child_asks_in_parent_chat(
+    parent_platform: str,
+    env: dict[str, str],
+    *,
+    attended_platforms: frozenset[str] | set[str] = frozenset(),
+) -> bool:
+    """A delegated sub-agent asks its review in its parent's chat, which recorded that its sub-agents ask there
+    (`asks_for_children`), when Hermes can show the prompt now. In a gateway that is while the parent session has an
+    approval notifier (`approval_notifier_registered`): Hermes keeps one for each turn of a session, and on a chat
+    platform that can take a sub-agent's prompt later, for as long as it can deliver one. A sub-agent still running
+    after a local session's turn ended, or after a chat's on a Hermes that keeps none, has nobody to ask: Hermes would
+    deny its prompt with nobody asked, so the review is held. For a local parent the parent's own turn was attended;
+    the sub-agent's context reads as a delegated child, which the viewer check never counts, so only the notifier and
+    what holds every review (a cron session, approvals Hermes approves by itself, a one-shot run) decide."""
+    if in_gateway():
+        if not approval_notifier_registered():
+            return False
+        if parent_platform in LOCAL_PLATFORMS:
+            return not (_never_attended(env) or single_query({}) or unattended_turn())
+    return not is_unattended(parent_platform, env, attended_platforms=attended_platforms)
 
 
 def children_auto_approved(cfg: dict[str, Any], env: dict[str, str] | None = None) -> bool:
@@ -456,11 +513,11 @@ def asks_for_children(
     """A sub-agent this session delegates to asks its reviews here, in this chat: the owner attends it
     (`owner_attends`), the turn is the owner's own (sender `owner`) outside a group chat (anyone admitted to a group
     may answer a prompt there, and the owner may not be watching a sub-agent's), and Hermes shows a child's prompt on
-    this platform (`CHILD_PROMPT_PLATFORMS`). Anywhere else the sub-agent's reviews are held for the owner."""
+    this platform (`shows_child_prompts`). Anywhere else the sub-agent's reviews are held for the owner."""
     return (
         sender_relation == "owner"
         and "group_chat" not in (sender_basis if isinstance(sender_basis, list | tuple) else ())
-        and platform in CHILD_PROMPT_PLATFORMS
+        and shows_child_prompts(platform)
         and owner_attends(platform, env, attended_platforms=attended_platforms)
     )
 
