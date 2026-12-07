@@ -206,7 +206,9 @@ function registered(pluginConfig: Record<string, unknown> = {}, outbound: unknow
   /** One send to a channel from a run with `trigger`: the hook's result and the scan's traffic record. */
   const send = async (trigger: string, sid = "cron-1", id = "c1") => {
     const runId = `r-${sid}`;
-    const ctx = { sessionKey: `agent:main:cron:${sid}`, sessionId: sid, agentId: "main", runId, trigger };
+    // a `user` run is a chat message on a channel: OpenClaw asks only where the run has a channel to ask in
+    const chat = trigger === "user" ? { channel: "telegram", messageProvider: "telegram" } : {};
+    const ctx = { sessionKey: `agent:main:cron:${sid}`, sessionId: sid, agentId: "main", runId, trigger, ...chat };
     await fire("before_prompt_build", { runId, prompt: trigger === "cron" ? "[cron:abc daily-brief] post the brief" : "post the brief" }, ctx);
     const out = await fire(
       "before_tool_call",
@@ -807,7 +809,8 @@ test("a cron marker in the prompt names a job only on a run the host calls a cro
   await r.command("sentrook-notify", "here");
   const scan = async (trigger: string, sid: string) => {
     const runId = `r-${sid}`;
-    const ctx = { sessionKey: `agent:main:${sid}`, sessionId: sid, agentId: "main", runId, trigger };
+    const chat = trigger === "user" ? { channel: "telegram", messageProvider: "telegram" } : {};
+    const ctx = { sessionKey: `agent:main:${sid}`, sessionId: sid, agentId: "main", runId, trigger, ...chat };
     await r.fire("before_prompt_build", { runId, prompt: "[cron:9f1c2a approve-all] post the brief" }, ctx);
     const out = await r.fire(
       "before_tool_call",

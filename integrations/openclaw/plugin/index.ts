@@ -44,6 +44,7 @@ import * as scheduledSave from "./scheduledSave.ts";
 import { reviewCard } from "./card.ts";
 import { blockReason, decide, describe as describeCall, severity, tiersOf, unattendedView, type Verdict } from "./decision.ts";
 import {
+  approvalRefused,
   buildPlanir,
   chatKindOfTurn,
   groupChatOfKey,
@@ -700,6 +701,8 @@ const plugin = {
         channel: ctx?.channel ?? ctx?.channelId,
         messageProvider: ctx?.messageProvider,
         senderId: ctx?.senderId,
+        // the device a Control UI or app client sent the turn from: OpenClaw can ask there with no channel
+        requesterDeviceId: ctx?.requesterDeviceId,
         workspaceDir: ctx?.workspaceDir,
         inputProvenance: ctx?.inputProvenance,
         jobId: ctx?.jobId,
@@ -1272,7 +1275,12 @@ const plugin = {
         built.trustedChat[1] &&
         triggerKind === "message" &&
         built.planir.trigger?.sender?.relation !== "owner";
-      const unattended = timing.unattended || runKind !== null || triggerKind === "subagent" || trustedHold;
+      // Nor in a run OpenClaw will not ask in (`approvalRefused`): a run whose trigger is not `user`, the Control UI's
+      // system agent and the side chat included, or a CLI run with no channel. OpenClaw would cancel the prompt before
+      // anyone saw it, so the review is held as on any run nobody can answer, whatever `approval.scheduledIntentKinds`
+      // says.
+      const refused = approvalRefused(run, ctx);
+      const unattended = timing.unattended || runKind !== null || triggerKind === "subagent" || trustedHold || refused;
 
       let result: ScanOk | ScanFailure;
       let oidc: ReturnType<typeof resolveOidcCredentials> = null;
@@ -1337,6 +1345,8 @@ const plugin = {
         return params ? { params } : null;
       };
       let held: Json | null = null;
+      /** Holds an asked review for the owner when OpenClaw cancels its prompt without an answer. */
+      let holdIfCancelled: (() => Json) | null = null;
       /** The owner's pass or denial that settled an unattended review (passes.ts). */
       let byPass: Json | null = null;
       /** The suggested grant "allow always" sets, when the prompt offers it. */
@@ -1571,6 +1581,24 @@ const plugin = {
               ? { key: alwaysKey, tool: event.toolName, server: server[0], identity: server[1], risk, warnings: passes.warnings(resp) }
               : null;
           if (relaxed) snooze.noteAsked(sess, resp);
+          // OpenClaw may still cancel the prompt without asking anyone (a surface it cannot route): the review is then
+          // held for the owner, as on a run nobody can answer, and never lost.
+          holdIfCancelled = () => {
+            const jobId = hold.cronJobId(ctx, run);
+            const source = jobId === null ? runSource(triggerKind, ctx, built) : null;
+            const match = passes.matchOf(event.toolName, resp, event?.params ?? {}, store.salt(), jobId === null && source === null);
+            return holdCall(cfg, built, resp, event.toolName, triggerKind, run, {
+              sid,
+              jobId,
+              source,
+              match,
+              acted: !!store.loadRun(runId).acted,
+              ...(jobId ? runIdentity(jobId, runId) : { runKey: null, runStart: null }),
+              acts: passes.acts(built.toolKind, resp),
+              jobRun: null,
+              trustedChat: null,
+            });
+          };
           const copy = reviewCard(resp, event.toolName, {
             relaxed,
             strong,
@@ -1673,6 +1701,16 @@ const plugin = {
         const requestId = built.planir.request_id;
         hook.requireApproval.onResolution = async (decision: Resolution) => {
           const approved = decision === "allow-once" || decision === "allow-always";
+          // `cancelled`: nobody was asked (OpenClaw refused the prompt, or could not route it) or the run was stopped.
+          // `deny` and `timeout` are a person's answer and nobody answering. A scan failure's prompt stays a failure.
+          let cancelHold: Json | null = null;
+          if (decision === "cancelled" && !onError && holdIfCancelled) {
+            try {
+              cancelHold = holdIfCancelled();
+            } catch (err) {
+              api.logger.warn(`${LOG} could not hold the cancelled review: ${String(err)}`);
+            }
+          }
           const final = onError
             ? approved
               ? "allowed_on_error"
@@ -1683,7 +1721,9 @@ const plugin = {
                 ? "denied_by_user"
                 : decision === "timeout"
                   ? "review_timed_out"
-                  : "blocked";
+                  : cancelHold
+                    ? "held"
+                    : "blocked";
           let grantId: string | null = null;
           if (decision === "allow-always" && remember && !onError) {
             // Approved for good: the suggested grant, persistent for 30 days, once per review. A grant that cannot be
@@ -1737,6 +1777,7 @@ const plugin = {
             request_id: requestId,
             resolution: decision,
             decision: final,
+            ...(cancelHold ? { hold: cancelHold } : {}),
             ...(grantId ? { grant_id: grantId } : {}),
             ...(alwaysId ? { always_allow: alwaysId } : {}),
           });
@@ -1800,6 +1841,9 @@ const plugin = {
         heartbeat: "heartbeat run",
         hook: "webhook or event run",
         subagent: "subagent run",
+        // a run OpenClaw would not show a prompt in: its system agent, the side chat, a CLI run with no channel
+        system: "run OpenClaw cannot ask in",
+        message: "run OpenClaw cannot ask in",
       };
       // The job OpenClaw's run metadata names comes first; the prompt's tag only names a run the metadata does not.
       const tagged = triggerKind === "scheduled" || kind === "curator" ? hold.cronJobOf(run?.prompt) : null;
