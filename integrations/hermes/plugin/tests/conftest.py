@@ -328,8 +328,10 @@ def gateway_turn(monkeypatch):
     """A Hermes gateway running the turn, as it does for every Hermes 0.23 surface (the terminal included): Hermes
     reports the calling session's surface (`.surface`, `cli`; "" outside a session), and the turn's finite flags
     (`gateway.session_finite`), Hermes's own approval context (`tools.approval_context`) and whether the call runs in a
-    delegated sub-agent (`agent.delegation_context`, `.child`) are under test control. By default an interactive local
-    turn that its viewer submitted, with a viewer that can answer approvals attached, outside any sub-agent.
+    delegated sub-agent (`agent.delegation_context`, `.child`) are under test control, as are whether the turn is one its
+    viewer submitted (`.viewer_turn`) and whether the session has an approval notifier (`.notifier`). By default an
+    interactive local turn that its viewer submitted, with a viewer that can answer approvals attached, outside any
+    sub-agent.
     `.where("approval")` serves the approval context only from its newer home, `approval.context`; `.where(None)` from
     nowhere (a Hermes that moved or dropped it)."""
     import types
@@ -337,7 +339,14 @@ def gateway_turn(monkeypatch):
     from plugin import intent
 
     state = types.SimpleNamespace(
-        surface="cli", finite=False, unattended=False, local=True, viewer=True, child=False
+        surface="cli",
+        finite=False,
+        unattended=False,
+        local=True,
+        viewer=True,
+        child=False,
+        viewer_turn=True,
+        notifier=True,
     )
     monkeypatch.setattr(intent, "read_session_surface", lambda: state.surface)
 
@@ -357,6 +366,14 @@ def gateway_turn(monkeypatch):
         package(name)
     monkeypatch.setitem(
         sys.modules,
+        "gateway.session_ingress",
+        module(
+            "gateway.session_ingress",
+            viewer_turn=types.SimpleNamespace(get=lambda: object() if state.viewer_turn else None),
+        ),
+    )
+    monkeypatch.setitem(
+        sys.modules,
         "agent.delegation_context",
         module("agent.delegation_context", is_delegated_child_process_context=lambda: state.child),
     )
@@ -374,18 +391,32 @@ def gateway_turn(monkeypatch):
         return module(
             name,
             is_local_interactive_session=lambda: state.local,
-            is_viewer_turn_with_approver=lambda: state.viewer,
+            is_viewer_turn_with_approver=lambda: state.viewer and state.viewer_turn,
+            get_current_session_key=lambda default="default": "agent:main:local:dm:local-1",
+        )
+
+    def gate(name):
+        return module(
+            name,
+            _gateway_notify_cb=lambda key: (lambda *a: None) if state.notifier and key else None,
         )
 
     def where(home):
-        for name in ("tools.approval_context", "approval.context"):
+        for name in (
+            "tools.approval_context",
+            "approval.context",
+            "tools.approval",
+            "approval.gate",
+        ):
             monkeypatch.delitem(sys.modules, name, raising=False)
         if home == "tools":
             monkeypatch.setitem(
                 sys.modules, "tools.approval_context", context("tools.approval_context")
             )
+            monkeypatch.setitem(sys.modules, "tools.approval", gate("tools.approval"))
         elif home == "approval":
             monkeypatch.setitem(sys.modules, "approval.context", context("approval.context"))
+            monkeypatch.setitem(sys.modules, "approval.gate", gate("approval.gate"))
 
     state.where = where
     where("tools")
