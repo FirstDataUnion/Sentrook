@@ -193,10 +193,32 @@ export function serverIdentity(cfg: any): { identity: string | null; transport: 
 /**
  * A turn of OpenClaw's built-in system agent (the Control UI's setup and repair assistant): run with
  * trigger `manual` on message provider `openclaw`. OpenClaw serves that chat only to an `operator.admin`
- * client, the same test it uses to flag a chat sender as the owner, so the operator typed this turn.
+ * client, the same test it uses to flag a chat sender as the owner, so the operator typed this turn. It is still not a
+ * turn anyone can be asked in: OpenClaw refuses a plugin's approval request in any run whose trigger is not `user`
+ * (`approvalRefused`), so a review there is held.
  */
 export function isSystemAgentTurn(run: RunContext): boolean {
   return run.trigger === "manual" && run.messageProvider === "openclaw";
+}
+
+/**
+ * OpenClaw refuses a plugin's approval request in this run before asking anyone, and resolves it as `cancelled`
+ * (2026.9 and 2026.12 alike): when the run's trigger is set and is not `user` ("<trigger> runs have no
+ * approval-capable initiating surface"), which takes in every `manual` run (a system agent turn, the side chat,
+ * active-memory recall) as well as cron, heartbeat and event runs; and when the trigger is `user` but the run has no
+ * message channel or provider and no reviewer device (a non-interactive CLI run, such as `openclaw agent --local`).
+ * With no trigger at all OpenClaw checks nothing, and neither does this. The run's own record comes first, then the
+ * tool call's context (OpenClaw 2026.12 puts the trigger there too). A channel is read wherever the plugin sees one
+ * (the run's, which may have come from the conversation id alone, or the requester's), so this can say "asks" where
+ * OpenClaw would still refuse: a prompt it cancels is held too.
+ */
+export function approvalRefused(run: RunContext, ctx?: any): boolean {
+  const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const trigger = text(run.trigger) || text(ctx?.trigger);
+  if (!trigger) return false;
+  if (trigger !== "user") return true;
+  const surfaces = [run.channel, run.messageProvider, ctx?.requester?.channel, run.requesterDeviceId, ctx?.requesterDeviceId];
+  return !surfaces.some((v) => text(v) !== "");
 }
 
 /** Host-authored marker lines OpenClaw prefixes to a system agent turn (not the operator's words). */
