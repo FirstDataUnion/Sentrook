@@ -3533,5 +3533,26 @@
     "all": "Dismissed {n} held call(s): {ids}. None of them runs and nothing was set. Calls like them are held again next time.",
     "none": "No held calls are waiting.",
     "usage": "usage: {dismiss} <id>|all, with the id from Sentrook's notice (h- and 6 hex digits)"
+  },
+  "retry": {
+    "_comment": "A hold with no cron job or source (it offers `allow` alone, bound to the exact call) keeps the host's key for the session it was held in. Allowing it also posts `note` into that session as a new message, so the agent there retries the call; the pass is the same either way. {tool} is the held tool and {what} is ` (<description>)`, or empty when the hold has no description; both with chat markup taken out as in a notice, the tool capped at 60 characters and the description at 160. `cases` give the note for a hold's tool and description. A hold on a cron job or with a source posts nothing, and neither does `allow always` or `deny`.",
+    "note": "Sentrook: the owner allowed the {tool} call that was held earlier in this session{what}. You may make that call again now, unchanged; it will go through once. If it is no longer needed, carry on without it.",
+    "cases": [
+      {
+        "tool": "send_message",
+        "description": "Sends a message to discord:#ops-reports",
+        "note": "Sentrook: the owner allowed the send_message call that was held earlier in this session (Sends a message to discord:#ops-reports). You may make that call again now, unchanged; it will go through once. If it is no longer needed, carry on without it."
+      },
+      {
+        "tool": "terminal",
+        "description": "",
+        "note": "Sentrook: the owner allowed the terminal call that was held earlier in this session. You may make that call again now, unchanged; it will go through once. If it is no longer needed, carry on without it."
+      },
+      {
+        "tool": "web_fetch",
+        "description": "Fetches [docs](https://example.test/a) for @everyone",
+        "note": "Sentrook: the owner allowed the web_fetch call that was held earlier in this session (Fetches docshttps://example.test/a for everyone). You may make that call again now, unchanged; it will go through once. If it is no longer needed, carry on without it."
+      }
+    ]
   }
 }

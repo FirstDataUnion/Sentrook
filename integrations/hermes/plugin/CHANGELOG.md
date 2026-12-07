@@ -6,6 +6,12 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- `/sentrook allow <id>` on a call held in a session with no cron job (it offers only `allow`, for that exact call)
+  now also tells the agent in that session that you allowed the call and it may retry it now. Before, the pass was
+  set but the session kept waiting until someone told the agent. The note goes in through Hermes's plugin message
+  API, so it needs `plugins.entries.sentrook.allow_gateway_injection: true` in `config.yaml`; without it, when the
+  session has ended, or when you answer with `hermes sentrook allow`, only the pass is set and the reply says the agent
+  was not told. Holds on a cron job or with a source answer as before.
 - A turn Hermes starts in your `hermes chat` session itself (a sub-agent's result, a background process's notice, a
   /loop tick, a heartbeat) asks its review in the terminal while Hermes can show the prompt there, instead of holding
   it. Where Hermes has nothing to show it on (a side task, or a turn that has ended) it is still held.

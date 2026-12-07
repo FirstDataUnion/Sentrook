@@ -98,6 +98,9 @@ class Subcommand:
     chat: bool = False
     #: `run` also gets whether the full text may be shown in the chat the command came from (`full`; true on the CLI).
     viewer: bool = False
+    #: `run` also gets a way to post a message into a Hermes session (`inject`: `hold.Inject`, None where this process
+    #: has none, as on the CLI).
+    inject: bool = False
 
 
 def _sign_in_route(env: dict[str, str] | None) -> str:
@@ -427,6 +430,7 @@ def _answer(verb: str) -> Callable[..., str]:
         settings: dict[str, Any],
         env: dict[str, str] | None = None,
         who: Who | None = None,
+        inject: hold.Inject | None = None,
     ) -> str:
         cfg = resolve_config(settings, env)
         if who is None:
@@ -440,7 +444,15 @@ def _answer(verb: str) -> Callable[..., str]:
             now=lambda: datetime.now(UTC),
         )
         return hold.answer(
-            cfg.state_dir, verb, rest, who, datetime.now(UTC), CMD, log.write, run_now=starter
+            cfg.state_dir,
+            verb,
+            rest,
+            who,
+            datetime.now(UTC),
+            CMD,
+            log.write,
+            run_now=starter,
+            inject=inject,
         )
 
     return run
@@ -722,11 +734,14 @@ COMMANDS: dict[str, Subcommand] = {
         "cron job again now, letting the call through once in that run (now: even when the held run had "
         "already sent or written something; later: on the job's next scheduled run instead), or with always "
         "for 30 days on that job, where the notice offers it; all, on the id a run's end line names, also lets "
-        "the calls that line listed through once in that run; Sentrook never runs the held call itself",
+        "the calls that line listed through once in that run; on a call held in a session with no job, lets "
+        "the same call through once and tells the agent there it may retry, where Hermes lets Sentrook post "
+        "into the session; Sentrook never runs the held call itself",
         run_allow,
         args="<id> [now|later|always|all]",
         owner_only=True,
         cli_rest=True,
+        inject=True,
     ),
     "deny": Subcommand(
         "refuse a call held on a cron job, by the id in Sentrook's notice: that job is refused the same "
@@ -750,6 +765,7 @@ COMMANDS: dict[str, Subcommand] = {
         args="<id>",
         owner_only=True,
         cli_rest=True,
+        inject=True,
     ),
     "passes": Subcommand(
         "passes and denials your answers to held calls set, with their use counts; revoke one by its id",
@@ -839,12 +855,13 @@ def dispatch(
     chat: dict[str, str] | None = None,
     send: SendNotice | None = None,
     full_status: Callable[[], bool] | None = None,
+    inject: hold.Inject | None = None,
 ) -> str:
     """Run the named subcommand; empty or unknown input gets the help text. An owner-only
     subcommand runs through `gate`, and is refused without one. `session_id` is the session the
     command was sent from ("" for none); `chat` the chat (empty for none, as on the CLI); `send`
     sends a notice from this process; `full_status` says whether `status` may show its full text in this chat
-    (unset on the CLI, which shows it all)."""
+    (unset on the CLI, which shows it all); `inject` posts a message into a Hermes session (unset on the CLI)."""
     name, _, rest = (raw_args or "").strip().partition(" ")
     name = name.lower()
     cmd = COMMANDS.get(name)
@@ -869,6 +886,8 @@ def dispatch(
                 "owner_chat_type": str(judged.get("chat_type") or ""),
             }
             more["send"] = send
+        if cmd.inject:
+            more["inject"] = inject
         return cmd.run(r.strip(), settings, env, who, **more)
 
     return gate(name, run)(rest)
@@ -920,6 +939,7 @@ def register_slash(
                 chat=chat_of(context.get("source")),
                 send=functools.partial(hold.deliver, ctx),
                 full_status=full_here,
+                inject=functools.partial(hold.post_note, ctx),
             )
         except Exception as exc:  # noqa: BLE001 - a reply beats a stack trace in the chat
             logger.warning("/sentrook failed: %s", exc)

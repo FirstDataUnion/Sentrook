@@ -440,7 +440,7 @@ and `hermes sentrook grant` needs `--persistent` or `--session <ref>`.
 | `revoke <id>` | Remove a grant set by command |
 | `bind add\|remove\|list [channel]` | Manage channel bindings |
 | `snooze [duration\|off\|status] [--all]` | Allow review prompts on your own messages in this session (`--all`: every session) for a while, default 1h, at most 24h; in beta, a block in a chat you attend asks you instead, with a warning, except a change to Sentrook itself |
-| `allow <id> [now\|later\|always]` | Answer a held call by the id in its notice, within 7 days: run the cron job again now and let the call through once in that run (`later`: on the job's next scheduled run instead), or with `always` for 30 days on that job (see [Held calls](#held-calls-on-unattended-runs)) |
+| `allow <id> [now\|later\|always]` | Answer a held call by the id in its notice, within 7 days: run the cron job again now and let the call through once in that run (`later`: on the job's next scheduled run instead), or with `always` for 30 days on that job; on a call held in a session with no cron job, let that exact call through once and tell the agent there it may retry (see [Held calls](#held-calls-on-unattended-runs)) |
 | `deny <id>` | Refuse a held call on that cron job for 30 days, with no more notices |
 | `approve <id>` | The same as `allow <id>`, kept for one release |
 | `passes [revoke <id>]` | The passes and denials your answers set, with their use counts; remove one by its id |
@@ -714,7 +714,8 @@ that with `approvals.approvers` in Hermes's config. A **Session** answer there c
 never sets a grant. Add a chat with `--owner-only` to have its reviews held for you instead: a member's call that
 needs review does not run, the agent says in the chat that it is waiting for you, you get a notice where notices go,
 and `/sentrook allow <id>` (from a direct message or the terminal) lets that exact call through once when the agent
-tries again. Your own messages in such a chat still ask in the chat.
+tries again (Sentrook tells the agent in the chat that it may, where you let it post into sessions: see
+[Held calls](#held-calls-on-unattended-runs)). Your own messages in such a chat still ask in the chat.
 
 Only you change trust, and never from inside a group (Sentrook refuses there, your own messages included). The
 agent may suggest a trusted chat or user on your setup list (see [The agent's setup proposals](#the-agents-setup-proposals)), only when
@@ -858,7 +859,22 @@ Where nobody can answer a review (the runs above), the call is **held**:
   `/sentrook deny <id>` refuses it from that source for 30 days. The same call from another parent session or route
   is held again.
 - A run Hermes names no source for, such as an API-server run (Hermes gives the run no key name), offers only
-  `allow`: the next call with exactly the same arguments, from any such run, goes through once within 7 days.
+  `allow`: the next call with exactly the same arguments, from any such run, goes through once within 7 days. When the
+  call was held in a session that is still open (a chat, or a terminal or app session nobody was attending),
+  `/sentrook allow <id>` also posts a short note into that session telling the agent you allowed the call and it may
+  retry it now, so you don't have to say so yourself. Hermes takes the note only when you have let Sentrook post into
+  sessions, in `config.yaml`:
+
+  ```yaml
+  plugins:
+    entries:
+      sentrook:
+        allow_gateway_injection: true
+  ```
+
+  Without it, or when the session has ended, or when you answer with `hermes sentrook allow` (a separate process,
+  which cannot reach the session), only the pass is set and the reply says the agent was not told. The note names the
+  tool and the target as the notice did; nothing else is sent anywhere.
 - `/sentrook passes` lists what your answers set, with their use counts and end dates; `/sentrook passes revoke <id>`
   removes one. `status`, `verify` and the dashboard show them too.
 - Answering never sets the grant Sentrook may suggest for the call: `/sentrook why <id>` shows its command, for you to
