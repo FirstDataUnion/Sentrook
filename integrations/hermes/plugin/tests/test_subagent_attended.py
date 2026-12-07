@@ -385,3 +385,54 @@ def test_a_strong_block_in_a_subagent_of_the_owners_chat_stays_a_block_while_sno
     out, rec = child_send(h)
     assert out["action"] == "block" and rec["decision"] == "blocked"
     assert "relaxed" not in rec
+
+
+@pytest.mark.parametrize(
+    "platform,facts", [("cli", {}), ("telegram", OWNER_DM)], ids=["terminal", "chat"]
+)
+def test_a_parent_turn_that_ends_while_the_subagents_call_is_scanned_holds_the_call(
+    h, monkeypatch, platform, facts
+):
+    """Must stay silent (held): the notifier was there when the sub-agent's call arrived, but the parent's turn ended
+    while the call was scanned. Asking now would leave Hermes nothing to show the prompt on (it denies with nobody
+    asked, and no answer ever reaches the plugin), so the call is held for the owner, with a notice."""
+    delegate(h, platform=platform, facts=facts)
+    scan = plugin.scan_client.http_json
+
+    def turn_ends_during_the_scan(*a, **kw):
+        h.gw.notifier = False
+        return scan(*a, **kw)
+
+    monkeypatch.setattr(plugin.scan_client, "http_json", turn_ends_during_the_scan)
+    out, rec = child_send(h)
+    assert out == HELD and rec["decision"] == "held"
+    assert rec["attended"] is False and "parent_chat" not in rec
+    [entry] = holds(h)
+    assert entry["source"] == passes.source_of(
+        "subagent", plugin.planir.session_ref("P1", TEST_SALT)
+    )
+    assert len(notices(h)) == 1
+
+
+@pytest.mark.parametrize("change", ["auto_approve", "yolo", "cron", "single_query", "one_shot"])
+def test_a_subagent_of_the_terminal_is_held_when_its_run_is_one_nobody_attends(
+    h, monkeypatch, change
+):
+    """Must stay silent (held): a terminal parent recorded that its sub-agents ask, but the sub-agent's own run is one
+    where no review is asked: Hermes approves sub-agent prompts by itself, approvals are bypassed, a cron session, or a
+    one-shot run (`-q`, `-z`)."""
+    delegate(h, platform="cli", facts={})
+    if change == "auto_approve":
+        monkeypatch.setattr(
+            plugin, "hermes_config", lambda: {"delegation": {"subagent_auto_approve": True}}
+        )
+    elif change == "yolo":
+        monkeypatch.setenv("HERMES_YOLO_MODE", "1")
+    elif change == "cron":
+        monkeypatch.setenv("HERMES_CRON_SESSION", "1")
+    elif change == "single_query":
+        h.gw.finite = True
+    else:
+        h.gw.finite = h.gw.unattended = True
+    out, rec = child_send(h)
+    assert out == HELD and "parent_chat" not in rec

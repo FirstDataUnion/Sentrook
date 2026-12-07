@@ -284,11 +284,11 @@ def in_gateway() -> bool:
         return False
 
 
-def approval_notifier_registered() -> bool:
+def approval_notifier_state() -> bool | None:
     """Hermes has an approval notifier registered for the session this call runs in: its prompt can be shown to a
     viewer of the session now. Hermes registers one for each turn of a session and drops it when the turn ends, so a
     side task or a delegated sub-agent still running after its parent's turn has none (Hermes then denies the prompt
-    with nobody asked). False when it cannot be read."""
+    with nobody asked). None when it cannot be read."""
     try:
         try:
             from tools.approval import _gateway_notify_cb
@@ -298,7 +298,12 @@ def approval_notifier_registered() -> bool:
             from approval.gate import _gateway_notify_cb
         return _gateway_notify_cb(get_current_session_key()) is not None
     except Exception:  # noqa: BLE001 - another Hermes
-        return False
+        return None
+
+
+def approval_notifier_registered() -> bool:
+    """`approval_notifier_state`, with a notifier that cannot be read counted as none."""
+    return approval_notifier_state() is True
 
 
 def viewer_attends() -> bool | None:
@@ -333,7 +338,7 @@ def viewer_attends() -> bool | None:
             return True
         if viewer_turn.get() is not None:
             return False  # the viewer's own turn, with nobody attached now who can answer
-        return approval_notifier_registered()
+        return approval_notifier_state()
     except Exception:  # noqa: BLE001 - another Hermes: unknown
         return None
 
