@@ -764,19 +764,26 @@ RETRY_REPLIES = {
         "the held call itself. Undo: {passes} revoke {pass}."
     ),
     "posted": (
-        "The next identical call from that session may go through once, until {until}. Sentrook asked Hermes to "
-        "tell the agent there that it may retry the call now; Sentrook does not run the held call itself. Undo: "
-        "{passes} revoke {pass}."
-    ),
-    "refused": (
-        "The next identical call from that session may go through once, until {until}. Hermes did not take "
-        "Sentrook's note for the session, so the agent was not told: the session has ended, or Hermes does not let "
-        "Sentrook post into sessions (set plugins.entries.sentrook.allow_gateway_injection: true in Hermes's "
-        "config.yaml to allow it). If the session is still open, tell the agent it may retry. Sentrook does not "
+        "The next identical call from an unattended run may go through once, until {until}. Sentrook asked Hermes "
+        "to tell the agent in the session the call was held in that it may retry the call now; Sentrook does not "
         "run the held call itself. Undo: {passes} revoke {pass}."
     ),
+    "refused": (
+        "The next identical call from an unattended run may go through once, until {until}. Hermes did not take "
+        "Sentrook's note for the session the call was held in, so the agent was not told: the session has ended or "
+        "could not be reached, or Hermes does not let Sentrook post into sessions (set "
+        "plugins.entries.sentrook.allow_gateway_injection: true in Hermes's config.yaml to allow it). If the session "
+        "is still open, tell the agent it may retry. Sentrook does not run the held call itself. Undo: {passes} "
+        "revoke {pass}."
+    ),
+    "moved": (
+        "The next identical call from an unattended run may go through once, until {until}. The chat the call was "
+        "held in has started a new conversation since, which never saw the call, so Sentrook posted no note there: "
+        "if you still want the call made, ask the agent for it. Sentrook does not run the held call itself. Undo: "
+        "{passes} revoke {pass}."
+    ),
     "no_route": (
-        "The next identical call from that session may go through once, until {until}. Sentrook can tell the agent "
+        "The next identical call from an unattended run may go through once, until {until}. Sentrook can tell the agent "
         "only when you answer inside Hermes ({allow} in a chat or the terminal), not from the command line, so the "
         "agent was not told: if the session is still open, tell it that it may retry. Sentrook does not run the "
         "held call itself. Undo: {passes} revoke {pass}."
@@ -1180,7 +1187,11 @@ def answer(
             f"itself. {undo}"
         )
     if not found.get("job_ref"):
-        outcome = _retry_note(found, entry, inject, who, record) if want == passes.ALLOW else "none"
+        outcome = (
+            _retry_note(state_dir, found, entry, inject, who, record)
+            if want == passes.ALLOW
+            else "none"
+        )
         return RETRY_REPLIES[outcome].format(
             until=shown, passes=cmd("passes"), allow=cmd("allow"), **{"pass": entry["id"]}
         )
@@ -1250,6 +1261,7 @@ def retry_note_text(found: dict[str, Any]) -> str:
 
 
 def _retry_note(
+    state_dir: Path,
     found: dict[str, Any],
     entry: dict[str, Any],
     inject: Inject | None,
@@ -1257,12 +1269,23 @@ def _retry_note(
     record: Record,
 ) -> str:
     """Posts the retry note into the session an allowed hold with no job or source was held in, and records whether
-    it went: `posted`, `refused` (Hermes did not take it), `no_route` (this process cannot post into a session), or
+    it went: `posted`, `refused` (Hermes did not take it), `moved` (the chat has run another session since: Hermes
+    would post into that one, which never saw the call), `no_route` (this process cannot post into a session), or
     `none` when the hold kept no session key (nothing is recorded then). The key itself is never recorded."""
     key = found.get("session_key")
     if not isinstance(key, str) or not key:
         return "none"
-    if inject is None:
+    held = [h.get("sid") for h in found.get("held") or [] if isinstance(h, dict) and h.get("sid")]
+    try:
+        now_runs = Store(state_dir).session_of_key(key)
+    except Exception as exc:  # noqa: BLE001 - not known: posted as if the chat had not moved on
+        logger.warning(
+            "sentrook could not read which session %s's chat runs: %s", found.get("id"), exc
+        )
+        now_runs = None
+    if now_runs is not None and held and now_runs not in held:
+        outcome = "moved"
+    elif inject is None:
         outcome = "no_route"
     else:
         try:

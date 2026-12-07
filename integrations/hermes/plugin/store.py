@@ -12,9 +12,12 @@ the separate `hermes cron run` process.
 - `holds.json`: unattended reviews held for the owner's approval (see `hold`)
 - `passes.json`: the passes and denials the owner's answers to held calls set (see `passes`)
 - `settings.json`: where notices go and the extra attended platforms, set by command (see `owner_settings`)
+- `session-keys/<hash>.json`: the session a Hermes session key (a chat) last ran a turn of its own agent in, so `allow`
+  posts its retry note only while that chat is still in the conversation the call was held in (see `hold`). The file
+  is named by a salted hash of the key and holds only the session id
 - `salt`: per-install key for placeholder refs and hashed ids
 
-Retention (`Store.prune`): a file in `sessions/`, `turns/` or `conversations/` not modified for more than
+Retention (`Store.prune`): a file in `sessions/`, `turns/`, `conversations/` or `session-keys/` not modified for more than
 `KEEP_DAYS` days is deleted, and so is a conversation entry added longer ago; expired grants go from
 `grants.json` and Always answers past `ALWAYS_MAX_AGE_S` from `always-allows.json`. It runs at startup and at
 most once every `PRUNE_EVERY_S` per process when a session, turn or conversation is written. The OpenClaw plugin
@@ -29,6 +32,7 @@ read-modify-write; `session_lock` serialises a whole scan per session. `holds.js
 from __future__ import annotations
 
 import calendar
+import hashlib
 import json
 import os
 import re
@@ -144,7 +148,7 @@ def file_lock(path: Path) -> Iterator[None]:
 KEEP_DAYS = 7
 KEEP_S = KEEP_DAYS * 86_400
 #: The folders of per-session and per-turn files, some holding raw conversation text, deleted by age.
-AGED_FOLDERS = ("sessions", "turns", "conversations")
+AGED_FOLDERS = ("sessions", "turns", "conversations", "session-keys")
 #: How often a write prunes, at most, per process and state directory (`Store.prune`).
 PRUNE_EVERY_S = 3_600
 #: How long one Always answer lets later calls through (`always_allow`); older answers are deleted.
@@ -274,6 +278,30 @@ class Store:
         with self.lock:
             self._write(self.dir / "sessions" / f"{_fkey(sid)}.json", s)
         self._prune_soon()
+
+    def _session_key_path(self, key: str) -> Path:
+        digest = hashlib.sha256(f"{self.salt()}|session-key|{key}".encode()).hexdigest()[:32]
+        return self.dir / "session-keys" / f"{digest}.json"
+
+    def note_session_key(self, key: str, sid: str) -> None:
+        """Remembers that Hermes's session key `key` now runs session `sid`; written only when that changes."""
+        if not key or not sid:
+            return
+        path = self._session_key_path(key)
+        with self.lock:
+            cur = self._read(path, None)
+            if isinstance(cur, dict) and cur.get("sid") == sid:
+                return
+            self._write(path, {"sid": sid})
+
+    def session_of_key(self, key: str) -> str | None:
+        """The session Hermes's session key `key` last ran (`note_session_key`), or None when not known."""
+        if not key:
+            return None
+        with self.lock:
+            cur = self._read(self._session_key_path(key), None)
+        sid = cur.get("sid") if isinstance(cur, dict) else None
+        return sid if isinstance(sid, str) and sid else None
 
     def merge_turn(
         self, turn_id: Any, patch: dict[str, Any], keep_empty: tuple[str, ...] = ()

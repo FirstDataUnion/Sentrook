@@ -99,8 +99,13 @@ def test_allow_posts_the_note_into_the_held_session_and_the_retry_goes_through_o
     assert note["content"].startswith(
         "Sentrook: the owner allowed the send_message call that was held earlier"
     )
-    assert reply.startswith("The next identical call from that session may go through once, until ")
-    assert "Sentrook asked Hermes to tell the agent there that it may retry the call now" in reply
+    assert reply.startswith(
+        "The next identical call from an unattended run may go through once, until "
+    )
+    assert (
+        "Sentrook asked Hermes to tell the agent in the session the call was held in that it may retry"
+        in reply
+    )
     [posted] = records(h, "retry_note")
     assert (posted["hold_id"], posted["outcome"]) == (hid, "posted") and posted["pass_id"] in reply
     # The agent retries: the pass lets the identical call through once, and only once.
@@ -127,8 +132,13 @@ def test_when_hermes_does_not_take_the_note_only_the_pass_is_set_and_the_reply_s
     _out, rec = call(h)
     reply = slash(h, f"allow {rec['hold']['id']}")
     assert len(h.notes) == 1
-    assert reply.startswith("The next identical call from that session may go through once, until ")
-    assert "Hermes did not take Sentrook's note for the session, so the agent was not told" in reply
+    assert reply.startswith(
+        "The next identical call from an unattended run may go through once, until "
+    )
+    assert (
+        "Hermes did not take Sentrook's note for the session the call was held in, so the agent was not told"
+        in reply
+    )
     assert "plugins.entries.sentrook.allow_gateway_injection: true" in reply
     assert [r["outcome"] for r in records(h, "retry_note")] == ["refused"]
     out, rec = call(h)
@@ -160,6 +170,43 @@ def test_the_command_line_cannot_post_the_note(h, capsys):
     assert "not from the command line, so the agent was not told" in reply
     assert [r["outcome"] for r in records(h, "retry_note")] == ["no_route"]
     assert call(h)[0] is None
+
+
+def test_a_chat_that_started_a_new_conversation_gets_no_note(h):
+    """Hermes's session key names the chat: after /new or a reset it runs another session, which never saw the call."""
+    _out, rec = call(h)
+    hid = rec["hold"]["id"]
+    turn(h, sid={"session_id": "s-fresh", "task_id": "s-fresh"})
+    reply = slash(h, f"allow {hid}")
+    assert h.notes == []
+    assert (
+        "has started a new conversation since, which never saw the call, so Sentrook posted no note"
+        in reply
+    )
+    assert [r["outcome"] for r in records(h, "retry_note")] == ["moved"]
+
+
+def test_a_sub_agents_turn_does_not_move_the_chat_on(h):
+    """A delegated child's turn carries its parent's session key; it is not a new conversation of the chat."""
+    _out, rec = call(h)
+    h.ctx.hooks["pre_llm_call"](
+        turn_id="t-child",
+        user_message="Summarise the brief.",
+        platform="subagent",
+        sender_id="u1",
+        session_id="s-child",
+        task_id="s-child",
+        parent_session_id=SID["session_id"],
+    )
+    slash(h, f"allow {rec['hold']['id']}")
+    assert [n["session_key"] for n in h.notes] == [KEY]
+
+
+def test_the_session_key_file_keeps_no_raw_key(h):
+    call(h)
+    files = list((h.dir / "sentrook" / "session-keys").iterdir())
+    assert len(files) == 1 and KEY not in files[0].name
+    assert json.loads(files[0].read_text()) == {"sid": SID["session_id"]}
 
 
 def test_a_hold_with_no_session_key_answers_as_before(h):

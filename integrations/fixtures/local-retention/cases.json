@@ -6,7 +6,7 @@
   "always_days": 30,
   "folders": {
     "openclaw": ["sessions", "runs", "assistant", "selfedit"],
-    "hermes": ["sessions", "turns", "conversations"]
+    "hermes": ["sessions", "turns", "conversations", "session-keys"]
   },
   "files": [
     { "name": "eight-days.json", "age_hours": 192, "kept": false },

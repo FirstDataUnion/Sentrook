@@ -497,6 +497,13 @@ def on_pre_llm_call(**kw: Any) -> None:
                 elif skill is not None and content is not None:
                     _buffer_host_text(cfg, store, s, content, "other")
                 store.save_session(sid, s, cfg.history_limit * 2)
+            if not background and not (isinstance(parent_id, str) and parent_id.strip()):
+                # The conversation this chat now runs, for the retry note of a call held in it (`hold.answer`). A
+                # sub-agent's turn carries its parent's session key, so it never counts.
+                try:
+                    store.note_session_key(str(session_facts().get("key") or ""), sid)
+                except Exception as exc:  # noqa: BLE001 - a retry note then goes as if the chat had not moved on
+                    logger.warning("pre_llm_call could not note the session key: %s", exc)
             if _capturing(cfg, store) and not background:
                 facts = session_facts()
                 platform = resolve_platform(kw.get("platform"), facts, env)
