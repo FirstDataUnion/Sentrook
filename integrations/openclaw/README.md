@@ -872,6 +872,11 @@ approval request from a subagent's run, so no prompt could reach you there. The 
 started the subagent (see below). This holds whatever `approval.scheduledIntentKinds` says: a prompt OpenClaw refuses
 would only block the call, with no hold and no notice.
 
+A conversation OpenClaw binds to a subagent (`sessions_spawn` with `thread: true`) is different: a message someone
+writes there runs in the subagent's session but is a chat message in the chat that started the subagent (or a thread
+of that room), and a review on it asks as on any other message there, with the same rules for you, for someone else,
+for group rooms and for trusted chats. Only the subagent's own run, which no person's message started, is held.
+
 - The call does not run. The agent is told it is held for your approval and not to retry it in this run.
 - You get one notice as a direct message. It says only that a call was held, which run (a cron job by its id, and
   its name in quotes, or a heartbeat, subagent, or webhook or event run), the tool and its target, a broad category,
