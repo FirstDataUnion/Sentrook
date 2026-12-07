@@ -74,6 +74,7 @@ from .feedback import Feedback
 from .feedback_host import feedback_for
 from .intent import (
     asks_for_children,
+    child_asks_in_parent_chat,
     children_auto_approved,
     conversation_sender_of,
     hermes_config,
@@ -861,7 +862,8 @@ def _scan_one(
         and not children_auto_approved(host_cfg, env)
         else None
     )
-    in_parent_chat = parent_chat is not None and not is_unattended(
+    # It asks there only while Hermes can show its prompt in that chat (`child_asks_in_parent_chat`).
+    in_parent_chat = parent_chat is not None and child_asks_in_parent_chat(
         parent_chat, env, attended_platforms=attendance["attended_platforms"]
     )
     sender = (planir.get("trigger") or {}).get("sender") or {}

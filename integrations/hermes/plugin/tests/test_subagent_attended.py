@@ -1,10 +1,11 @@
 """A sub-agent of the owner's attended chat asks its reviews in that chat.
 
-Hermes runs a delegated child on a worker thread that keeps its parent's session context, so on the gateway (the chat
-platforms, the TUI and the desktop app) the child's approval prompt joins the parent chat's approval queue. A review in
-such a child is a prompt the owner answers there, as it would be in the chat itself. Where Hermes cannot show a child's
-prompt (the classic terminal answers it on the worker thread with nobody asked), or the prompt times out, the call is
-held for the owner, bound to the parent session. A sub-agent of a cron job, a webhook run, another unattended
+Hermes runs a delegated child on a worker thread that keeps its parent's session context, so on the gateway (every
+surface: the chat platforms, the TUI, the desktop app, editors and the terminal) the child's approval prompt joins the
+parent session's approval queue while the session has an approval notifier. A review in such a child is a prompt the
+owner answers there, as it would be in the chat itself. Where Hermes cannot show a child's prompt (no notifier once the
+parent's turn has ended; a classic terminal outside a gateway answers it on the worker thread with nobody asked), or the
+prompt times out, the call is held for the owner, bound to the parent session. A sub-agent of a cron job, a webhook run, another unattended
 sub-agent or a chat that is not the owner's stays unattended: its reviews are held.
 """
 
@@ -31,8 +32,11 @@ QUIET = {"risk": 5, "enforced": None, "owner_pass": None, "reasons": []}
 
 
 @pytest.fixture
-def h(harness, monkeypatch):
+def h(harness, monkeypatch, gateway_turn):
+    """The plugin in a Hermes gateway (`gateway_turn`, `.gw`): every session's turns run there, and the session has an
+    approval notifier unless a test says otherwise."""
     fake = held_call_harness(harness, monkeypatch)
+    fake.gw = gateway_turn
     fake.reply = dict(NAMED)
     fake.facts = {}
     monkeypatch.setattr(plugin, "session_facts", lambda: dict(fake.facts))
@@ -142,6 +146,52 @@ def test_a_subagent_of_the_owners_chat_asks_in_that_chat_and_approving_runs_the_
     assert history_of(h, "sub-P1-1")[-1]["decision"] == "approved_by_user"
 
 
+@pytest.mark.parametrize(
+    "platform,facts",
+    [("cli", {}), ("local", {}), ("acp", {"platform": "acp"})],
+    ids=["terminal", "local", "editor"],
+)
+def test_a_subagent_of_a_local_session_in_a_gateway_asks_there_during_the_parents_turn(
+    h, platform, facts
+):
+    """Must fire: in a gateway a local session's sub-agent runs in the parent's session context, and its prompt joins
+    that session's approval queue while the parent's turn runs: it is asked there, as in a chat."""
+    delegate(h, platform=platform, facts=facts)
+    h.gw.child = True  # the sub-agent's own context
+    out, rec = child_send(h)
+    assert out["action"] == "approve"
+    assert rec["parent_chat"] is True
+    assert not (h.dir / "sentrook" / "holds.json").exists() or holds(h) == []
+    answer(h, out, "once", "sub-P1-1")
+    [res] = resolutions(h)
+    assert res["decision"] == "approved_by_user"
+
+
+@pytest.mark.parametrize(
+    "platform,facts",
+    [
+        ("telegram", OWNER_DM),
+        ("tui", {"platform": "tui"}),
+        ("desktop", {"platform": "desktop"}),
+        ("cli", {}),
+    ],
+)
+def test_a_subagent_still_running_after_its_parents_turn_is_held_for_the_parent(h, platform, facts):
+    """Must stay silent (held): once the parent's turn has ended the session has no approval notifier (a chat platform
+    keeps one only on a Hermes that can deliver a sub-agent's prompt later). Hermes would deny the prompt with nobody
+    asked, so the review is held for the owner, bound to the parent session, with a notice."""
+    delegate(h, platform=platform, facts=facts)
+    h.gw.notifier = False
+    out, rec = child_send(h)
+    assert out == HELD and rec["decision"] == "held"
+    assert "parent_chat" not in rec
+    [entry] = holds(h)
+    assert entry["source"] == passes.source_of(
+        "subagent", plugin.planir.session_ref("P1", TEST_SALT)
+    )
+    assert len(notices(h)) == 1
+
+
 def test_a_strong_signal_with_no_owner_pass_is_still_a_prompt_with_its_reasons(h):
     h.reply = {
         **NAMED,
@@ -249,6 +299,9 @@ def test_a_subagent_is_held_when_hermes_approves_subagent_prompts_by_itself(h, m
     ids=["cron-job", "webhook-run", "group-chat", "not-the-owner", "classic-terminal"],
 )
 def test_a_subagent_of_a_parent_where_nobody_can_answer_its_prompt_is_held(h, platform, facts):
+    """The classic terminal is one outside a gateway: Hermes answers its sub-agent's prompt on the worker thread."""
+    if platform == "cli":
+        h.gw.surface = ""
     delegate(h, platform=platform, facts=facts)
     out, rec = child_send(h)
     assert out == HELD and rec["decision"] == "held"
