@@ -5,7 +5,7 @@
   "prune_every_s": 3600,
   "always_days": 30,
   "folders": {
-    "openclaw": ["sessions", "runs", "assistant", "selfedit"],
+    "openclaw": ["sessions", "runs", "assistant", "selfedit", "session-keys"],
     "hermes": ["sessions", "turns", "conversations", "session-keys"]
   },
   "files": [

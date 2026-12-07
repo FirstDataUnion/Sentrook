@@ -30,7 +30,13 @@
  *   A hold on another unattended run is bound to where the run came from, when OpenClaw names it (`passes.Source`: a
  *   heartbeat's agent, a webhook's hook, a subagent's parent session): allow is a one-use pass for the next matching
  *   call from that source within 7 days, with nothing started, and allow always and deny are bound to the source. A
- *   run with no source has nothing to bind to: it offers allow only, bound to the call's exact arguments. The notice
+ *   run with no source has nothing to bind to: it offers allow only, bound to the call's exact arguments. Such a hold,
+ *   made in a session of the agent's own run (not a sub-agent's or a heartbeat's), keeps that session's key, agent id and
+ *   conversation id (`session_key`, `agent_id`, `session_id`, in this file only); allow then also posts a short note into
+ *   that session (`retryNote`), telling the agent the owner allowed the call and it may retry it now, so the session does
+ *   not wait for someone to say so. The pass is the same either way. No note goes when the key has run another
+ *   conversation since (the plugin notes the conversation each key last ran, `Store.noteSessionKey`), when OpenClaw does
+ *   not take it, or when the answer comes from the command line; the reply says the agent was not told. The notice
  *   lists only the answers the hold offers. A wider grant the scanner suggests is never set by an answer: `why` shows
  *   its command, for the owner to set by hand. A review in a chat the owner trusts with `--owner-only` (trust.ts), on
  *   anyone's turn but the owner's, is held the same way, bound to the exact call, and the agent is told to say in the
@@ -331,6 +337,18 @@ export interface NewHold {
   runKey?: string | null;
   /** The held call itself sends or writes (`passes.acts`): `allow <lead> all` never covers it. */
   acts?: boolean;
+  /**
+   * The session the call was held in, where allow posts its retry note (`retryNote`); kept only on a hold with no job
+   * or source. The caller gives it only for a call of the session's own agent.
+   */
+  retry?: RetryTarget | null;
+}
+
+/** Where allow posts its retry note: OpenClaw's session key and agent id, and the conversation the key ran then. */
+export interface RetryTarget {
+  sessionKey: string;
+  agentId: string;
+  sessionId?: string | null;
 }
 
 /**
@@ -417,10 +435,21 @@ function createLocked(stateDir: string, hold: NewHold, now: Date, record: Record
     run_key: hold.runKey ?? null,
     acts: !!hold.acts,
     ...(lead ? { lead: lead.id } : {}),
+    ...retryFields(hold.retry, ref === null && source === null),
   });
   data.holds = data.holds.slice(-MAX_HOLDS);
   store.saveHolds(data);
   return lead ? { id, repeat: false, lead: String(lead.id) } : { id, repeat: false };
+}
+
+/** The longest session key, agent id or conversation id a hold keeps. */
+const MAX_SESSION_KEY = 512;
+
+/** The retry target's fields on a new hold (`NewHold.retry`): none on a hold with a job or source, or without a key. */
+function retryFields(t: RetryTarget | null | undefined, unbound: boolean): Entry {
+  const ok = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= MAX_SESSION_KEY;
+  if (!unbound || !t || !ok(t.sessionKey) || !ok(t.agentId)) return {};
+  return { session_key: t.sessionKey, agent_id: t.agentId, ...(ok(t.sessionId) ? { session_id: t.sessionId } : {}) };
 }
 
 // ---- one notice per cron run --------------------------------------------------------------------------
@@ -853,8 +882,9 @@ function approveV1(
 /**
  * `allow <id> [now|later|always|all]`, `approve <id>` or `deny <id>`: sets the pass or denial the hold offers, removes the
  * hold and records the answer; the reply says what was set and how to undo it. On a cron job's hold, allow also starts
- * the job again now through `runNow` unless a guard applies (see the module note). The caller sets the held calls'
- * history (`Answered.held`).
+ * the job again now through `runNow` unless a guard applies (see the module note). On a hold with no job or source that
+ * kept its session, allow also posts the retry note there through `post` (null where this process cannot post into a
+ * session, as on the command line). The caller sets the held calls' history (`Answered.held`).
  */
 export async function answer(
   stateDir: string,
@@ -866,6 +896,7 @@ export async function answer(
   record: RecordFn,
   beforeWrite: () => void,
   runNow: RunNow | null = null,
+  post: PostNote | null = null,
 ): Promise<Answered> {
   const none = (reply: string): Answered => ({ reply, held: [], decision: null });
   const parsed = parseAnswer(verb, rest);
@@ -1006,7 +1037,8 @@ export async function answer(
   else if (!found.job_ref && sourceOfHold(found)) {
     reply = `${job} may make this call once more, until ${shown}. Sentrook does not run the held call itself. ${undo}`;
   } else if (!found.job_ref) {
-    reply = `The next identical call from an unattended run may go through once, until ${shown}. Sentrook does not run the held call itself. ${undo}`;
+    const outcome = want === passes.ALLOW ? await retryNote(stateDir, found, entry, post, by, record) : "none";
+    reply = passes.fill(RETRY_REPLIES[outcome]!, { until: shown, passes: cmd("passes"), allow: cmd("allow"), pass: String(entry.id) });
   } else {
     if (start && runNow) {
       let got: { started: boolean; runId: string | null; why: string };
@@ -1043,6 +1075,148 @@ export async function answer(
     reply += groupNote;
   }
   return { reply, held: held.filter((h) => !!h.sid), decision };
+}
+
+// ---- the retry note ---------------------------------------------------------------------------------------------
+
+/**
+ * The note allow posts into the session a hold with no job or source was held in; the shared fixture's `retry.note`.
+ * {tool} and {what} are cleaned of chat markup like a notice's fields.
+ */
+export const RETRY_NOTE =
+  "Sentrook: the owner allowed the {tool} call that was held earlier in this session{what}. You may make that call " +
+  "again now, unchanged; it will go through once. If it is no longer needed, carry on without it.";
+
+/** The owner's reply to allow on a hold with no job or source, by what became of the retry note (`retryNote`). */
+export const RETRY_REPLIES: Record<string, string> = {
+  // no session key on the hold: not held in a session of the agent's own run, or by an earlier version of the plugin
+  none:
+    "The next identical call from an unattended run may go through once, until {until}. Sentrook does not run the " +
+    "held call itself. Undo: {passes} revoke {pass}.",
+  posted:
+    "The next identical call from an unattended run may go through once, until {until}. Sentrook asked OpenClaw to " +
+    "tell the agent in the session the call was held in that it may retry the call now; Sentrook does not run the " +
+    "held call itself. Undo: {passes} revoke {pass}.",
+  // OpenClaw before session events: the note is queued for the session and a wake requested, unconfirmed
+  woken:
+    "The next identical call from an unattended run may go through once, until {until}. Sentrook asked OpenClaw to " +
+    "wake the session the call was held in with a note that the agent may retry the call now. This OpenClaw does not " +
+    "say whether the session got it: if the agent does not retry, tell it that it may. Sentrook does not run the held " +
+    "call itself. Undo: {passes} revoke {pass}.",
+  refused:
+    "The next identical call from an unattended run may go through once, until {until}. OpenClaw did not take " +
+    "Sentrook's note for the session the call was held in, so the agent was not told: the session has ended or could " +
+    "not be reached, or this OpenClaw does not let plugins post into sessions. If the session is still open, tell the " +
+    "agent it may retry. Sentrook does not run the held call itself. Undo: {passes} revoke {pass}.",
+  moved:
+    "The next identical call from an unattended run may go through once, until {until}. The chat the call was held " +
+    "in has started a new conversation since, which never saw the call, so Sentrook posted no note there: if you " +
+    "still want the call made, ask the agent for it. Sentrook does not run the held call itself. Undo: {passes} " +
+    "revoke {pass}.",
+  no_route:
+    "The next identical call from an unattended run may go through once, until {until}. Sentrook can tell the agent " +
+    "only when you answer in a chat with it ({allow} in a direct message), not from the command line (openclaw " +
+    "sentrook allow), so the agent was not told: if the session is still open, tell it that it may retry. Sentrook " +
+    "does not run the held call itself. Undo: {passes} revoke {pass}.",
+};
+
+/** The retry note for a hold (`RETRY_NOTE`), naming the held call by its tool and description. */
+export function retryNoteText(found: { tool?: unknown; description?: unknown }): string {
+  const what = inert(found.description || "", 160);
+  return passes.fill(RETRY_NOTE, { tool: inert(found.tool || "tool", 60), what: what ? ` (${what})` : "" });
+}
+
+/**
+ * What became of a note `post` was asked to post: `posted` (OpenClaw admitted it into the session), `woken` (an
+ * OpenClaw with no session events queued it and was asked to wake the session; nothing confirms the session got it),
+ * or `refused`.
+ */
+export type NoteResult = "posted" | "woken" | "refused";
+/** Posts `text` into the session `target` names; never throws. */
+export type PostNote = (target: { sessionKey: string; agentId: string }, text: string) => Promise<NoteResult>;
+
+/**
+ * Posts the retry note into the session an allowed hold with no job or source was held in, and records what became
+ * of it (`kind: retry_note`, outcome `posted`, `refused`, `moved` (the key has run another conversation since: the
+ * note would reach that one, which never saw the call) or `no_route` (this process cannot post into a session)).
+ * Returns the reply's key: one of those, `woken` for a queued note (recorded as `posted`), or `none` when the hold kept
+ * no session (nothing is recorded then). The session key, agent id and conversation id are never recorded.
+ */
+async function retryNote(stateDir: string, found: Entry, entry: Entry, post: PostNote | null, by: Entry, record: RecordFn): Promise<string> {
+  const key = found.session_key;
+  const agentId = found.agent_id;
+  if (typeof key !== "string" || !key || typeof agentId !== "string" || !agentId) return "none";
+  let nowRuns: string | null = null;
+  try {
+    nowRuns = new Store(stateDir).sessionOfKey(key);
+  } catch {
+    // not known: posted as if the chat had not moved on
+  }
+  let outcome: string;
+  if (typeof found.session_id === "string" && nowRuns !== null && nowRuns !== found.session_id) outcome = "moved";
+  else if (post === null) outcome = "no_route";
+  else {
+    try {
+      outcome = await post({ sessionKey: key, agentId }, retryNoteText(found));
+    } catch {
+      outcome = "refused";
+    }
+    if (outcome !== "posted" && outcome !== "woken") outcome = "refused";
+  }
+  record({ kind: "retry_note", hold_id: found.id ?? null, pass_id: entry.id, outcome: outcome === "woken" ? "posted" : outcome, by });
+  return outcome;
+}
+
+/** How long allow waits for OpenClaw to admit the note into the session; one still pending then counts as posted. */
+export const ADMIT_WAIT_MS = 5_000;
+
+/**
+ * Asks OpenClaw (`runtime.system`) to post `text` into the session `target`, by what this OpenClaw has:
+ * - `enqueueSessionEvent` (2026.12): an event turn in that session, which the agent answers. Never with
+ *   `createIfMissing`: a session that is gone is refused, not made anew. `posted` once OpenClaw admits it (or while
+ *   admission is still pending after `waitMs`), else `refused`.
+ * - otherwise `enqueueSystemEvent` (2026.9), which only queues the text for the session's next turn, then a wake of
+ *   that one session (`requestHeartbeat`, else `requestHeartbeatNow`, as a hook would ask for it, so it runs even where
+ *   heartbeats are off): `woken`. Nothing is queued when the session cannot be woken.
+ * `refused` for anything else, a throw included. Never another route (no gateway chat send or sub-agent run).
+ */
+export async function postNote(system: any, target: { sessionKey: string; agentId: string }, text: string, waitMs = ADMIT_WAIT_MS): Promise<NoteResult> {
+  try {
+    if (typeof system?.enqueueSessionEvent === "function") {
+      const receipt = system.enqueueSessionEvent(text, { agentId: target.agentId, sessionKey: target.sessionKey });
+      // the turn's own outcome is not waited for; a rejection of it must not go unhandled
+      Promise.resolve(receipt?.settled).catch(() => undefined);
+      const accepted = receipt?.accepted;
+      if (!accepted || typeof accepted.then !== "function") return "refused";
+      let timer: NodeJS.Timeout | undefined;
+      const pending = new Promise<"pending">((resolve) => {
+        timer = setTimeout(() => resolve("pending"), waitMs);
+        timer.unref?.();
+      });
+      try {
+        const got = await Promise.race([Promise.resolve(accepted).then((a: any) => a, () => null), pending]);
+        return got === "pending" || got?.ok === true ? "posted" : "refused";
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    if (typeof system?.enqueueSystemEvent === "function") {
+      const wake = typeof system.requestHeartbeat === "function" ? "requestHeartbeat" : typeof system.requestHeartbeatNow === "function" ? "requestHeartbeatNow" : null;
+      if (!wake) return "refused";
+      if (system.enqueueSystemEvent(text, { sessionKey: target.sessionKey }) !== true) return "refused";
+      system[wake]({ source: "hook", intent: "immediate", reason: "hook:sentrook-allow", agentId: target.agentId, sessionKey: target.sessionKey });
+      return "woken";
+    }
+  } catch {
+    // the pass stands; the reply says the agent was not told
+  }
+  return "refused";
+}
+
+/** The agent a session key names (`agent:<id>:...`), for a hook context that gives none; null otherwise. */
+export function agentOfKey(key: unknown): string | null {
+  const m = typeof key === "string" ? /^agent:([^:\s]+):/.exec(key) : null;
+  return m ? m[1]! : null;
 }
 
 /**

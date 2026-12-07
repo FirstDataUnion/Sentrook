@@ -79,6 +79,11 @@ export interface CommandContext {
   chat?: hold.NotifyContext;
   /** How `allow` starts a held call's job again (runNow.ts); a test replaces it. */
   runNow?: hold.RunNow;
+  /**
+   * How `allow` posts its retry note into the session a call with no job or source was held in (`hold.postNote`);
+   * unset on the command line, which cannot reach a session.
+   */
+  postNote?: hold.PostNote;
   /** OpenClaw's config as it is now (its MCP servers), for `setup`. */
   hostConfig?: unknown;
   /** OpenClaw's state directory as the gateway started with it (its job store), for `setup`. */
@@ -451,7 +456,7 @@ async function answerText(ctx: CommandContext, verb: "allow" | "deny" | "approve
   // directory as the gateway started with it, not from `.env`, which the agent can write.
   const starter =
     ctx.runNow ?? new runNow.Adapter(ctx.openclawDir ?? openclawDir(ctx.env), cfg.mode === "observe", runNow.runChild, runNow.openclawCommand(), cfg.stateDir);
-  const done = await hold.answer(cfg.stateDir, verb, rest, o.by, new Date(), CMD, o.record, o.beforeWrite, starter);
+  const done = await hold.answer(cfg.stateDir, verb, rest, o.by, new Date(), CMD, o.record, o.beforeWrite, starter, ctx.postNote ?? null);
   if (done.decision) await hold.settle(cfg.stateDir, done.held, done.decision);
   return done.reply;
 }

@@ -100,6 +100,8 @@ interface OpenClawPluginApi {
     channel?: { outbound?: hold.Outbound };
     /** 2026.11.5: the agent's own directory, which holds its Workshop skills. */
     agent?: { resolveAgentDir?: (cfg: unknown, agentId: string) => unknown };
+    /** Session events and wakes, for allow's retry note (`hold.postNote`); what it offers differs by version. */
+    system?: unknown;
   };
   on: (hook: string, handler: (event: any, ctx: any) => unknown, opts?: { priority?: number }) => void;
   registerCli?: (registrar: (ctx: { program: any }) => void | Promise<void>, opts?: Json) => void;
@@ -267,6 +269,14 @@ const plugin = {
         return undefined;
       }
     };
+    /** OpenClaw's session-event and wake methods (`hold.postNote`); undefined where the runtime has none. */
+    const runtimeSystem = (): unknown => {
+      try {
+        return api.runtime?.system;
+      } catch {
+        return undefined;
+      }
+    };
     // OpenClaw's config as it is now. `api.config` is a snapshot taken at load, so a later `config set` (an exec
     // mode, an MCP server) would not reach the scan; `runtime.config.current()` is the live one where the host has it.
     const hostConfig = (): any => {
@@ -410,6 +420,7 @@ const plugin = {
                       record: (record) => traffic.write(record),
                     },
                     session: commandSessionOf(ctx),
+                    postNote: (target, text) => hold.postNote(runtimeSystem(), target, text),
                     hostConfig: hostConfig(),
                     hostVersion,
                     openclawDir: ocDir,
@@ -706,6 +717,8 @@ const plugin = {
         ...patch,
       });
       safely("job run link", () => keepJobRun(runId, ctx));
+      // The conversation this session key now runs, for allow's retry note on a call held in it (`hold.ts`).
+      safely("session key", () => store.noteSessionKey(ctx?.sessionKey, ctx?.sessionId));
       // A cron run's job target, kept once, at the first agent hook: before any of the run's tool calls.
       if (runId && ctx?.trigger === "cron" && !store.loadRun(runId).jobDeliveryRead) {
         let kept: cronDelivery.DeliverySnapshot | null = null;
@@ -1500,6 +1513,9 @@ const plugin = {
           // Off a cron job, where the run came from, when OpenClaw names it: the answers are bound to it.
           const source = jobId === null ? runSource(triggerKind, ctx, built) : null;
           const match = passes.matchOf(event.toolName, resp, event?.params ?? {}, store.salt(), jobId === null && source === null);
+          // With no job or source, allow is a pass for the exact call and also tells the agent in this session that it
+          // may retry (`hold.retryNote`): only in a session of the agent's own run, never a sub-agent's or a heartbeat's.
+          const retry = jobId === null && source === null && jobRun === null && triggerKind !== "subagent" && triggerKind !== "heartbeat" ? retryTargetOf(ctx) : null;
           // A run the plugin started for an owner's allow (runNow.ts): its pass serves this run only, its sub-agents
           // included.
           const rerun = jobId ? startedRun(cfg, jobId, jobRunId) : null;
@@ -1538,6 +1554,7 @@ const plugin = {
               acts: passes.acts(built.toolKind, resp),
               jobRun: jobRun ? store.loadRun(jobRun.run_id) : null,
               trustedChat: trustedHold ? built.trustedChat![0] : null,
+              retry,
             });
             if (rerunId && typeof held?.id === "string") noteRun(cfg, rerunId, { held: held.id });
           }
@@ -1742,6 +1759,19 @@ const plugin = {
         };
       }
       return hook;
+    }
+
+    /**
+     * The session a tool call was made in, as allow's retry note needs it: OpenClaw's session key, the agent (the hook
+     * context's, else the one an `agent:<id>:...` key names) and the conversation the key ran then. Null without a key
+     * or an agent.
+     */
+    function retryTargetOf(ctx: any): hold.RetryTarget | null {
+      const key = ctx?.sessionKey;
+      if (typeof key !== "string" || !key) return null;
+      const agentId = typeof ctx?.agentId === "string" && ctx.agentId ? ctx.agentId : hold.agentOfKey(key);
+      if (!agentId) return null;
+      return { sessionKey: key, agentId, sessionId: typeof ctx?.sessionId === "string" && ctx.sessionId ? ctx.sessionId : null };
     }
 
     /**
@@ -2254,6 +2284,8 @@ const plugin = {
         jobRun?: RunContext | null;
         /** A hold in a trusted chat with --owner-only: the chat's `platform:id`, named by its platform only. */
         trustedChat?: string | null;
+        /** Where allow posts its retry note, on a hold with no job or source (`hold.NewHold.retry`). */
+        retry?: hold.RetryTarget | null;
       },
     ): Json {
       const now = new Date();
@@ -2325,6 +2357,7 @@ const plugin = {
             acted: !!bound.acted,
             runKey: bound.runKey ?? null,
             acts: !!bound.acts,
+            retry: bound.retry ?? null,
           },
           now,
           record,
