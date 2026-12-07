@@ -241,14 +241,31 @@ def host_yolo() -> bool:
         return True
 
 
+def process_yolo(env: dict[str, str]) -> bool:
+    """YOLO for the whole process: Hermes reads HERMES_YOLO_MODE once, when its approval module is first imported, and
+    from then on only that frozen value decides (a gateway an operator started with it approves every session's
+    prompts). The environment can change afterwards (set or cleared in-process), so the frozen value is read from
+    Hermes's approval module; only when that cannot be read (another host or version) does the environment decide."""
+    try:
+        try:
+            from tools.approval import _YOLO_MODE_FROZEN as frozen
+        except ImportError:  # newer Hermes keeps it in the `approval` package
+            from approval.gate import _YOLO_MODE_FROZEN as frozen
+        if isinstance(frozen, bool):
+            return frozen
+    except Exception:  # noqa: BLE001 - another host or version: the environment decides
+        pass
+    return env.get("HERMES_YOLO_MODE", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _approval_bypass(env: dict[str, str]) -> bool:
     """True when Hermes would auto-approve an `approve` directive: approvals are off in the config, the
-    process itself runs with HERMES_YOLO_MODE (a gateway an operator started with it), a `-z` turn
+    process itself runs with YOLO (`process_yolo`, a gateway an operator started with HERMES_YOLO_MODE), a `-z` turn
     (`unattended_turn`), or a single-query run (`single_query`) where `approvals.single_query_mode` is approve. YOLO
     the owner switches on for a session (`/yolo` in a chat, `hermes chat --yolo`, which the gateway applies per
     session) is not part of Hermes's public API, so there the owner's YOLO choice also covers Sentrook's review
     prompts; a snooze's strong prompt reads it from Hermes's approval module instead (`host_yolo`)."""
-    if env.get("HERMES_YOLO_MODE", "").strip().lower() in ("1", "true", "yes", "on"):
+    if process_yolo(env):
         return True
     if unattended_turn():
         return True
