@@ -1067,7 +1067,7 @@ and adding memory entries (alone or in one batch). These stay held and are lost,
 Changing or removing memory entries is held too, except on Hermes builds Sentrook has verified. Hermes itself never
 lets its unattended background review change or remove memory entries: it puts the change in its pending list
 instead. Sentrook checks the code of that safeguard in the Hermes it runs in against a list of Hermes builds it has
-verified (at present Hermes 0.23.0 to 0.23.2). On those builds it leaves the change to Hermes, and the notice says
+verified (at present Hermes 0.23.0 to 0.23.6). On those builds it leaves the change to Hermes, and the notice says
 what Hermes did: staged it (with its id), or, if Hermes reports otherwise, that it may have been saved without your
 approval; after that, Sentrook holds such changes until Hermes restarts. On any other Hermes build the change is held
 and lost as before.
