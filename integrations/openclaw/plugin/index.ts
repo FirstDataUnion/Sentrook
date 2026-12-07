@@ -44,6 +44,7 @@ import * as scheduledSave from "./scheduledSave.ts";
 import { reviewCard } from "./card.ts";
 import { blockReason, decide, describe as describeCall, severity, tiersOf, unattendedView, type Verdict } from "./decision.ts";
 import {
+  approvalRefused,
   buildPlanir,
   chatKindOfTurn,
   groupChatOfKey,
@@ -163,6 +164,11 @@ const isUnscanned = (event: any) =>
 const NOT_RUN = new Set(["blocked", "denied_by_user", "review_timed_out", "blocked_on_error", "held", "draft_failed"]);
 
 const LOG = "[sentrook]";
+
+/** How a held call's notice names a run OpenClaw shows no approval prompt in (`approvalRefused`). */
+const REFUSED_RUN = "run OpenClaw cannot ask in";
+/** How it names a run where OpenClaw cancelled the prompt the plugin asked for. */
+const CANCELLED_RUN = "run whose prompt OpenClaw cancelled";
 
 /** Must match `contracts.agentToolResultMiddleware` in openclaw.plugin.json. */
 export const MIDDLEWARE_RUNTIMES = ["openclaw"];
@@ -700,6 +706,8 @@ const plugin = {
         channel: ctx?.channel ?? ctx?.channelId,
         messageProvider: ctx?.messageProvider,
         senderId: ctx?.senderId,
+        // the device a Control UI or app client sent the turn from: OpenClaw can ask there with no channel
+        requesterDeviceId: ctx?.requesterDeviceId,
         workspaceDir: ctx?.workspaceDir,
         inputProvenance: ctx?.inputProvenance,
         jobId: ctx?.jobId,
@@ -1263,7 +1271,8 @@ const plugin = {
       // the run. That holds for every call of the run, not only its saves (backgroundSave.ts). Nor in a subagent's run,
       // even one the owner's own chat started: OpenClaw refuses a plugin's approval request from a subagent's run (its
       // gateway identity has no approvals scope), so its reviews are held, bound to the parent session (`runSource`),
-      // whatever `approval.scheduledIntentKinds` says.
+      // whatever `approval.scheduledIntentKinds` says. A person's message in a conversation bound to a subagent's
+      // session is not the subagent's run: it is a chat message (`isBoundChatTurn`), asked like any other.
       // A chat the owner trusts with --owner-only (trust.ts): a review there on anyone's turn but the owner's is held for
       // the owner, bound to the exact call, as on a run nobody can answer. Elsewhere reviews are answered as before.
       const trustedHold =
@@ -1272,6 +1281,13 @@ const plugin = {
         triggerKind === "message" &&
         built.planir.trigger?.sender?.relation !== "owner";
       const unattended = timing.unattended || runKind !== null || triggerKind === "subagent" || trustedHold;
+      // A run OpenClaw will not ask in (`approvalRefused`): a run whose trigger is not `user`, the Control UI's system
+      // agent and the side chat included, or a CLI run with no channel. OpenClaw would cancel a prompt there before
+      // anyone saw it, so where the plugin would ask, the review is held as on a run nobody can answer, whatever
+      // `approval.scheduledIntentKinds` says, and a block stays a block. What never asks (an owner's snooze, the setup
+      // window) applies as before.
+      const refused = !unattended && approvalRefused(run, ctx);
+      const nobodyAsked = unattended || refused;
 
       let result: ScanOk | ScanFailure;
       let oidc: ReturnType<typeof resolveOidcCredentials> = null;
@@ -1336,6 +1352,8 @@ const plugin = {
         return params ? { params } : null;
       };
       let held: Json | null = null;
+      /** Holds an asked review for the owner when OpenClaw cancels its prompt without an answer. */
+      let holdIfCancelled: (() => Json) | null = null;
       /** The owner's pass or denial that settled an unattended review (passes.ts). */
       let byPass: Json | null = null;
       /** The suggested grant "allow always" sets, when the prompt offers it. */
@@ -1346,6 +1364,17 @@ const plugin = {
       let alwaysAllowed: Json | null = null;
       let alwaysKey: string | null = null;
       let standing: [Json, Json] | null = null;
+      let exactPass: Json | null = null;
+      /** The owner's pass for exactly this call, from a hold bound to no job or source (passes.ts); null when none. */
+      const exactPassOf = (resp: ScanOk["response"]): Json | null => {
+        try {
+          const match = passes.matchOf(event.toolName, resp, event?.params ?? {}, store.salt(), true);
+          return passes.check(cfg.stateDir, null, match, resp, new Date(), null);
+        } catch (err) {
+          api.logger.warn(`${LOG} could not read the passes: ${String(err)}`);
+          return null;
+        }
+      };
       /**
        * The standing allowance key "Always allow" on this review would keep, and a later review is matched by
        * (alwaysAllow.ts): an MCP tool call with a server identity, from the owner's own message on the main agent
@@ -1383,7 +1412,7 @@ const plugin = {
         // A run nobody can answer lowers a block to a review only for a retry of a review nobody answered or code
         // that reaches no network sink: that call is held for the owner. The attended-owner ceiling is dropped there
         // (`unattendedView`).
-        verdict = decide(unattended ? unattendedView(resp) : resp, cfg);
+        verdict = decide(nobodyAsked ? unattendedView(resp) : resp, cfg);
         // The turn's own channel as OpenClaw names it, before the plugin folds it into a few kinds.
         const rawChannel = ctx?.requester?.channel ?? run.channel ?? run.messageProvider ?? null;
         const asked =
@@ -1391,10 +1420,11 @@ const plugin = {
           // a review of an action the owner was asked about with the warning asks the same way, never snoozed
           (verdict === "review" && snooze.askedBefore(sess, resp) ? "strong" : null);
         if (
-          // Only a human's message, as for a snoozed review: an unattended run is never relaxed.
+          // Only a human's message, as for a snoozed review: an unattended run is never relaxed, nor one OpenClaw will not
+          // ask in (a relaxed block must ask).
           cfg.mode !== "observe" &&
           triggerKind === "message" &&
-          !unattended &&
+          !nobodyAsked &&
           asked !== null &&
           snooze.active(store.loadSnooze(), built.planir.session.session_ref, new Date())
         ) {
@@ -1488,7 +1518,7 @@ const plugin = {
           entry.decision = "held";
           hook = { block: true, blockReason: bg.HELD_CALL_TEXT };
           held = { id: null, background: true, run: runKind, notice: heldCallNotice(cfg, built, resp, event.toolName, triggerKind, run, runKind) };
-        } else if (unattended) {
+        } else if (nobodyAsked) {
           // Nobody can answer a review here: the owner's denial or pass for this job and action settles it
           // (passes.ts); otherwise the call waits for the owner (hold.ts).
           // A sub-agent of a cron run (or of one of its sub-agents): the job's own holds and passes apply, with the
@@ -1538,6 +1568,7 @@ const plugin = {
               acts: passes.acts(built.toolKind, resp),
               jobRun: jobRun ? store.loadRun(jobRun.run_id) : null,
               trustedChat: trustedHold ? built.trustedChat![0] : null,
+              runLabel: refused ? REFUSED_RUN : null,
             });
             if (rerunId && typeof held?.id === "string") noteRun(cfg, rerunId, { held: held.id });
           }
@@ -1555,6 +1586,11 @@ const plugin = {
           // was not shown this call.
           entry.decision = "allowed";
           alwaysAllowed = { by: standing[1].request_id ?? null, id: standing[0].id ?? null };
+        } else if (!relaxed && (exactPass = exactPassOf(resp)) !== null) {
+          // The owner allowed this exact call once from a hold with no job or source (a prompt OpenClaw cancelled, say):
+          // a retry of it goes through once instead of being asked again where it may be cancelled again.
+          entry.decision = "allowed_by_pass";
+          byPass = { id: exactPass.id, kind: "allow", uses: exactPass.uses, use_count: exactPass.use_count };
         } else {
           // Provisional until the user answers.
           entry.decision = "review_timed_out";
@@ -1570,6 +1606,26 @@ const plugin = {
               ? { key: alwaysKey, tool: event.toolName, server: server[0], identity: server[1], risk, warnings: passes.warnings(resp) }
               : null;
           if (relaxed) snooze.noteAsked(sess, resp);
+          // OpenClaw may still cancel the prompt without asking anyone (a surface it cannot route): the review is then
+          // held for the owner, as on a run nobody can answer, and never lost. Not a block a snooze turned into a
+          // question: that stays a block.
+          if (!relaxed) holdIfCancelled = () => {
+            const jobId = hold.cronJobId(ctx, run);
+            const source = jobId === null ? runSource(triggerKind, ctx, built) : null;
+            const match = passes.matchOf(event.toolName, resp, event?.params ?? {}, store.salt(), jobId === null && source === null);
+            return holdCall(cfg, built, resp, event.toolName, triggerKind, run, {
+              sid,
+              jobId,
+              source,
+              match,
+              acted: !!store.loadRun(runId).acted,
+              ...(jobId ? runIdentity(jobId, runId) : { runKey: null, runStart: null }),
+              acts: passes.acts(built.toolKind, resp),
+              jobRun: null,
+              trustedChat: null,
+              runLabel: CANCELLED_RUN,
+            });
+          };
           const copy = reviewCard(resp, event.toolName, {
             relaxed,
             strong,
@@ -1598,7 +1654,7 @@ const plugin = {
             ? undefined
             : scanErrorToHookResult(result, {
                 onScanError: cfg.onScanError,
-                unattended,
+                unattended: nobodyAsked,
                 interactiveTimeoutMs: cfg.approval.interactiveTimeoutMs,
               });
         entry.decision = hook?.block || hook?.requireApproval ? "blocked_on_error" : "allowed_on_error";
@@ -1606,7 +1662,7 @@ const plugin = {
         const withdrawn = result.setup === "consent_withdrawn" && oidc !== null;
         // One notice for the withdrawal, in either mode, instead of one per job or session.
         if (withdrawn) notice = consentNotice(cfg, oidc!.clientId);
-        else if (hook?.block && unattended) {
+        else if (hook?.block && nobodyAsked) {
           notice = scanFailureCall(cfg, built, result, event.toolName, triggerKind, run, runKind, ctx);
         }
       }
@@ -1672,6 +1728,16 @@ const plugin = {
         const requestId = built.planir.request_id;
         hook.requireApproval.onResolution = async (decision: Resolution) => {
           const approved = decision === "allow-once" || decision === "allow-always";
+          // `cancelled`: nobody was asked (OpenClaw refused the prompt, or could not route it) or the run was stopped.
+          // `deny` and `timeout` are a person's answer and nobody answering. A scan failure's prompt stays a failure.
+          let cancelHold: Json | null = null;
+          if (decision === "cancelled" && !onError && holdIfCancelled) {
+            try {
+              cancelHold = holdIfCancelled();
+            } catch (err) {
+              api.logger.warn(`${LOG} could not hold the cancelled review: ${String(err)}`);
+            }
+          }
           const final = onError
             ? approved
               ? "allowed_on_error"
@@ -1682,7 +1748,9 @@ const plugin = {
                 ? "denied_by_user"
                 : decision === "timeout"
                   ? "review_timed_out"
-                  : "blocked";
+                  : cancelHold
+                    ? "held"
+                    : "blocked";
           let grantId: string | null = null;
           if (decision === "allow-always" && remember && !onError) {
             // Approved for good: the suggested grant, persistent for 30 days, once per review. A grant that cannot be
@@ -1736,6 +1804,7 @@ const plugin = {
             request_id: requestId,
             resolution: decision,
             decision: final,
+            ...(cancelHold ? { hold: cancelHold } : {}),
             ...(grantId ? { grant_id: grantId } : {}),
             ...(alwaysId ? { always_allow: alwaysId } : {}),
           });
@@ -1793,6 +1862,8 @@ const plugin = {
       boundJob?: string | null,
       source: passes.Source | null = null,
       subagent = false,
+      /** The run's name when its kind has none of its own (`REFUSED_RUN`, `CANCELLED_RUN`). */
+      runLabel: string | null = null,
     ): { where: string; jobId: string | null } {
       const label: Record<string, string> = {
         scheduled: "scheduled run",
@@ -1805,7 +1876,7 @@ const plugin = {
       // A hold names the job its answers are bound to (`boundJob`, from the run metadata), never the tag alone.
       const hostJob = boundJob !== undefined ? boundJob : hold.cronJobId(null, run);
       const job = hostJob ? { id: hostJob, name: tagged?.id === hostJob ? tagged.name : null } : boundJob !== undefined ? null : tagged;
-      const name = kind ? bg.RUN_LABELS[kind] : (label[triggerKind] ?? "unattended run");
+      const name = kind ? bg.RUN_LABELS[kind] : (label[triggerKind] ?? runLabel ?? "unattended run");
       return { where: hold.whereText(name, sref, job?.id, job?.name, job ? null : source, subagent && !!job), jobId: job?.id ?? null };
     }
 
@@ -2254,6 +2325,8 @@ const plugin = {
         jobRun?: RunContext | null;
         /** A hold in a trusted chat with --owner-only: the chat's `platform:id`, named by its platform only. */
         trustedChat?: string | null;
+        /** The run's name in the notice when its kind has none of its own (`unattendedRun`). */
+        runLabel?: string | null;
       },
     ): Json {
       const now = new Date();
@@ -2264,7 +2337,7 @@ const plugin = {
         ? { where: hold.whereText(`trusted ${bound.trustedChat.slice(0, bound.trustedChat.indexOf(":"))} chat`, sref) }
         : bound.jobRun
           ? unattendedRun(sref, "scheduled", bound.jobRun, null, bound.jobId, null, true)
-          : unattendedRun(sref, triggerKind, run, null, bound.jobId, source);
+          : unattendedRun(sref, triggerKind, run, null, bound.jobId, source, false, bound.runLabel ?? null);
       const { target, via } = noticeRoute(bound.jobId);
       const outbound = outboundOf();
       let notice: Json = target ? queuedTo(target, via) : { status: "unsent", target: null, reason: hold.NOTIFY_UNSET };

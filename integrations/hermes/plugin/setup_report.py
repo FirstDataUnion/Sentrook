@@ -48,6 +48,7 @@ from .intent import (
     LOCAL_PLATFORMS,
     NON_CHAT_PLATFORMS,
     UNATTENDED_PLATFORMS,
+    app_attends,
     terminal_attends,
 )
 from .store import read_time
@@ -173,17 +174,16 @@ def attended(
     subagent: bool,
     attended_platforms: frozenset[str] | set[str] = frozenset(),
 ) -> bool:
-    """Someone is there: a chat platform, the TUI, desktop app or an editor, a platform the owner listed as attended,
-    or the local terminal with someone there to answer (`intent.terminal_attends`); never a cron run or a sub-agent."""
+    """Someone is there: a chat platform, the TUI, desktop app or an editor unless Hermes says nobody can answer there
+    (`intent.app_attends`), a platform the owner listed as attended, or the local terminal with someone there to
+    answer (`intent.terminal_attends`); never a cron run or a sub-agent."""
     if env.get("HERMES_CRON_SESSION", "").strip().lower() in ("1", "true", "yes"):
         return False
     if subagent or platform in UNATTENDED_PLATFORMS:
         return False
-    if (
-        platform in ATTENDED_PLATFORMS
-        or platform in APP_PLATFORMS
-        or platform in attended_platforms
-    ):
+    if platform in APP_PLATFORMS:
+        return app_attends()
+    if platform in ATTENDED_PLATFORMS or platform in attended_platforms:
         return True
     if platform in LOCAL_PLATFORMS:
         return terminal_attends()

@@ -110,7 +110,7 @@ export function reportAllowed(run: RunContext, ctx: any, cfg: Parameters<typeof 
   if (ctx?.requester?.senderIsOwner !== true) return false;
   const sessionKey = ctx?.sessionKey;
   const sub = typeof sessionKey === "string" && /(^|:)subagent:/.test(sessionKey);
-  const kind = triggerKind(run, sessionKey);
+  const kind = triggerKind(run, sessionKey, ctx?.requester);
   const channel = isSystemAgentTurn(run)
     ? "chat"
     : (channelOf(ctx.requester?.channel) ?? channelOf(run.channel) ?? channelOf(run.messageProvider));

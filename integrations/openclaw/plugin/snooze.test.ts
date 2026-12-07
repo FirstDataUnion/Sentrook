@@ -445,8 +445,9 @@ const SENDERS: Record<string, Record<string, unknown>> = {
   other: { sessionKey: "agent:main:direct:someone", requester: { senderIsOwner: false, channel: "telegram" } },
   owner_in_group: { sessionKey: "agent:main:telegram:group:g1", requester: { senderIsOwner: true, channel: "telegram" } },
   other_in_group: { sessionKey: "agent:main:telegram:group:g1", requester: { senderIsOwner: false, channel: "telegram" } },
-  // a message turn the host names no sender for: no requester and no owner flag on the run
-  unknown: { sessionKey: "agent:main:direct:someone", requester: undefined },
+  // a message turn the host names no sender for: no requester and no owner flag on the run (on a chat channel, where
+  // OpenClaw can ask)
+  unknown: { sessionKey: "agent:main:direct:someone", requester: undefined, channel: "telegram" },
   owner_email: { sessionKey: "agent:main:email:direct:owner", requester: { senderIsOwner: true, channel: "email" } },
 };
 const WANT_SENDER: Record<string, unknown> = {

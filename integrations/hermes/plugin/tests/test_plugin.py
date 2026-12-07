@@ -505,7 +505,10 @@ def test_the_terminal_attached_to_a_gateway_asks_the_owner(
     assert plugin.intent.owner_attends("cli", {})
     turn(harness, platform="cli")
     assert call(harness, "c1", "rm REVIEW")["action"] == "approve"
-    assert harness.traffic()[-1]["decision"] != "held"
+    scan = [e for e in harness.traffic() if e.get("kind") == "scan"][-1]
+    assert scan["decision"] != "held"
+    # The traffic log records the attendance the plugin read, for the compatibility check and for explaining a hold.
+    assert scan["attended"] is True and scan["surface"] == "cli"
 
 
 @pytest.mark.parametrize("home", ["tools", "approval"])
@@ -578,6 +581,8 @@ def test_a_terminal_turn_nobody_can_answer_in_a_gateway_is_held(
     monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
     turn(harness, platform=platform)
     assert call(harness, "c1", "rm REVIEW") == {"action": "block", "message": HELD}
+    scan = [e for e in harness.traffic() if e.get("kind") == "scan"][-1]
+    assert scan["attended"] is False and scan["surface"] == platform
 
 
 @pytest.mark.parametrize("run", ["cron", "yolo", "subagent"])
@@ -615,13 +620,63 @@ def test_in_a_gateway_a_terminal_on_stdin_never_makes_a_surface_attended(
     assert not plugin.intent.owner_attends(platform, {})
 
 
-@pytest.mark.parametrize("platform", ["tui", "desktop", "acp", "telegram"])
-def test_the_apps_and_chats_in_a_gateway_are_unchanged(monkeypatch, gateway_turn, platform):
-    """Must stay silent (unchanged): the apps and chat platforms stay attended by platform in a gateway, whatever
-    Hermes's local-viewer context says."""
-    gateway_turn.local = gateway_turn.viewer = False
+APPS = ["tui", "desktop", "acp"]
+
+
+@pytest.mark.parametrize(
+    "case", ["viewer_attached", "injected_with_notifier", "no_approval_context", "no_gateway"]
+)
+@pytest.mark.parametrize("platform", APPS)
+def test_the_apps_ask_unless_hermes_says_nobody_can_answer(
+    harness, monkeypatch, gateway_turn, case, platform
+):
+    """Must fire (attended): the TUI, the desktop app and an editor show Hermes's approval card. They are asked on the
+    viewer's own turn with a viewer attached that can answer, on a turn Hermes starts in the session while it has an
+    approval notifier, where Hermes's approval context cannot be read, and outside a gateway."""
+    if case == "injected_with_notifier":
+        gateway_turn.viewer_turn = False
+    elif case == "no_approval_context":
+        gateway_turn.where(None)
+    elif case == "no_gateway":
+        gateway_turn.surface = ""
     monkeypatch.setattr(sys, "stdin", _Stdin(tty=False))
     assert not plugin.intent.is_unattended(platform, {})
+    assert plugin.intent.owner_attends(platform, {})
+    turn(harness, platform=platform)
+    assert call(harness, "c1", "rm REVIEW")["action"] == "approve"
+
+
+@pytest.mark.parametrize(
+    "case", ["viewer_detached", "injected_without_notifier", "one_shot", "not_local_interactive"]
+)
+@pytest.mark.parametrize("platform", APPS)
+def test_an_app_turn_nobody_can_answer_in_a_gateway_is_held(
+    harness, monkeypatch, gateway_turn, case, platform
+):
+    """Must stay silent (held): the viewer's own turn with no viewer attached now that can answer (the window was
+    closed: Hermes would wait for nobody and then deny), a turn Hermes started with no approval notifier, a one-shot
+    run, and a session Hermes does not count as local and interactive."""
+    if case == "viewer_detached":
+        gateway_turn.viewer = False
+    elif case == "injected_without_notifier":
+        gateway_turn.viewer_turn, gateway_turn.notifier = False, False
+    elif case == "one_shot":
+        gateway_turn.finite = True
+    else:
+        gateway_turn.local = False
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
+    assert plugin.intent.is_unattended(platform, {})
+    assert not plugin.intent.owner_attends(platform, {})
+    turn(harness, platform=platform)
+    assert call(harness, "c1", "rm REVIEW") == {"action": "block", "message": HELD}
+
+
+def test_a_chat_platform_in_a_gateway_is_unchanged(monkeypatch, gateway_turn):
+    """Must stay silent (unchanged): a chat platform stays attended by platform in a gateway, whatever Hermes's
+    local-viewer context says."""
+    gateway_turn.local = gateway_turn.viewer = gateway_turn.notifier = False
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=False))
+    assert not plugin.intent.is_unattended("telegram", {})
 
 
 def test_outside_a_gateway_the_terminal_test_still_decides(monkeypatch, gateway_turn):

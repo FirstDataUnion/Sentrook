@@ -149,3 +149,19 @@ def test_a_system_turn_on_another_platform_does_not_take_the_owners_record(h, mo
     )
     out, rec = child_send(h)
     assert out == HELD and "parent_chat" not in rec
+
+
+@pytest.mark.parametrize("notifier", [True, False], ids=["notifier", "no-notifier"])
+def test_a_subagent_started_in_a_turn_hermes_starts_in_the_terminal_session(h, notifier):
+    """Must fire: a turn Hermes starts in the owner's terminal session (a notice) while the session has an approval
+    notifier keeps the owner's record, so a sub-agent it starts asks there.
+    Must stay silent: the same turn with no notifier is one nobody attends, and its sub-agent is held."""
+    delegate(h, platform="cli", facts={})  # the owner's own turn: its sub-agents ask
+    h.gw.viewer_turn = False
+    h.gw.notifier = notifier
+    system_turn(h, sid="P1", platform="cli", facts={})
+    out, _rec = child_send(h)
+    if notifier:
+        assert out["action"] == "approve"
+    else:
+        assert out == HELD

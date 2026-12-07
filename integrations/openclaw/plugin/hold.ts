@@ -1176,7 +1176,9 @@ export function whyText(
 ): string {
   let rid: string | null = null;
   for (const r of recordsBackward(log)) {
-    if (r.kind === "scan" && r.hold && typeof r.hold === "object" && (r.hold as Entry).id === id && typeof r.request_id === "string") {
+    // a prompt OpenClaw cancelled is held when it resolves: its hold is on the resolution record
+    const kind = r.kind === "scan" || r.kind === "resolution";
+    if (kind && r.hold && typeof r.hold === "object" && (r.hold as Entry).id === id && typeof r.request_id === "string") {
       rid = r.request_id;
       break;
     }

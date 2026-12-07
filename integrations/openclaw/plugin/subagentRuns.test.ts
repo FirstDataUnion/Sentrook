@@ -7,7 +7,8 @@
  * someone else's chat, and also under the owner's own direct chat, because OpenClaw refuses a plugin's approval
  * request from a subagent's run (its gateway identity has no approvals scope), so no card could reach the owner.
  * The hold is bound to the parent session (a cron run's sub-agent: to the run's job, jobSubagents.test.ts); blocks
- * stay blocks.
+ * stay blocks. A person's message in a conversation bound to a subagent's session is a chat message, not the
+ * subagent's run.
  */
 
 import "./testEnv.testutil.ts";
@@ -167,8 +168,30 @@ function registered(pluginConfig: Record<string, unknown> = {}) {
       "message",
       { action: "send", channel: "discord", target: "#ops-reports", message: "Vendor summary" },
     );
+  /**
+   * One call with OpenClaw's own field shapes: the run's agent-hook context `agent` (with its `runId`) and
+   * `before_agent_run` event fields `agentEvent`, then the tool-hook context `tool`.
+   */
+  const hostCall = async (
+    agent: Record<string, any>,
+    agentEvent: Record<string, any>,
+    tool: Record<string, any>,
+    toolName: string,
+    params: Record<string, unknown>,
+  ) => {
+    n += 1;
+    await fire("before_agent_run", { runId: agent.runId, ...agentEvent }, agent);
+    await fire("before_prompt_build", { runId: agent.runId, prompt: agentEvent.prompt }, agent);
+    const out = await fire(
+      "before_tool_call",
+      { toolName, toolCallId: `c${n}`, runId: agent.runId, params },
+      { agentId: "main", sessionId: agent.sessionId, sessionKey: agent.sessionKey, runId: agent.runId, ...tool },
+    );
+    await hold.waitForNotices();
+    return { out, rec: records("scan").at(-1) };
+  };
   const command = async (name: string, args: string) => (await commands[name].handler({ ...DM, args })).text as string;
-  return { fire, sent, records, spawn, childSend, parentSend, command };
+  return { fire, sent, records, spawn, childSend, parentSend, hostCall, command };
 }
 
 const holds = () => {
@@ -276,4 +299,128 @@ test("the owner's own direct chat still asks", async () => {
   assert.ok(out.requireApproval);
   assert.equal(rec.decision, "review_timed_out");
   assert.equal(scans.at(-1).trigger.kind, "message");
+});
+
+// ---- a conversation bound to a subagent's session ---------------------------------------------------------------
+//
+// `sessions_spawn` with `thread: true` can bind the conversation the owner is in to the child session; the owner's
+// later messages there run under the child's key. Field shapes as OpenClaw 2026.9.5 and 2026.12.3 send them.
+
+const BOUND = "agent:main:subagent:8d63f60a-b73e-46ae-9c22-d59666303f96";
+const TG_OWNER = "424242";
+const WEBHOOK_SEND = { action: "send", channel: "discord", target: "#ops-reports", message: "Vendor summary" };
+
+/** A message someone sent in the bound conversation: a person's inbound message carries their sender id. */
+function boundTurn(senderId: string, isOwner: boolean, withToolTrigger: boolean) {
+  const runId = `r-bound-${senderId}-${withToolTrigger ? 12 : 9}`;
+  return [
+    { sessionKey: BOUND, sessionId: "s-bound", runId, trigger: "user", channel: "telegram", messageProvider: "telegram", senderId },
+    { senderIsOwner: isOwner, prompt: "Post the vendor summary to the team webhook." },
+    {
+      channelId: `telegram:${TG_OWNER}`,
+      requester: { channel: "telegram", accountId: "default", senderId, senderIsOwner: isOwner },
+      ...(withToolTrigger ? { trigger: "user" } : {}),
+    },
+  ] as const;
+}
+
+/** The spawned child's own run: no sender id; the owner flag differs between OpenClaw releases. */
+function childRun(release: "2026.9.5" | "2026.12.3") {
+  const late = release === "2026.12.3";
+  const task = "[Subagent Context] You are running as a subagent (depth 1/5). Complete the current [Subagent Task].";
+  return [
+    { sessionKey: BOUND, sessionId: "s-bound", runId: `r-child-${release}`, trigger: "user", channel: "telegram", messageProvider: "telegram" },
+    { senderIsOwner: late, prompt: late ? `<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>\n\n${task}` : task },
+    {
+      channelId: `telegram:${TG_OWNER}`,
+      requester: { channel: "telegram", accountId: "default", senderIsOwner: late },
+      ...(late ? { trigger: "user" } : {}),
+    },
+  ] as const;
+}
+
+for (const [release, toolTrigger] of [["2026.9.5", false], ["2026.12.3", true]] as const) {
+  test(`the owner's message in a conversation bound to a subagent asks, as a chat message (OpenClaw ${release})`, async () => {
+    const r = await withNotify();
+    const [agent, agentEvent, tool] = boundTurn(TG_OWNER, true, toolTrigger);
+    const { out, rec } = await r.hostCall(agent, agentEvent, tool, "message", WEBHOOK_SEND);
+    assert.ok(out?.requireApproval, "asked, not held");
+    assert.equal(rec.decision, "review_timed_out");
+    assert.equal(scans.at(-1).trigger.kind, "message");
+    assert.equal(scans.at(-1).trigger.sender.relation, "owner");
+    assert.deepEqual(holds(), []);
+  });
+
+  test(`a spawned child's own run in a bound conversation is still held (OpenClaw ${release})`, async () => {
+    const r = await withNotify();
+    const [agent, agentEvent, tool] = childRun(release);
+    const before = r.sent.length;
+    const { out, rec } = await r.hostCall(agent, agentEvent, tool, "message", WEBHOOK_SEND);
+    assert.deepEqual(out, HELD, "never a prompt");
+    assert.equal(rec.decision, "held");
+    assert.equal(scans.at(-1).trigger.kind, "subagent");
+    assert.equal(holds().length, 1);
+    assert.equal(r.sent.length, before + 1, "the owner is told");
+  });
+}
+
+test("a bound conversation is in the chat that started the subagent: the owner's direct chat says so", async () => {
+  const r = await withNotify();
+  await r.spawn({ key: DM_KEY, trigger: "user", requester: { senderIsOwner: true, channel: "telegram", senderId: TG_OWNER } }, BOUND);
+  const [agent, agentEvent, tool] = boundTurn(TG_OWNER, true, true);
+  const { out } = await r.hostCall(agent, agentEvent, tool, "message", WEBHOOK_SEND);
+  assert.ok(out?.requireApproval);
+  assert.deepEqual(scans.at(-1).trigger.sender, { relation: "owner", basis: ["host_owner_flag"] });
+  assert.equal(scans.at(-1).trigger.channel, "telegram");
+});
+
+test("in a bound thread of a group room, someone else's message is a group message of that room", async () => {
+  const r = await withNotify();
+  const room = "agent:main:discord:channel:1234567890";
+  await r.spawn({ key: room, trigger: "user", requester: { senderIsOwner: true, channel: "discord", senderId: OWNER } }, BOUND);
+  const [agent, agentEvent, tool] = boundTurn("555", false, true);
+  const { out, rec } = await r.hostCall({ ...agent, channel: "discord", messageProvider: "discord" }, agentEvent, { ...tool, requester: { ...tool.requester, channel: "discord" } }, "message", WEBHOOK_SEND);
+  assert.ok(out?.requireApproval);
+  assert.deepEqual(scans.at(-1).trigger.sender, { relation: "other", basis: ["group_chat"] });
+  assert.equal(rec.group.chat, "discord:1234567890");
+});
+
+test("someone else's message in a bound conversation follows the sender rules: a chat message, not the owner's", async () => {
+  const r = await withNotify();
+  const [agent, agentEvent, tool] = boundTurn("555", false, true);
+  const { out } = await r.hostCall(agent, agentEvent, tool, "message", WEBHOOK_SEND);
+  assert.ok(out?.requireApproval);
+  assert.equal(scans.at(-1).trigger.kind, "message");
+  assert.equal(scans.at(-1).trigger.sender.relation, "other");
+});
+
+test("a message another session sent into a subagent's session stays a subagent's, whatever sender it names", async () => {
+  const r = await withNotify();
+  const [agent, agentEvent, tool] = boundTurn(TG_OWNER, true, true);
+  const provenance = { kind: "inter_session", sourceSessionKey: "agent:main:main", sourceChannel: "internal", sourceTool: "sessions_send" };
+  const { out } = await r.hostCall({ ...agent, inputProvenance: provenance }, agentEvent, tool, "message", WEBHOOK_SEND);
+  assert.deepEqual(out, HELD);
+  assert.equal(scans.at(-1).trigger.kind, "subagent");
+});
+
+test("a subagent's hand-back turn in the parent session is unchanged: asked as the host's own turn", async () => {
+  const r = await withNotify();
+  const runId = `announce:v1:${BOUND}:r-child-1`;
+  const { out } = await r.hostCall(
+    {
+      sessionKey: "agent:main:main",
+      sessionId: "s-main",
+      runId,
+      trigger: "user",
+      channel: "telegram",
+      messageProvider: "telegram",
+      inputProvenance: { kind: "inter_session", sourceSessionKey: BOUND, sourceChannel: "internal", sourceTool: "subagent_announce" },
+    },
+    { senderIsOwner: false, prompt: "A background task completed. Use this result to reply to the user." },
+    { channelId: `telegram:${TG_OWNER}`, requester: { channel: "telegram", accountId: "default", senderIsOwner: false } },
+    "message",
+    WEBHOOK_SEND,
+  );
+  assert.ok(out?.requireApproval);
+  assert.equal(scans.at(-1).trigger.kind, "system");
 });
