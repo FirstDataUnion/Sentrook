@@ -416,6 +416,15 @@ class EntityOracleProbe:
                     # only a recipient's mail domain: the recipient's own claim speaks for it
                     per_entity[ent.id] = self._entity_info(ent, v, roles, near)
                     continue
+                elif v.distrust is None and near is None and prepared.carried_from_own_skill(ent):
+                    # a skill save keeps a host the agent's own installed skill already named: not new to the
+                    # agent, so not charged as unknown (a known-bad host is charged above; a look-alike of a
+                    # vouched-for host keeps the unknown charge)
+                    per_entity[ent.id] = {
+                        **self._entity_info(ent, v, roles, near),
+                        "own_skill_carried": True,
+                    }
+                    continue
                 elif v.distrust is None and ent.sibling_only:
                     # only another call in the batch names it: that call's own scan charges it
                     per_entity[ent.id] = {

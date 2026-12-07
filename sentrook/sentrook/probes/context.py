@@ -101,7 +101,13 @@ from ..aira.detectors import sends_off_host
 from ..enums import ProbeStatus, ProbeStep, SessionFlag
 from ..oracle.near_miss import fold, unicode_host
 from ..planir.canonical import CanonicalCall
-from ..planir.models import InputKind, SenderBasis, SenderRelation, ToolKind, TriggerKind
+from ..planir.models import (
+    InputKind,
+    SenderBasis,
+    SenderRelation,
+    ToolKind,
+    TriggerKind,
+)
 from ..prepare import Prepared, sql_targets
 from ..prepare.entities import (
     Entity,
@@ -579,6 +585,9 @@ class ContextProbe:
                 p.origin_sanctioned,
                 "origin.request_named" if Origin.REQUEST in ent.origins else "origin.granted",
             )
+        if prepared.carried_from_own_skill(ent):
+            # a skill save keeps a host the agent's own installed skill already named: nothing new
+            return p.origin_owner_supplied, "origin.owner_config"
         if ent.in_session_untrusted or (
             Origin.UNTRUSTED_INPUT in ent.origins and not ent.agent_first
         ):

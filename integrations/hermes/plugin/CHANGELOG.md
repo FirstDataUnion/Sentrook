@@ -337,6 +337,9 @@ since the version the catalog pins.
   heartbeat) now asks in that chat, as its parent does, instead of being held for you. It follows
   your own last message there: subagents of a cron job, a webhook, a chat you never wrote in, or with
   `delegation.subagent_auto_approve` on are still held.
+- Hermes 0.23.6 is added to the builds whose background-review memory safeguard Sentrook has checked, so there
+  too a change or removal of memory entries by that review is left to Hermes, which puts it in its pending list.
+  Before, Sentrook held it on 0.23.6, because Hermes moved the module that safeguard uses.
 
 ## 2.0.0-beta.18
 
