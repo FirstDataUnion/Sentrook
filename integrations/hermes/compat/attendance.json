@@ -1,0 +1,58 @@
+[
+  {
+    "id": "terminal",
+    "session": "an interactive `hermes chat` in a terminal; on Hermes 0.23 the turn runs in a gateway with no terminal of its own",
+    "driver": "pty",
+    "call": "review",
+    "expect": {
+      "attended": true,
+      "outcome": "asked",
+      "answered": true,
+      "surface": "cli"
+    }
+  },
+  {
+    "id": "single-query",
+    "session": "`hermes chat -q` (one query, then exit)",
+    "driver": "chat-q",
+    "call": "review",
+    "expect": {
+      "attended": false,
+      "outcome": "held",
+      "surface": "cli"
+    }
+  },
+  {
+    "id": "one-shot",
+    "session": "`hermes -z` (one-shot, prints only the answer)",
+    "driver": "z",
+    "call": "review",
+    "expect": {
+      "attended": false,
+      "outcome": "held",
+      "surface": "cli"
+    }
+  },
+  {
+    "id": "cron",
+    "session": "a cron job (`hermes cron create`, run with `hermes cron run`)",
+    "driver": "cron",
+    "call": "review",
+    "expect": {
+      "attended": false,
+      "outcome": "held",
+      "surface": "cron"
+    }
+  },
+  {
+    "id": "chat-platform-dm",
+    "session": "the owner's direct message on a chat platform (Telegram, Discord, Slack, ...)",
+    "driver": null,
+    "not_driven": "needs a real chat platform; the plugin's platform lists are unit-tested and the platforms step checks every platform this Hermes has is classified",
+    "call": "review",
+    "expect": {
+      "attended": true,
+      "outcome": "asked"
+    }
+  }
+]

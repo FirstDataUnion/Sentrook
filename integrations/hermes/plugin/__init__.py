@@ -1339,6 +1339,11 @@ def _scan_one(
             "mode": cfg.mode,
             "verdict": verdict,
             "decision": entry["decision"],
+            # Whether a review of this call would be asked (someone there to answer) or held, and the surface the
+            # plugin read the session as (`intent.is_unattended`): what the compatibility check's attendance rows
+            # assert, and what explains a hold.
+            "attended": not unattended,
+            "surface": built["platform"],
             **({"snoozed": True} if snoozed else {}),
             **({"snooze_scope": "setup"} if snoozed and setup_snoozed else {}),
             **({"lenient": True} if let_through else {}),

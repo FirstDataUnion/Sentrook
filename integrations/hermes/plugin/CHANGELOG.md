@@ -6,6 +6,9 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- The traffic log now records, for each scan, whether the plugin read the session as attended (`attended`: a review
+  there is asked; false: it is held for you) and the surface it read (`surface`, such as `cli`, `telegram` or `cron`),
+  which explains why a call was held.
 - A turn Hermes starts in your `hermes chat` session itself (a sub-agent's result, a background process's notice, a
   /loop tick, a heartbeat) asks its review in the terminal while Hermes can show the prompt there, instead of holding
   it. Where Hermes has nothing to show it on (a side task, or a turn that has ended) it is still held.

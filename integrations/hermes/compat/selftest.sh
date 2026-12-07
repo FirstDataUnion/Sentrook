@@ -94,7 +94,7 @@ old = "def terminal_attends() -> bool:\n"
 assert old in text
 open(p, "w").write(text.replace(old, old + "    return sys.stdin.isatty()\n", 1))
 PY3
-expect_fail terminal-unattended "attended terminal" "no Sentrook approval card" "$work/terminal-unattended"
+expect_fail terminal-unattended "attendance terminal" "recorded attended \\[False\\]" "$work/terminal-unattended"
 
 # verify must fail when the identity service refuses the token mint.
 expect_fail token-mint verify "token mint" "$root/integrations/hermes/plugin" COMPAT_CLIENT_SECRET=wrong-secret
