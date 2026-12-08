@@ -74,7 +74,7 @@ test("the package README discloses what leaves the machine, what the plugin can 
     "usage statistics",
     "/sentrook-feedback off",
     "/sentrook-report <id>",
-    "https://github.com/FirstDataUnion/Sentrook/blob/main/docs/openclaw/quick-start.md",
+    "https://firstdataunion.org/sentrook/docs/openclaw/quick-start/",
   ]) {
     assert.ok(packageReadme.includes(needle), `package README mentions ${needle}`);
   }

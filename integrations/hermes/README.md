@@ -13,7 +13,7 @@ has already done this session. No single check decides: fixed rules, an AI model
 install combine into one risk score. Then Sentrook lets the action run, stops it, or asks you first, and it shows
 you exactly why.
 
-![The Sentrook dashboard showing one check, with its risk broken down into signals](https://raw.githubusercontent.com/FirstDataUnion/Sentrook/main/docs/images/dashboard-risk.png)
+![The Sentrook dashboard showing one check, with its risk broken down into signals](https://firstdataunion.org/sentrook/docs/images/dashboard-risk.png)
 
 Sentrook is in public beta. It needs Hermes 0.23.0 or newer and a free FIDU account.
 
@@ -71,7 +71,7 @@ Sentrook is in public beta. It needs Hermes 0.23.0 or newer and a free FIDU acco
 Until you have signed in, Sentrook cannot check anything: it asks you about every action where you can answer, and
 blocks actions where nobody can.
 
-The [full quick start](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/hermes/quick-start.md) has more on each step.
+The [full quick start](https://firstdataunion.org/sentrook/docs/hermes/quick-start/) has more on each step.
 
 ## What you'll see
 
@@ -124,7 +124,7 @@ if it is public and widely used. A check you think was wrong is sent only when y
 
 Sentrook is a beta. It can miss a harmful action or flag a harmless one, and it does not guarantee protection.
 
-[Privacy and data](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/privacy.md) has the full list of what is sent, what is kept and for how long.
+[Privacy and data](https://firstdataunion.org/sentrook/docs/privacy/) has the full list of what is sent, what is kept and for how long.
 
 ## What the plugin does on your machine
 
@@ -165,13 +165,13 @@ Sentrook works alongside Hermes's own safeguards and does not replace them. Keep
 
 | Page | What it is for |
 | --- | --- |
-| [Quick start](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/hermes/quick-start.md) | Install, sign in, set up and see your first check |
-| [How Sentrook works](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/how-it-works.md) | What it looks at, how it decides and where its limits are |
-| [Everyday use](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/hermes/guide.md) | Answering checks, setting up routine work, held actions, snoozes and group chats |
-| [Commands](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/hermes/commands.md) | Every chat and command-line command in full |
-| [How Sentrook decides](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/hermes/behaviour.md) | Reviews, held actions, notices, background saves and scan failures in full |
-| [Settings](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/hermes/settings.md) | Every setting, its default and the files the plugin keeps |
-| [Privacy and data](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/privacy.md) | What is sent, what stays on your machine and how to turn things off |
+| [Quick start](https://firstdataunion.org/sentrook/docs/hermes/quick-start/) | Install, sign in, set up and see your first check |
+| [How Sentrook works](https://firstdataunion.org/sentrook/docs/how-it-works/) | What it looks at, how it decides and where its limits are |
+| [Everyday use](https://firstdataunion.org/sentrook/docs/hermes/guide/) | Answering checks, setting up routine work, held actions, snoozes and group chats |
+| [Commands](https://firstdataunion.org/sentrook/docs/hermes/commands/) | Every chat and command-line command in full |
+| [How Sentrook decides](https://firstdataunion.org/sentrook/docs/hermes/behaviour/) | Reviews, held actions, notices, background saves and scan failures in full |
+| [Settings](https://firstdataunion.org/sentrook/docs/hermes/settings/) | Every setting, its default and the files the plugin keeps |
+| [Privacy and data](https://firstdataunion.org/sentrook/docs/privacy/) | What is sent, what stays on your machine and how to turn things off |
 
 ## Update and uninstall
 
@@ -184,7 +184,7 @@ hermes plugins remove sentrook && hermes gateway restart
 ```
 
 Uninstalling leaves the plugin's own folder and your scan credentials in place. The
-[settings page](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/hermes/settings.md) says how to remove those too.
+[settings page](https://firstdataunion.org/sentrook/docs/hermes/settings/) says how to remove those too.
 
 ## Help and feedback
 

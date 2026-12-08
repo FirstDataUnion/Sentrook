@@ -118,7 +118,9 @@ def test_every_hermes_owner_command_that_answers_or_changes_is_in_the_never_run_
     assert owner - shows <= change and "passes revoke" in render.HOSTS["hermes"]["change"]
 
 
-#: Host names in the text: only invented ones (example.com and its kind).
+#: Host names in the text: only invented ones (example.com and its kind), and Sentrook's own website, where the
+#: skills point to the documentation.
+OWN_SITE = "firstdataunion.org"
 HOSTNAME = re.compile(
     r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|dev|ai|app|co|uk|example)\b"
 )
@@ -128,7 +130,22 @@ HOSTNAME = re.compile(
 def test_the_text_names_only_invented_hosts(host):
     for template, text in rendered(host).items():
         for m in HOSTNAME.finditer(text.lower()):
-            assert m[0].endswith(("example.com", ".example")), (host, template, m[0])
+            assert m[0] == OWN_SITE or m[0].endswith(("example.com", ".example")), (
+                host,
+                template,
+                m[0],
+            )
+
+
+@pytest.mark.parametrize("host", list(render.HOSTS))
+def test_each_skill_points_to_the_documentation_site(host):
+    texts = rendered(host)
+    for template in ("sentrook-guide.md", "sentrook-setup.md"):
+        assert "https://firstdataunion.org/sentrook/docs/" in texts[template], (host, template)
+    assert (
+        f"https://firstdataunion.org/sentrook/docs/{host}/quick-start/"
+        in texts["sentrook-guide.md"]
+    )
 
 
 # ---- working well with Sentrook ----------------------------------------------------------------------------------

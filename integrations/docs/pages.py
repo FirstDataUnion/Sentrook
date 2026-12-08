@@ -42,11 +42,12 @@ sys.path.insert(0, str(REPO / "integrations" / "skills"))
 import render as skills  # noqa: E402
 
 #: Where a store page's links point. A store shows the page away from this repository, so its links are absolute.
-#: The docs links move to the docs site once it is live.
+#: `docs` is the documentation website (integrations/docs/website.py builds it from `docs/`): a page
+#: `docs/a/b.md` is at `{docs}/a/b/`.
 LINKS = {
     "repo": "https://github.com/FirstDataUnion/Sentrook",
-    "docs": "https://github.com/FirstDataUnion/Sentrook/blob/main/docs",
-    "images": "https://raw.githubusercontent.com/FirstDataUnion/Sentrook/main/docs/images",
+    "docs": "https://firstdataunion.org/sentrook/docs",
+    "images": "https://firstdataunion.org/sentrook/docs/images",
 }
 
 #: What differs between the hosts, beyond how commands are spelled.
