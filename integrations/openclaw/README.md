@@ -477,7 +477,8 @@ you can tell Sentrook:
   Every member's message there counts as trusted, and so does a thread or topic in it. A direct chat is never a trusted
   chat. `discord:server:<server id>` trusts a whole Discord server, every channel and thread in it including ones
   created later. A chat added with `--owner-only` holds its reviews for you (a notice, answered with
-  `/sentrook-allow <id>`) instead of letting OpenClaw's approvers answer them in the chat.
+  `/sentrook-allow <id>`, which also tells the agent in the chat that it may retry the call: see
+  [Held calls](#held-calls-in-cron-jobs-and-subagents)) instead of letting OpenClaw's approvers answer them in the chat.
 
 Trusted is never you. Their messages count as from someone you know, not a stranger, but grants, settings and every
 Sentrook command stay yours alone, and Sentrook still stops anything risky. Your own messages stay yours.
@@ -566,7 +567,7 @@ command line as `openclaw sentrook <verb>`.
 | `/sentrook-bind add\|remove\|list [channel]` | Manage channel bindings |
 | `/sentrook-snooze [duration\|off\|status] [--all]` | Allow review prompts on your own messages in this session (`--all`: every session) for a while, default 1h, at most 24h; in beta, a block in a chat you attend asks you instead, with a warning, except a change to Sentrook itself |
 | `/sentrook-notify here\|off\|status` | Where notices go (held calls, scan failures on unattended runs, [background saves](#background-skill-and-memory-saves)): `here`, sent as a direct message to the agent, sends notices to you in that chat |
-| `/sentrook-allow <id> [now\|later\|always]` | Answer a held call by the id in its notice, within 7 days: run the cron job again now and let the call through once in that run (`later`: on the job's next scheduled run instead), or with `always` for 30 days on that job (see [Held calls](#held-calls-in-cron-jobs-and-subagents)) |
+| `/sentrook-allow <id> [now\|later\|always]` | Answer a held call by the id in its notice, within 7 days: run the cron job again now and let the call through once in that run (`later`: on the job's next scheduled run instead), or with `always` for 30 days on that job; on a call held with no cron job or other source, let that exact call through once and tell the agent in the session it was held in that it may retry (see [Held calls](#held-calls-in-cron-jobs-and-subagents)) |
 | `/sentrook-deny <id>` | Refuse a held call on that cron job for 30 days, with no more notices |
 | `/sentrook-dismiss <id>\|all` | Take a held call (or all of them) off the waiting list without answering it, as if it had expired now: nothing is set, so a call like it is held again |
 | `/sentrook-approve <id>` | The same as `/sentrook-allow <id>`, kept for one release |
@@ -946,7 +947,15 @@ for group rooms and for trusted chats. Only the subagent's own run, which no per
   another parent session is held again.
 - A webhook or event run has no source OpenClaw names (it gives plugins no hook or mapping id), and neither does a
   subagent whose spawn OpenClaw did not report: there only allow is offered, and the next call with exactly the same
-  arguments, from any such run, goes through once within 7 days.
+  arguments, from any such run, goes through once within 7 days. When the call was held in a session of the agent's
+  own run (a webhook or event run, or a chat you added with `--owner-only`; not a subagent's), `/sentrook-allow <id>`
+  also posts a short note into that session telling the agent you allowed the call and it may retry it now, so you
+  don't have to say so yourself. The note names the tool and the target as the notice did; nothing else is sent
+  anywhere. The note starts a turn in that session and needs OpenClaw 2026.11.5 or newer. No note is posted, only
+  the pass is set, and the reply says the agent was not told, on older OpenClaw, when the session has ended or OpenClaw
+  does not take the note, when the chat has started a new conversation since (after `/new` or a reset, the note would reach a
+  conversation that never saw the call), or when you answer with `openclaw sentrook allow`, which cannot reach a
+  session.
 - `/sentrook-passes` lists what your answers set, with their use counts and end dates; `/sentrook-passes revoke <id>`
   removes one. `status`, `verify` and the dashboard show them too.
 - Answering never sets the grant Sentrook may suggest for the call: `/sentrook-why <id>` shows its command, for you to
@@ -1225,9 +1234,9 @@ and so is a quoted example value that only stands in for one, such as `"access_t
 To judge a call, the scan service may pass it to OpenRouter and TypeSafe (United States). The scan service does not
 store scan content. On your machine, the redacted traffic log keeps
 records for 30 days (see below) and the conversation copies above are kept for 7 days. The plugin's other files about
-sessions and runs (`sessions/`, `runs/`, `assistant/` in `~/.openclaw/sentrook/`, which hold the request, the agent's
-last message and the session's recent calls) are deleted 7 days after their last change, and a grant or an Always
-answer is deleted from disk once it expires. The plugin does this when it starts and at most once an hour while it
+sessions and runs (`sessions/`, `runs/`, `assistant/` and `session-keys/` in `~/.openclaw/sentrook/`, which hold the
+request, the agent's last message, the session's recent calls and which conversation each session last ran) are deleted
+7 days after their last change, and a grant or an Always answer is deleted from disk once it expires. The plugin does this when it starts and at most once an hour while it
 runs. Sentrook is a beta and does not guarantee protection.
 
 **Free daily limit.** Each FIDU account may run a number of scans a day with the AI model for free, currently 300; the

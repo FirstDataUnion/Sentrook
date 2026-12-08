@@ -9,9 +9,12 @@
  * - `snooze.json`: snoozes set by command (see `snooze.ts`)
  * - `selfedit/<runId>.json`: the conversation a self-editing run read (see `conversation.ts`), kept for at most
  *   `SELF_EDIT_KEEP_DAYS` days and the latest `SELF_EDIT_KEEP_RUNS` runs
+ * - `session-keys/<hash>.json`: the conversation (`sessionId`) an OpenClaw session key last ran a turn in, so allow
+ *   posts its retry note only while that key still runs the conversation the call was held in (see `hold.ts`). The
+ *   file is named by a salted hash of the key and holds only the conversation id
  * - `salt`: per-install key for placeholder refs and hashed ids
  *
- * Retention (`prune`): a file in `sessions/`, `runs/`, `assistant/` or `selfedit/` not modified for more than
+ * Retention (`prune`): a file in `sessions/`, `runs/`, `assistant/`, `selfedit/` or `session-keys/` not modified for more than
  * `KEEP_DAYS` days is deleted, and so are expired grants in `grants.json` and Always answers past
  * `ALWAYS_MAX_AGE_MS` in `always-allows.json`. It runs at startup and at most once every `PRUNE_EVERY_MS` per
  * process when a session, run, assistant message or conversation is written. The Hermes plugin keeps the same rule
@@ -21,7 +24,7 @@
  * `withSession`, which serialises callers per session in this process.
  */
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -243,7 +246,7 @@ export function readTime(raw: unknown): Date | null {
 export const KEEP_DAYS = 7;
 const KEEP_MS = KEEP_DAYS * 86_400_000;
 /** The folders of per-session and per-run files, some holding raw conversation text, deleted by age. */
-export const AGED_FOLDERS = ["sessions", "runs", "assistant", "selfedit"];
+export const AGED_FOLDERS = ["sessions", "runs", "assistant", "selfedit", "session-keys"];
 /** How often a write prunes, at most, per process and state directory (`prune`). */
 export const PRUNE_EVERY_MS = 3_600_000;
 /** When this process last pruned each state directory. */
@@ -414,6 +417,27 @@ export class Store {
 
   loadAssistant(sessionKey: string | undefined): any {
     return sessionKey ? this.readJson<any>(path.join(this.dir, "assistant", `${fileKey(sessionKey)}.json`), null) : null;
+  }
+
+  private sessionKeyFile(key: string): string {
+    const digest = createHash("sha256").update(`${this.salt()}|session-key|${key}`).digest("hex").slice(0, 32);
+    return path.join(this.dir, "session-keys", `${digest}.json`);
+  }
+
+  /** Remembers that OpenClaw's session key `key` now runs conversation `sid`; written only when that changes. */
+  noteSessionKey(key: unknown, sid: unknown): void {
+    if (typeof key !== "string" || !key || typeof sid !== "string" || !sid) return;
+    const file = this.sessionKeyFile(key);
+    if (this.readJson<any>(file, null)?.sid === sid) return;
+    this.writeJson(file, { sid });
+    this.pruneSoon();
+  }
+
+  /** The conversation session key `key` last ran (`noteSessionKey`), or null when not known. */
+  sessionOfKey(key: string): string | null {
+    if (!key) return null;
+    const sid = this.readJson<any>(this.sessionKeyFile(key), null)?.sid;
+    return typeof sid === "string" && sid ? sid : null;
   }
 
   /**

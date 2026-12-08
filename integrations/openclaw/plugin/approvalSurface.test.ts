@@ -246,6 +246,8 @@ test("a review whose prompt OpenClaw cancels becomes a hold with a notice", asyn
   // the owner's allow is offered, bound to the exact call
   assert.match(String(r.sent.at(-1).text), new RegExp(`/sentrook-allow ${entry.id}`));
   assert.match(entry.where, /^run whose prompt OpenClaw cancelled, session /);
+  // the chat is still there: allow can tell its agent that it may retry (allowRetry.test.ts)
+  assert.deepEqual([entry.session_key, entry.session_id], [DM_KEY, "s-dm"]);
   // and the notice's why command finds it
   assert.match(await r_commands("sentrook-why", entry.id), new RegExp(`hold: waiting`));
 });
