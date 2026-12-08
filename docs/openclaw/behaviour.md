@@ -94,14 +94,50 @@ When you denied a call or Sentrook blocked it, and a later owner message in a ch
 | Cron job | No | Hold |
 | Heartbeat; a run OpenClaw starts from an event (a webhook or mapped hook, the agent joining a channel) | No: counts as `cron` | Hold |
 | Subagent, also one your own direct chat started | No | Hold, bound to the chat that started it. |
+| A person's message in a [conversation bound to a subagent](#a-conversation-bound-to-a-subagent) | As a message in the chat that started the subagent | Ask, as there. |
+| A [run OpenClaw cannot ask in](#runs-openclaw-cannot-ask-in): one not started from a message, or a command-line run with no chat channel | No | Hold |
+| A run whose prompt OpenClaw cancelled | No | Hold, in place of the prompt. |
 | Member's message in a trusted chat added with `--owner-only` | No | Hold: [Reviews in a trusted chat](commands.md#reviews-in-a-trusted-chat). |
 | Skill Workshop review, memory flush, skill collection review | Never asks | [Background skill and memory saves](#background-skill-and-memory-saves). |
 
 Ask: an OpenClaw approval prompt. Hold: the call is [held](#held-calls-on-unattended-runs).
 
-- `approval.scheduledIntentKinds` sets which runs count as unattended (default `cron` and `subagent`).
-- A subagent's review is held whatever that setting says: OpenClaw (2026.11) refuses a plugin's approval request
-  from a subagent's run, and a refused prompt would only block the call, with no hold and no notice.
+- OpenClaw shows no prompt in any run in the table marked "No", so those are held whatever
+  `approval.scheduledIntentKinds` says (default `cron` and `subagent`). The setting can only add runs: `user` holds
+  reviews in chats too, and `system` holds them in turns the host wrote, such as a subagent handing its result back.
+- A subagent's review is held because OpenClaw (2026.11) refuses a plugin's approval request from a subagent's run;
+  a refused prompt would only block the call, with no hold and no notice.
+
+### Runs OpenClaw cannot ask in
+
+OpenClaw refuses to show a plugin's prompt, before asking anyone, in:
+
+- a run it did not start from a message: a turn of its own system agent in the Control UI, the side chat next to a
+  session and active-memory recall included;
+- a run started from the command line with no chat channel, such as `openclaw agent --local`.
+
+There:
+
+- a review is held like any other, and the notice names the run as a "run OpenClaw cannot ask in";
+- a block stays a block;
+- a snooze you set still lets a review on your own message through;
+- a [scan failure](#when-the-scan-service-fails) is handled as on an unattended run.
+
+When OpenClaw cancels a prompt Sentrook did show (a chat it cannot route a prompt to, or a run stopped while the
+prompt was open) → the call is held, and the notice names a "run whose prompt OpenClaw cancelled". The agent is told
+OpenClaw's own reason, not Sentrook's. A prompt you deny, or leave unanswered until it times out, stays your answer.
+
+Answering either hold: [Answers by source](#answers-by-source).
+
+### A conversation bound to a subagent
+
+OpenClaw can bind a conversation to a subagent (`sessions_spawn` with `thread: true`). A message a person writes
+there runs in the subagent's session, but is a chat message in the chat that started the subagent (or a thread of
+that room).
+
+- A review on it asks as on any other message there, with the same rules for you, for someone else, for group rooms
+  and for trusted chats.
+- Only the subagent's own run, which no person's message started, is held.
 
 ## Review card
 
@@ -320,7 +356,25 @@ nothing enforced.
 | Subagent | Its parent session; another subagent of the same parent session is the same source | As for a heartbeat. |
 | Webhook or event run (OpenClaw gives plugins no hook or mapping id); a subagent whose spawn OpenClaw did not report | None | Only `allow`: the next call with exactly the same arguments, from any such run, goes through once within 7 days. |
 
+| A [run OpenClaw cannot ask in](#runs-openclaw-cannot-ask-in); a run whose prompt OpenClaw cancelled | None | Only `allow`: the next call with exactly the same arguments goes through once within 7 days, in a chat too, without asking again. |
+
 The same call from another agent's heartbeat or another parent session is held again.
+
+#### A hold in a session that is still open
+
+A call held with no cron job and no source, in a session of the agent's own run (a webhook or event run, or a chat
+you added with `--owner-only`; not a subagent's), offers only `allow`. `/sentrook-allow <id>` sets the pass, then
+posts a note into that session: you allowed the call and the agent may retry it now, unchanged. The retried call
+goes through on the pass once. The note names the tool and the target as the notice did, and starts a turn in that
+session. It needs OpenClaw 2026.11.5 or newer.
+
+Only the pass is set, and the reply says why the agent was not told, when:
+
+- OpenClaw is older than 2026.11.5;
+- the session ended, or OpenClaw does not take the note;
+- the chat has started a new conversation since the hold (`/new`, a reset): the note would reach a conversation
+  that never saw the call;
+- the answer comes from `openclaw sentrook allow`, which cannot reach a session.
 
 ### Blocks are not held
 
@@ -526,6 +580,7 @@ seconds), cannot be reached, or rate-limits the scan. The call is then not scann
 
 Attended and unattended as in [Attended and unattended runs](#attended-and-unattended-runs); a subagent of an
 unattended run is unattended.
+A [run OpenClaw cannot ask in](#runs-openclaw-cannot-ask-in) counts as unattended here.
 
 | `onScanError` | Attended | Unattended |
 | --- | --- | --- |

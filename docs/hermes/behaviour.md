@@ -76,8 +76,8 @@ When you denied a call or Sentrook blocked it, and a later owner message in a ch
 | Front end or run | Attended? | A review |
 | --- | --- | --- |
 | Chat platform: every one Hermes's gateway ships, except Raft (its adapter sends nothing into the chat) | Yes | Ask, in the chat. In a group: [Group chats and server channels](#group-chats-and-server-channels). |
-| Hermes TUI; desktop app (also when it connects to a gateway on another machine); editor connected over ACP | Yes | Ask |
-| Local terminal (`cli`, `local`) | With a terminal: yes. Scripted run without one: no | Ask, or Hold |
+| Hermes TUI; desktop app (also when it connects to a gateway on another machine); editor connected over ACP; an interactive `hermes chat` in the local terminal | Yes, unless [Hermes says nobody there can answer](#when-nobody-can-answer-a-local-session) | Ask, or Hold |
+| `hermes chat -q` and `hermes -z` runs | No | Hold |
 | A platform you added: [Attended platforms](#attended-platforms) | Yes | Ask |
 | API server, cron, webhooks, A2A peers and everything else | No | Hold |
 | Approvals off (`approvals.mode: off`); gateway started with `HERMES_YOLO_MODE=1`; `hermes chat -q` and other single-query runs with `approvals.single_query_mode: approve`; `hermes -z` | No: Hermes would approve every prompt itself | Hold. A snooze never turns a block into a question. |
@@ -90,15 +90,23 @@ When you denied a call or Sentrook blocked it, and a later owner message in a ch
 Ask: Hermes's approval prompt, which needs a person on the other end. Hold: the call is
 [held](#held-calls-on-unattended-runs).
 
+### When nobody can answer a local session
+
+A review in the TUI, the desktop app, an editor over ACP or an interactive `hermes chat` is held when Hermes says
+nobody there can answer:
+
+- the window was closed during your own turn;
+- a turn Hermes starts in the session itself (a subagent's result, a notice) has nothing to show its prompt on.
+
 ### Subagents
 
 | Subagent started from | A review |
 | --- | --- |
-| Your own direct message on a chat platform, the TUI or the desktop app | Ask, in that chat. On a chat platform also after your turn has ended, while the subagent still runs. |
+| Your own direct message on a chat platform, the TUI, the desktop app, an editor over ACP or an interactive `hermes chat`, while your turn runs | Ask, in that chat. |
+| The same, after your turn has ended, while the subagent still runs | A chat platform on a Hermes that can still deliver the prompt: Ask. Anywhere else: Hold straight away, bound to the chat that started the subagent (Hermes would deny the prompt with nobody asked). |
 | A turn Hermes starts in that chat itself (for example when a background process you started there finishes), when your own last message there was one whose subagents ask | Ask, in that chat. |
 | Either row above, when nobody answers in time, Hermes cannot show the prompt or withdraws it, or the subagent's own thread answers it because no chat could show it | Hold, bound to the chat that started the subagent. |
-| The local terminal or ACP (Hermes answers a subagent's prompts itself) | Hold |
-| Anywhere, while `delegation.subagent_auto_approve` is on (Hermes would approve with nobody asked) | Hold |
+| Anywhere, while `delegation.subagent_auto_approve` is on (Hermes would approve with nobody asked once no chat can show the prompt) | Hold |
 | A cron job, a webhook, the API server, a group chat (your own message included), someone else's message, or such a subagent's subagent | Hold |
 
 ### Attended platforms

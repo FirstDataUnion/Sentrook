@@ -25,7 +25,7 @@ or remove it.
 | `onScanError` | `SENTROOK_ON_SCAN_ERROR` | string | `review` | `allow`, `deny`, `review` | The decision when [the scan fails](behaviour.md#when-the-scan-service-fails) |
 | `timeoutMs` | `SENTROOK_SCAN_TIMEOUT_MS` | number | `30000` | at least 1000 | Milliseconds to wait for a scan |
 | `approval.interactiveTimeoutMs` | `SENTROOK_APPROVAL_TIMEOUT_MS` | integer | `300000` | at least 1 | Milliseconds a review in a chat waits for your answer |
-| `approval.scheduledIntentKinds` | | list | `cron`, `subagent` | `user`, `cron`, `subagent`, `system` | Kinds of run counted as [unattended](behaviour.md#attended-and-unattended-runs) |
+| `approval.scheduledIntentKinds` | | list | `cron`, `subagent` | `user`, `cron`, `subagent`, `system` | Kinds of run counted as [unattended](behaviour.md#attended-and-unattended-runs). Runs OpenClaw shows no prompt in are held whatever it says; it can only add runs (`user`, `system`) |
 | `skillReview` | `SENTROOK_SKILL_REVIEW` | string | `allow` | `allow`, `review` | [Skill review](#skill-review) |
 | `hideToolCalls` | `SENTROOK_HIDE_TOOL_CALLS` | boolean | `false` | `true`, `false` | [Hide tool calls](#hide-tool-calls) |
 | `dashboardShowCalls` | | | | | Replaced by `hideToolCalls`; still accepted, does nothing |
@@ -250,6 +250,7 @@ It deletes what is past its time when it starts and at most once an hour while i
 | `traffic.jsonl` | [Traffic records](#traffic-records). Readable only by your user. Never uploaded | Records 30 days. Rotated at 50 MB, one `.1` copy kept |
 | `sessions/` | Per session: the recent calls, buffered tool results, the state token | 7 days after the last change |
 | `runs/`, `assistant/` | Per run: the request and what started it. Per session: the agent's last message | 7 days after the last change |
+| `session-keys/` | Which conversation each OpenClaw session key last ran, named by a salted hash of the key. Read before a note is posted into a session | 7 days after the last change |
 | `selfedit/` | With `skillReview: allow`: the redacted conversation of each background run that saves skills or memory | 7 days after the last change; the 100 most recent. All deleted with `review` |
 | `grants.json` | Grants and channel bindings set by command | A grant until it expires |
 | `always-allows.json` | Always answers | 30 days each |

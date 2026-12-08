@@ -339,6 +339,14 @@ the session telling the agent it may retry: see
 [A hold in a session that is still open](behaviour.md#a-hold-in-a-session-that-is-still-open). Not from
 `hermes sentrook allow`, which sets the pass only.
 {{/hermes}}
+{{#openclaw}}
+
+On a call held with no cron job or other source, `allow <id>` sets a pass for that exact call. Where the call was
+held in a session of the agent's own run (a webhook or event run, or an `--owner-only` chat; not a subagent's), it
+also posts a note into the session telling the agent it may retry: see
+[A hold in a session that is still open](behaviour.md#a-hold-in-a-session-that-is-still-open). Needs OpenClaw
+2026.11.5 or newer. Not from `openclaw sentrook allow`, which sets the pass only.
+{{/openclaw}}
 
 On any hold:
 
@@ -932,7 +940,7 @@ Rules:
 | Chat added | A review there |
 | --- | --- |
 | Without `--owner-only` | OpenClaw's approvers answer it in the chat |
-| With `--owner-only` | Is held for you: you get a notice and answer with `{{cmd allow}} <id>`. Your own messages there still ask in the chat |
+| With `--owner-only` | Is held for you: you get a notice and answer with `{{cmd allow}} <id>`, which lets that exact call through once and [tells the agent in the chat that it may retry](behaviour.md#a-hold-in-a-session-that-is-still-open). Your own messages there still ask in the chat |
 
 ### Trust in config
 

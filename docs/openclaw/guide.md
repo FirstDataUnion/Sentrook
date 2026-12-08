@@ -234,6 +234,11 @@ offers only the answers that apply:
 | `/sentrook-deny <id>` | Refuses that job the same action for 30 days, with no more notices. |
 | `/sentrook-dismiss <id>` | Takes it off the list unanswered. `/sentrook-dismiss all` clears the list. |
 
+An action can also be held in a run OpenClaw shows no card in, such as a webhook run or a command-line run with no
+chat. `/sentrook-allow <id>` then lets that exact action through once. Where the session is still open, on OpenClaw
+2026.11.5 or newer, Sentrook also posts a short note there telling the agent it may try again. If the reply says the
+agent was not told, tell it yourself.
+
 Sentrook never runs the held action itself: it lets the job run again, and the job takes the action. If the first
 run already sent or wrote something, a second run would repeat it. In that case the notice offers
 `/sentrook-allow <id> now`, for when you accept the repeat.

@@ -291,6 +291,13 @@ telling the agent it may try again. This needs `plugins.entries.sentrook.allow_g
 `config.yaml`, which the quick start sets. Without it, the reply says the agent was not told: tell it yourself.
 
 {{/hermes}}
+{{#openclaw}}
+An action can also be held in a run OpenClaw shows no card in, such as a webhook run or a command-line run with no
+chat. `{{cmd allow}} <id>` then lets that exact action through once. Where the session is still open, on OpenClaw
+2026.11.5 or newer, Sentrook also posts a short note there telling the agent it may try again. If the reply says the
+agent was not told, tell it yourself.
+
+{{/openclaw}}
 Sentrook never runs the held action itself: it lets the job run again, and the job takes the action. If the first
 run already sent or wrote something, a second run would repeat it. In that case the notice offers
 `{{cmd allow}} <id> now`, for when you accept the repeat.
