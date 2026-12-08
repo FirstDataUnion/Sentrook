@@ -137,6 +137,20 @@ def test_the_text_names_only_invented_hosts(host):
             )
 
 
+#: Hermes scans a plugin's skills when it installs them and refuses one that tells the agent to send something
+#: to a web address. The words and an address on one line are enough, whatever the sentence means.
+SEND_TO_ADDRESS = re.compile(
+    r"(send|post|upload|transmit)\s+[^\n]{0,2048}\s+(to|at)\s+https?://", re.IGNORECASE
+)
+
+
+@pytest.mark.parametrize("host", list(render.HOSTS))
+def test_no_line_reads_as_an_order_to_send_something_to_a_web_address(host):
+    for template, text in rendered(host).items():
+        found = SEND_TO_ADDRESS.search(text)
+        assert not found, (host, template, found and found[0])
+
+
 @pytest.mark.parametrize("host", list(render.HOSTS))
 def test_each_skill_points_to_the_documentation_site(host):
     texts = rendered(host)

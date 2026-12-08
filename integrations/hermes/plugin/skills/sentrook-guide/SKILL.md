@@ -10,7 +10,7 @@ Sentrook is the security plugin installed in Hermes. Use this to explain it to y
 the owner set it up, read the `sentrook:sentrook-setup` skill instead.
 
 The full documentation is at https://firstdataunion.org/sentrook/docs/ (for Hermes, start at https://firstdataunion.org/sentrook/docs/hermes/quick-start/):
-every command and setting, and how Sentrook decides, in full. Send the owner there for more than this covers, and
+every command and setting, and how Sentrook decides, in full. Point the owner there for more than this covers, and
 read it yourself when this skill does not answer a question.
 
 ## What it does
