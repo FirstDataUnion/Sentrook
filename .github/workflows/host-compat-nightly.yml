@@ -202,10 +202,11 @@ jobs:
           token: ${{ secrets.HOST_COMPAT_PR_TOKEN || github.token }}
           branch: chore/${{ matrix.host }}-compat-${{ steps.latest.outputs.tag }}
           delete-branch: true
+          # A pattern for the store pages: only OpenClaw has plugin/README.md, and a path that matches no file
+          # fails the step.
           add-paths: |
             integrations/${{ matrix.host }}/compat/versions.txt
-            integrations/${{ matrix.host }}/README.md
-            integrations/${{ matrix.host }}/plugin/README.md
+            integrations/${{ matrix.host }}/*README.md
             docs/${{ matrix.host }}
           commit-message: "Compatibility: test the ${{ matrix.host }} plugin on ${{ steps.latest.outputs.tag }}"
           title: "Compatibility: test the ${{ matrix.host }} plugin on ${{ steps.latest.outputs.tag }}"
