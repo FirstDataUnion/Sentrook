@@ -17,7 +17,7 @@
 # together and writes the CHANGELOG.md entry); dispatch this workflow, dry_run first if in doubt; approve Environment
 # release-npm.
 #
-# Channels: a prerelease (2.x.y-beta.N) goes only to channel next: npm dist-tag next and ClawHub tag beta
+# Channels: a prerelease (x.y.z-beta.N) goes only to channel next: npm dist-tag next and ClawHub tag beta
 # (`openclaw plugins install <name>@beta`). A stable version goes only to latest on both.
 #
 # Batching: ClawHub reviews automatically, so there is no fixed cadence; release when a change is ready. A security

@@ -37,16 +37,19 @@ merging never publishes.
 
 Local equivalent: `npm run version` at the repo root.
 
+## Versions
+
+The plugin is on 0.x while Sentrook is a beta: a `patch` changeset gives 0.2.0 → 0.2.1 and a `minor` one
+0.2.0 → 0.3.0. Use `minor` for a change that breaks an install or a setting. Do not pick `major` during the
+beta: it would publish 1.0.0.
+
 ## Release candidates
 
-Prerelease versions are `x.y.z-beta.N` (npm dist-tag `next`, ClawHub tag
-`beta`). While `.changeset/pre.json` says `"mode": "pre"`, every version bump
-stays on the beta line (2.0.0-beta.12 plus a patch → 2.0.0-beta.13); outside
-pre mode the same patch would publish 2.0.0. Changesets 3 moves consumed
-changesets into `.changeset/pre/` until pre mode ends.
+Releases are plain versions on channel `latest`. A prerelease (`x.y.z-beta.N`, npm dist-tag `next`, ClawHub tag
+`beta`) is only for trying one release with testers first:
 
 ```bash
-npx changeset pre enter beta   # already on: 2.0.0 betas
+npx changeset pre enter beta   # every bump stays on x.y.z-beta.N until the exit
 npx changeset pre exit         # in the PR before the matching stable bump
 ```
 
