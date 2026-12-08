@@ -302,8 +302,8 @@ def _setup(host: str) -> str:
     return rendered(host)["sentrook-setup.md"]
 
 
-def _guide(host: str) -> str:
-    return (REPO / f"integrations/{host}/README.md").read_text()
+def _page(host: str, name: str) -> str:
+    return (REPO / f"docs/{host}/{name}.md").read_text()
 
 
 @pytest.mark.parametrize("host", list(render.HOSTS))
@@ -415,16 +415,17 @@ def test_after_an_apply_setup_reports_only_what_the_report_shows(host):
     assert "call the report again before you say what changed" in talk
 
 
-def test_the_openclaw_guide_explains_approval_cards_in_chat_apps():
-    guide = _guide("openclaw")
-    section = guide[guide.index("### Approval cards in chat apps") : guide.index("## 6.")]
+def test_the_openclaw_pages_explain_approval_cards_in_chat_apps():
+    page = _page("openclaw", "behaviour")
+    section = page[page.index("### Approval cards in chat apps") :]
+    section = section[: section.index("\n## ")]
     assert "openclaw config set channels.discord.execApprovals.enabled true" in section
     assert "openclaw config set approvals.plugin.mode session" in section
-    assert "(#approval-cards-in-chat-apps)" in guide
+    assert "(behaviour.md#approval-cards-in-chat-apps)" in _page("openclaw", "commands")
 
 
 def test_the_hermes_guide_suggests_the_first_setup_off_a_chat_app():
-    assert "best in the\n  terminal (`hermes chat`), the TUI or the desktop app" in _guide("hermes")
+    assert "best in the terminal chat (`hermes chat`)" in _page("hermes", "guide")
 
 
 @pytest.mark.parametrize("host", list(render.HOSTS))

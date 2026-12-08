@@ -14,7 +14,7 @@ Subcommands (`python3 integrations/compat/compat.py <cmd> --help`):
 - `matrix`: the GitHub Actions matrix for the blocking set (floor, latest) or the canary set (main,
   and the newest pre-release, a release candidate or beta, when it is newer than latest).
 - `warnings`: compare a validator report's warnings with the baseline.
-- `latest` / `bump`: the newest stable release; move `latest` and the install guide's "Tested on" line.
+- `latest` / `bump`: the newest stable release; move `latest` and render the documentation pages, which name it.
 - `canary-issue`: open, update or close the one issue that tracks a failing canary target.
 - `prerelease`: what the host calls its pre-releases, the canary target's name.
 """
@@ -44,7 +44,6 @@ class Host:
     #: Where the images are published: "dockerhub" or "ghcr".
     registry: str
     compat_dir: Path
-    readme: Path
     #: Named groups major, minor, patch.
     stable_tag: re.Pattern[str]
     #: Named groups major, minor, patch (the release it leads to) and n (its number).
@@ -63,7 +62,6 @@ HOSTS = {
         image="nousresearch/hermes-agent",
         registry="dockerhub",
         compat_dir=REPO_ROOT / "integrations/hermes/compat",
-        readme=REPO_ROOT / "integrations/hermes/README.md",
         # Release images are vX.Y.Z; release candidates rc.N-vX.Y.Z, named for the release they lead to.
         # Arch and -desktop variants carry a suffix and are skipped. So are the calendar-versioned tags
         # of Hermes's older scheme (v2026.9.24): they would sort above every vX.Y.Z release. A major
@@ -80,7 +78,6 @@ HOSTS = {
         image="ghcr.io/openclaw/openclaw",
         registry="ghcr",
         compat_dir=REPO_ROOT / "integrations/openclaw/compat",
-        readme=REPO_ROOT / "integrations/openclaw/README.md",
         # Releases are YYYY.M.D (two lines at once: the older extended-stable line sorts below the
         # newest); betas YYYY.M.D-beta.N, named for the release they lead to. -slim, -browser, arch
         # and alpha tags are skipped.
@@ -91,9 +88,6 @@ HOSTS = {
         main_tag="main",
     ),
 }
-
-#: The install guide's tested-versions sentence; the bump keeps it equal to versions.txt.
-TESTED_ON = re.compile(r"Tested on (v?\d+\.\d+\.\d+) and (v?\d+\.\d+\.\d+)\.")
 
 
 # --- versions ---------------------------------------------------------------------------------------
@@ -322,7 +316,7 @@ def warnings_diff(baseline: Iterable[str], warnings: Iterable[str]) -> tuple[lis
 
 
 def bump(host: Host, tag: str) -> bool:
-    """Move `latest` in versions.txt and the install guide's "Tested on" line. True when changed."""
+    """Move `latest` in versions.txt and render the documentation pages, which name it. True when changed."""
     if stable_version(host, tag) is None:
         raise ValueError(f"not a release tag: {tag}")
     path = host.compat_dir / "versions.txt"
@@ -331,12 +325,18 @@ def bump(host: Host, tag: str) -> bool:
         return False
     text = path.read_text()
     path.write_text(re.sub(r"(?m)^latest\s+\S+", f"latest {tag}", text))
-    readme = host.readme.read_text()
-    new, n = TESTED_ON.subn(f"Tested on {pinned['floor']} and {tag}.", readme)
-    if n != 1:
-        raise ValueError(f"{host.readme}: expected one 'Tested on vX and vY.' sentence, found {n}")
-    host.readme.write_text(new)
+    render_pages()
     return True
+
+
+def render_pages() -> None:
+    """The documentation pages name the tested versions from versions.txt: render them again."""
+    subprocess.run(
+        [sys.executable, str(REPO_ROOT / "integrations/docs/pages.py")],
+        check=True,
+        cwd=REPO_ROOT,
+        stdout=subprocess.DEVNULL,  # the caller reads this command's own output
+    )
 
 
 # --- canary issue -----------------------------------------------------------------------------------
@@ -450,7 +450,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("latest", help="print the newest stable release tag")
     p.add_argument("--host", choices=HOSTS, required=True)
 
-    p = sub.add_parser("bump", help="move latest (and the guide's Tested on line) to a tag")
+    p = sub.add_parser("bump", help="move latest to a tag and render the documentation pages")
     p.add_argument("--host", choices=HOSTS, required=True)
     p.add_argument("tag")
 

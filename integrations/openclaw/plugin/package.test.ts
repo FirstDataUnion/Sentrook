@@ -12,7 +12,7 @@ import { PLUGIN_VERSION } from "./planir.ts";
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
 const pkg = JSON.parse(read("./package.json"));
 const manifest = JSON.parse(read("./openclaw.plugin.json"));
-const guide = read("../README.md");
+const settingsPage = read("../../../docs/openclaw/settings.md");
 const packageReadme = read("./README.md");
 
 /** The oldest OpenClaw the plugin is tested on: `openclaw.build.openclawVersion`. */
@@ -23,8 +23,8 @@ test("package.json declares the plugin API floor and the OpenClaw version it was
   assert.equal(pkg.openclaw?.compat?.pluginApi, `>=${floor}`, "openclaw.compat.pluginApi is a floor at the tested version");
 });
 
-test("the guide and the package README name the same floor", () => {
-  assert.ok(guide.includes(`OpenClaw **${floor} or newer**`), `guide requirements say OpenClaw ${floor} or newer`);
+test("the settings page and the package README name the same floor", () => {
+  assert.ok(settingsPage.includes(`OpenClaw **${floor} or newer**`), `the settings page says OpenClaw ${floor} or newer`);
   assert.ok(packageReadme.includes(`OpenClaw ${floor} or newer`), `package README says OpenClaw ${floor} or newer`);
 });
 
@@ -74,7 +74,7 @@ test("the package README discloses what leaves the machine, what the plugin can 
     "usage statistics",
     "/sentrook-feedback off",
     "/sentrook-report <id>",
-    "https://github.com/FirstDataUnion/Sentrook/tree/main/integrations/openclaw",
+    "https://github.com/FirstDataUnion/Sentrook/blob/main/docs/openclaw/quick-start.md",
   ]) {
     assert.ok(packageReadme.includes(needle), `package README mentions ${needle}`);
   }

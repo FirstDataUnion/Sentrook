@@ -114,12 +114,12 @@ test("the memory writer lines never fail verify", async () => {
   }
 });
 
-test("the README gives the same commands verify prints", () => {
-  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+test("the behaviour page gives the same commands verify prints", () => {
+  const page = readFileSync(new URL("../../../docs/openclaw/behaviour.md", import.meta.url), "utf8");
   const checks = memoryWriterChecks(HOOK_ON);
   assert.equal(checks.length, 2);
   for (const c of checks) {
     const command = c.detail.slice(c.detail.lastIndexOf("openclaw "));
-    assert.ok(readme.includes("```bash\n" + command + "\n```"), `README has a block with: ${command}`);
+    assert.ok(page.includes("`" + command + "`"), `the behaviour page gives: ${command}`);
   }
 });

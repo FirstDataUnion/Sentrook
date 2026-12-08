@@ -13,7 +13,7 @@ services with synthetic hosts and credentials, so it needs no secrets.
 | Same | the newest pre-release (Hermes release candidate, OpenClaw beta), when it is newer than latest | no (report-only) |
 | Plugin release workflows (`host-compat.yml`, mode `release`, for their host) | the floor and latest, on the tree about to be published when the workflow passes it as `plugin-artifact` (Hermes) | yes |
 | Nightly (`host-compat-nightly.yml`) | the host's `main` build and the newest pre-release | no: one issue per failing target, labelled `host-compat`, closed when it passes |
-| Nightly bump (`host-compat-nightly.yml`) | a new stable release | opens a PR moving `latest` and the install guide's "Tested on" line; its checks decide whether it can merge |
+| Nightly bump (`host-compat-nightly.yml`) | a new stable release | opens a PR moving `latest` and the documentation pages that name it; its checks decide whether it can merge |
 
 A pull request runs the checks only for the hosts whose plugin it changes (every host when it changes this tooling);
 pushes to `main` run every host. The canary skips a `main` build older than the latest stable release, with a
@@ -23,7 +23,7 @@ require in branch protection; the per-version job names change with each bump.
 **Version policy:** the plugin supports its declared floor and the latest stable release. The floor is the plugin's
 declared minimum (`requires_hermes` for Hermes, `openclaw.compat.pluginApi` and `openclaw.build.openclawVersion` in
 `package.json` for OpenClaw) and moves only with it; `make compat-test` fails if the two differ,
-or if the install guide's "Tested on" line names other versions than `versions.txt`.
+or if the settings page's "Tested on" line names other versions than `versions.txt`.
 
 ## Layout
 

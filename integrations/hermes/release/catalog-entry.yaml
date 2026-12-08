@@ -10,8 +10,9 @@ subdir: ""
 # (what this plugin does with credentials and on the machine) in its middle; disclosure_details is not a catalog
 # field. release.py refuses a description that lacks what the disclosure must say.
 description: >-
-  Sentrook scans each tool call before it runs, against what the owner asked for and what the session has
-  done, and allows it, hands it to Hermes's approval prompt, or blocks it. {{disclosure}}
+  A second opinion before your agent acts. Sentrook checks each tool call before it runs, against what you
+  asked for and what the session has read and done, and allows it, hands it to Hermes's approval prompt, or
+  blocks it. {{disclosure}}
 disclosure_details: >-
   It mints a short-lived token from identity.firstdataunion.org with the scan credentials Hermes stores
   (SENTROOK_SCAN_CLIENT_ID / SENTROOK_SCAN_CLIENT_SECRET, read only through get_secret). hermes sentrook login,

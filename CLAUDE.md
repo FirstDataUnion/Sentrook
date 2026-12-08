@@ -12,8 +12,11 @@ Current goal: see the callout at the top of the Sentrook 2.0 Notion page.
   - `integrations/openclaw/plugin/` (TypeScript) and `integrations/hermes/plugin/` (stdlib Python): the 2.0 plugins,
     including their owner commands (status, history, why, grants, bind, snooze).
   - `integrations/fixtures/`: golden fixtures both plugin suites check, so the two hosts give the same answers.
-  - `integrations/openclaw/README.md`, `integrations/hermes/README.md`: the user install guides (install to first
-    scan, bindings and grants, commands, enforce/observe, what is sent, uninstall). The root `README.md` links to them.
+  - `docs/`: the user documentation. `docs/src/*.md` are templates rendered into `docs/openclaw/` and `docs/hermes/`
+    (quick start, guide, commands, behaviour, settings) by `python3 integrations/docs/pages.py`; the shared pages
+    (`how-it-works.md`, `privacy.md`, `faq.md`, `self-hosting.md`) are edited directly. Never edit a rendered page.
+  - `integrations/openclaw/README.md`, `integrations/openclaw/plugin/README.md`, `integrations/hermes/README.md`: the
+    store pages, rendered from `integrations/docs/store-page.md` by the same script. Never edit them directly.
   - `Dockerfile`: the scanner image. `testnest/` is the 1.x harness (**reference, does not run**).
 - `release/1.x`: the 1.x line as deployed (engine 1.0.3, OpenClaw plugin 1.0.5, Hermes beta). Hotfixes only.
 - `archive/pre-2.0-main`: old `main` tip. Contains the **plugin dashboard work** (commit `63e0170`,
@@ -57,7 +60,7 @@ CI runners are slower and busier than a laptop, so a test never compares a measu
   pre-2.0 plugin code are reference only.
 - TestNest fixtures and the private entity library live in the **Rookery** repo (`fixtures/`). Only the plugins'
   shared goldens live here, in `integrations/fixtures/`.
-- A change to a plugin's install steps, settings, commands or what it sends updates that host's install guide in the
+- A change to a plugin's install steps, settings, commands or what it sends updates the documentation templates (`docs/src/`, and the store page where it applies) in the
   same PR. The plugin endpoints default to the hosted service; `SENTROOK_DEV_ENDPOINTS=1` is for local stacks and
   never belongs in the guides.
 - Do not trim `.gitleaks.toml` allowlists or `.github/secret_scanning.yml`: gitleaks scans every ref,
