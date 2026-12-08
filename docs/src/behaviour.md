@@ -830,7 +830,7 @@ the commands, which work in a chat and on the local terminal:
 
 Changing or removing memory entries: Hermes itself never lets its unattended background review do it, and puts the
 change in its pending list instead. Sentrook checks the code of that safeguard in the Hermes it runs in against a
-list of builds it has verified (at present Hermes 0.23.0 to 0.23.6).
+list of builds it has verified (at present Hermes 0.23.0 to 1.0.0).
 
 - Verified build → Sentrook leaves the change to Hermes, and the notice says what Hermes did: staged it (with its
   id), or, if Hermes reports otherwise, that it may have been saved without your approval. After that, Sentrook
