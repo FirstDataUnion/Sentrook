@@ -13,6 +13,9 @@
     python3 integrations/docs/docs.py sync    # copy disclosure.md into the listing README
     python3 integrations/docs/docs.py check   # exit 1 when the copy is out of date or a check fails
 
+3. The per-host documentation pages (`docs/<host>/`), rendered from `docs/src/` by `pages.py`: `check` fails when one
+   is out of date, and the wording check reads them too.
+
 Standard library only, so both release scripts can import it.
 """
 
@@ -31,7 +34,7 @@ DISCLOSURE_FILE = HERE / "disclosure.md"
 #: What every listing's disclosure must say (case aside).
 REQUIRED_PHRASES = ("other personal data", "OpenRouter", "TypeSafe", "beta", "usage statistics")
 
-#: The install guides, whose "What is sent" section must say the same.
+#: The store pages (rendered by pages.py), whose "What is sent" section must say the same.
 GUIDES = ("integrations/hermes/README.md", "integrations/openclaw/README.md")
 
 #: README copies of the paragraph -> that plugin's details. The Hermes catalog keeps its details in
@@ -140,6 +143,9 @@ WORDING_FILES = (
     "integrations/docs/disclosure.md",
     # The plugin changelogs ship with the plugins (the Hermes mirror, the npm package).
     "integrations/*/plugin/CHANGELOG.md",
+    # The documentation pages: the shared ones, the per-host templates and what they render to.
+    "docs/*.md",
+    "docs/*/*.md",
 )
 
 #: Words that describe Sentrook changing by itself (including the phrase the setup skill used to tell the agent),
@@ -226,6 +232,11 @@ def main(argv: list[str]) -> int:
         missing = missing_phrases(_source())
         if missing:
             print(f"disclosure.md: missing {', '.join(missing)}")
+            failed = True
+        import pages
+
+        for rel in pages.stale():
+            print(f"{rel}: out of date; run python3 integrations/docs/pages.py")
             failed = True
         for problem in guide_problems():
             print(problem)

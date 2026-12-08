@@ -1,7 +1,7 @@
 {
   "id": "sentrook",
   "name": "Sentrook",
-  "description": "Scans agent tool calls with Sentrook and allows, asks for approval, or blocks them.",
+  "description": "A second opinion before your agent acts: checks each tool call against what you asked for, then allows it, asks you, or blocks it.",
   "categories": [
     "security"
   ],

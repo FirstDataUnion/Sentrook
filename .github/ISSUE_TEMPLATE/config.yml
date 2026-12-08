@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: Wrong scan
-    url: https://github.com/FirstDataUnion/Sentrook/blob/main/integrations/openclaw/README.md#report-a-wrong-scan
+    url: https://github.com/FirstDataUnion/Sentrook/blob/main/docs/faq.md#day-to-day
     about: Send it from the plugin with /sentrook report <id> (Hermes) or /sentrook-report <id> (OpenClaw), not here. It strips personal details on your machine and shows exactly what is sent.
   - name: Security vulnerability
     url: https://github.com/FirstDataUnion/Sentrook/security/advisories/new

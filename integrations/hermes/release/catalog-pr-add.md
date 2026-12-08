@@ -18,7 +18,7 @@
 - Files: only its own folder, `HERMES_HOME/sentrook/` (a local traffic log of the redacted scans, rotated at 50 MB; grants; snooze state; held calls), or paths the owner sets. Reads Hermes's config.yaml for approval and redaction settings. No shell commands, no self-update; the only process it starts is `hermes send`, for a notice.
 - Credentials: stored by Hermes, read with `get_secret`. The plugin never reads `.env` or `auth.json`.
 - Usage statistics (feedback mode, on by default): once a day, counts of scans and of how the owner answered reviews, without message or file content, and once a week an install profile, to `sentrook.firstdataunion.org/feedback/v1` with a random install id. Installed skill and MCP server names are checked by a short hash prefix against Sentrook's list of public names, and a name is sent only if it is public and widely used. `/sentrook feedback off` stops it, `show` prints the next upload exactly, `forget` deletes the local counts and the server's copy.
-- A check the owner thinks was wrong is sent only when the owner runs `/sentrook report <id>` and confirms the send screen, which shows the check exactly as it will be uploaded, with personal details removed on the machine first.
+- A check the owner thinks was wrong is sent only when the owner runs `/sentrook report <id>` and confirms the send screen, which shows the check exactly as it will be uploaded, with names and contact details masked, and tool results and file contents left out, on the machine first.
 - Off switches: observe mode (`settings.mode observe`) scores and logs without ever blocking or asking; `hermes plugins disable sentrook` stops all scanning.
 
 **This release ({{version}}).**

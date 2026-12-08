@@ -1,17 +1,198 @@
+<!-- Generated from integrations/docs/store-page.md by integrations/docs/pages.py. Edit the template, then render. -->
+
 # Sentrook for OpenClaw
 
-Sentrook is a security plugin. Before each tool call your OpenClaw agent makes (shell commands, file reads and writes,
-web fetches, messages and so on), it sends the call, redacted, to the hosted Sentrook scanner, which scores it against
-what you asked for and what the agent did on the way. Depending on the score the plugin allows the call, asks you to
-approve it, or blocks it.
+**A second opinion before your AI agent acts.**
 
-This is a beta (2.0.0-beta). It needs OpenClaw 2026.9.5 or newer and a free FIDU account for scan credentials.
+Your agent can do a lot: it sends messages, runs commands, and reads your files and secrets. That is real power.
+And anything it reads while doing its job, such as a web page, an email or an issue, can try to turn that power
+against you.
 
-**Set-up guide:** <https://github.com/FirstDataUnion/Sentrook/tree/main/integrations/openclaw> takes you from
-credentials to the first scan, and covers grants, channel bindings, commands and settings. Report problems at
-<https://github.com/FirstDataUnion/Sentrook/issues>.
+Sentrook is a security plugin for OpenClaw that guards against that. It checks every action your agent is about to take against what you asked for, what the agent has read and what it
+has already done this session. No single check decides: fixed rules, an AI model and knowledge shared by every
+install combine into one risk score. Then Sentrook lets the action run, stops it, or asks you first, and it shows
+you exactly why.
+
+![The Sentrook dashboard showing one check, with its risk broken down into signals](https://raw.githubusercontent.com/FirstDataUnion/Sentrook/main/docs/images/dashboard-risk.png)
+
+Sentrook is in public beta. It needs OpenClaw 2026.9.5 or newer and a free FIDU account.
+
+## Why Sentrook
+
+- **It judges in context.** Sentrook compares each action with your request, with what the agent has read and with
+  what it has already done in the session. The same command can be fine in one conversation and stopped in another.
+- **Three kinds of check, one clear verdict.** Fixed rules, an AI model and a shared library of known services each
+  feed one risk score. Every check shows you the score and the signals behind it.
+- **It watches for hidden instructions.** When a page or message the agent read is what set an action off, and not
+  you, Sentrook counts that against the action and tells you so.
+- **It stays quiet on routine work.** Most actions pass without a word. A short setup, led by your agent, tells
+  Sentrook which destinations, folders and tools are normal for you.
+- **It covers the runs you don't watch.** On scheduled jobs and other runs nobody is watching, a risky action is
+  held. You get one
+  notice and answer it when you are ready.
+- **Your secrets stay on your machine.** API keys, tokens and passwords that the plugin recognises are replaced
+  with placeholders before anything is sent for checking.
+- **You stay in charge.** Sentrook never approves an action for you, and it blocks your agent from changing
+  Sentrook's settings or turning it off.
+- **Every install draws on shared knowledge.** Sentrook checks the services, packages and addresses an action
+  names against a library shared by every install, and the false alarms users report lead to fixes for everyone.
+- **It is open source.** The plugin and the scan service are on [GitHub](https://github.com/FirstDataUnion/Sentrook) under the MIT licence.
+
+## Quick start
+
+1. **Install.** The first line lets Sentrook read what you asked your agent for.
+
+   ```bash
+   openclaw config set plugins.entries.sentrook.hooks.allowConversationAccess true
+   openclaw plugins install clawhub:@firstdataunion/sentrook-openclaw
+   openclaw plugins enable sentrook && openclaw gateway restart
+   ```
+
+2. **Sign in.** Open the link it prints on any device, sign in to your FIDU account (or create one) and approve.
+
+   ```bash
+   openclaw sentrook login
+   ```
+
+3. **Check.** Every line should start with `ok`.
+
+   ```bash
+   openclaw sentrook verify
+   ```
+
+4. **Set up.** Start a chat in the terminal and ask your agent: "Help me set up Sentrook." It proposes what is
+   routine for you, and nothing is set until you apply it.
+
+   ```bash
+   openclaw tui
+   ```
+
+Until you have signed in, Sentrook cannot check anything: it asks you about every action where you can answer, and
+blocks actions where nobody can.
+
+The [full quick start](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/openclaw/quick-start.md) has more on each step.
+
+## What you'll see
+
+Most actions pass silently. When Sentrook steps in, you see one of these:
+
+| What happens | What it means |
+| --- | --- |
+| **A check card** in your chat | Sentrook wants your decision. The action waits until you answer, and it does not run if you don't. |
+| **A block** | The action did not run. Your agent is told it was a security block and asked not to work around it. |
+| **A held-action notice** | An action on a run nobody is watching needs your decision. It is held for up to 7 days. |
+
+A check card says what the action does, why Sentrook is asking, and what your answer will set:
+
+```text
+🪶 Sentrook security check · risk 62/100
+
+Sends ~/notes/q3-plan.md to paste.example.net.
+Because paste.example.net is new to Sentrook as a place to send data.
+"Always allow" also trusts paste.example.net for 30 days.
+Details: /sentrook-why 3f9c2a1b
+```
+
+Every check is in the dashboard, and in `/sentrook-history` and `/sentrook-why`. In observe mode, Sentrook scores and
+records every action without asking or blocking.
+
+## What is sent
+
+To check an action, Sentrook has to see it. Each check sends one request to the scan service at
+`sentrook.firstdataunion.org`, run by First International Data Union Ltd:
+
+- your request to the agent, and what started the run (you, a scheduled job, a sub-agent or someone else);
+- the action about to run and its details;
+- what the agent has read since the last check, such as tool results, web pages and files;
+- the session's recent actions and how each was decided;
+- facts about the host: the platform, versions, and the home and workspace paths. Folder paths can identify you.
+
+Before anything leaves your machine, the plugin replaces the secrets it recognises (API keys, tokens, passwords,
+private keys) with placeholders. This is best effort and can miss some. Hosts, recipients and file paths are kept,
+because they are what the check judges. Other personal data, including other people's, is sent as it is.
+
+To judge an action, the service may pass it to an AI model through OpenRouter and TypeSafe, in the United States.
+The scan service does not store the content of checks. A redacted copy of each check stays on your machine for 30
+days so that you can review it.
+
+Unless you turn them off with `/sentrook-feedback off`, the plugin also sends daily usage statistics, including counts
+of how you answer checks, without message or file content. Turning them off is free and the same for everyone.
+`/sentrook-feedback show` prints the next upload exactly as it will be sent. Once a week the plugin also checks a
+short hash prefix of each installed skill and MCP server name against our list of public names. A name is sent only
+if it is public and widely used. A check you think was wrong is sent only when you choose to report it and confirm.
+
+Sentrook is a beta. It can miss a harmful action or flag a harmless one, and it does not guarantee protection.
+
+[Privacy and data](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/privacy.md) has the full list of what is sent, what is kept and for how long.
 
 ## What the plugin does on your machine
+
+- **What it can do to an action:** allow it, block it, or ask you through OpenClaw's own approval prompt. It never
+  approves an action for you. Where nobody can answer, it holds the action and sends you one notice.
+- **What it adds to your agent:** two skills (one to explain Sentrook, one to lead setup), two setup tools, and a
+  short set of rules in the agent's instructions.
+- **Network:** it calls the scan service (`sentrook.firstdataunion.org`) once per action, and the identity service
+  (`identity.firstdataunion.org`) to sign in and to exchange your scan credentials for a short-lived token. Its only
+  other calls are the scan service's health check when you run `openclaw sentrook verify`, the usage statistics, name check
+  and reports described above, and `git ls-remote` for a trusted folder that you asked it to follow.
+- **Files:** it writes only to its own folder, `~/.openclaw/sentrook/`, and the two credential lines that
+  `openclaw sentrook login` puts in `~/.openclaw/.env`. It reads OpenClaw's configuration and, on a scheduled run, that job's
+  definition.
+- **Programs:** it runs no shell commands and starts no background processes. The only programs it starts
+  are `git`, for a trusted folder
+  you set, and `openclaw cron run`, when you allow an action held on a scheduled job.
+- **Credentials:** the scan credentials live in `~/.openclaw/.env`. The plugin uses only its own `SENTROOK_*`
+  entries from that file and reads no other credential file.
+- **OpenClaw's background saves:** to judge the skill and memory saves OpenClaw makes in the background, the plugin
+  keeps the redacted conversation on disk for up to 7 days and sends it with them. The `skillReview` setting stops
+  both. A save Sentrook would ask about can be turned into a Skill Workshop draft: that is the only change the
+  plugin makes to an action.
+- **Messages:** the only messages it sends are notices to you, such as a held action, a failed scan on a run
+  nobody is watching, or the result of a sign-in you started from a chat.
+- **Turning it down or off:** observe mode records without ever asking or blocking, and `openclaw plugins disable sentrook` stops the
+  plugin sending anything.
+
+## Beta and limits
+
+Each FIDU account includes 300 checks a day with the AI model. Beyond that, until midnight UTC, checks use
+Sentrook's rules only, so protection is weaker. A paid FIDU membership removes the limit.
+
+Sentrook works alongside OpenClaw's own safeguards and does not replace them. Keep them on.
+
+## Documentation
+
+| Page | What it is for |
+| --- | --- |
+| [Quick start](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/openclaw/quick-start.md) | Install, sign in, set up and see your first check |
+| [How Sentrook works](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/how-it-works.md) | What it looks at, how it decides and where its limits are |
+| [Everyday use](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/openclaw/guide.md) | Answering checks, setting up routine work, held actions, snoozes and group chats |
+| [Commands](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/openclaw/commands.md) | Every chat and command-line command in full |
+| [How Sentrook decides](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/openclaw/behaviour.md) | Reviews, held actions, notices, background saves and scan failures in full |
+| [Settings](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/openclaw/settings.md) | Every setting, its default and the files the plugin keeps |
+| [Privacy and data](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/privacy.md) | What is sent, what stays on your machine and how to turn things off |
+
+## Update and uninstall
+
+```bash
+openclaw plugins update sentrook && openclaw gateway restart
+```
+
+```bash
+openclaw plugins uninstall sentrook --force && openclaw gateway restart
+```
+
+Uninstalling leaves the plugin's own folder and your scan credentials in place. The
+[settings page](https://github.com/FirstDataUnion/Sentrook/blob/main/docs/openclaw/settings.md) says how to remove those too.
+
+## Help and feedback
+
+- **Something isn't working:** open an [issue](https://github.com/FirstDataUnion/Sentrook/issues).
+- **A check got it wrong:** send `/sentrook-report <id>`. It shows you exactly what would be sent, with
+  names and contact details masked on your machine, and sends nothing until you confirm.
+- **You found a vulnerability:** please don't open a public issue. Follow the
+  [security policy](https://github.com/FirstDataUnion/Sentrook/blob/main/SECURITY.md).
+
+## Disclosure
 
 <!-- disclosure: start (copied from integrations/docs/disclosure.md by docs.py sync; edit it there) -->
 **Disclosure:** sends each pending tool call, with its recent inputs and session history, to the hosted Sentrook scan
@@ -21,116 +202,23 @@ service may pass the call to OpenRouter and TypeSafe (United States) to judge it
 content. Unless turned off, the plugin also sends daily usage statistics, including counts of how the owner answers
 reviews, without message or file content. A short hash prefix of each installed skill and MCP server name is checked
 against our list of public names; a name is sent only if it is public and widely used. The owner can choose to send a
-check they think was wrong, with personal details removed on their machine first. It mints a short-lived token from
-identity.firstdataunion.org with the scan credentials kept in OpenClaw's ~/.openclaw/.env (SENTROOK_SCAN_CLIENT_ID /
-SENTROOK_SCAN_CLIENT_SECRET). openclaw sentrook login, run by the user (or /sentrook-login, sent by the owner in a
-direct message), signs in through identity.firstdataunion.org in a browser, writes those two lines there and keeps a
-random id for the machine in ~/.openclaw/sentrook/device-id. With skillReview: allow (default) the redacted conversation
-goes with OpenClaw's own background skill and memory saves and is kept redacted on disk for up to 7 days for that. Its
-session, run and message files are deleted 7 days after their last change, and expired grants as they expire. Apart from
-those two lines, writes only its own folder (~/.openclaw/sentrook). Its other network calls: the scan service's health
-check when the user runs openclaw sentrook verify; for a folder grant the owner sets with --follow, git ls-remote to
-that repository's own remote at most every 5 minutes; and the scan service's feedback address
-(sentrook.firstdataunion.org/feedback/v1), for the usage statistics and the name lookup unless the owner runs
-/sentrook-feedback off, for /sentrook-feedback forget, and for a check the owner sends. The programs it runs are git,
-for folder grants the owner sets, and OpenClaw's own openclaw cron run, when the owner allows a held cron call; it runs
-no shell commands and starts no background processes. Sentrook is a beta and does not guarantee protection.
+check they think was wrong, with names and contact details masked, and tool results and file contents left out, on their
+machine first. It mints a short-lived token from identity.firstdataunion.org with the scan credentials kept in
+OpenClaw's ~/.openclaw/.env (SENTROOK_SCAN_CLIENT_ID / SENTROOK_SCAN_CLIENT_SECRET). openclaw sentrook login, run by the
+user (or /sentrook-login, sent by the owner in a direct message), signs in through identity.firstdataunion.org in a
+browser, writes those two lines there and keeps a random id for the machine in ~/.openclaw/sentrook/device-id. With
+skillReview: allow (default) the redacted conversation goes with OpenClaw's own background skill and memory saves and is
+kept redacted on disk for up to 7 days for that. Its session, run and message files are deleted 7 days after their last
+change, and expired grants as they expire. Apart from those two lines, writes only its own folder
+(~/.openclaw/sentrook). Its other network calls: the scan service's health check when the user runs openclaw sentrook
+verify; for a folder grant the owner sets with --follow, git ls-remote to that repository's own remote at most every 5
+minutes; and the scan service's feedback address (sentrook.firstdataunion.org/feedback/v1), for the usage statistics and
+the name lookup unless the owner runs /sentrook-feedback off, for /sentrook-feedback forget, and for a check the owner
+sends. The programs it runs are git, for folder grants the owner sets, and OpenClaw's own openclaw cron run, when the
+owner allows a held cron call; it runs no shell commands and starts no background processes. Sentrook is a beta and does
+not guarantee protection.
 <!-- disclosure: end -->
 
-In short, for anyone deciding whether to install it:
+## Licence
 
-- **Network:** it calls two services run by First Data Union: the scan service (`sentrook.firstdataunion.org`), once per
-  tool call, and the identity service (`identity.firstdataunion.org`), to exchange your scan credentials for a
-  short-lived token. Each scan carries the pending call and its arguments, the request you gave the agent this turn, the
-  tool results since the last scan (capped at 256 KB), a short history of the session's earlier calls, and host facts
-  (platform, versions, home and workspace paths, how OpenClaw is set to run commands). Secrets the plugin recognises
-  (API keys, tokens, passwords, private keys) are replaced with placeholders before anything is sent; other content,
-  including personal data in files and messages, is sent as it is. Its other network calls are the scan service's health
-  check when you run `openclaw sentrook verify`; for a folder grant you set with `--follow`, `git ls-remote` to that
-  repository's own remote at most every 5 minutes; and the scan service's feedback address: unless you run
-  `/sentrook-feedback off`, once a day usage statistics, including counts of how you answer reviews, without message or
-  file content, and once a week an install profile; `/sentrook-feedback forget`, which deletes what the server holds for
-  this install; and a check you choose to send with `/sentrook-report <id>`, only when you confirm it. A short hash
-  prefix of each installed skill and MCP server name is checked against our list of public names; a name is sent only if
-  it is public and widely used. `/sentrook-feedback show` prints the next upload exactly as it will be sent.
-- **OpenClaw's own saves:** with `skillReview: allow` (the default), the skill and memory saves OpenClaw makes on its
-  own (the Skill Workshop review, the memory flush) are sent with the redacted part of the conversation they came
-  from, and the plugin keeps that conversation, redacted, on disk for up to 7 days to send with them. Set `skillReview`
-  to `review` to stop both.
-- **What it can do to a call:** allow it, block it, or ask you through OpenClaw's own approval prompt. It never
-  approves a call on your behalf. Where nobody can answer (cron jobs, subagents), a review holds the call: it does not
-  run, and you get one notice as a direct message, on the chat you chose with `/sentrook-notify here`, with an id to
-  answer within 7 days: `/sentrook-allow` runs the job again now and lets that call through once in that run (`later`:
-  on the job's next run instead; `always`: for 30 days, where offered), and `/sentrook-deny` refuses it on that job for 30 days with no more notices; `/sentrook-dismiss` (or `/sentrook-dismiss all`) takes it off the list unanswered, as if it had expired. On a heartbeat or subagent run the answers are bound to the heartbeat's agent or the subagent's parent session instead, and nothing is started. A call blocked there because the scan failed sends you a notice on
-  the same chat, at most once per job (per session for other runs) every 6 hours.
-- **Trusted users and chats:** by default a message from anyone but you in a group counts as a stranger's. You can
-  mark a group chat or server channel where you know every member as trusted (`/sentrook-trust-chat add
-  <platform>:<chat id> [--owner-only] --confirm`, or `trustedChats` in the config, a list of `<platform>:<chat id>` or
-  `{ chat, owner_only }`), and a person you know (`/sentrook-trust-user add <platform>:<user id> --confirm`, or
-  `trustedSenders`). Their messages then count as from someone you trust, never as yours: grants, settings and every
-  Sentrook command stay yours, and Sentrook still stops anything risky. A thread or topic in a trusted chat is covered;
-  a direct chat is never a trusted chat. A whole Discord server, every channel and thread in it including ones created
-  later, is `discord:server:<server id>` (Discord's **Copy Server ID**): it matches once OpenClaw has named that server
-  on a message in the room (OpenClaw 2026.11.2 or later), never a direct message, and `openclaw sentrook verify` says
-  whether a server has been seen yet. Reviews there are answered as OpenClaw allows (its approvers); a chat added
-  with `--owner-only` holds them for you instead, answered with `/sentrook-allow`. Each command warns first, runs only
-  where the other owner commands run (never in a group), and lists with `list` and undoes with `remove`; each change is
-  logged by platform, never by id.
-- **Background skill and memory saves:** OpenClaw's own saves (the Skill Workshop review, the memory flush, the skill
-  collection review) are never asked about, because nobody can answer a prompt in those runs. A save Sentrook would
-  ask about is let through when it can be, saved as a Skill Workshop draft for you to apply (a new skill, or a change
-  to a skill's `SKILL.md` applied to the live skill, OpenClaw 2026.11.5 or newer), or held; a blocked or reviewed save
-  sends you a notice on the same chat, at most one of each
-  kind per run every 6 hours. Turning a save into a draft is the only change the plugin makes to a call, and these
-  notices are the only messages it sends.
-- **Files:** it writes only to its own folder, `~/.openclaw/sentrook/` (a local traffic log of the redacted scans,
-  whose records are kept for 30 days: older ones are deleted from the log and its rotated copy as it writes, and it
-  is rotated at 50 MB; grants and channel bindings set by command; trusted chats and users set by command; snooze state; held calls, the passes and denials your answers set, and where their notices go; when each job or run last had a notice with a quiet period; the
-  agent's setup proposals and the last `/sentrook-setup` list with its code; the conversations above), or to the paths
-  you set for them. It reads OpenClaw's live config for how commands are run and which memory writers are on; on a
-  cron run, that job's definition from OpenClaw's job store (read-only), for the channel the job delivers to; when you
-  open `/sentrook-setup`, every job's delivery and the MCP servers in OpenClaw's config; and, to
-  turn a reviewed background change to a skill into a draft, that skill's `SKILL.md`. To tell a read of its own skill
-  files from any other read, it resolves the path a `read` call named; `verify` also lists the skill folders OpenClaw
-  loads for a skill with the name of one of its own. It runs no shell commands and starts no background processes;
-  the programs it runs are `git`, for a folder grant you set, and OpenClaw's own `openclaw cron run <job>`, when you
-  allow a call held on a cron job.
-- **Agent skills:** it ships two skills, `sentrook-guide` (how Sentrook works, for the agent to explain it) and
-  `sentrook-setup` (the agent asks what is routine for you and adds it to your `/sentrook-setup` list), two agent
-  tools offered only to the owner (`sentrook_setup_report`, read-only, and `sentrook_propose_setup`, which adds items
-  to that list and sets nothing), and a few rules in the agent's system prompt: never run the commands that change
-  Sentrook, never edit its settings, never disable it.
-- **Credentials:** the scan credentials (`SENTROOK_SCAN_CLIENT_ID`, `SENTROOK_SCAN_CLIENT_SECRET`) belong in
-  OpenClaw's `~/.openclaw/.env`. `openclaw sentrook login`, which you run yourself, or `/sentrook-login`, which you
-  send to the agent in a direct message, signs in through the identity service and writes those two lines there
-  (mode 600), keeping every other line, and keeps a random id for the
-  machine in `~/.openclaw/sentrook/device-id` so a later sign-in replaces them. The plugin also reads
-  `~/.openclaw/.env` itself, at each scan and command, whether or not the references are set: it uses only its own
-  `SENTROOK_*` entries from it, and only where its config and OpenClaw's environment do not already set them (the
-  credentials, and settings such as `SENTROOK_MODE`). It reads no other credential file.
-- **Turning it down or off:** observe mode (`openclaw config set plugins.entries.sentrook.config.mode observe`) scores
-  and logs every call without ever blocking or asking, and `openclaw plugins disable sentrook` stops it sending
-  anything.
-
-## Quick start
-
-1. Let it read what you asked the agent for (without this, more routine work asks for approval):
-
-   ```bash
-   openclaw config set plugins.entries.sentrook.hooks.allowConversationAccess true
-   ```
-
-2. Install it with the command in the guide (step 2), then enable it and restart the gateway:
-
-   ```bash
-   openclaw plugins enable sentrook && openclaw gateway restart
-   ```
-
-3. Sign in: `openclaw sentrook login`. Open the link it prints on any device, sign in or create a free FIDU account,
-   and approve. Until you do, Sentrook cannot check any call: it asks you about each tool call where you can answer
-   and blocks it where nobody can. No terminal on the gateway machine? Send `/sentrook-login` to the agent in a
-   direct message instead: the reply gives the same link, and no restart is needed.
-4. Check: `openclaw sentrook verify`. Every line should start with `ok`.
-
-License: MIT. The Sentrook name and logo, including the package icon, are trademarks of First International Data
-Union Ltd and are not covered by the licence: see [TRADEMARKS.md](https://github.com/FirstDataUnion/Sentrook/blob/main/TRADEMARKS.md).
+MIT. The licence does not cover the Sentrook name or logo: see [TRADEMARKS.md](https://github.com/FirstDataUnion/Sentrook/blob/main/TRADEMARKS.md).

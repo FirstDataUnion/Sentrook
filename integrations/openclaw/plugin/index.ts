@@ -259,7 +259,8 @@ function commandSessionOf(ctx: any): string | undefined {
 const plugin = {
   id: "sentrook",
   name: "Sentrook",
-  description: "Scans agent tool calls with Sentrook and allows, asks for approval, or blocks them.",
+  description:
+    "A second opinion before your agent acts: checks each tool call against what you asked for, then allows it, asks you, or blocks it.",
 
   register(api: OpenClawPluginApi) {
     const mode = api.registrationMode ?? "full";
