@@ -1,5 +1,38 @@
 # @firstdataunion/sentrook-openclaw
 
+## 2.0.0-beta.18
+
+### Minor Changes
+
+- e405f7b: `/sentrook-allow <id>` on a call held with no cron job or other source (it offers only `allow`, for that exact call),
+  such as one from a webhook or event run or a chat added with `--owner-only`, now also tells the agent in the session
+  the call was held in that you allowed it and it may retry it now. Before, the pass was set but the session kept
+  waiting until someone told the agent. The note starts a turn in that session and needs OpenClaw 2026.11.5 or newer.
+  On older OpenClaw, when the session has ended, OpenClaw
+  does not take the note, the chat has started a new conversation since, or you answer with `openclaw sentrook allow`,
+  only the pass is set and the reply says the agent was not told. The pass itself is unchanged: the next identical call
+  from an unattended run with no job or source goes through once. The note names the tool and the target as the notice
+  did.
+
+### Patch Changes
+
+- 122dbde: A message in a conversation bound to a subagent is asked about again. `sessions_spawn` with `thread: true` can bind
+  the chat it was called from to the subagent's session, and later messages there run under the subagent's session key,
+  so the plugin took them for the subagent's own run and held their reviews. A turn in a subagent's session that carries
+  a person's sender id, and no sign that another session or the host wrote it, is now a chat message: the owner is asked
+  as in any other chat, and someone else's message follows the usual sender rules. The turn is read as being in the chat
+  whose session started the subagent (as OpenClaw reported the spawn), so group-room and trusted-chat rules apply there.
+  The subagent's own run, which carries no sender id, is still held.
+- e757d29: A review OpenClaw cannot ask about is held for you, not lost. OpenClaw refuses a plugin's approval prompt, before
+  asking anyone, in a run whose trigger is not `user` (a Control UI system agent turn, the side chat, active-memory
+  recall, as well as cron, heartbeat and event runs) and in a `user` run with no chat channel, provider or reviewer
+  device (such as `openclaw agent --local`); it then cancels the prompt, and the call was stopped with no hold and no
+  notice. The plugin now applies the same rule first and holds such a review, with the usual notice, whatever
+  `approval.scheduledIntentKinds` says. A prompt OpenClaw cancels anyway (`cancelled`, not a scan failure, a deny or a
+  timeout) becomes a hold with a notice too, and allowing that hold lets the same call through once without asking
+  again. Blocks stay blocks, and a snooze still lets the owner's own reviews through. A turn of the Control UI's system
+  agent was treated as one the operator could answer; it is held now as well.
+
 ## 2.0.0-beta.17
 
 ### Minor Changes
