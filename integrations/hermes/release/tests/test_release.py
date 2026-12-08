@@ -289,6 +289,16 @@ def test_the_build_is_the_commit_that_gets_pushed(tmp_path, mirror):
     assert a["sha"] == b["sha"]
 
 
+def test_the_catalog_pull_request_lists_every_chat_command():
+    """The reviewer reads the plugin's commands from the pull request text, so it names each one the plugin
+    registers, in the plugin's own order."""
+    source = (release.PLUGIN_DIR / "commands.py").read_text()
+    registered = re.findall(r'^    "([a-z-]+)": Subcommand\(', source, flags=re.M)
+    assert len(registered) > 10
+    listed = re.search(r"`/sentrook ([a-z|-]+)`", release.ADD_PR_TEMPLATE.read_text())
+    assert listed and listed[1].split("|") == registered
+
+
 def test_the_current_version_has_a_changelog_entry():
     text = (release.PLUGIN_DIR / "CHANGELOG.md").read_text()
     assert release.changelog_entry(text, release.manifest()["version"]).strip()
