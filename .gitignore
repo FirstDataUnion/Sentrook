@@ -31,3 +31,4 @@ openclaw_example/
 integrations/openclaw/plugin/.npmrc
 integrations/openclaw/plugin/dist/
 integrations/openclaw/plugin/node_modules/
+_site/

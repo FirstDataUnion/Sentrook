@@ -14,7 +14,9 @@ Current goal: see the callout at the top of the Sentrook 2.0 Notion page.
   - `integrations/fixtures/`: golden fixtures both plugin suites check, so the two hosts give the same answers.
   - `docs/`: the user documentation. `docs/src/*.md` are templates rendered into `docs/openclaw/` and `docs/hermes/`
     (quick start, guide, commands, behaviour, settings) by `python3 integrations/docs/pages.py`; the shared pages
-    (`how-it-works.md`, `privacy.md`, `faq.md`, `self-hosting.md`) are edited directly. Never edit a rendered page.
+    (`README.md`, the index; `how-it-works.md`, `privacy.md`, `faq.md`, `self-hosting.md`) are edited directly. Never edit a rendered page.
+    `make docs-site` builds the documentation website from `docs/` (`integrations/docs/website.py`): a new page
+    needs an entry in its `NAV`, and the build fails on a link or heading that does not exist.
   - `integrations/openclaw/README.md`, `integrations/openclaw/plugin/README.md`, `integrations/hermes/README.md`: the
     store pages, rendered from `integrations/docs/store-page.md` by the same script. Never edit them directly.
   - `Dockerfile`: the scanner image. `testnest/` is the 1.x harness (**reference, does not run**).

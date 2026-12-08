@@ -2,7 +2,7 @@
 # Everything runs through uv; `make install` creates .venv with the dev extras.
 .PHONY: help install test test-large test-rest lint lint-fix schema schema-check redact-shapes redact-shapes-check tlds \
 	plugin-test hermes-plugin-test plugin-planir-check compat-test hermes-compat openclaw-compat \
-	hermes-release-test openclaw-release-test docs-check
+	hermes-release-test openclaw-release-test docs-check docs-site
 
 help:
 	@echo "install       uv sync with dev extras"
@@ -30,6 +30,7 @@ help:
 	@echo "openclaw-release-test  the OpenClaw plugin release steps (integrations/openclaw/release; needs npm)"
 	@echo "docs-check    the listing disclosure is current; guides, skills and listings never say Sentrook"
 	@echo "              learns or changes by itself (integrations/docs)"
+	@echo "docs-site     build the documentation website from docs/ into _site (DOCS_SITE_OUT, DOCS_SITE_BASE)"
 
 # The gitleaks release the vendor key shapes of the second redaction pass are generated from.
 # Also the gitleaks image security.yml scans with. CI checks the file against it;
@@ -131,6 +132,11 @@ openclaw-release-test:
 docs-check:
 	uv run python integrations/docs/docs.py check
 	uv run python -m pytest integrations/docs/tests -q
+
+DOCS_SITE_OUT ?= _site
+DOCS_SITE_BASE ?= /sentrook/docs/
+docs-site:
+	uv run python integrations/docs/website.py build --out $(DOCS_SITE_OUT) --base $(DOCS_SITE_BASE)
 
 # The blocking set by default; HERMES_IMAGE=nousresearch/hermes-agent:main for any other image.
 HERMES_IMAGE ?= $(shell python3 integrations/compat/compat.py images --host hermes)

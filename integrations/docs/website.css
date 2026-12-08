@@ -1,0 +1,180 @@
+:root {
+  --primary: #3e1964;
+  --plum: #2b1440;
+  --muted: #4a3a5c;
+  --bg: #ffffff;
+  --soft: #faf6ff;
+  --card: #f7f0ff;
+  --lavender: #eddcff;
+  --border: rgba(43, 20, 64, 0.16);
+  --code-bg: #1d1230;
+  --code-fg: #f1e9fb;
+  --font: "Poppins", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+* { box-sizing: border-box; }
+
+html { scroll-padding-top: 76px; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--plum);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.65;
+}
+
+a { color: var(--primary); text-underline-offset: 2px; }
+a:hover { color: var(--plum); }
+
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  height: 60px;
+  padding: 0 clamp(16px, 3vw, 32px);
+  background: var(--plum);
+  color: #fff;
+}
+.top a { color: #fff; text-decoration: none; }
+.top .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 17px; }
+.top .brand img { width: 28px; height: 28px; }
+.top nav { margin-left: auto; display: flex; gap: 20px; font-size: 14px; }
+.top nav a:hover { text-decoration: underline; }
+
+.layout {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr) 200px;
+  gap: clamp(20px, 3vw, 44px);
+  max-width: 1380px;
+  margin: 0 auto;
+  padding: 0 clamp(16px, 3vw, 32px);
+}
+
+.side, .toc {
+  position: sticky;
+  top: 60px;
+  align-self: start;
+  max-height: calc(100vh - 60px);
+  overflow-y: auto;
+  padding: 28px 0 40px;
+  font-size: 14px;
+}
+/* The page list folds away on a narrow screen. A checkbox does it, so no script is needed. */
+.pages-toggle { position: absolute; opacity: 0; pointer-events: none; }
+.pages-label { display: none; }
+.side h2, .toc h2 {
+  margin: 18px 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.toc h2 { margin-top: 0; }
+.side ul, .toc ul { list-style: none; margin: 0; padding: 0; }
+.side a, .toc a {
+  display: block;
+  padding: 4px 10px;
+  border-radius: 4px;
+  color: var(--plum);
+  text-decoration: none;
+}
+.side a:hover, .toc a:hover { background: var(--card); }
+.side a[aria-current="page"] { background: var(--lavender); font-weight: 600; }
+.toc a { color: var(--muted); padding: 3px 10px; font-size: 13px; }
+
+main { min-width: 0; padding: 36px 0 80px; }
+main h1 { margin: 0 0 0.6em; font-size: clamp(28px, 4vw, 38px); line-height: 1.2; }
+main h2 { margin: 2.2em 0 0.6em; padding-top: 0.4em; font-size: 24px; line-height: 1.3; border-top: 1px solid var(--border); }
+main h3 { margin: 1.8em 0 0.5em; font-size: 19px; }
+main h4 { margin: 1.5em 0 0.4em; font-size: 16px; }
+main h2 a.anchor, main h3 a.anchor, main h4 a.anchor {
+  margin-left: 8px;
+  color: var(--border);
+  text-decoration: none;
+  font-weight: 400;
+}
+main :is(h2, h3, h4):hover a.anchor { color: var(--muted); }
+main p, main ul, main ol { margin: 0 0 1em; }
+main li { margin: 0.25em 0; }
+main li > p { margin-bottom: 0.5em; }
+main img {
+  display: block;
+  max-width: min(100%, 760px);
+  height: auto;
+  margin: 1.4em 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+main code {
+  font-family: var(--mono);
+  font-size: 0.88em;
+  padding: 0.12em 0.36em;
+  border-radius: 4px;
+  background: var(--card);
+  overflow-wrap: anywhere;
+}
+main pre {
+  margin: 0 0 1.2em;
+  padding: 16px 18px;
+  border-radius: 8px;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  overflow-x: auto;
+  line-height: 1.5;
+}
+main pre code { padding: 0; background: none; color: inherit; font-size: 13.5px; overflow-wrap: normal; }
+main blockquote {
+  margin: 0 0 1.2em;
+  padding: 12px 18px;
+  border-left: 4px solid var(--primary);
+  border-radius: 0 6px 6px 0;
+  background: var(--soft);
+}
+main blockquote > :last-child { margin-bottom: 0; }
+.table { overflow-x: auto; margin: 0 0 1.4em; }
+main td:nth-child(-n+2) code { white-space: nowrap; }
+/* A wide reference table scrolls sideways in its box instead of squeezing its last column. */
+main td:last-child:not(:first-child) { min-width: 15em; }
+main table { width: 100%; border-collapse: collapse; font-size: 14.5px; line-height: 1.5; }
+main th, main td { padding: 9px 12px; border: 1px solid var(--border); text-align: left; vertical-align: top; }
+main th { background: var(--card); font-weight: 600; }
+
+.foot {
+  margin-top: 56px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13.5px;
+}
+.foot p { margin: 0 0 6px; }
+
+@media (max-width: 1100px) {
+  .layout { grid-template-columns: 230px minmax(0, 1fr); }
+  .toc { display: none; }
+}
+
+@media (max-width: 780px) {
+  .layout { display: block; }
+  .side { position: static; max-height: none; padding: 14px 0 0; }
+  .pages-label {
+    display: block;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .pages-label::after { content: "+"; float: right; color: var(--muted); }
+  .pages-toggle:checked + .pages-label::after { content: "\2212"; }
+  .pages-toggle:focus-visible + .pages-label { outline: 2px solid var(--plum, currentColor); outline-offset: 2px; }
+  .side nav { display: none; padding-top: 14px; }
+  .pages-toggle:checked ~ nav { display: block; }
+  main { padding-top: 24px; }
+}
