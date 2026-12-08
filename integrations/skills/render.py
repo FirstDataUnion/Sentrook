@@ -221,6 +221,7 @@ HOSTS: dict[str, dict] = {
         ),
         "values": {
             "host": "Hermes",
+            "docs_url": "https://firstdataunion.org/sentrook/docs/hermes/quick-start/",
             "approvers_setting": "`approvals.approvers` in Hermes's `config.yaml`",
             "trusted_roles": (
                 "Hermes does not tell plugins which roles a member has, so a role cannot be trusted: trust the chat, "
@@ -377,6 +378,7 @@ HOSTS: dict[str, dict] = {
         ),
         "values": {
             "host": "OpenClaw",
+            "docs_url": "https://firstdataunion.org/sentrook/docs/openclaw/quick-start/",
             "approvers_setting": "`channels.<app>.execApprovals.approvers` in `openclaw.json`",
             "trusted_roles": (
                 "A chat role can be trusted too, with Sentrook's `trustedRoles` setting, which only the owner edits."

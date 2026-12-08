@@ -204,6 +204,8 @@ Sentrook's rules only, so protection is weaker. A paid FIDU membership removes t
 
 ## Documentation
 
+The same pages are on the docs site: <https://firstdataunion.org/sentrook/docs/>.
+
 | Page | What it is for |
 | --- | --- |
 | Quick start: [OpenClaw](docs/openclaw/quick-start.md) · [Hermes](docs/hermes/quick-start.md) | Install, sign in and see your first check |

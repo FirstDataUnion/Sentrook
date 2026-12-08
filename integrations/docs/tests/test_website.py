@@ -106,3 +106,28 @@ def test_a_folder_the_build_did_not_write_is_never_emptied(tmp_path):
     with pytest.raises(website.BuildError):
         website.build(tmp_path, BASE)
     assert (tmp_path / "keep.txt").read_text() == "mine"
+
+
+SITE = "https://firstdataunion.org/sentrook/docs/"
+
+
+def test_links_to_the_live_site_from_store_pages_and_skills_name_pages_it_has(built):
+    import pages
+
+    repo = website.REPO
+    texts = {
+        path: (repo / path).read_text(encoding="utf-8")
+        for paths in pages.READMES.values()
+        for path in paths
+    }
+    for path in sorted(repo.glob("integrations/*/plugin/skills/*/SKILL.md")) + [repo / "README.md"]:
+        texts[str(path.relative_to(repo))] = path.read_text(encoding="utf-8")
+    assert pages.LINKS["docs"] + "/" == SITE
+    found = 0
+    for name, text in texts.items():
+        for address in re.findall(re.escape(SITE) + r"[^\s)>\"`]*", text):
+            path = address[len(SITE) :].rstrip(".,:;")
+            target = built / path / "index.html" if path.endswith("/") or not path else built / path
+            assert target.is_file(), (name, address)
+            found += 1
+    assert found > 20

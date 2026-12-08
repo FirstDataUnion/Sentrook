@@ -118,7 +118,9 @@ def test_every_hermes_owner_command_that_answers_or_changes_is_in_the_never_run_
     assert owner - shows <= change and "passes revoke" in render.HOSTS["hermes"]["change"]
 
 
-#: Host names in the text: only invented ones (example.com and its kind).
+#: Host names in the text: only invented ones (example.com and its kind), and Sentrook's own website, where the
+#: skills point to the documentation.
+OWN_SITE = "firstdataunion.org"
 HOSTNAME = re.compile(
     r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|dev|ai|app|co|uk|example)\b"
 )
@@ -128,7 +130,36 @@ HOSTNAME = re.compile(
 def test_the_text_names_only_invented_hosts(host):
     for template, text in rendered(host).items():
         for m in HOSTNAME.finditer(text.lower()):
-            assert m[0].endswith(("example.com", ".example")), (host, template, m[0])
+            assert m[0] == OWN_SITE or m[0].endswith(("example.com", ".example")), (
+                host,
+                template,
+                m[0],
+            )
+
+
+#: Hermes scans a plugin's skills when it installs them and refuses one that tells the agent to send something
+#: to a web address. The words and an address on one line are enough, whatever the sentence means.
+SEND_TO_ADDRESS = re.compile(
+    r"(send|post|upload|transmit)\s+[^\n]{0,2048}\s+(to|at)\s+https?://", re.IGNORECASE
+)
+
+
+@pytest.mark.parametrize("host", list(render.HOSTS))
+def test_no_line_reads_as_an_order_to_send_something_to_a_web_address(host):
+    for template, text in rendered(host).items():
+        found = SEND_TO_ADDRESS.search(text)
+        assert not found, (host, template, found and found[0])
+
+
+@pytest.mark.parametrize("host", list(render.HOSTS))
+def test_each_skill_points_to_the_documentation_site(host):
+    texts = rendered(host)
+    for template in ("sentrook-guide.md", "sentrook-setup.md"):
+        assert "https://firstdataunion.org/sentrook/docs/" in texts[template], (host, template)
+    assert (
+        f"https://firstdataunion.org/sentrook/docs/{host}/quick-start/"
+        in texts["sentrook-guide.md"]
+    )
 
 
 # ---- working well with Sentrook ----------------------------------------------------------------------------------
