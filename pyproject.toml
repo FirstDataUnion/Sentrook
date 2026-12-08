@@ -34,6 +34,8 @@ dev = [
     "jsonschema>=4.23.0",
     "pytest-xdist>=3.6",
     "pytest-timeout>=2.3",
+    # Renders docs/ into the documentation website (integrations/docs/site.py).
+    "markdown-it-py>=3.0",
 ]
 
 [project.scripts]
