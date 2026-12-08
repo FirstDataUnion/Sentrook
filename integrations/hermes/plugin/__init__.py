@@ -500,6 +500,13 @@ def on_pre_llm_call(**kw: Any) -> None:
                 elif skill is not None and content is not None:
                     _buffer_host_text(cfg, store, s, content, "other")
                 store.save_session(sid, s, cfg.history_limit * 2)
+            if not background and not (isinstance(parent_id, str) and parent_id.strip()):
+                # The conversation this chat now runs, for the retry note of a call held in it (`hold.answer`). A
+                # sub-agent's turn carries its parent's session key, so it never counts.
+                try:
+                    store.note_session_key(str(session_facts().get("key") or ""), sid)
+                except Exception as exc:  # noqa: BLE001 - a retry note then goes as if the chat had not moved on
+                    logger.warning("pre_llm_call could not note the session key: %s", exc)
             if _capturing(cfg, store) and not background:
                 facts = session_facts()
                 platform = resolve_platform(kw.get("platform"), facts, env)
@@ -1137,6 +1144,7 @@ def _scan_one(
                     source=source,
                     match=match,
                     acted=_acted(sess) or _run_acted(store, built),
+                    session_key=_retry_key(built),
                 )
                 if rerun is not None and held.get("id"):
                     _note_rerun(cfg, rerun["id"], held=str(held["id"]))
@@ -2488,6 +2496,15 @@ def _consent_notice(cfg: PluginConfig, client_id: str) -> dict[str, Any]:
     return {"status": "queued", "target": hold.target_label(target)}
 
 
+def _retry_key(built: dict[str, Any]) -> str:
+    """The Hermes session key of the session a call is held in, where `allow` posts its retry note (`hold.answer`):
+    for a call its own agent made, never a sub-agent's (its context carries its parent's session) or Hermes's
+    background review's. "" outside a Hermes session."""
+    if built.get("subagent") or built.get("loop_save") or built.get("background_run"):
+        return ""
+    return str(session_facts().get("key") or "")
+
+
 def _hold(
     cfg: PluginConfig,
     traffic: TrafficLog,
@@ -2499,12 +2516,14 @@ def _hold(
     source: dict[str, str] | None = None,
     match: dict[str, Any] | None = None,
     acted: bool = False,
+    session_key: str = "",
 ) -> dict[str, Any]:
     """Stores the hold and sends the owner's notice; returns what the scan record says about it. The
     call is held whatever happens here: a hold that cannot be stored only cannot be answered. A repeat of
     a waiting hold of the same job and action is counted on it, and no notice is sent. `acted`: the run had
     already sent or written something (then `allow` waits for the next run, and `allow now` is offered).
-    `source`: where a run that is not a cron job came from (`_source_of`); the hold's answers are bound to it."""
+    `source`: where a run that is not a cron job came from (`_source_of`); the hold's answers are bound to it.
+    `session_key`: where `allow` posts its retry note on a hold with no job or source (`_retry_key`)."""
     now = datetime.now(UTC)
     planir = built["planir"]
     target, why, via = _notice_route(cfg, job_id)
@@ -2570,6 +2589,7 @@ def _hold(
             run_key=run_key,
             acts=passes.acts(built.get("tool_kind"), resp),
             group_out=group,
+            session_key=session_key,
         )
         if hid is None:
             notice = {"status": "unsent", "target": None, "reason": "holds file unreadable"}

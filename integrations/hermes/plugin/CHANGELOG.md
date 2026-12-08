@@ -6,6 +6,12 @@ since the version the catalog pins.
 
 ## 2.0.0-beta.19
 
+- `/sentrook allow <id>` on a call held in a session with no cron job (it offers only `allow`, for that exact call)
+  now also tells the agent in that session that you allowed the call and it may retry it now. Before, the pass was
+  set but the session kept waiting until someone told the agent. The note goes in through Hermes's plugin message
+  API, so it needs `plugins.entries.sentrook.allow_gateway_injection: true` in `config.yaml`; without it, when the
+  session has ended, or when you answer with `hermes sentrook allow`, only the pass is set and the reply says the agent
+  was not told. Holds on a cron job or with a source answer as before.
 - The traffic log now records, for each scan, whether the plugin read the session as attended (`attended`: a review
   there is asked; false: it is held for you) and the surface it read (`surface`, such as `cli`, `telegram` or `cron`),
   which explains why a call was held.
