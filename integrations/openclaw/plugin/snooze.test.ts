@@ -1029,7 +1029,7 @@ test("setup window: other signs of earlier use also make it an upgrade, after th
     ["grants", "grants.json", JSON.stringify({ version: 1, grants: [{ kind: "destination", pattern: "api.example.com" }], bindings: [] })],
     ["a binding", "grants.json", JSON.stringify({ version: 1, grants: [], bindings: [{ channel: "telegram" }] })],
     ["an Always answer", "always-allows.json", JSON.stringify({ version: 1, allows: [{ tool: "x" }] })],
-    ["the setup screen applied", "setup.json", JSON.stringify({ version: 1, applied_at: "2026-10-01T00:00:00Z" })],
+    ["the setup list applied", "setup.json", JSON.stringify({ version: 1, applied_at: "2026-10-01T00:00:00Z" })],
     ["a notice target", "notify.json", JSON.stringify({ version: 1, target: { channel: "telegram", to: "424242" } })],
     ["a scored scan in the traffic log", "traffic.jsonl", '{"kind": "command"}\n{"kind": "scan", "request_id": "x", "response": {"risk": 5}}\n'],
     ["an unreadable grants file", "grants.json", "{not json"],

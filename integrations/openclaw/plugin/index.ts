@@ -396,7 +396,7 @@ const plugin = {
         api.logger.warn(`${LOG} dashboard unavailable: ${String(err)}`);
       }
     }
-    /** After an owner command (a notice target set, the setup screen applied): end the setup window if setup is done. */
+    /** After an owner command (a notice target set, the setup list applied): end the setup window if setup is done. */
     const withSetupCheck = async (reply: string | Promise<string>): Promise<string> => {
       const text = await reply;
       safely("setup window", () => checkSetupDone(new Date()));

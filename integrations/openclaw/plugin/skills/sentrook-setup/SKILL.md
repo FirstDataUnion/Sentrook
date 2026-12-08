@@ -193,10 +193,10 @@ approved.
    - "Grants in force", "channel bindings", "Trusted chats" and "Notices of held calls" say what is in force now.
      Quote their counts when the owner asks what is set; never more than they show.
    - Check first that the apply went through: "Last apply" must be from the owner's apply just now. If its time is
-     older, or "Setup screen waiting to apply" still lists items not applied yet, nothing was set this time: say so,
+     older, or "Setup list waiting to apply" still lists items not applied yet, nothing was set this time: say so,
      and ask the owner to read the reply they got to `/sentrook-setup apply` (a wrong or expired code sets nothing).
      Never pass on an older apply's counts as this one's.
-   - "Setup screen waiting to apply: none" means the list was applied, or its code expired: never ask the owner to
+   - "Setup list waiting to apply: none" means the list was applied, or its code expired: never ask the owner to
      apply it again. If something should still change, give the one command for that change (from "If the setup
      tools are missing", or `/sentrook-revoke <id>` to take a grant back), or ask the owner to open `/sentrook-setup`
      again and then send `/sentrook-setup apply` with the new code that list ends with and the item numbers they want,

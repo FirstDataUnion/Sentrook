@@ -924,7 +924,7 @@ CLOUD_APEX = json.loads((FIXTURES / "credential-cloud-apex.json").read_text())
 @pytest.mark.parametrize("c", CLOUD_APEX["refused"], ids=lambda c: c["typed"])
 def test_a_credential_grant_on_a_bare_cloud_domain_is_refused(c, tmp_path):
     """Shared with the OpenClaw plugin's tests: a credential grant covers only the host it names, and no API answers
-    at a shared cloud domain itself, so the grant command, the setup proposal tool and the setup screen refuse it with
+    at a shared cloud domain itself, so the grant command, the setup proposal tool and the setup list refuse it with
     a hint to name the API host. One already set is left as it is."""
     want = CLOUD_APEX["refusal"].format(pattern=f"`{c['typed']}`", apex=f"`{c['apex']}`")
     rest = f"credential {c['typed']}"

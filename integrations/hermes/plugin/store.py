@@ -637,7 +637,7 @@ class Store:
             self._write(self.dir / "proposals.json", value)
 
     def load_setup(self) -> dict[str, Any]:
-        """`setup.json`: the setup screen last shown, its code and items; empty when absent or unreadable."""
+        """`setup.json`: the setup list last shown, its code and items; empty when absent or unreadable."""
         with self.lock:
             data = self._read(self.dir / "setup.json", None)
         return data if isinstance(data, dict) else {}

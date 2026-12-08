@@ -434,7 +434,7 @@ def test_after_an_apply_setup_reports_only_what_the_report_shows(host):
     after = hand_over[hand_over.index("**After the owner applies.**") :]
     assert "call `sentrook_setup_report` again" in after
     assert '"Last apply" says what that apply set, by kind' in after
-    assert '"Setup screen waiting to apply: none" means the list was applied' in after
+    assert '"Setup list waiting to apply: none" means the list was applied' in after
     assert "never ask the owner to apply it again" in after
     assert "Check first that the apply went through" in after
     assert "Never pass on an older apply's counts as this one's." in after

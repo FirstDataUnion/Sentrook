@@ -31,7 +31,7 @@ A `folder` grant (`grant folder <dir> [--follow origin/main]`) trusts a folder t
 the agent reads from it while it is unchanged since then counts as the owner's own content, not outside text
 (`folders`). It is `persistent` unless the owner asks for `session`. Setting it records what the folder holds; setting
 it again for the same folder replaces it and records the folder afresh. It is only ever set by command or from the
-setup screen: a folder grant in the plugin settings is never sent, and a suggested grant is never a folder.
+setup list: a folder grant in the plugin settings is never sent, and a suggested grant is never a folder.
 
 Every change is written to the traffic log as a `grants` record (none when the owner has turned the
 traffic log off).
@@ -629,7 +629,7 @@ def hint_grant(hint: Any, *, folder: bool = False) -> dict[str, Any] | None:
     kind, pattern, allows = hint.get("kind"), hint.get("pattern"), hint.get("allows")
     if not isinstance(kind, str) or not isinstance(pattern, str):
         return None
-    # Trusting a folder records what it holds: only the owner's command or the setup screen (`folder`) sets one,
+    # Trusting a folder records what it holds: only the owner's command or the setup list (`folder`) sets one,
     # never a grant Sentrook suggested.
     is_folder = kind.strip().lower() == "folder"
     if is_folder and not folder:

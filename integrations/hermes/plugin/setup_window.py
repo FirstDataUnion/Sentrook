@@ -8,7 +8,7 @@ The window lets that conversation through without turning protection off:
   is scanned, so nothing would stop a block either, and in observe mode nothing asks. Once per install:
   `setup-window.json` in the state folder records it, so signing in again never starts another. An install that shows
   earlier use when it first scans (`used_before`: a scored call in a session, a scored scan in the traffic log, grants
-  or bindings, an Always answer, the setup screen applied, a notice target) is an upgrade, not a new install: it gets
+  or bindings, an Always answer, the setup list applied, a notice target) is an upgrade, not a new install: it gets
   no window.
 - It is a snooze entry with scope `setup` in `snooze.json`, covering every session for `WINDOW`, so status, the setup
   report and `snooze off` see it. It relaxes only what a snooze relaxes on the owner's own message turn: a review the
@@ -123,7 +123,7 @@ def _scored_scan_in(traffic_log: Path) -> bool:
 
 def used_before(state_dir: Path, traffic_log: Path | None = None) -> bool:
     """This install was used before this version first scanned: a session holds a scored call, the traffic log holds a
-    scored scan, or the owner set grants or bindings, an Always answer, the setup screen or a notice target. Sessions
+    scored scan, or the owner set grants or bindings, an Always answer, the setup list or a notice target. Sessions
     are pruned after a week and the traffic log can be off, so each counts alone. A file that exists but cannot be read
     counts too: it was not this install's first scan that wrote it."""
     state_dir = Path(state_dir)

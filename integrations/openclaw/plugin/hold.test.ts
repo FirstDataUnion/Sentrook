@@ -245,7 +245,7 @@ const grantsFile = () => JSON.parse(readFileSync(path.join(stateDir, "grants.jso
 
 test("/sentrook-notify here from the owner's direct message records that chat", async () => {
   const r = registered();
-  assert.match(await r.command("sentrook-notify", "status"), /^Held-call notices are not sent: no notify target is set/);
+  assert.match(await r.command("sentrook-notify", "status"), /^Held-call notices: no notify target is set, so a held call's notice goes only to its job's own delivery chat or your direct message where Sentrook can find one, and other notices are not sent; run \/sentrook-notify here/);
   assert.equal(await r.command("sentrook-notify", "here"), "Held-call notices now go to you by a direct message on telegram.");
   const saved = JSON.parse(readFileSync(path.join(stateDir, "notify.json"), "utf8")).target;
   assert.deepEqual(
@@ -256,7 +256,7 @@ test("/sentrook-notify here from the owner's direct message records that chat", 
   const [rec] = r.records("notify");
   assert.equal(rec.op, "notify_here");
   assert.ok(!JSON.stringify(rec).includes("100200300"), "the recipient id is not logged");
-  assert.equal(await r.command("sentrook-notify", "off"), "Held-call notices are off; held calls still wait for /sentrook-allow or /sentrook-deny.");
+  assert.equal(await r.command("sentrook-notify", "off"), `Notify target cleared: ${hold.NO_TARGET}. Held calls still wait for /sentrook-allow or /sentrook-deny.`);
   assert.match(await r.command("sentrook-notify", "status"), /not sent/);
 });
 
@@ -445,7 +445,7 @@ test("status counts waiting holds and says where notices go", async () => {
   const { runSentrookCommand } = await import("./commands.ts");
   const r = registered();
   const status = () => runSentrookCommand("status", { pluginConfig: {}, env: process.env });
-  assert.match(await status(), /^held calls: 0 waiting; notices not sent \(no notify target is set/m);
+  assert.match(await status(), /^held calls: 0 waiting; notices: no notify target is set, so a held call's notice goes only to/m);
   await r.command("sentrook-notify", "here");
   await r.send("cron");
   assert.match(await status(), /^held calls: 1 waiting; notices by a direct message on telegram$/m);

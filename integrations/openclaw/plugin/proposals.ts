@@ -2,7 +2,7 @@
  * The agent's setup proposals: the `sentrook_propose_setup` tool.
  *
  * The agent learns from the owner what is routine (a folder they work in, a service they are about to use, the name
- * of a key) that the plugin cannot find in config or traffic. This tool lets it add those to the owner's setup screen
+ * of a key) that the plugin cannot find in config or traffic. This tool lets it add those to the owner's setup list
  * (`/sentrook-setup`, `setup.ts`) instead of handing the owner commands described in its own words. It sets nothing:
  * the owner reads each item there, in the plugin's words, and sets it with the screen's code.
  *
@@ -11,12 +11,12 @@
  *   or folder; `follow` is for a folder in a git repository, such as `origin/main`);
  * - a channel binding, `{binding, reason}`;
  * - a trusted chat, `{trusted_chat, owner_only?, reason}`, or a trusted user, `{trusted_sender, reason}`, each as
- *   `<platform>:<id>` (trust.ts); the setup screen shows each with its warning, and applying it trusts it as
+ *   `<platform>:<id>` (trust.ts); the setup list shows each with its warning, and applying it trusts it as
  *   `/sentrook-trust-chat add` / `/sentrook-trust-user add` would.
  * Each `reason` is one sentence of at most `MAX_REASON` characters, shown to the owner only as a quoted note. Each
  * item is checked by the code the owner's own commands use: a grant must be one `grant <kind> <pattern> --persistent
  * [--allows ...] [--expires ...] [--follow ...]` would accept (`grants.parseGrant`), a binding one `bind add` would add that could
- * ever apply (`planir.bindingProblem`), and either must be one the setup screen can show (`setup.proposalItem`,
+ * ever apply (`planir.bindingProblem`), and either must be one the setup list can show (`setup.proposalItem`,
  * `setup.validItem`). An item that fails comes back to the agent with that code's error; the others are stored.
  * Session grants are refused (setup is for lasting grants, or ones with an expiry), and so are settings: the setup
  * screen shows grants and bindings only, the owner changes settings with their own commands, and attended platforms
@@ -25,7 +25,7 @@
  * **Where it goes.** `<state>/proposals.json`, locked like the grants file: an id `p-` and six hex digits, the session
  * ref, when it was made and when it expires (`setup.PROPOSAL_TTL_MS`, a day). At most `MAX_OPEN` proposals are open;
  * a new one replaces the oldest. The agent hears only how many items were added and to ask the owner to open the
- * setup screen (and which items were not added, with why): never the screen, its evidence, its warnings or its code.
+ * setup list (and which items were not added, with why): never the screen, its evidence, its warnings or its code.
  *
  * **Who may call it** is decided as for the setup report (`setupReport.reportAllowed`, `setupReport.Markers`): only
  * the owner, in a run started by their own message in a direct chat. Everywhere else the answer is
@@ -86,7 +86,7 @@ const BAD_EXPIRES = "expires must be a lifetime such as 7d: a number with m, h o
 const NOT_A_GRANT = "Not a grant the grant command would accept.";
 const NO_CHANNEL = 'binding must be the channel as Sentrook saw it, such as "discord:#daily-brief".';
 const CHANNEL_WORD = "The channel must be one word, with no spaces or backticks.";
-const NOT_SHOWN = "The setup screen could not show this item.";
+const NOT_SHOWN = "The setup list could not show this item.";
 export const BROAD =
   "A destination may use a wildcard only as *. and one registrable domain, such as *.example.com: ask the owner to " +
   "grant anything broader themselves.";

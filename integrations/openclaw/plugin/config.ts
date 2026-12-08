@@ -382,7 +382,7 @@ const PLATFORM_PREFIX = /^[a-z][a-z0-9_-]*:(?!\/\/)/;
 /** Why a destination grant that `destinationOk` refuses, or a provider grant that `providerOk` refuses, is never sent. */
 export const TOO_BROAD = "too broad";
 /** Why a folder grant in the config is never sent: trusting a folder records what it holds, which only the grant
- * command and the setup screen do. */
+ * command and the setup list do. */
 export const FOLDER_BY_COMMAND = "set folder grants with the grant command";
 
 /** `NAME@host` as Sentrook reads it (the host already lower-cased). */
@@ -607,7 +607,7 @@ export function parseConfigGrants(raw: unknown): { grants: GrantConfig[]; unsent
     const [parsed] = parseGrants([g]);
     if (!parsed) continue;
     const tooBroad = grantTooBroad(parsed.kind, parsed.pattern);
-    // trusting a folder records what it holds, which only the grant command and the setup screen do
+    // trusting a folder records what it holds, which only the grant command and the setup list do
     const folder = parsed.kind === "folder";
     const why = tooBroad ? TOO_BROAD : folder ? FOLDER_BY_COMMAND : unsentScope((g as Record<string, unknown>).scope);
     if (why) unsentGrants[grants.length] = why;

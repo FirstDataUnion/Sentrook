@@ -1025,7 +1025,7 @@ const CLOUD_APEX = JSON.parse(readFileSync(path.join(FIXTURES, "credential-cloud
 for (const c of CLOUD_APEX.refused) {
   test(`a credential grant on a bare cloud domain is refused: ${c.typed}`, () => {
     // A credential grant covers only the host it names, and no API answers at a shared cloud domain itself, so the
-    // grant command, the setup proposal tool and the setup screen refuse it with a hint to name the API host. One
+    // grant command, the setup proposal tool and the setup list refuse it with a hint to name the API host. One
     // already set is left as it is.
     const want = CLOUD_APEX.refusal.replace("{pattern}", `\`${c.typed}\``).replace("{apex}", `\`${c.apex}\``);
     const rest = `credential ${c.typed}`;

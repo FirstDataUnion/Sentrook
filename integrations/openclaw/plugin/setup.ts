@@ -1,5 +1,5 @@
 /**
- * The owner's setup screen: `/sentrook-setup` lists what would stop Sentrook asking about routine work, and
+ * The owner's setup list: `/sentrook-setup` lists what would stop Sentrook asking about routine work, and
  * `/sentrook-setup apply <code>` sets it.
  *
  * The screen is a numbered list of items, each a grant or a channel binding, from three places:
@@ -1104,7 +1104,7 @@ export function showScreen(
 }
 
 /**
- * When the owner last set items from the setup screen (`apply` with the screen's code), from `setup.json`; null when
+ * When the owner last set items from the setup list (`apply` with the screen's code), from `setup.json`; null when
  * never, or when the file cannot be read. This is how the agent knows setup was done in another chat.
  */
 export function appliedAt(stateDir: string): Date | null {
@@ -1150,7 +1150,7 @@ export function lastApply(stateDir: string): LastApply | null {
 }
 
 /**
- * Whether a setup screen is waiting to be applied: its number of items and until when its code works (`open_until`),
+ * Whether a setup list is waiting to be applied: its number of items and until when its code works (`open_until`),
  * or no items and null once its code was used or has expired, or when none was shown.
  */
 export function screenWaiting(stateDir: string, now: Date): { items: number; open_until: string | null } {
@@ -1226,7 +1226,7 @@ export function parseApply(rest: string, cmd: Cmd): ApplyArgs | string {
     }
   }
   if (until && minutes !== null) return "Use --expires or --until-revoked, not both.";
-  if (code === null) return `apply needs the code from the setup screen: ${openText(cmd)}`;
+  if (code === null) return `apply needs the code from the setup list: ${openText(cmd)}`;
   return { code, numbers, minutes, untilRevoked: until };
 }
 
@@ -1278,7 +1278,7 @@ export function apply(
 ): string {
   const parsed = parseApply(rest, cmd);
   if (typeof parsed === "string") return parsed;
-  const refused = `That is not the code on the setup screen, or it has expired: ${openText(cmd)}`;
+  const refused = `That is not the code on the setup list, or it has expired: ${openText(cmd)}`;
   const state = cfg.stateDir;
   const store = new Store(state);
   const lock = <T>(file: string, fn: () => T) => withFileLock(path.join(state, file), fn);
@@ -1289,7 +1289,7 @@ export function apply(
         if (!codeOk(kept, parsed.code, now)) return refused;
         const shown: unknown[] = Array.isArray(kept.items) ? kept.items : [];
         for (const n of parsed.numbers) {
-          if (n < 1 || n > shown.length) return `There is no item ${n} on the setup screen: ${openText(cmd)}`;
+          if (n < 1 || n > shown.length) return `There is no item ${n} on the setup list: ${openText(cmd)}`;
         }
         const data = store.loadGrants();
         if (data === null) return `The grants file ${path.join(state, "grants.json")} could not be read; fix or remove it first.`;
@@ -1316,7 +1316,7 @@ export function apply(
           const gone = item.proposals.filter((p) => !live.has(p));
           const tags = item.tags.filter((t) => !gone.includes(t));
           if (gone.length && !tags.length) {
-            lines.push(`${n}. Not set: proposal ${gone[0]} was discarded or has expired since the screen was shown.`);
+            lines.push(`${n}. Not set: proposal ${gone[0]} was discarded or has expired since the list was shown.`);
             notSet += 1;
             continue;
           }
@@ -1356,7 +1356,7 @@ export function apply(
   for (const change of result.trusts) record({ ...change, by });
   record({ kind: "setup", op: "apply", items: result.chosen, closed: result.closed, by });
   const end = `Remove a grant with ${cmd("revoke")} <id> and a channel with ${cmd("bind")} remove <channel>; ${cmd("grants")} lists what is in force.`;
-  return ["Set from the setup screen:", result.reply, end].join("\n");
+  return ["Set from the setup list:", result.reply, end].join("\n");
 }
 
 function applyOne(

@@ -86,7 +86,7 @@ test("gaps in plain words", () => {
 
 // After the owner applies, the agent reports only what the report says, so the report says it plainly: what that
 // apply set, by kind, and that its code is used, so the owner is never asked to apply the same screen again.
-const SETUP_PREFIXES = ["- Setup done:", "- Last apply:", "- Setup screen waiting to apply:"];
+const SETUP_PREFIXES = ["- Setup done:", "- Last apply:", "- Setup list waiting to apply:"];
 for (const c of RULES.setup_lines) {
   test(`the report says what the last apply set and whether a screen waits: ${c.name}`, () => {
     const t = report.render({ ...STATE, ...c.state }, force(), new setup.Evidence(false), NOW, 14);

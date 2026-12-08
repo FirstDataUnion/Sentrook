@@ -1391,6 +1391,11 @@ export function whyText(
 
 export const NOTIFY_UNSET = "no notify target is set; run /sentrook-notify here from your direct message";
 
+/** Where notices go with no target set, for status, verify and the notify command (see `fallbackTarget`). */
+export const NO_TARGET =
+  "no notify target is set, so a held call's notice goes only to its job's own delivery chat or your direct message " +
+  "where Sentrook can find one, and other notices are not sent; run /sentrook-notify here from your direct message";
+
 /** The target as status shows it; the recipient id is not shown. */
 export function targetText(t: NotifyTarget): string {
   return `a direct message on ${clean(t.channel, 40)}`;
@@ -1405,7 +1410,7 @@ export function statusLine(stateDir: string, target: NotifyTarget | null, now: D
     held += ` (${most.id} held ${Number(most.count ?? 1)} times since ${clean(most.held_at, 20)})`;
   }
   const warning = unsetWarning(stateDir, target, now);
-  return `${held}; ${target ? `notices by ${targetText(target)}` : `notices not sent (${NOTIFY_UNSET})`}${warning ? `; ${warning}` : ""}`;
+  return `${held}; ${target ? `notices by ${targetText(target)}` : `notices: ${NO_TARGET}`}${warning ? `; ${warning}` : ""}`;
 }
 
 // ---- where the notice goes when no target is set ---------------------------------------------------------------
@@ -1583,7 +1588,7 @@ export function runNotify(
   const current = store.loadNotify();
   if (op === "status") {
     return {
-      reply: current ? `Held-call notices go by ${targetText(current)}.` : `Held-call notices are not sent: ${NOTIFY_UNSET}.`,
+      reply: current ? `Held-call notices go by ${targetText(current)}.` : `Held-call notices: ${NO_TARGET}.`,
       change: null,
     };
   }
@@ -1591,7 +1596,7 @@ export function runNotify(
     if (!current) return { reply: "No notify target is set.", change: null };
     beforeWrite();
     store.saveNotify(null);
-    return { reply: "Held-call notices are off; held calls still wait for /sentrook-allow or /sentrook-deny.", change: { op: "notify_off", channel: current.channel } };
+    return { reply: `Notify target cleared: ${NO_TARGET}. Held calls still wait for /sentrook-allow or /sentrook-deny.`, change: { op: "notify_off", channel: current.channel } };
   }
   if (op !== "here") return { reply: "usage: /sentrook-notify here|off|status", change: null };
   const target = targetOf(ctx, by, now);
