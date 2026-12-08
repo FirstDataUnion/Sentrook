@@ -1,6 +1,6 @@
 {
   "name": "@firstdataunion/sentrook-openclaw",
-  "version": "2.0.0-beta.17",
+  "version": "0.2.0",
   "description": "A second opinion before your OpenClaw agent acts: checks each tool call against what you asked for, then allows it, asks you, or blocks it. Sends each call, redacted, to the hosted Sentrook scan service.",
   "type": "module",
   "main": "./dist/index.js",
