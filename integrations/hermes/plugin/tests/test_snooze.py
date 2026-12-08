@@ -1352,7 +1352,7 @@ def test_setup_window_other_signs_of_earlier_use_make_it_an_upgrade(tmp_path):
             json.dumps({"version": 1, "allows": [{"tool": "x"}]}),
         ),
         (
-            "the setup screen applied",
+            "the setup list applied",
             "setup.json",
             json.dumps({"version": 1, "applied_at": "2026-10-01T00:00:00Z"}),
         ),

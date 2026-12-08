@@ -1,4 +1,4 @@
-"""The owner's setup screen (`/sentrook setup`): items from config, reviews the owner approved and the agent's
+"""The owner's setup list (`/sentrook setup`): items from config, reviews the owner approved and the agent's
 proposals, described in the plugin's words; `apply` sets them only with the screen's code.
 
 The rules, the screen and what applying does are shared with the OpenClaw plugin's tests (`integrations/fixtures/setup`).
@@ -253,7 +253,7 @@ def test_after_an_apply_the_report_counts_what_the_apply_reply_lists(scene, case
     scene["run"]("")
     for step in case["steps"]:
         reply = scene["run"](step["args"], minutes=step.get("minutes_later", 0))
-        if reply.startswith("Set from the setup screen:"):
+        if reply.startswith("Set from the setup list:"):
             applied = reply
     last = setup.last_apply(scene["state"])
     assert last == (
@@ -381,7 +381,7 @@ def test_setup_counts_as_done_once_the_owner_applies_and_stays_done_when_shown_a
     assert setup.status_line(None, CMD) == "not done yet (nothing applied from /sentrook setup)"
     scene["run"]("")
     assert setup.applied_at(state) is None, "showing the screen is not setting anything"
-    assert scene["run"]("apply 0000").startswith("That is not the code on the setup screen")
+    assert scene["run"]("apply 0000").startswith("That is not the code on the setup list")
     assert setup.applied_at(state) is None, "a refused apply sets nothing"
     scene["run"]("apply 4821 1")
     assert setup.applied_at(state) == NOW
@@ -447,7 +447,7 @@ def test_nothing_to_set_up(tmp_path):
     assert Store(cfg.state_dir).load_setup()["code"] is None
     assert setup.run(
         cfg, "apply 0000", WHO, NOW, CMD, lambda r: None, home=tmp_path, host_cfg={}
-    ).startswith("That is not the code on the setup screen")
+    ).startswith("That is not the code on the setup list")
 
 
 def test_each_screen_has_a_new_code(scene, tmp_path):

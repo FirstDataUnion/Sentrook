@@ -674,7 +674,7 @@ t("a folder proposal is checked and named as it will be recorded", () => {
   );
 });
 
-test("a folder item on the setup screen warns and says what it does", () => {
+test("a folder item on the setup list warns and says what it does", () => {
   const repo = "/srv/owner/ledger-jobs";
   const item = setup.proposalItem({ kind: "folder", pattern: `${repo}/`, follow: "origin/main", reason: "x" })!;
   assert.equal(item.follow, "origin/main");

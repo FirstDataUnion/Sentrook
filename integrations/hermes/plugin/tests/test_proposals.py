@@ -1,6 +1,6 @@
 """The agent's setup proposal (`sentrook_propose_setup`): what it takes and stores, from the shared fixture the
 OpenClaw plugin's tests check too (`integrations/fixtures/setup-proposals`); who may call it; and what the owner then
-sees on the setup screen."""
+sees on the setup list."""
 
 import io
 import json
@@ -358,7 +358,7 @@ def test_episode_its_result_goes_to_the_next_scan_like_any_tool_result(h):
     dump_planirs("episode-setup-proposal", h.scans)
 
 
-# ---- what the owner then sees: the setup screen --------------------------------------------------------------------
+# ---- what the owner then sees: the setup list --------------------------------------------------------------------
 
 
 WHO = {"user_id": "u1", "platform": "telegram"}

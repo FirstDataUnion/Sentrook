@@ -63,7 +63,7 @@ export function registerSentrookCli(
       const env = envWithOpenclawDotenv(process.env);
       const cfg = resolveConfig(pluginConfig(), env);
       const { trafficLog } = cfg;
-      // Setup screens and applies made here count for feedback mode too; the gateway does the uploads.
+      // Setup lists and applies made here count for feedback mode too; the gateway does the uploads.
       const fb = feedbackFor(cfg, pluginConfig(), env, () => ({
         hostConfig: hostConfig(),
         openclawDir: openclawDir(process.env),

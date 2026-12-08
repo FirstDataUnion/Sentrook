@@ -254,7 +254,7 @@ def test_verify_fails_a_server_hermes_cannot_match(harness, monkeypatch):
     )
 
 
-# ---- end to end, and the setup screen -------------------------------------------------------------------------
+# ---- end to end, and the setup list -------------------------------------------------------------------------
 
 
 def test_a_write_from_any_channel_of_a_trusted_server_is_sent_as_trusted(group):  # noqa: F811 - the fixture

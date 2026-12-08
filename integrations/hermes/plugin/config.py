@@ -635,7 +635,7 @@ def parse_config_grants(raw: Any) -> tuple[list[dict[str, Any]], dict[int, str]]
         if not parsed:
             continue
         too_broad = grant_too_broad(parsed[0]["kind"], parsed[0]["pattern"])
-        # trusting a folder records what it holds, which only the grant command and the setup screen do
+        # trusting a folder records what it holds, which only the grant command and the setup list do
         folder = parsed[0]["kind"] == "folder"
         if why := (
             TOO_BROAD if too_broad else FOLDER_BY_COMMAND if folder else _unsent(g.get("scope"))

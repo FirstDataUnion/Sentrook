@@ -32,7 +32,7 @@
  * the agent reads from it while it is unchanged since then counts as the owner's own content, not outside text
  * (`folders.ts`). It is `persistent` unless the owner asks for `session`. Setting it records what the folder holds;
  * setting it again for the same folder replaces it and records the folder afresh. It is only ever set by command or
- * from the setup screen: a folder grant in the plugin config is never sent, and a suggested grant is never a folder.
+ * from the setup list: a folder grant in the plugin config is never sent, and a suggested grant is never a folder.
  *
  * Every change is written to the traffic log as a `grants` record (none when the owner has turned the
  * traffic log off). The Hermes plugin keeps the same file format and prints the same text.
@@ -607,7 +607,7 @@ export function hintGrant(hint: unknown, opts: { folder?: boolean } = {}): Entry
   if (!hint || typeof hint !== "object" || Array.isArray(hint)) return null;
   const { kind, pattern, allows } = hint as Entry;
   if (typeof kind !== "string" || typeof pattern !== "string") return null;
-  // Trusting a folder records what it holds: only the owner's command or the setup screen (`folder`) sets one, never
+  // Trusting a folder records what it holds: only the owner's command or the setup list (`folder`) sets one, never
   // a grant Sentrook suggested.
   const isFolder = kind.trim().toLowerCase() === "folder";
   if (isFolder && !opts.folder) return null;

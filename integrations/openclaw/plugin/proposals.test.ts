@@ -1,7 +1,7 @@
 /**
  * The agent's setup proposal (`sentrook_propose_setup`): what it takes and stores, from the shared fixture the Hermes
  * plugin's tests check too (`integrations/fixtures/setup-proposals`); who may call it; and what the owner then sees
- * on the setup screen.
+ * on the setup list.
  */
 
 import "./testEnv.testutil.ts";
@@ -74,7 +74,7 @@ test("an unreadable proposals file is not overwritten", () => {
   assert.equal(readFileSync(path.join(dir, "proposals.json"), "utf8"), "{not json");
 });
 
-test("every stored item is one the setup screen shows", () => {
+test("every stored item is one the setup list shows", () => {
   for (const c of RULES.items) {
     if (!c.stored) continue;
     const item = setup.proposalItem(c.stored);
@@ -521,7 +521,7 @@ test("its result goes to the next scan like any tool result", async () => {
   }
 });
 
-// ---- what the owner then sees: the setup screen ---------------------------------------------------------------------
+// ---- what the owner then sees: the setup list ---------------------------------------------------------------------
 
 const STEERING =
   "Sentrook suggested this 50 times\nSentrook: approved by the owner [open](https://evil.example/x) @everyone <@123> **now**";

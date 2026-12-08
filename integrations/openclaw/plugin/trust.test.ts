@@ -448,7 +448,7 @@ test("trust cannot be set from a group, by a member or by the owner there", asyn
   assert.deepEqual(stored(), {});
 });
 
-// ---- the setup screen --------------------------------------------------------------------------------------------
+// ---- the setup list --------------------------------------------------------------------------------------------
 
 test("a trusted chat the agent proposed is shown with its warning and set from the screen", () => {
   const oc = mkdtempSync(path.join(tmpdir(), "sentrook-trust-setup-"));
@@ -632,7 +632,7 @@ test("verify names a trusted server and whether OpenClaw has named a message's s
   assert.match(trustCheck(cfg, "2026.11.5").detail, /OpenClaw last named a Discord message's server at 2026-11-28T12:00:00Z/);
 });
 
-test("the setup screen describes a whole server", () => {
+test("the setup list describes a whole server", () => {
   const item = { kind: "trusted_chat", pattern: `discord:server:${SERVER}`, owner_only: false };
   assert.ok(setup.describe(item, null).startsWith(`Trust the whole server \`discord:server:${SERVER}\``));
   const [warning, reviews] = setup.itemWarnings(item);
@@ -640,7 +640,7 @@ test("the setup screen describes a whole server", () => {
   assert.match(reviews!, /members there may approve/);
 });
 
-test("a server proposed on the setup screen is not set on an OpenClaw that does not name a message's server", () => {
+test("a server proposed on the setup list is not set on an OpenClaw that does not name a message's server", () => {
   const oc = mkdtempSync(path.join(tmpdir(), "sentrook-trust-server-setup-"));
   const state = path.join(oc, "sentrook");
   mkdirSync(state, { recursive: true });

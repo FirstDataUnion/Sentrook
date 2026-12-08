@@ -96,7 +96,7 @@ def test_gaps_in_plain_words():
         assert setup_report.gaps({**STATE, **case["state"]}) == case["gaps"]
 
 
-SETUP_PREFIXES = ("- Setup done:", "- Last apply:", "- Setup screen waiting to apply:")
+SETUP_PREFIXES = ("- Setup done:", "- Last apply:", "- Setup list waiting to apply:")
 
 
 @pytest.mark.parametrize("case", RULES["setup_lines"], ids=lambda c: c["name"])

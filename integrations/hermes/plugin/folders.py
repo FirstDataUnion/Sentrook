@@ -1,6 +1,6 @@
 """Trusted folders: the content an owner's `folder` grant vouches for, and the check on each read.
 
-When the owner trusts a folder (`grant folder <dir>`, or a folder item set from the setup screen), the plugin records
+When the owner trusts a folder (`grant folder <dir>`, or a folder item set from the setup list), the plugin records
 what the folder holds at that moment, in a manifest `<state>/folders/<grant id>.json`: each file's path relative to
 the folder and a digest of its content.
 

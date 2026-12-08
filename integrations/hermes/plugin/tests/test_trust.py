@@ -346,7 +346,7 @@ def test_help_lists_the_trust_commands_as_owner_only():
     assert "/sentrook trust-user add|remove|list" in text
 
 
-# ---- the setup screen --------------------------------------------------------------------------------------------
+# ---- the setup list --------------------------------------------------------------------------------------------
 
 
 def test_the_setup_screen_shows_a_proposed_trusted_chat_with_its_warning_and_sets_it(tmp_path):

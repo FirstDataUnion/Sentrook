@@ -10,7 +10,7 @@ import { configProblemsSummary, type PluginConfig, resolveConfig } from "./confi
 import { noticeStatus } from "./backgroundSave.ts";
 import * as grants from "./grants.ts";
 import { bindingProblemsSummary, clean, unsentSummary } from "./grants.ts";
-import { NOTIFY_UNSET, targetText, unsetWarning } from "./hold.ts";
+import { NO_TARGET, targetText, unsetWarning } from "./hold.ts";
 import * as passes from "./passes.ts";
 import { memoryWriterChecks } from "./memoryWriters.ts";
 import { FOREIGN_TEXT, OWN_TOOL_LABELS } from "./setupReport.ts";
@@ -142,7 +142,7 @@ export async function runVerify(
   checks.push({
     name: "held-call notices",
     ok: !unset,
-    detail: (target ? `by ${targetText(target)}` : `not sent: ${NOTIFY_UNSET}`) + (unset ? `. ${unset}` : ""),
+    detail: (target ? `by ${targetText(target)}` : NO_TARGET) + (unset ? `. ${unset}` : ""),
   });
   // Failed when unreadable: a pass or denial the owner set could not be applied, so the job is held again.
   const passState = passes.counts(cfg.stateDir, new Date());

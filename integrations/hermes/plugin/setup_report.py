@@ -13,7 +13,7 @@ being reviewed. This tool tells it, in the plugin's own words, and changes nothi
    in force already covers one; the approved reviews with nothing to suggest, by tool; and the keys the scanner saw
    sent only to their own service (`setup.own_service_keys`); and the group chats the agent was used in, by
    `platform:chat id`, with how many calls, from how many people (counted by a keyed id, never named) and how many were
-   the owner's own, and whether each is trusted. The rule is the setup screen's (`setup.read_evidence`):
+   the owner's own, and whether each is trusted. The rule is the setup list's (`setup.read_evidence`):
    the owner approved the review, the call came from the owner's own message, the scanner flagged no exposure in that
    session, and a suggestion counts only for exactly its own kind, pattern and allows. Then how far back the log
    actually went. With the log off, only the settings.
@@ -321,16 +321,16 @@ def binding_gaps(unreached: int) -> list[str]:
 
 
 def applied_text(at: str | None) -> str:
-    """Whether the owner has set items from the setup screen: once they have, setup is done, even if this chat never
+    """Whether the owner has set items from the setup list: once they have, setup is done, even if this chat never
     saw it, and the agent offers it again only when the owner asks."""
     when = read_time(at)
     if when:
-        return f"yes, the owner last set items from the setup screen {when.astimezone(UTC).strftime('%Y-%m-%d %H:%M')} UTC."
-    return "not yet; the owner has never set items from the setup screen."
+        return f"yes, the owner last set items from the setup list {when.astimezone(UTC).strftime('%Y-%m-%d %H:%M')} UTC."
+    return "not yet; the owner has never set items from the setup list."
 
 
 def last_apply_text(last: dict[str, Any] | None, applied_at: str | None) -> str | None:
-    """What the owner's last apply from the setup screen set, by kind, so the agent reports only that; None when
+    """What the owner's last apply from the setup list set, by kind, so the agent reports only that; None when
     the owner never applied."""
     when = read_time(last["at"]) if last else None
     if last is None or when is None:
@@ -350,7 +350,7 @@ def last_apply_text(last: dict[str, Any] | None, applied_at: str | None) -> str 
 
 
 def screen_text(screen: dict[str, Any]) -> str:
-    """Whether a setup screen is waiting for the owner to apply it."""
+    """Whether a setup list is waiting for the owner to apply it."""
     until = read_time(screen.get("open_until"))
     if until is not None and screen.get("items"):
         return (
@@ -359,8 +359,8 @@ def screen_text(screen: dict[str, Any]) -> str:
         )
     minutes = int(setup.CODE_TTL.total_seconds() // 60)
     return (
-        f"none. A screen's code works once and for {minutes} minutes: to set anything more, the owner opens the "
-        "setup screen again for a new list and code."
+        f"none. A list's code works once and for {minutes} minutes: to set anything more, the owner opens the "
+        "setup list again for a new code."
     )
 
 
@@ -450,7 +450,7 @@ def render(
             else ()
         ),
         *(
-            (f"- Setup screen waiting to apply: {screen_text(state['setup_screen'])}",)
+            (f"- Setup list waiting to apply: {screen_text(state['setup_screen'])}",)
             if state.get("setup_screen") is not None
             else ()
         ),

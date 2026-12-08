@@ -14,7 +14,7 @@ so a channel id is never read as a server id or the other way round (on Discord 
 server's id). A direct message is never covered by a server entry. Only Discord for now; a server entry on another
 platform, or on a Hermes that does not report the server, is refused when it is added.
 
-Trusted is never the owner. Grants, bindings, settings, the setup screen and every owner command stay the owner's
+Trusted is never the owner. Grants, bindings, settings, the setup list and every owner command stay the owner's
 alone, from a direct message or the terminal; the scanner's floors apply whoever sent the turn; a trusted turn is not
 one the owner attends (no snooze, no grant set by approving a review).
 

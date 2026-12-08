@@ -1,5 +1,5 @@
 /**
- * The owner's setup screen (`/sentrook-setup`): items from config, reviews the owner approved and the agent's
+ * The owner's setup list (`/sentrook-setup`): items from config, reviews the owner approved and the agent's
  * proposals, described in the plugin's words; `apply` sets them only with the screen's code.
  *
  * The rules, the screen and what applying does are shared with the Hermes plugin's tests (`integrations/fixtures/setup`).
@@ -259,7 +259,7 @@ for (const c of APPLY.cases) {
     s.run("");
     for (const step of c.steps) {
       const reply = s.run(step.args, step.minutes_later ?? 0);
-      if (reply.startsWith("Set from the setup screen:")) applied = reply;
+      if (reply.startsWith("Set from the setup list:")) applied = reply;
     }
     const last = setup.lastApply(dir);
     assert.deepEqual(last, c.last_apply === null ? null : { at: last?.at, ...c.last_apply });
@@ -312,7 +312,7 @@ test("setup counts as done once the owner applies from the screen, and stays don
   assert.equal(setup.statusLine(null, CMD), "not done yet (nothing applied from /sentrook-setup)");
   s.run("");
   assert.equal(setup.appliedAt(cfg.stateDir), null, "showing the screen is not setting anything");
-  assert.ok(s.run("apply 0000").startsWith("That is not the code on the setup screen"));
+  assert.ok(s.run("apply 0000").startsWith("That is not the code on the setup list"));
   assert.equal(setup.appliedAt(cfg.stateDir), null, "a refused apply sets nothing");
   s.run("apply 4821 1");
   assert.deepEqual(setup.appliedAt(cfg.stateDir), NOW);
@@ -363,7 +363,7 @@ test("nothing to set up", () => {
   const src = { openclawDir: oc, hostConfig: {} };
   assert.equal(setup.run(cfg, "", BY, NOW, CMD, () => undefined, () => undefined, src), "Sentrook setup: nothing to set up right now. Sentrook found nothing new, and the agent has added nothing for you to review.");
   assert.equal(new Store(cfg.stateDir).loadSetup().code, null);
-  assert.ok(setup.run(cfg, "apply 0000", BY, NOW, CMD, () => undefined, () => undefined, src).startsWith("That is not the code on the setup screen"));
+  assert.ok(setup.run(cfg, "apply 0000", BY, NOW, CMD, () => undefined, () => undefined, src).startsWith("That is not the code on the setup list"));
 });
 
 test("each screen has a new code", () => {

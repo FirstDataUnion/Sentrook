@@ -390,7 +390,7 @@ def owner_command(
         # is recorded anywhere (`commands.dispatch`).
         who[OWNER_CHAT] = {k: str(facts.get(k) or "") for k in ("chat_id", "chat_type")}
         reply = fn(raw_args, who)
-        # A notice target set or the setup screen applied may complete setup: the setup window then ends.
+        # A notice target set or the setup list applied may complete setup: the setup window then ends.
         _check_setup_done(cfg, env, datetime.now(UTC))
         return reply
 
@@ -1583,7 +1583,7 @@ def report_handler(
 def propose_handler(
     args: Any = None, task_id: Any = None, session_id: Any = None, **_kw: Any
 ) -> str:
-    """The setup proposal tool's handler: stores the items the owner's setup screen will list (`proposals.propose`)
+    """The setup proposal tool's handler: stores the items the owner's setup list will list (`proposals.propose`)
     for a call `pre_tool_call` allowed (`_own_tool_gate`'s marker, the same session and checked items), and refuses
     anything else. It writes the proposals file and nothing else: no grant, binding or setting."""
     sid = str(session_id or task_id or "default")

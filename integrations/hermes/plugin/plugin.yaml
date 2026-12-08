@@ -24,7 +24,7 @@ provides_hooks:
   - on_session_end
   # the setup window's start and end lines, added to the agent's reply to the owner
   - transform_llm_output
-# The agent's read-only setup report, and its setup proposal (items for the owner's /sentrook setup screen; it sets
+# The agent's read-only setup report, and its setup proposal (items for the owner's /sentrook setup list; it sets
 # nothing). Hermes turns plugin toolsets on everywhere; the plugin's own pre_tool_call refuses both outside the
 # owner's own direct chat.
 provides_tools:

@@ -16,7 +16,7 @@
  * direct message is never covered by a server entry. Only Discord for now; a server entry on another platform, or on
  * an OpenClaw older than one that names the server, is refused when it is added.
  *
- * Trusted is never the owner. Grants, bindings, settings, the setup screen and every owner command stay the owner's
+ * Trusted is never the owner. Grants, bindings, settings, the setup list and every owner command stay the owner's
  * alone, from a direct message, the Control UI or the command line; the scanner's floors apply whoever sent the turn;
  * a trusted turn is not one the owner attends (no snooze, no grant set by approving a review).
  *

@@ -572,7 +572,7 @@ export class Store {
     this.writeJson(path.join(this.dir, "proposals.json"), value);
   }
 
-  /** `setup.json`: the setup screen last shown, its code and items; empty when absent or unreadable. */
+  /** `setup.json`: the setup list last shown, its code and items; empty when absent or unreadable. */
   loadSetup(): Record<string, any> {
     const data = this.readJson<unknown>(path.join(this.dir, "setup.json"), null);
     return data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, any>) : {};

@@ -59,7 +59,7 @@ row of `answers` **on the scan's day**, keyed by:
 
 Other records feed two blocks of the day:
 
-- `setup`: `opened` (setup screen shown), `proposed_agent` (items the agent proposed), `proposed_sentrook` (items
+- `setup`: `opened` (setup list shown), `proposed_agent` (items the agent proposed), `proposed_sentrook` (items
   Sentrook suggested on a screen shown), `applied` (items set), `discarded` (proposals discarded),
   `notice_target_set` (bool at upload time), `first_apply` (day of the first apply this install made, or null).
 - `health`: `errors` (plugin exceptions by class name), `latency_ms` (scan round trip `p50`/`p90`/`p99` and `n`, from
