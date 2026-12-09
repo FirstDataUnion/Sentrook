@@ -86,3 +86,20 @@ def test_store_pages_meet_what_the_stores_and_release_checks_need():
     assert "<" not in re.sub(
         r"<(platform|chat id|server id|[a-z ]+)>", "", pages.store_page("hermes")
     )
+
+
+def test_store_page_images_load_from_github_and_exist_in_the_repository():
+    # ClawHub loads a store page's images through a proxy that allows only some hosts; GitHub's raw files load,
+    # firstdataunion.org does not.
+    images = pages.LINKS["images"] + "/"
+    assert images == "https://raw.githubusercontent.com/FirstDataUnion/Sentrook/main/docs/images/"
+    found = 0
+    for host in pages.VALUES:
+        for address in re.findall(r"!\[[^\]]*\]\(([^)\s]+)", pages.store_page(host)):
+            assert address.startswith(images), (host, address)
+            assert (pages.REPO / "docs" / "images" / address[len(images) :]).is_file(), (
+                host,
+                address,
+            )
+            found += 1
+    assert found

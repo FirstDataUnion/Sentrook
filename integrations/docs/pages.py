@@ -43,11 +43,12 @@ import render as skills  # noqa: E402
 
 #: Where a store page's links point. A store shows the page away from this repository, so its links are absolute.
 #: `docs` is the documentation website (integrations/docs/website.py builds it from `docs/`): a page
-#: `docs/a/b.md` is at `{docs}/a/b/`.
+#: `docs/a/b.md` is at `{docs}/a/b/`. Images stay on GitHub: ClawHub shows a store page's images through an image
+#: proxy that loads only from hosts it allows, and it refuses firstdataunion.org.
 LINKS = {
     "repo": "https://github.com/FirstDataUnion/Sentrook",
     "docs": "https://firstdataunion.org/sentrook/docs",
-    "images": "https://firstdataunion.org/sentrook/docs/images",
+    "images": "https://raw.githubusercontent.com/FirstDataUnion/Sentrook/main/docs/images",
 }
 
 #: What differs between the hosts, beyond how commands are spelled.
