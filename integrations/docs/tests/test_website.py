@@ -126,8 +126,10 @@ def test_links_to_the_live_site_from_store_pages_and_skills_name_pages_it_has(bu
     found = 0
     for name, text in texts.items():
         for address in re.findall(re.escape(SITE) + r"[^\s)>\"`]*", text):
-            path = address[len(SITE) :].rstrip(".,:;")
+            path, _, fragment = address[len(SITE) :].rstrip(".,:;").partition("#")
             target = built / path / "index.html" if path.endswith("/") or not path else built / path
             assert target.is_file(), (name, address)
+            if fragment:
+                assert f'id="{fragment}"' in target.read_text(encoding="utf-8"), (name, address)
             found += 1
     assert found > 20
