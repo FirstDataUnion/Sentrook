@@ -250,10 +250,12 @@ jobs:
         run: |
           set -uo pipefail
           # Trusted publishing: the CLI mints a publish token from the job's OIDC token (id-token: write).
+          # No --owner: the trusted publisher already ties the package to its owner, and ClawHub refuses a
+          # trusted publish that names one.
           # --wait: exits non-zero on blocked / failed / expired, and on a release still pending at the deadline.
           rc=0
           npx -y "${CLAWHUB_CLI}" package publish "${TGZ}" \
-            --owner "${CLAWHUB_OWNER}" --tags "${CLAWHUB_TAG}" \
+            --tags "${CLAWHUB_TAG}" \
             --source-repo "${{ github.repository }}" --source-commit "${SHA}" --source-path "${PLUGIN_DIR}" \
             --wait --wait-timeout 1800 --json > "${RUNNER_TEMP}/clawhub.out" 2> "${RUNNER_TEMP}/clawhub.err" || rc=$?
           cat "${RUNNER_TEMP}/clawhub.err" >&2
