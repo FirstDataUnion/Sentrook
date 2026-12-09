@@ -86,6 +86,7 @@ most common fixes:
 | `credentials` or `token mint` | Sign in again (step 2), then run `hermes gateway restart`. |
 | `scanner health` | This machine cannot reach `sentrook.firstdataunion.org`. Check its internet connection and firewall. |
 
+
 ## 4. Set up with your agent
 
 Sentrook does not yet know what is routine for you, so it may ask about everyday work. A short setup, led by your

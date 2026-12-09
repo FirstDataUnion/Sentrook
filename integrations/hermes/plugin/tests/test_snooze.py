@@ -841,10 +841,11 @@ def test_a_write_drops_expired_entries(term):
     ]
 
 
-def test_help_lists_snooze_as_owner_only(term):
+def test_help_lists_snooze(term):
     text = slash(term, "help")
-    line = next(x for x in text.splitlines() if x.startswith("/sentrook snooze"))
-    assert "[duration|off|status] [--all]" in line and line.endswith("(owner only)")
+    line = next(x for x in text.splitlines() if x.strip().startswith("/sentrook snooze"))
+    assert "For an hour" in line
+    assert text.startswith("Sentrook commands. Only the owner can run them, except status and help")
 
 
 # ---- two processes at once ---------------------------------------------------------------------------------

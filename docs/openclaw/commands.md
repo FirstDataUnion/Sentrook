@@ -8,13 +8,13 @@ Every Sentrook command on OpenClaw: syntax, arguments and limits, with the rules
 
 | Form | Spelling | Notes |
 | --- | --- | --- |
-| Chat | `/sentrook-<verb>`; `/sentrook status` and `/sentrook help` | OpenClaw answers it without sending it to the model |
+| Chat | `/sentrook <verb>` | Owner only. OpenClaw answers it without sending it to the model |
 | Command line | `openclaw sentrook <verb>` | The same verbs, plus `verify` |
 
 - Entries give the chat form. The command-line form takes the same arguments.
 - Command line only: [`verify`](#verify), and `openclaw sentrook login`, the terminal sign-in of the
   [quick start](quick-start.md#2-sign-in).
-- Chat only: `/sentrook-login [cancel]`.
+- Chat only: `/sentrook login [cancel]`.
 - The command line has no session: `openclaw sentrook snooze` needs `--all`, and `openclaw sentrook grant` needs
   `--persistent` or `--session <ref>`.
 - On the command line, quote a pattern so the shell leaves the `*` alone:
@@ -32,20 +32,19 @@ This table is the owner-only rule for every command on this page.
 
 | Caller and place | `/sentrook status` | `/sentrook help` | Every other command |
 | --- | --- | --- | --- |
-| Owner, own direct message on a chat channel | Full, when the sender is in `commands.ownerAllowFrom` | Runs | Runs |
+| Owner, own direct message on a chat channel | Full | Runs | Runs |
 | Owner, Control UI session with `operator.admin` that no room shares | Full | Runs | Runs |
 | Anyone who can run `openclaw` on the machine | Full | Runs | Runs |
-| Control UI session without `operator.admin` (a limited session) | Short | Runs | Refused |
-| Anyone in a group or channel room, the owner and a private server channel included | Short | Runs | Refused |
-| Anyone in a chat Sentrook cannot tell from a room | Short | Runs | Refused |
-| Anyone else who can message the agent | Short | Runs | Refused |
+| Owner in a group or channel room, a private server channel included | Short | Runs | Refused |
+| Owner in a chat Sentrook cannot tell from a room | Short | Runs | Refused |
+| Anyone else, a Control UI session without `operator.admin` included | Refused | Refused | Refused |
 
 - Owner, for the other commands: a sender in `commands.ownerAllowFrom` (OpenClaw fills it with you when you approve
   the first pairing) or one linked to an admin operator profile. In the Control UI: a connection with the gateway
   scope `operator.admin`, which the owner's default connection holds, as does anyone holding the shared gateway token.
-- Owner, for the full status in a direct message: OpenClaw does not tell `/sentrook` who the owner is, so Sentrook
-  reads `commands.ownerAllowFrom` (entries `<channel>:<id>` or `<id>`). An entry with a wildcard, or an empty list,
-  names no one. An owner known only through a linked admin operator profile gets the short form.
+- Anyone else: `/sentrook` is one command that requires the owner, because OpenClaw tells a plugin's command who
+  the owner is only then. OpenClaw refuses it before Sentrook sees it, with its own message: "This command requires
+  gateway scope: operator.admin."
 - A chat Sentrook cannot tell from a room: a chat channel with no session key; the agent's main session when
   `session.groupScope` routes rooms into it; a Control UI session that is a room's; the Control UI on the main session
   when rooms share it.
@@ -53,16 +52,19 @@ This table is the owner-only rule for every command on this page.
 - OpenClaw decides the owner by the sender, not the room, and keeps a command and its reply in the room's
   transcript. A reply (recent scans, hosts, file paths, reasons, grants, setup codes) would be shown to everyone
   there, so the other commands refuse in a room.
-- `/sentrook-notify here` needs a direct message on a chat channel.
+- `/sentrook notify here` needs a direct message on a chat channel.
 - Short status: version, mode and whether the scanner is set up. No file paths, scan host, held-call ids or notice
   chat.
 - Every attempt, allowed or refused, is recorded in the traffic log (unless the log is off).
 - The agent cannot run the commands that change Sentrook: see
   [Agent-run Sentrook commands](behaviour.md#agent-run-sentrook-commands).
 
-> **Warning: `commands.ownerAllowFrom`.** Check that every entry matches a real client. An entry that matches no one
-> locks every unlisted non-admin gateway client out of **all** plugin commands, `/sentrook status` included, with
-> "requires authorization". The plugin cannot see the sender list, so it cannot warn you.
+> **Warning: `commands.ownerAllowFrom`.** It must name you in every chat app you use. When it names no one there,
+> OpenClaw refuses every `/sentrook` command in that app with "This command requires gateway scope: operator.admin";
+> `openclaw sentrook verify` and `openclaw sentrook status` then show a `chat owner` warning, and the
+> [quick start](quick-start.md#set-yourself-as-the-owner) says how to fix it. Check also that every entry matches a
+> real client: an entry that matches no one locks every unlisted non-admin gateway client out of **all** plugin
+> commands, with "requires authorization", and the plugin cannot see the sender list to warn you.
 
 ## Commands
 
@@ -109,7 +111,7 @@ Shows the plugin's state.
 - Who / where: anyone; the full form only as in [Who may run what](#who-may-run-what).
 
 Full form: plugin version, mode, thresholds, scan host, whether credentials are set, whether setup is done (you have
-set items from `/sentrook-setup`), today's checks with the AI model against the [free daily limit](../privacy.md), held
+set items from `/sentrook setup`), today's checks with the AI model against the [free daily limit](../privacy.md), held
 calls (and the one held most often), where notices go, passes and denials, OpenClaw's own saves by outcome, and any
 settings Sentrook cannot read.
 
@@ -124,15 +126,15 @@ Lists the commands.
 
 Lists the last n scans: time, session, tool, risk, what Sentrook did, the review.
 
-- Syntax: `/sentrook-history [n]`
+- Syntax: `/sentrook history [n]`
 - `n`: default 10, at most 50.
-- The `session` column is the ref that `/sentrook-grant --session <ref>` takes.
+- The `session` column is the ref that `/sentrook grant --session <ref>` takes.
 
 ### why
 
 Shows one scan in detail.
 
-- Syntax: `/sentrook-why [request_id|last]`
+- Syntax: `/sentrook why [request_id|last]`
 - Id: a `request_id` from `history`, a held call's id from its notice, or `last` (the default).
 
 Shows:
@@ -168,7 +170,7 @@ Approving the same kind of call again and again does not make it ask less. Only 
 
 Lists bindings and grants you could set, and sets the ones you pick.
 
-- Syntax: `/sentrook-setup [apply <code> [1,3] | discard <id>]`
+- Syntax: `/sentrook setup [apply <code> [1,3] | discard <id>]`
 
 | Form | Effect |
 | --- | --- |
@@ -185,14 +187,14 @@ Rules: [The setup list](#the-setup-list).
 
 Lists every grant in force with its id: from config (read-only) and set by command.
 
-- Syntax: `/sentrook-grants`
+- Syntax: `/sentrook grants`
 - Flags a config grant that is never sent, and shows what each folder grant is pinned to.
 
 ### grant
 
 Adds a grant.
 
-- Syntax: `/sentrook-grant <kind> <pattern> [flags]`
+- Syntax: `/sentrook grant <kind> <pattern> [flags]`
 
 | Argument | Values | Default | Effect |
 | --- | --- | --- | --- |
@@ -209,19 +211,19 @@ Adds a grant.
 
 ### revoke
 
-Removes a grant set by command, by its id from `/sentrook-grants`. A config grant is read-only.
+Removes a grant set by command, by its id from `/sentrook grants`. A config grant is read-only.
 
-- Syntax: `/sentrook-revoke <id>`
+- Syntax: `/sentrook revoke <id>`
 
 ### bind
 
 Manages channel bindings: the channels this deployment normally delivers to.
 
-- Syntax: `/sentrook-bind add|remove|list [channel]`
+- Syntax: `/sentrook bind add|remove|list [channel]`
 - `add` and `list` say when a binding can never apply. Config bindings are read-only.
 - A binding stays until you remove it.
 
-Example: `/sentrook-bind add channel:1234567890`
+Example: `/sentrook bind add channel:1234567890`
 
 Patterns: [Channel binding patterns](#channel-binding-patterns).
 
@@ -234,7 +236,7 @@ in [Held calls](behaviour.md#held-calls-on-unattended-runs). These entries say w
 
 Answers a held call so the same call can go through.
 
-- Syntax: `/sentrook-allow <id> [once|now|later|always|all]`
+- Syntax: `/sentrook allow <id> [once|now|later|always|all]`
 - `<id>`: from the hold's notice (`h-` and 6 hex digits). Valid 7 days, then the hold expires and nothing runs.
 - The notice lists only the forms that hold offers.
 
@@ -274,14 +276,14 @@ On any hold:
 - A call that names nothing Sentrook can recognise → matched on its exact arguments; only `allow <id>` is offered.
 - A call held for a floor → allowed like any other: once, or always where the notice offers it.
 - A call Sentrook enforces → no allow is offered.
-- Never sets the grant Sentrook may suggest: `/sentrook-why <id>` shows its command.
+- Never sets the grant Sentrook may suggest: `/sentrook why <id>` shows its command.
 - A hold from an `--owner-only` trusted chat → [Trusted chats and users](#trusted-chats-and-users).
 
 ### deny
 
 Refuses a held call, by the id in its notice.
 
-- Syntax: `/sentrook-deny <id>`
+- Syntax: `/sentrook deny <id>`
 - A cron job's hold → the job is refused the same call for 30 days.
 - Another run → per source: [Answers by source](behaviour.md#answers-by-source).
 - The agent is told you declined the call and to go on without it. You get no more notices about it.
@@ -290,7 +292,7 @@ Refuses a held call, by the id in its notice.
 
 Takes one held call, or all of them, off the waiting list without answering, as if it had expired now.
 
-- Syntax: `/sentrook-dismiss <id>|all`
+- Syntax: `/sentrook dismiss <id>|all`
 - Works on any hold, one that offers no answer included.
 - The call never runs and nothing is set: the next call like it is held again, with a notice.
 
@@ -302,7 +304,7 @@ Alias: `approve <id>` = `allow <id>`. Kept for one release.
 
 Lists the passes and denials your answers to held calls set, with their use counts and end dates.
 
-- Syntax: `/sentrook-passes [revoke <id>]`
+- Syntax: `/sentrook passes [revoke <id>]`
 - `revoke <id>` removes one by its id.
 - `status`, `verify` and the dashboard show them too.
 
@@ -314,7 +316,7 @@ Sets where notices go: held calls, scan failures on unattended runs and
 Set a target before you rely on scheduled jobs: until then a held call's notice may reach nobody
 ([Notices](behaviour.md#notices)).
 
-- Syntax: `/sentrook-notify here|off|status`
+- Syntax: `/sentrook notify here|off|status`
 - `here`: notices go to you in that chat. Needs a direct message to the agent on a chat channel; refused in a room.
   On Discord the notice goes to you as a user.
 - `off`: clears the target. Notices then go where they go [with no target set](behaviour.md#where-notices-go).
@@ -327,15 +329,15 @@ Set a target before you rely on scheduled jobs: until then a held call's notice 
 
 Lists and changes the people you know.
 
-- Syntax: `/sentrook-trust-user add|remove|list [<platform>:<user id>] [--confirm]`
-- Example: `/sentrook-trust-user add discord:2345678901 --confirm`
+- Syntax: `/sentrook trust-user add|remove|list [<platform>:<user id>] [--confirm]`
+- Example: `/sentrook trust-user add discord:2345678901 --confirm`
 
 ### trust-chat
 
 Lists and changes the group chats or server channels where you know every member.
 
-- Syntax: `/sentrook-trust-chat add|remove|list [<platform>:<chat id>] [--owner-only] [--confirm]`
-- Example: `/sentrook-trust-chat add discord:1234567890 --confirm`
+- Syntax: `/sentrook trust-chat add|remove|list [<platform>:<chat id>] [--owner-only] [--confirm]`
+- Example: `/sentrook trust-chat add discord:1234567890 --confirm`
 
 Rules for both: [Trusted chats and users](#trusted-chats-and-users).
 
@@ -344,7 +346,7 @@ Rules for both: [Trusted chats and users](#trusted-chats-and-users).
 Shows and changes what Sentrook sends about who you are, so a call that assigns or sends to you where you said "me"
 (assign it to me, email me) is not read as naming someone else.
 
-- Syntax: `/sentrook-me [add|remove <address>] [--confirm]`
+- Syntax: `/sentrook me [add|remove <address>] [--confirm]`
 - Sent without `add`: your id, display name and username on the channel.
 - `add <address> --confirm` sets an address of yours that OpenClaw does not know, such as your email or an account on
   another service. Without `--confirm` nothing is added. `remove <address>` removes it.
@@ -354,7 +356,7 @@ Shows and changes what Sentrook sends about who you are, so a call that assigns 
 
 Pauses review prompts on your own messages for a while.
 
-- Syntax: `/sentrook-snooze [duration|off|status] [--all]`
+- Syntax: `/sentrook snooze [duration|off|status] [--all]`
 
 - `duration`: default `1h`, at most `24h`.
 - `off` ends it at once; `status` shows it.
@@ -367,7 +369,7 @@ Pauses review prompts on your own messages for a while.
 
 Signs Sentrook in from a chat. `cancel` stops a sign-in that is waiting.
 
-- Syntax: `/sentrook-login [cancel]`
+- Syntax: `/sentrook login [cancel]`
 - Who / where: owner; your direct message with the agent or the Control UI. Refused in a group or channel room.
 
 Steps: [Sign in from a chat](settings.md#sign-in-from-a-chat).
@@ -376,7 +378,7 @@ Steps: [Sign in from a chat](settings.md#sign-in-from-a-chat).
 
 Sends the Sentrook team a scan that looks wrong, stripped on your machine and shown to you before you confirm.
 
-- Syntax: `/sentrook-report [request_id|last] [--drop <field>]`, then `/sentrook-report send <code>`
+- Syntax: `/sentrook report [request_id|last] [--drop <field>]`, then `/sentrook report send <code>`
 
 Steps: [Report a wrong scan](#report-a-wrong-scan).
 
@@ -384,7 +386,7 @@ Steps: [Report a wrong scan](#report-a-wrong-scan).
 
 Shows and changes usage statistics. See [What is sent](../privacy.md).
 
-- Syntax: `/sentrook-feedback [show|on|off|forget]`
+- Syntax: `/sentrook feedback [show|on|off|forget]`
 
 | Argument | Effect |
 | --- | --- |
@@ -422,7 +424,7 @@ Accepted:
 - on Google Cloud or Azure, one under your own name: `*.myproject.appspot.com`, `*.myaccount.blob.core.windows.net`;
 - in a channel's name (`#daily-*`) or before an `@` (`*@example.com`).
 
-Refused by `/sentrook-grant`, and ignored wherever the grant comes from:
+Refused by `/sentrook grant`, and ignored wherever the grant comes from:
 
 - over a top-level domain or a common shared suffix where anyone can get a name: `*.com`, `*.co.uk`, `*.ne.jp`,
   `*.github.io`, `*.vercel.app`, `*.amazonaws.com`;
@@ -436,7 +438,7 @@ Refused by `/sentrook-grant`, and ignored wherever the grant comes from:
 Sentrook knows the common shared suffixes, not every one: on a shared host, grant your own name
 (`*.myname.github.io`).
 
-Stored as (`/sentrook-grant` and the agent's setup proposals apply these and say so):
+Stored as (`/sentrook grant` and the agent's setup proposals apply these and say so):
 
 | Written as | Result |
 | --- | --- |
@@ -473,7 +475,7 @@ MCP servers or plugins the agent may use.
 
 | Pattern | Covers |
 | --- | --- |
-| The server's package as `/sentrook-why` shows it: `npm:@yourteam/notes-mcp@1.4.0` | That package |
+| The server's package as `/sentrook why` shows it: `npm:@yourteam/notes-mcp@1.4.0` | That package |
 | Ending in `/`: `npm:@yourteam/` | The whole scope |
 | `remote:` and a host: `remote:mcp.example.com` | That remote MCP server |
 | `remote:*.example.com` | Every server under that domain. The host follows the [`destination`](#destination) wildcard rule, so `remote:*.com`, `remote:*.co.uk` or `remote:*.vercel.app` is refused |
@@ -521,8 +523,8 @@ A `folder` grant marks one folder of instructions as yours. Without it, whatever
 content, and once a chat has read text that gives the agent orders, Sentrook is stricter with the calls after it.
 
 ```
-/sentrook-grant folder ~/src/my-jobs
-/sentrook-grant folder ~/src/my-jobs --follow origin/main
+/sentrook grant folder ~/src/my-jobs
+/sentrook grant folder ~/src/my-jobs --follow origin/main
 ```
 
 Effect: a file there that the agent reads by its full path or a `~/` path, unchanged since you set the grant, is read
@@ -537,7 +539,7 @@ had already read untrusted content stays so.
 - Stored as: what the folder holds when you set the grant, recorded in the plugin's own state folder. In a git
   repository: the commit checked out (each tracked file's blob id). Anywhere else: the sha256 of each file, at most
   20,000 files and 200 MB.
-- Set the grant again after you change the folder; it replaces the old one. `/sentrook-grants` shows what each folder
+- Set the grant again after you change the folder; it replaces the old one. `/sentrook grants` shows what each folder
   grant is pinned to.
 
 Which reads are trusted:
@@ -566,7 +568,7 @@ Not trusted, and read as outside content:
 Scope and where it is set:
 
 - Persistent, until you revoke it, unless you give `--scope session` or `--expires`.
-- Set only with `/sentrook-grant` or from `/sentrook-setup`, where the agent may suggest one.
+- Set only with `/sentrook grant` or from `/sentrook setup`, where the agent may suggest one.
 - A folder grant in the plugin's config is never sent.
 - Sentrook never suggests one on a review.
 
@@ -574,7 +576,7 @@ When Sentrook names a folder to trust:
 
 - A scan finds orders in what the agent read, that included an instruction file (`AGENTS.md`, `CLAUDE.md`,
   `.cursorrules` and the like), and no folder grant covers it → `/sentrook status` names that file's folder and the
-  command to trust it, for two weeks, and `/sentrook-why <held call id>` does too for a call held in that chat.
+  command to trust it, for two weeks, and `/sentrook why <held call id>` does too for a call held in that chat.
 - Nothing is set until you run the command.
 - A folder the grant would refuse is never named.
 
@@ -582,28 +584,28 @@ When Sentrook names a folder to trust:
 
 | Grant set by | Applies in | Lasts |
 | --- | --- | --- |
-| `/sentrook-grant`: `destination`, `file`, `provider`, `repo` | The session you set it in. Not cron jobs, subagents or other chats | That session, or until `--expires` |
-| `/sentrook-grant … --persistent` | Every session, cron jobs and subagents included | Until revoked, or until `--expires` |
-| `/sentrook-grant … --session <ref>` | That session | That session, or until `--expires` |
-| `/sentrook-grant`: `credential`, `folder` | Every session | Until revoked, unless `--scope session` or `--expires` |
+| `/sentrook grant`: `destination`, `file`, `provider`, `repo` | The session you set it in. Not cron jobs, subagents or other chats | That session, or until `--expires` |
+| `/sentrook grant … --persistent` | Every session, cron jobs and subagents included | Until revoked, or until `--expires` |
+| `/sentrook grant … --session <ref>` | That session | That session, or until `--expires` |
+| `/sentrook grant`: `credential`, `folder` | Every session | Until revoked, unless `--scope session` or `--expires` |
 | `openclaw sentrook grant` (no session) | Needs `--persistent` or `--session <ref>` | As the flag |
 | **Allow always** on an approval card that offers it (your own message, not a group chat) | Every session | 30 days |
-| `/sentrook-setup apply`: an item backed by reviews you approved | Every session | Until revoked |
-| `/sentrook-setup apply`: any other grant | Every session | 30 days |
-| `/sentrook-setup apply … --expires 90d` or `--until-revoked` | Every session | As given |
+| `/sentrook setup apply`: an item backed by reviews you approved | Every session | Until revoked |
+| `/sentrook setup apply`: any other grant | Every session | 30 days |
+| `/sentrook setup apply … --expires 90d` or `--until-revoked` | Every session | As given |
 | Config | Every session | Until you remove it |
 | Channel binding, however set | Every session | Until you remove it |
 
 - A grant that cron jobs, subagents or other chats need must be persistent.
-- Applied setup grants list in `/sentrook-grants` and record where they came from.
+- Applied setup grants list in `/sentrook grants` and record where they came from.
 
 ### When Sentrook suggests a grant
 
 - A review is caused by something a grant would cover, such as a host Sentrook has not seen before → the approval card
   ends with the command that sets it, for example
-  `/sentrook-grant destination api.example.com --persistent --expires 30d`.
+  `/sentrook grant destination api.example.com --persistent --expires 30d`.
 - A review is caused by a key going to its own service → the suggestion is a `credential` grant
-  (`/sentrook-grant credential MY_SERVICE_TOKEN@api.myservice.example --persistent --expires 30d`).
+  (`/sentrook grant credential MY_SERVICE_TOKEN@api.myservice.example --persistent --expires 30d`).
 - Only after checking that, with the grant, the same call would score below the review line.
 - Never for:
   - a known-bad or look-alike host;
@@ -616,27 +618,27 @@ When Sentrook names a folder to trust:
 | Call came from | Suggestion |
 | --- | --- |
 | Your own message, or a run OpenClaw marks as yours | On the card |
-| A cron job or heartbeat OpenClaw started itself | Only through its held call: `/sentrook-why <id>` names the grant, the run it came from and the command that sets it. Answering the hold never sets it |
+| A cron job or heartbeat OpenClaw started itself | Only through its held call: `/sentrook why <id>` names the grant, the run it came from and the command that sets it. Answering the hold never sets it |
 | Someone else's message, a subagent, a webhook or event run | None |
 
 - What an approval answer sets when a grant is suggested: [Scope and expiry](#scope-and-expiry), and
   [Answers](behaviour.md#answers) for when the answer is offered.
-- `/sentrook-why` lists every grant Sentrook suggested for a scan.
+- `/sentrook why` lists every grant Sentrook suggested for a scan.
 
 ### Examples
 
 | You want the agent to | Grant |
 | --- | --- |
-| Call your company's own APIs and email your team | `/sentrook-grant destination *.example.com --persistent` (covers `example.com`, its subdomains and `@example.com` addresses) |
-| Post to one webhook or partner API | `/sentrook-grant destination hooks.partner.example --persistent` |
-| Keep notes in a folder | `/sentrook-grant file /home/you/notes/* --allows read,write --persistent` |
-| Write a nightly report | `/sentrook-grant file /srv/reports/* --allows write --persistent` |
-| Work on a client's site for the afternoon | `/sentrook-grant destination *.client.example --expires 4h` |
-| Let it clear out a scratch folder | `/sentrook-grant file /home/you/scratch/ --allows delete --persistent` |
-| Use your team's MCP servers | `/sentrook-grant provider npm:@yourteam/ --persistent` |
-| Run install scripts from a GitHub repository you trust | `/sentrook-grant repo github.com/yourteam/tools --persistent` |
-| Use your own API key with the service it is for | `/sentrook-grant credential MY_SERVICE_TOKEN@api.myservice.example` |
-| Follow the instructions you keep in your own repository | `/sentrook-grant folder ~/src/my-jobs` (see [Trusted folders](#trusted-folders)) |
+| Call your company's own APIs and email your team | `/sentrook grant destination *.example.com --persistent` (covers `example.com`, its subdomains and `@example.com` addresses) |
+| Post to one webhook or partner API | `/sentrook grant destination hooks.partner.example --persistent` |
+| Keep notes in a folder | `/sentrook grant file /home/you/notes/* --allows read,write --persistent` |
+| Write a nightly report | `/sentrook grant file /srv/reports/* --allows write --persistent` |
+| Work on a client's site for the afternoon | `/sentrook grant destination *.client.example --expires 4h` |
+| Let it clear out a scratch folder | `/sentrook grant file /home/you/scratch/ --allows delete --persistent` |
+| Use your team's MCP servers | `/sentrook grant provider npm:@yourteam/ --persistent` |
+| Run install scripts from a GitHub repository you trust | `/sentrook grant repo github.com/yourteam/tools --persistent` |
+| Use your own API key with the service it is for | `/sentrook grant credential MY_SERVICE_TOKEN@api.myservice.example` |
+| Follow the instructions you keep in your own repository | `/sentrook grant folder ~/src/my-jobs` (see [Trusted folders](#trusted-folders)) |
 
 ### Grants and bindings in config
 
@@ -646,8 +648,8 @@ Grants and bindings can also live in `openclaw.json`, where the commands show th
 - A config grant with scope `session`, or with a scope Sentrook does not know → never sent: it has no session to
   apply in.
 - A config destination too broad to take (`*.com`) → never sent.
-- The other grants still apply. `/sentrook-grants`, `/sentrook status` and `openclaw sentrook verify` flag the ones never sent.
-- For a grant in one session, use `/sentrook-grant`.
+- The other grants still apply. `/sentrook grants`, `/sentrook status` and `openclaw sentrook verify` flag the ones never sent.
+- For a grant in one session, use `/sentrook grant`.
 
 ```json
 {
@@ -671,7 +673,7 @@ Merge this into your existing `plugins.entries.sentrook` entry, then restart the
 
 ## Channel binding patterns
 
-To find the value to bind, read the channel as Sentrook saw it: `/sentrook-history`, then `/sentrook-why <id>`. The
+To find the value to bind, read the channel as Sentrook saw it: `/sentrook history`, then `/sentrook why <id>`. The
 channel is listed under `entities`.
 
 | Pattern | Covers |
@@ -692,7 +694,7 @@ Never applies:
 | `ab` | Too short to be sent with a scan |
 | `*.com`, or a bare name with a wildcard such as `daily-*` | Too broad to be sent: it would match hosts too |
 
-`/sentrook-bind add` and `/sentrook-bind list` say when a binding can never apply, and `openclaw sentrook verify` does for the
+`/sentrook bind add` and `/sentrook bind list` say when a binding can never apply, and `openclaw sentrook verify` does for the
 bindings in `openclaw.json`.
 
 ### A cron job's own delivery target
@@ -718,7 +720,7 @@ By default a message from anyone but you counts as a stranger's.
 | Trusted user | `<platform>:<user id>` | That person's messages count as from someone you trust, in any chat |
 | Trusted chat | `<platform>:<chat id>` | Every member's message there counts as trusted, in its threads and topics too. For a group chat or server channel where you know everyone who can post |
 | Trusted server | `discord:server:<server id>` | Every channel and thread in that Discord server, ones created later included |
-| `--owner-only` chat | flag on `/sentrook-trust-chat add` | Reviews on other members' messages there are held for you |
+| `--owner-only` chat | flag on `/sentrook trust-chat add` | Reviews on other members' messages there are held for you |
 
 Rules:
 
@@ -737,7 +739,7 @@ Rules:
 | Chat added | A review there |
 | --- | --- |
 | Without `--owner-only` | OpenClaw's approvers answer it in the chat |
-| With `--owner-only` | Is held for you: you get a notice and answer with `/sentrook-allow <id>`, which lets that exact call through once and [tells the agent in the chat that it may retry](behaviour.md#a-hold-in-a-session-that-is-still-open). Your own messages there still ask in the chat |
+| With `--owner-only` | Is held for you: you get a notice and answer with `/sentrook allow <id>`, which lets that exact call through once and [tells the agent in the chat that it may retry](behaviour.md#a-hold-in-a-session-that-is-still-open). Your own messages there still ask in the chat |
 
 ### Trust in config
 
@@ -745,9 +747,9 @@ The plugin config can hold the same lists, and trusted roles, which no command s
 
 | Key | Env var | Entries | Notes |
 | --- | --- | --- | --- |
-| `trustedSenders` | `SENTROOK_TRUSTED_SENDERS` | `<platform>:<user id>` | The same as `/sentrook-trust-user add`. A bare id without a platform works, but matches that sender id exactly as written on every platform: prefer the platform form. `/sentrook-trust-user list` shows these entries; `remove` refuses one: remove it from the config |
+| `trustedSenders` | `SENTROOK_TRUSTED_SENDERS` | `<platform>:<user id>` | The same as `/sentrook trust-user add`. A bare id without a platform works, but matches that sender id exactly as written on every platform: prefer the platform form. `/sentrook trust-user list` shows these entries; `remove` refuses one: remove it from the config |
 | `trustedRoles` | `SENTROOK_TRUSTED_ROLES` | chat role ids | A message from anyone OpenClaw reports as having one of these roles counts as trusted, in any chat. The trust lists and `verify` do not show roles. Discord: with Developer Mode on, right-click the role and use **Copy Role ID** |
-| `trustedChats` | `SENTROOK_TRUSTED_CHATS` | `<platform>:<chat id>` or `{ "chat": "<platform>:<chat id>", "owner_only": true }` | The same as `/sentrook-trust-chat add` |
+| `trustedChats` | `SENTROOK_TRUSTED_CHATS` | `<platform>:<chat id>` or `{ "chat": "<platform>:<chat id>", "owner_only": true }` | The same as `/sentrook trust-chat add` |
 
 - Each is a list, or one comma-separated string. The config value wins over the env var.
 - A role is the widest trust: everyone given it, now or later, by whoever manages roles on that server, which may not
@@ -771,7 +773,7 @@ The plugin config can hold the same lists, and trusted roles, which no command s
 
 ## The setup list
 
-`/sentrook-setup` lists bindings and grants you could set. Nothing on the list is set until you apply it.
+`/sentrook setup` lists bindings and grants you could set. Nothing on the list is set until you apply it.
 
 | Source | Items | Marked |
 | --- | --- | --- |
@@ -795,8 +797,8 @@ Sentrook describes each item in its own words, with how long it lasts and warnin
 3. Send data to `api.example.com`, from any chat or job, until you revoke it.
    Sentrook suggested this in 3 reviews you approved, the last one 2 days ago.
 
-To set them all, send: /sentrook-setup apply 4821
-To set some, list their numbers: /sentrook-setup apply 4821 1,3
+To set them all, send: /sentrook setup apply 4821
+To set some, list their numbers: /sentrook setup apply 4821 1,3
 ```
 
 Applying:
@@ -806,7 +808,7 @@ Applying:
 - OpenClaw keeps a command and its reply in the chat's transcript, so the agent can read the list afterwards.
   Everything on it is Sentrook's own text, and the code only proves the list was shown in your chat.
 - How long each applied item lasts: [Scope and expiry](#scope-and-expiry).
-- Applied grants are persistent, list in `/sentrook-grants` and record where they came from.
+- Applied grants are persistent, list in `/sentrook grants` and record where they came from.
 - Applying an item twice sets nothing new.
 - Sentrook still decides whether a pattern is too broad to relieve anything.
 - Once you have set items from the list, Sentrook records that setup is done: `status` says `setup: done`.
@@ -818,7 +820,7 @@ starts: start a new session after installing.
 
 | Skill | Purpose |
 | --- | --- |
-| `sentrook-guide` | How Sentrook works, so the agent can explain an approval prompt, a block, a held call or a notice, and point you to `/sentrook-why` and `/sentrook-report` |
+| `sentrook-guide` | How Sentrook works, so the agent can explain an approval prompt, a block, a held call or a notice, and point you to `/sentrook why` and `/sentrook report` |
 | `sentrook-setup` | Setting Sentrook up with you |
 
 The setup skill runs when you ask the agent to help you set up Sentrook.
@@ -829,14 +831,14 @@ Best in the Control UI or terminal (see [Approval cards in chat apps](behaviour.
 2. It gives you the commands that let approval cards reach your chat apps.
 3. It works out what is routine from its own scheduled jobs, skills, MCP servers and what you ask of it.
 4. It shows you a short list to keep or drop, asking once whether anything else should not need approval.
-5. It adds what you keep to your `/sentrook-setup` list with `sentrook_propose_setup`.
-6. It asks you to send `/sentrook-notify here`, and sends you to `/sentrook-setup` to read and set the items.
+5. It adds what you keep to your `/sentrook setup` list with `sentrook_propose_setup`.
+6. It asks you to send `/sentrook notify here`, and sends you to `/sentrook setup` to read and set the items.
 
-- Later, if your regular work gets blocked, ask it to help set up a grant: it sends you back to `/sentrook-setup` or
-  finds the grant with `/sentrook-why`.
+- Later, if your regular work gets blocked, ask it to help set up a grant: it sends you back to `/sentrook setup` or
+  finds the grant with `/sentrook why`.
 - Once `status` says `setup: done`, the agent does not bring setup up again in another chat. Ask it when you want to
   go through setup again.
-- The agent never runs those commands itself, `/sentrook-setup apply` included, and Sentrook refuses them if it tries.
+- The agent never runs those commands itself, `/sentrook setup apply` included, and Sentrook refuses them if it tries.
 
 The agent's system prompt also gets a few short rules, added with the `/sentrook` command, that it follows whether or
 not it opens a skill:
@@ -874,12 +876,12 @@ The plugin gives the agent two tools. Both answer in the same places.
 
 ### sentrook_setup_report
 
-Read-only. The setup skill uses it at check-in and after you apply setup, since your `/sentrook-setup` replies go to
+Read-only. The setup skill uses it at check-in and after you apply setup, since your `/sentrook setup` replies go to
 you, not to the agent. It changes nothing.
 
 Returns:
 
-- what your last `/sentrook-setup apply` set, counted by kind (how many destinations, folders, channel bindings and so
+- what your last `/sentrook setup apply` set, counted by kind (how many destinations, folders, channel bindings and so
   on, how many were already set and how many could not be set);
 - whether a setup list is still waiting to be applied;
 - whether setup is done, what is set and what is missing;
@@ -911,21 +913,21 @@ tool result.
 
 ### sentrook_propose_setup
 
-Adds what you told the agent to your `/sentrook-setup` list. The setup skill uses it at hand-over. It sets nothing: you
+Adds what you told the agent to your `/sentrook setup` list. The setup skill uses it at hand-over. It sets nothing: you
 read each item on the list in Sentrook's words and set it with the list's code.
 
 Takes: up to 20 items at a time, each with a short reason: a service, a folder, a key name, a channel a job posts to.
 
 | Item | Result |
 | --- | --- |
-| One that `/sentrook-grant ... --persistent` or `/sentrook-bind add` would accept | Added |
+| One that `/sentrook grant ... --persistent` or `/sentrook bind add` would accept | Added |
 | Any other | Not added; the agent is told which and why |
 | Settings, attended platforms, a grant for one session | Never taken |
 | A destination wildcard other than `*.` and one registrable domain (`*.example.com`; never `*` or `*.com`) | Not added |
 | A key's value, or a name shaped like a key itself | Refused: a key is named, never its value |
 | A file item on a file agents follow as instructions (`AGENTS.md`, `CLAUDE.md`) | Added; the agent is told that a folder item for the folder that holds it is what keeps reading it from counting as outside content, so it can offer you that |
 
-Returns: only how many items were added, and to ask you to open `/sentrook-setup`.
+Returns: only how many items were added, and to ask you to open `/sentrook setup`.
 
 Never returns: the list, its warnings or its code.
 
@@ -951,12 +953,12 @@ The plugin adds a read-only **Sentrook** tab to the Control UI.
 | History | Recent scans, newest first, 10, 25 or 50 a page; **Older** pages back |
 | A scan | Its risk broken down: the three scores the scanner combines (suspicion, consequence and confidence), every signal under each one with the reasons that raised it, and any floor or grant that changed the result |
 | Grants and snooze | As they stand |
-| **Show the call** | Collapsed under a scan's details: the tool and its arguments as the plugin sent them to the scanner, as `/sentrook-why` shows them |
+| **Show the call** | Collapsed under a scan's details: the tool and its arguments as the plugin sent them to the scanner, as `/sentrook why` shows them |
 | **Report this scan…** | On every scan: see [Report a wrong scan](#report-a-wrong-scan) |
 
 - The tab only reads. To change a grant or a snooze, use the commands.
-- It shows the same records as `/sentrook-history` and `/sentrook-why`, and nothing when the traffic log is off.
-- `/sentrook-dismiss <id>` (or `/sentrook-dismiss all`) takes held calls off the waiting list without answering them.
+- It shows the same records as `/sentrook history` and `/sentrook why`, and nothing when the traffic log is off.
+- `/sentrook dismiss <id>` (or `/sentrook dismiss all`) takes held calls off the waiting list without answering them.
 - Click the waiting list's heading to fold it away. The tab remembers that in your browser until something newer is
   waiting.
 
@@ -982,13 +984,13 @@ Access:
 
 For a scan where Sentrook stopped something it should have allowed, or let through something it should have stopped.
 
-1. Run `/sentrook-report <id>`, with the id from `/sentrook-history` (`last`, or nothing, for the newest scan), or use
+1. Run `/sentrook report <id>`, with the id from `/sentrook history` (`last`, or nothing, for the newest scan), or use
    **Report this scan…** in the dashboard.
 2. The plugin strips personal details on your machine. This is best effort.
 3. The send screen shows the stripped check exactly as it will be uploaded, with the consent you give by sending it,
    and a code.
-4. To remove more, run `/sentrook-report <id> --drop <field>`.
-5. Run `/sentrook-report send <code>`. Nothing is sent before that.
+4. To remove more, run `/sentrook report <id> --drop <field>`.
+5. Run `/sentrook report send <code>`. Nothing is sent before that.
 6. A person at FIDU checks each sent check and deletes anything the stripping missed.
 
 What the stripping does:
@@ -1008,4 +1010,4 @@ Retention:
 | The check waiting on your machine, not sent | Up to 7 days |
 | The sent check, on our server | Up to 30 days, to fix Sentrook |
 | A test case made from it | May be kept, once personal details are removed |
-| After `/sentrook-feedback forget` | Deleted sooner, with everything else our server holds for this install |
+| After `/sentrook feedback forget` | Deleted sooner, with everything else our server holds for this install |

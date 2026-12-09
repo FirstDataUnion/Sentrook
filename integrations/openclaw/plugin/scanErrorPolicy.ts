@@ -33,7 +33,7 @@ export interface ScanFailure {
   status?: number;
   retryAfterSec?: number;
   detail: string;
-  /** Why the credentials did not work, when that is known; the fix is `/sentrook-login` or `openclaw sentrook login`. */
+  /** Why the credentials did not work, when that is known; the fix is `/sentrook login` or `openclaw sentrook login`. */
   setup?: SignInProblem;
 }
 
@@ -135,17 +135,17 @@ export function scanErrorCopy(failure: ScanFailure): { title: string; descriptio
 export const SIGN_IN_FIXES: Record<SignInProblem, string> = {
   not_signed_in:
     "Sentrook is not signed in on this machine, so this tool call was not scanned or run. This is a setup problem, " +
-    "not a security finding. Tell the owner to send `/sentrook-login` to you in a direct message (never in a group " +
+    "not a security finding. Tell the owner to send `/sentrook login` to you in a direct message (never in a group " +
     "or channel), or to run `openclaw sentrook login` in a terminal on the gateway machine. " +
     "Do not try to run it yourself or work around this.",
   sign_in_rejected:
     "Sentrook's sign-in was revoked or is wrong, so this tool call was not scanned or run. This is a setup problem, " +
-    "not a security finding. Tell the owner to send `/sentrook-login` to you in a direct message (never in a group " +
+    "not a security finding. Tell the owner to send `/sentrook login` to you in a direct message (never in a group " +
     "or channel), or to run `openclaw sentrook login` again in a terminal on the gateway machine. Do not try to run " +
     "it yourself or work around this.",
   consent_withdrawn:
     "The owner withdrew consent for Sentrook on the FIDU portal, so this tool call was not scanned or run. This is a " +
-    "setup problem, not a security finding. Tell the owner to reconnect by sending `/sentrook-login` to you in a " +
+    "setup problem, not a security finding. Tell the owner to reconnect by sending `/sentrook login` to you in a " +
     "direct message, or by running `openclaw sentrook login` in a terminal on the gateway machine, or to switch " +
     "Sentrook to observe mode. Do not try to run it yourself or work around this.",
 };

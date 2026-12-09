@@ -612,7 +612,7 @@ export interface FeedbackOptions {
   fetchImpl?: typeof fetch;
   now?: () => Date;
   onError?: (msg: string) => void;
-  /** The feedback command as the owner types it on this host, with a verb (`/sentrook-feedback off`). */
+  /** The feedback command as the owner types it on this host, with a verb (`/sentrook feedback off`). */
   command?: (verb: string) => string;
 }
 
@@ -906,7 +906,7 @@ export class Feedback {
       : "Deleted the local outbox and what our server held for this install. A new install id is made at the next upload.";
   }
 
-  // ---- checks the owner sends (`/sentrook-report`) -----------------------------------------------------------------
+  // ---- checks the owner sends (`/sentrook report`) -----------------------------------------------------------------
 
   private get casesDir(): string {
     return path.join(this.dir, "cases");

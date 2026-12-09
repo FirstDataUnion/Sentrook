@@ -6,7 +6,7 @@ and the two hosts' pages cannot drift apart. The rendered pages are committed, s
 check` fails when one is out of date.
 
 A template is markdown with:
-- `{{cmd VERB}}`: the chat command as the owner types it on the host (`/sentrook grant`, `/sentrook-grant`);
+- `{{cmd VERB}}`: the chat command as the owner types it on the host (`/sentrook grant`, `/sentrook grant`);
 - `{{cli VERB}}`: its command-line form (`hermes sentrook grant`);
 - `{{NAME}}`: the host's value for NAME (`VALUES`), which may itself hold placeholders;
 - a block for one host only: a line `{{#openclaw}}`, the lines for that host, then a line `{{/openclaw}}`.

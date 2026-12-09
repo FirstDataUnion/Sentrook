@@ -219,4 +219,4 @@ def test_a_malformed_record_still_makes_a_check(log):
 
 
 def test_help_lists_report(log):
-    assert "/sentrook report [request_id|last] [--drop <field>] | send <code>" in slash(log, "help")
+    assert "/sentrook report <id> " in slash(log, "help")

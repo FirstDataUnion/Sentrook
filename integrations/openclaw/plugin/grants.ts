@@ -117,7 +117,7 @@ export const MAX_PATTERN = 256;
 export const MAX_EXPIRY_MS = 365 * 24 * 3600_000;
 const UNIT_MS: Record<string, number> = { m: 60_000, h: 3600_000, d: 24 * 3600_000 };
 
-/** (subcommand) -> the command as the owner types it, e.g. "/sentrook-bind". */
+/** (subcommand) -> the command as the owner types it, e.g. "/sentrook bind". */
 export type Cmd = (sub: string) => string;
 
 export type Entry = Record<string, any>;
@@ -665,7 +665,7 @@ export function grantCommand(grant: Entry, cmd: Cmd): string {
 }
 
 export { HOST_TASK_KINDS };
-/** The line `/sentrook-why <hold id>` adds under a suggestion from a host task run. */
+/** The line `/sentrook why <hold id>` adds under a suggestion from a host task run. */
 export const HOLD_CONTEXT = "this suggestion comes from a {kind} run, not your own message: {where}";
 
 /**

@@ -783,7 +783,7 @@ def test_help_lists_the_grant_commands(term):
     text = slash(term, "help")
     for usage in ("/sentrook grants", "/sentrook grant <kind> <pattern>", "/sentrook revoke <id>"):
         assert usage in text
-    assert "/sentrook bind add|remove|list [channel]" in text
+    assert "/sentrook bind add <channel>" in text
 
 
 # ---- session grants: bound to the session they were set in ------------------------------------------

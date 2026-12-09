@@ -9,6 +9,12 @@ Using {{other_host}}? Its quick start is [here](../{{other_host_dir}}/quick-star
 - **{{host}} {{min_version}} or newer.** Check with `{{version_command}}`.
 - **A terminal on the machine that runs {{host}}.** No terminal there? You can still sign in from a chat: see step 2.
 - **A free FIDU account.** You can create one while you sign in.
+{{#openclaw}}
+- **You, set as OpenClaw's owner in your chat apps.** Sentrook's commands, such as `/sentrook status`, work only for
+  OpenClaw's owner. OpenClaw sets you as the owner when you approve your own pairing in a direct message. If you let
+  yourself in another way, such as an `allowFrom` list, set it yourself (see
+  [Set yourself as the owner](#set-yourself-as-the-owner)).
+{{/openclaw}}
 
 ## 1. Install
 
@@ -115,6 +121,29 @@ most common fixes:
 | --- | --- |
 | `credentials` or `token mint` | Sign in again (step 2), then run `{{restart}}`. |
 | `scanner health` | This machine cannot reach `sentrook.firstdataunion.org`. Check its internet connection and firewall. |
+{{#openclaw}}
+| `chat owner` | OpenClaw does not know you are its owner in that chat app: see [Set yourself as the owner](#set-yourself-as-the-owner). |
+{{/openclaw}}
+
+{{#openclaw}}
+### Set yourself as the owner
+
+In a chat app, OpenClaw runs Sentrook's commands only for its owner, the accounts listed in
+`commands.ownerAllowFrom`. OpenClaw fills this in when you approve your first pairing in a direct message. If you let
+yourself in another way, such as an `allowFrom` list or an open direct-message policy, the list is empty. Then every
+`/sentrook` command in that app gets OpenClaw's reply "This command requires gateway scope: operator.admin", and
+Sentrook cannot change that reply.
+
+See what is set, then add your account to it, keeping any entries it already has:
+
+```bash
+openclaw config get commands.ownerAllowFrom
+openclaw config set commands.ownerAllowFrom '["telegram:<your Telegram user id>"]'
+```
+
+Use your own app and user id, such as `discord:<your Discord user id>`. Until it is set, run Sentrook's commands in the
+Control UI (`openclaw dashboard`) or as `openclaw sentrook <command>` in a terminal.
+{{/openclaw}}
 
 ## 4. Set up with your agent
 

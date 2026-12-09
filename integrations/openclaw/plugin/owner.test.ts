@@ -262,7 +262,7 @@ test("ownerGate on its own reports the basis without running anything", () => {
 
 test("the refusal names every route an owner command runs from: the owner's own DM, the Control UI, the machine", () => {
   const text = refusal("setup");
-  assert.match(text, /^Only the owner can run \/sentrook setup: send \/sentrook-setup from the owner's own direct message/);
+  assert.match(text, /^Only the owner can run \/sentrook setup: send it from the owner's own direct message/);
   assert.match(text, /a sender in commands\.ownerAllowFrom, which the first pairing approval fills/);
   assert.match(text, /from the Control UI/);
   assert.match(text, /openclaw sentrook <command> on the machine/);

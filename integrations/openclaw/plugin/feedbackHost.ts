@@ -99,6 +99,6 @@ export function feedbackFor(
     },
     fetchImpl,
     onError,
-    command: (verb) => `/sentrook-feedback ${verb}`,
+    command: (verb) => `/sentrook feedback ${verb}`,
   });
 }

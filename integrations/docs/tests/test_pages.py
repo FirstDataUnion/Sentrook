@@ -14,7 +14,7 @@ import pages  # noqa: E402
 def test_each_host_gets_its_own_spelling_of_a_command():
     text = "Send `{{cmd grant}}` or run `{{cli grant}}`. Open to all: `{{cmd status}}`. `{{cli history}} 5`."
     assert pages.render(text, "openclaw") == (
-        "Send `/sentrook-grant` or run `openclaw sentrook grant`. Open to all: `/sentrook status`. "
+        "Send `/sentrook grant` or run `openclaw sentrook grant`. Open to all: `/sentrook status`. "
         "`openclaw sentrook history 5`."
     )
     assert pages.render(text, "hermes") == (

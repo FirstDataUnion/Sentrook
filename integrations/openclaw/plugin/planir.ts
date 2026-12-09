@@ -1008,7 +1008,7 @@ export interface BuildInput {
   /** The server OpenClaw named for a group room (`Store.serverOf`), for a trusted server; none known when not given. */
   serverOf?: (room: { platform: string; id: string }) => string | null;
   /**
-   * The addresses the owner set with `/sentrook-me` (`ownerHint.addressesOf`), sent hashed in the `owner` block on every
+   * The addresses the owner set with `/sentrook me` (`ownerHint.addressesOf`), sent hashed in the `owner` block on every
    * scan, beside the sender's own id and names on a turn the owner sent.
    */
   ownerAddresses?: string[];

@@ -11,6 +11,10 @@ Using Hermes? Its quick start is [here](../hermes/quick-start.md).
 - **OpenClaw 2026.9.5 or newer.** Check with `openclaw --version`.
 - **A terminal on the machine that runs OpenClaw.** No terminal there? You can still sign in from a chat: see step 2.
 - **A free FIDU account.** You can create one while you sign in.
+- **You, set as OpenClaw's owner in your chat apps.** Sentrook's commands, such as `/sentrook status`, work only for
+  OpenClaw's owner. OpenClaw sets you as the owner when you approve your own pairing in a direct message. If you let
+  yourself in another way, such as an `allowFrom` list, set it yourself (see
+  [Set yourself as the owner](#set-yourself-as-the-owner)).
 
 ## 1. Install
 
@@ -43,7 +47,7 @@ The command prints a link and a short code.
 
 There is nothing to copy back. The command saves the sign-in on this machine.
 
-**No terminal on that machine?** Send `/sentrook-login` to the agent in a direct message. The reply gives you the same
+**No terminal on that machine?** Send `/sentrook login` to the agent in a direct message. The reply gives you the same
 link and code, and no restart is needed.
 
 **Running OpenClaw in Docker?** Run the command inside the container: `docker compose exec <service> openclaw sentrook login`.
@@ -76,6 +80,25 @@ most common fixes:
 | --- | --- |
 | `credentials` or `token mint` | Sign in again (step 2), then run `openclaw gateway restart`. |
 | `scanner health` | This machine cannot reach `sentrook.firstdataunion.org`. Check its internet connection and firewall. |
+| `chat owner` | OpenClaw does not know you are its owner in that chat app: see [Set yourself as the owner](#set-yourself-as-the-owner). |
+
+### Set yourself as the owner
+
+In a chat app, OpenClaw runs Sentrook's commands only for its owner, the accounts listed in
+`commands.ownerAllowFrom`. OpenClaw fills this in when you approve your first pairing in a direct message. If you let
+yourself in another way, such as an `allowFrom` list or an open direct-message policy, the list is empty. Then every
+`/sentrook` command in that app gets OpenClaw's reply "This command requires gateway scope: operator.admin", and
+Sentrook cannot change that reply.
+
+See what is set, then add your account to it, keeping any entries it already has:
+
+```bash
+openclaw config get commands.ownerAllowFrom
+openclaw config set commands.ownerAllowFrom '["telegram:<your Telegram user id>"]'
+```
+
+Use your own app and user id, such as `discord:<your Discord user id>`. Until it is set, run Sentrook's commands in the
+Control UI (`openclaw dashboard`) or as `openclaw sentrook <command>` in a terminal.
 
 ## 4. Set up with your agent
 
@@ -95,10 +118,10 @@ Help me set up Sentrook.
 Your agent looks at its own scheduled jobs, skills and tools, then shows you a short list of what it would let
 through without asking, such as a service it sends to or a folder it works in. You say what to keep.
 
-The agent sets nothing itself. It sends you to `/sentrook-setup`, where Sentrook lists the items, and they take
-effect only when you send the `/sentrook-setup apply` command shown there.
+The agent sets nothing itself. It sends you to `/sentrook setup`, where Sentrook lists the items, and they take
+effect only when you send the `/sentrook setup apply` command shown there.
 
-Your agent also asks you to send `/sentrook-notify here` as a direct message in the chat app where you want to hear
+Your agent also asks you to send `/sentrook notify here` as a direct message in the chat app where you want to hear
 from Sentrook, for example when a scheduled job tries something that needs your decision.
 
 > **Why the terminal?** Sentrook's check cards always reach you there, and in the Control UI

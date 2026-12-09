@@ -203,7 +203,7 @@ or by hand.
 {{/hermes}}
 {{#openclaw}}
 - Stored: as two lines in `~/.openclaw/.env` (mode 600).
-- Written by: `openclaw sentrook login`, or `/sentrook-login` from the running gateway. Both contact the identity
+- Written by: `openclaw sentrook login`, or `/sentrook login` from the running gateway. Both contact the identity
   service, replace earlier lines and leave every other line as it was.
 - Read: the plugin reads `~/.openclaw/.env` itself, at each scan and command, whether or not `clientId` and
   `clientSecret` are set. It uses only its own `SENTROOK_*` entries (the credentials, and settings such as
@@ -238,7 +238,7 @@ or by hand.
 
 {{/hermes}}
 {{#openclaw}}
-1. Send `/sentrook-login` to the agent in a direct message, or in the Control UI.
+1. Send `/sentrook login` to the agent in a direct message, or in the Control UI.
 2. The reply gives the same link and code as `openclaw sentrook login`. Approve as in the
    [quick start, step 2](quick-start.md#2-sign-in).
 3. Sentrook saves the credentials to `~/.openclaw/.env` and uses them at once, with no gateway restart.
@@ -249,8 +249,8 @@ or by hand.
   group or channel room → refused, so the link never reaches a room. Cron jobs, heartbeats, subagents and the agent
   cannot run it.
 - You stop being the owner before you approve → nothing is saved.
-- One sign-in waits at a time. Sending `/sentrook-login` again → the same link.
-- `/sentrook-login cancel`, or a code that expires → the sign-in stops and nothing is saved.
+- One sign-in waits at a time. Sending `/sentrook login` again → the same link.
+- `/sentrook login cancel`, or a code that expires → the sign-in stops and nothing is saved.
 - A cancel that arrives while the identity service is already answering → cannot stop it. If you had approved, the
   identity service has replaced this machine's earlier credentials, so Sentrook keeps the new ones and says so.
 - In the Control UI → Sentrook cannot send a message afterwards. `/sentrook status` shows a sign-in that is waiting
@@ -392,7 +392,7 @@ Messages it sends (where: [Notices](behaviour.md#notices); how often: [Rate limi
 | Test notice | `/sentrook notify here` sets a new target |
 {{/hermes}}
 {{#openclaw}}
-| Settings notice | A setting cannot be read as written. Goes only to the `/sentrook-notify here` target; with none set it is not sent |
+| Settings notice | A setting cannot be read as written. Goes only to the `/sentrook notify here` target; with none set it is not sent |
 {{/openclaw}}
 
 ### Programs
@@ -465,7 +465,7 @@ It deletes what is past its time when it starts and at most once an hour while i
 | `subagents.json`, `jobruns.json` | Each subagent session's parent; the cron run a session serves | |
 | `snooze.json`, `setup-window.json` | Snoozes; that this install's setup mode has started | |
 | `holds.json`, `passes.json` | Held calls; the passes and denials your answers set | [Held calls](behaviour.md#held-calls-on-unattended-runs) |
-| `setup.json`, `proposals.json` | The last `/sentrook-setup` list with its code; the agent's setup proposals | A proposal: a day; at most three open |
+| `setup.json`, `proposals.json` | The last `/sentrook setup` list with its code; the agent's setup proposals | A proposal: a day; at most three open |
 | `trust-hints.json` | Folders of instruction files read as outside content, for the hint in `status` | |
 | `foreign-tools.json` | The plugin's agent tools that another plugin's tool of the same name ran in place of | |
 | `report-tool.json` | The same, left by an earlier beta; still read | |

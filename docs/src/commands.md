@@ -7,7 +7,7 @@ Every Sentrook command on {{host}}: syntax, arguments and limits, with the rules
 | Form | Spelling | Notes |
 | --- | --- | --- |
 {{#openclaw}}
-| Chat | `/sentrook-<verb>`; `/sentrook status` and `/sentrook help` | OpenClaw answers it without sending it to the model |
+| Chat | `/sentrook <verb>` | Owner only. OpenClaw answers it without sending it to the model |
 | Command line | `openclaw sentrook <verb>` | The same verbs, plus `verify` |
 {{/openclaw}}
 {{#hermes}}
@@ -46,20 +46,19 @@ This table is the owner-only rule for every command on this page.
 {{#openclaw}}
 | Caller and place | `/sentrook status` | `/sentrook help` | Every other command |
 | --- | --- | --- | --- |
-| Owner, own direct message on a chat channel | Full, when the sender is in `commands.ownerAllowFrom` | Runs | Runs |
+| Owner, own direct message on a chat channel | Full | Runs | Runs |
 | Owner, Control UI session with `operator.admin` that no room shares | Full | Runs | Runs |
 | Anyone who can run `openclaw` on the machine | Full | Runs | Runs |
-| Control UI session without `operator.admin` (a limited session) | Short | Runs | Refused |
-| Anyone in a group or channel room, the owner and a private server channel included | Short | Runs | Refused |
-| Anyone in a chat Sentrook cannot tell from a room | Short | Runs | Refused |
-| Anyone else who can message the agent | Short | Runs | Refused |
+| Owner in a group or channel room, a private server channel included | Short | Runs | Refused |
+| Owner in a chat Sentrook cannot tell from a room | Short | Runs | Refused |
+| Anyone else, a Control UI session without `operator.admin` included | Refused | Refused | Refused |
 
 - Owner, for the other commands: a sender in `commands.ownerAllowFrom` (OpenClaw fills it with you when you approve
   the first pairing) or one linked to an admin operator profile. In the Control UI: a connection with the gateway
   scope `operator.admin`, which the owner's default connection holds, as does anyone holding the shared gateway token.
-- Owner, for the full status in a direct message: OpenClaw does not tell `/sentrook` who the owner is, so Sentrook
-  reads `commands.ownerAllowFrom` (entries `<channel>:<id>` or `<id>`). An entry with a wildcard, or an empty list,
-  names no one. An owner known only through a linked admin operator profile gets the short form.
+- Anyone else: `/sentrook` is one command that requires the owner, because OpenClaw tells a plugin's command who
+  the owner is only then. OpenClaw refuses it before Sentrook sees it, with its own message: "This command requires
+  gateway scope: operator.admin."
 - A chat Sentrook cannot tell from a room: a chat channel with no session key; the agent's main session when
   `session.groupScope` routes rooms into it; a Control UI session that is a room's; the Control UI on the main session
   when rooms share it.
@@ -87,9 +86,12 @@ This table is the owner-only rule for every command on this page.
   [Agent-run Sentrook commands](behaviour.md#agent-run-sentrook-commands).
 
 {{#openclaw}}
-> **Warning: `commands.ownerAllowFrom`.** Check that every entry matches a real client. An entry that matches no one
-> locks every unlisted non-admin gateway client out of **all** plugin commands, `/sentrook status` included, with
-> "requires authorization". The plugin cannot see the sender list, so it cannot warn you.
+> **Warning: `commands.ownerAllowFrom`.** It must name you in every chat app you use. When it names no one there,
+> OpenClaw refuses every `/sentrook` command in that app with "This command requires gateway scope: operator.admin";
+> `openclaw sentrook verify` and `openclaw sentrook status` then show a `chat owner` warning, and the
+> [quick start](quick-start.md#set-yourself-as-the-owner) says how to fix it. Check also that every entry matches a
+> real client: an entry that matches no one locks every unlisted non-admin gateway client out of **all** plugin
+> commands, with "requires authorization", and the plugin cannot see the sender list to warn you.
 {{/openclaw}}
 
 ## Commands

@@ -41,10 +41,10 @@ test("the stop command stops every scan", () => {
 
 test("after sign-in the owner is told usage statistics are on and how to see, stop and delete them", () => {
   const lines = consent.signedInLines(null);
-  assert.equal(lines.at(-2), "Usage statistics are on; /sentrook-feedback off turns them off.");
+  assert.equal(lines.at(-2), "Usage statistics are on; /sentrook feedback off turns them off.");
   assert.equal(
     lines.at(-1),
-    "/sentrook-feedback show shows what is waiting to be sent, and /sentrook-feedback forget deletes it on the machine and on our server.",
+    "/sentrook feedback show shows what is waiting to be sent, and /sentrook feedback forget deletes it on the machine and on our server.",
   );
 });
 

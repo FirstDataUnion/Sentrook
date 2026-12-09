@@ -201,7 +201,7 @@ const holds = () => {
 
 async function withNotify() {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   return r;
 }
 
@@ -244,7 +244,7 @@ test("the owner's allow on such a hold lets the next matching call from a subage
   const r = await withNotify();
   await r.spawn(OWNER_DM, CHILD);
   const { rec } = await r.childSend(CHILD);
-  await r.command("sentrook-allow", rec.hold.id);
+  await r.command("sentrook", `allow ${rec.hold.id}`);
   await r.spawn(OWNER_DM, "agent:main:subagent:5b1e-2");
   const next = await r.childSend("agent:main:subagent:5b1e-2", 2);
   assert.equal(next.out, undefined);
@@ -263,7 +263,7 @@ test("a strong signal with no owner pass is held with no pass offered, not asked
 
 test("a subagent is held even when approval.scheduledIntentKinds leaves subagents out", async () => {
   const r = registered({ approval: { scheduledIntentKinds: ["cron"] } });
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   await r.spawn(OWNER_DM, CHILD);
   const { out, rec } = await r.childSend(CHILD);
   assert.deepEqual(out, HELD);

@@ -85,7 +85,7 @@ export interface PluginConfig {
   inputCapBytes: number;
   historyArgsCapBytes: number;
   /**
-   * Hide the calls (redacted arguments) that `/sentrook-why`, background-save notices and the dashboard show by
+   * Hide the calls (redacted arguments) that `/sentrook why`, background-save notices and the dashboard show by
    * default. Anyone who can open the tab or read the owner's chat reads them.
    */
   hideToolCalls: boolean;
@@ -807,7 +807,7 @@ const SETTINGS: Record<string, Spec> = {
 /** Every setting the plugin config may hold (the manifest documents exactly these). */
 export const SETTING_NAMES: readonly string[] = Object.keys(SETTINGS);
 
-/** The setting that hides calls from `/sentrook-why`, notices and the dashboard. */
+/** The setting that hides calls from `/sentrook why`, notices and the dashboard. */
 export const HIDE_SETTING = "hideToolCalls";
 
 /** Config text shown back to the owner: printable, no markup, short. */

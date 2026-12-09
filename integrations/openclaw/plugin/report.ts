@@ -1,5 +1,5 @@
 /**
- * `/sentrook-report`: send Sentrook one scan you think it got wrong.
+ * `/sentrook report`: send Sentrook one scan you think it got wrong.
  *
  * The command finds the scan in the traffic log, strips personal details from it on this machine (`strip.ts`) and
  * shows the result exactly as it would be uploaded, with the consent text (first-run notice section 1a) and a short

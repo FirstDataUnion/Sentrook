@@ -27,6 +27,7 @@ import {
   SKILL_READ_TOOL_TAKEN,
 } from "./agentSkills.ts";
 import { OWNER_SUBCOMMANDS, SUBCOMMANDS } from "./commands.ts";
+import { chatCommand } from "./owner.ts";
 import { formatVerifyReport, runVerify } from "./verify.ts";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -36,7 +37,7 @@ const FILES = {
   setup: "skills/sentrook-setup/SKILL.md",
   rules: "agent-rules.txt",
 };
-const OWNER_COMMANDS = new Set(Object.values(OWNER_SUBCOMMANDS).map((o) => o.command.replace(/^sentrook-/, "")));
+const OWNER_COMMANDS = new Set(Object.keys(OWNER_SUBCOMMANDS));
 /** `openclaw sentrook <verb>`: login, verify, status and every owner verb (cli.ts). */
 const CLI_VERBS = new Set(["login", "verify", "status", ...Object.keys(OWNER_SUBCOMMANDS)]);
 
@@ -46,15 +47,13 @@ for (const [what, rel] of Object.entries(FILES)) {
   test(`every command the ${what} names exists in OpenClaw, in OpenClaw's spelling`, () => {
     const text = read(rel);
     const named: string[] = [];
-    for (const m of text.matchAll(/\/sentrook(?:-([a-z-]+)|\s+([a-z]+))/g)) {
-      if (m[1]) {
-        assert.ok(OWNER_COMMANDS.has(m[1]), `/sentrook-${m[1]} is not an OpenClaw command (${rel})`);
-        named.push(m[1]);
-      } else {
-        // `/sentrook <verb>` reaches only the open subcommands; an owner verb there would be refused.
-        assert.ok(Object.hasOwn(SUBCOMMANDS, m[2]!), `/sentrook ${m[2]} is not an open OpenClaw subcommand (${rel})`);
-        named.push(m[2]!);
-      }
+    // One `/sentrook <verb>` command: Telegram ends a command at a `-` or a space, so neither `/sentrook-why` nor
+    // `/sentrook_why` is OpenClaw's spelling.
+    assert.ok(!/\/sentrook[-_][a-z]/.test(text), `${rel} names a command as one word; OpenClaw's are /sentrook <verb>`);
+    for (const m of text.matchAll(/\/sentrook\s+([a-z-]+)/g)) {
+      const verb = m[1]!;
+      assert.ok(Object.hasOwn(SUBCOMMANDS, verb) || OWNER_COMMANDS.has(verb), `/sentrook ${verb} is not an OpenClaw command (${rel})`);
+      named.push(verb);
     }
     for (const m of text.matchAll(/openclaw sentrook ([a-z-]+)/g)) {
       assert.ok(CLI_VERBS.has(m[1]!), `openclaw sentrook ${m[1]} does not exist (${rel})`);
@@ -68,8 +67,8 @@ test("the guide lists every OpenClaw command", () => {
   const guide = read(FILES.guide);
   for (const name of Object.keys(SUBCOMMANDS)) assert.ok(guide.includes(`- \`/sentrook ${name}`), name);
   // each with the arguments the command takes
-  for (const o of Object.values(OWNER_SUBCOMMANDS)) {
-    assert.ok(guide.includes(`- \`${`/${o.command} ${o.args}`.trimEnd()}\`: `), `${o.command} ${o.args}`);
+  for (const [verb, o] of Object.entries(OWNER_SUBCOMMANDS)) {
+    assert.ok(guide.includes(`- \`${`/sentrook ${verb} ${o.args}`.trimEnd()}\`: `), `${verb} ${o.args}`);
   }
   assert.ok(guide.includes("`openclaw sentrook verify`"));
 });
@@ -81,14 +80,14 @@ test("the rules forbid every owner command that changes what Sentrook allows", (
     // the changes under feedback
     const shows = new Set(["history", "why", "report", "grants", "passes", "setup", "feedback"]);
     for (const verb of Object.keys(OWNER_SUBCOMMANDS).filter((v) => !shows.has(v))) {
-      // a command that lists too is forbidden by its changes (`/sentrook-trust-chat add`)
-      const forbidden = text.includes(`\`/sentrook-${verb}\``) || text.includes(`\`/sentrook-${verb} add\``);
-      assert.ok(forbidden, `${rel} forbids /sentrook-${verb}`);
+      // a command that lists too is forbidden by its changes (`/sentrook trust-chat add`)
+      const forbidden = text.includes(`\`${chatCommand(verb)}\``) || text.includes(`\`${chatCommand(verb)} add\``);
+      assert.ok(forbidden, `${rel} forbids ${chatCommand(verb)}`);
     }
-    assert.ok(text.includes("`/sentrook-passes revoke`"), `${rel} forbids /sentrook-passes revoke`);
-    assert.ok(text.includes("`/sentrook-setup apply`"), `${rel} forbids /sentrook-setup apply`);
+    assert.ok(text.includes("`/sentrook passes revoke`"), `${rel} forbids /sentrook passes revoke`);
+    assert.ok(text.includes("`/sentrook setup apply`"), `${rel} forbids /sentrook setup apply`);
     for (const v of ["on", "off", "forget"]) {
-      assert.ok(text.includes(`\`/sentrook-feedback ${v}\``), `${rel} forbids /sentrook-feedback ${v}`);
+      assert.ok(text.includes(`\`/sentrook feedback ${v}\``), `${rel} forbids /sentrook feedback ${v}`);
     }
   }
 });
@@ -116,7 +115,7 @@ test("the plugin finds its own folder from source and from the bundle, and reads
   assert.equal(pluginRoot(path.join(ROOT, "dist", "index.js")), ROOT);
   const rules = agentRules();
   assert.deepEqual(rules, read(FILES.rules).trim().split("\n"));
-  assert.ok(rules.some((r) => r.includes("`/sentrook-grant`")));
+  assert.ok(rules.some((r) => r.includes("`/sentrook grant`")));
   assert.deepEqual(agentRules(mkdtempSync(path.join(tmpdir(), "no-rules-"))), []);
 });
 

@@ -163,7 +163,7 @@ const stored = () => {
 
 async function withNotify() {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   return r;
 }
 
@@ -187,7 +187,7 @@ test("allow always on a sub-agent's hold reaches the job's next run", async () =
   assert.equal(entry.where, `a sub-agent of cron job job-j, job name "daily-brief", session ${rec.session_ref}`);
   assert.ok(entry.offers.includes("allow always"), entry.offers);
   assert.ok(r.sent.at(-1).text.includes("a sub-agent of cron job job-j"), r.sent.at(-1).text);
-  await r.command("sentrook-allow", `${entry.id} always`);
+  await r.command("sentrook", `allow ${entry.id} always`);
   const [p] = stored();
   assert.deepEqual([p.job_ref, p.uses], [passes.jobRef("job-j"), "standing"]);
   const run2 = await r.cronTurn(2);
@@ -218,7 +218,7 @@ test("a sub-agent of a sub-agent of the run belongs to the job too", async () =>
   const run1 = await r.cronTurn(1);
   await r.childCall(run1.sessionKey, "a1");
   const [entry] = holds();
-  await r.command("sentrook-allow", `${entry.id} always`);
+  await r.command("sentrook", `allow ${entry.id} always`);
   const run2 = await r.cronTurn(2);
   // the run's sub-agent spawns again: its child names the sub-agent as its parent
   const mid = await r.spawn(run2.sessionKey, "mid");
@@ -235,7 +235,7 @@ test("the job's own pass covers its sub-agents", async () => {
   assert.deepEqual(out, HELD);
   const [entry] = holds();
   assert.equal(entry.where.startsWith("cron job job-j"), true, entry.where);
-  await r.command("sentrook-allow", `${entry.id} always`);
+  await r.command("sentrook", `allow ${entry.id} always`);
   const run2 = await r.cronTurn(2);
   const again = await r.childCall(run2.sessionKey, "b1");
   assert.equal(again.out, undefined);
@@ -249,7 +249,7 @@ test("deny on a sub-agent's hold refuses the job's next run, but not another job
   const run1 = await r.cronTurn(1);
   await r.childCall(run1.sessionKey, "a1");
   const [entry] = holds();
-  await r.command("sentrook-deny", entry.id);
+  await r.command("sentrook", `deny ${entry.id}`);
   const sent = r.sent.length;
   const run2 = await r.cronTurn(2);
   const again = await r.childCall(run2.sessionKey, "b1");
@@ -269,7 +269,7 @@ test("a pass of job j does not cover a sub-agent of job k", async () => {
   const r = await withNotify();
   const run1 = await r.cronTurn(1);
   await r.childCall(run1.sessionKey, "a1");
-  await r.command("sentrook-allow", `${holds()[0].id} always`);
+  await r.command("sentrook", `allow ${holds()[0].id} always`);
   const other = await r.cronTurn(1, "job-k");
   assert.deepEqual((await r.childCall(other.sessionKey, "k1")).out, HELD);
 });

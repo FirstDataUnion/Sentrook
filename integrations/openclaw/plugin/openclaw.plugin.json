@@ -107,7 +107,7 @@
         "description": "Largest earlier-step arguments sent in full, at least 256 bytes."
       },
       "hideToolCalls": {
-        "description": "true or false (default false): hide the calls, with redacted arguments, that /sentrook-why, background-save notices and the dashboard show."
+        "description": "true or false (default false): hide the calls, with redacted arguments, that /sentrook why, background-save notices and the dashboard show."
       },
       "dashboardShowCalls": {
         "description": "Replaced by hideToolCalls; still accepted, does nothing."
@@ -116,19 +116,19 @@
         "description": "Scan packs sent with each scan: a list of names (default tier1)."
       },
       "trustedSenders": {
-        "description": "People you know: a list of <platform>:<user id> (such as discord:1234567890; a bare sender id still works). Their messages count as from someone you trust, not a stranger, but never as yours. /sentrook-trust-user adds more without editing config."
+        "description": "People you know: a list of <platform>:<user id> (such as discord:1234567890; a bare sender id still works). Their messages count as from someone you trust, not a stranger, but never as yours. /sentrook trust-user adds more without editing config."
       },
       "trustedChats": {
-        "description": "Group chats or server channels where you know every member: a list of <platform>:<chat id> (or discord:server:<server id> for every channel and thread of a Discord server), or of { chat, owner_only }. Every member's message there counts as from someone you trust, never as yours; a thread or topic in the chat is covered. With owner_only true, a review on anyone's turn but yours there is held for you to answer with /sentrook-allow. /sentrook-trust-chat adds more without editing config."
+        "description": "Group chats or server channels where you know every member: a list of <platform>:<chat id> (or discord:server:<server id> for every channel and thread of a Discord server), or of { chat, owner_only }. Every member's message there counts as from someone you trust, never as yours; a thread or topic in the chat is covered. With owner_only true, a review on anyone's turn but yours there is held for you to answer with /sentrook allow. /sentrook trust-chat adds more without editing config."
       },
       "trustedRoles": {
         "description": "Chat role ids whose members' messages are sent as from a trusted sender: a list."
       },
       "grants": {
-        "description": "Standing grants: a list of { kind, pattern, allows?, scope?, granted_at? }; kind is destination, file, provider, repo, credential or folder (a folder grant in config is never sent: set it with /sentrook-grant folder). scope is persistent when absent; a config grant has no session, so scope session is never sent (/sentrook-grant adds session grants without editing config)."
+        "description": "Standing grants: a list of { kind, pattern, allows?, scope?, granted_at? }; kind is destination, file, provider, repo, credential or folder (a folder grant in config is never sent: set it with /sentrook grant folder). scope is persistent when absent; a config grant has no session, so scope session is never sent (/sentrook grant adds session grants without editing config)."
       },
       "channelBindings": {
-        "description": "Channels this deployment normally delivers to; sent as destination grants. /sentrook-bind adds more without editing config."
+        "description": "Channels this deployment normally delivers to; sent as destination grants. /sentrook bind adds more without editing config."
       },
       "skillReview": {
         "description": "allow (default): OpenClaw's own background saves (the Skill Workshop review, the memory flush, the skill collection review) are sent as the host's, not the owner's, and their saves as self-edits judged against the conversation they came from. review: sent like any other call, as before. Any other value reads as allow. Either way their saves are never asked about: nobody can answer a prompt in those runs."

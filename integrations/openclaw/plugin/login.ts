@@ -42,7 +42,7 @@ export const RESTART_LINE = "Restart the gateway to use the new credentials: ope
 export class LoginError extends Error {}
 
 /**
- * How a failed sign-in says to try again: `openclaw sentrook login` on the command line, `/sentrook-login` in a chat.
+ * How a failed sign-in says to try again: `openclaw sentrook login` on the command line, `/sentrook login` in a chat.
  * `again(true)` starts a sentence ("Run openclaw sentrook login again."), `again(false)` ends one ("then run ...").
  */
 export interface Retry {

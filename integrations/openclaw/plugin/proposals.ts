@@ -3,7 +3,7 @@
  *
  * The agent learns from the owner what is routine (a folder they work in, a service they are about to use, the name
  * of a key) that the plugin cannot find in config or traffic. This tool lets it add those to the owner's setup list
- * (`/sentrook-setup`, `setup.ts`) instead of handing the owner commands described in its own words. It sets nothing:
+ * (`/sentrook setup`, `setup.ts`) instead of handing the owner commands described in its own words. It sets nothing:
  * the owner reads each item there, in the plugin's words, and sets it with the screen's code.
  *
  * **What it takes.** Up to `MAX_ITEMS` items, each one of:
@@ -12,7 +12,7 @@
  * - a channel binding, `{binding, reason}`;
  * - a trusted chat, `{trusted_chat, owner_only?, reason}`, or a trusted user, `{trusted_sender, reason}`, each as
  *   `<platform>:<id>` (trust.ts); the setup list shows each with its warning, and applying it trusts it as
- *   `/sentrook-trust-chat add` / `/sentrook-trust-user add` would.
+ *   `/sentrook trust-chat add` / `/sentrook trust-user add` would.
  * Each `reason` is one sentence of at most `MAX_REASON` characters, shown to the owner only as a quoted note. Each
  * item is checked by the code the owner's own commands use: a grant must be one `grant <kind> <pattern> --persistent
  * [--allows ...] [--expires ...] [--follow ...]` would accept (`grants.parseGrant`), a binding one `bind add` would add that could
@@ -216,7 +216,7 @@ export function checkItem(raw: unknown, notes?: string[]): Entry | string {
   return stored;
 }
 
-/** A trusted chat or user as `/sentrook-trust-chat add` / `/sentrook-trust-user add` takes it. */
+/** A trusted chat or user as `/sentrook trust-chat add` / `/sentrook trust-user add` takes it. */
 function trustedItem(r: Entry): Entry | string {
   const chat = has(r, "trusted_chat");
   const fields = chat ? TRUSTED_CHAT_FIELDS : TRUSTED_SENDER_FIELDS;
