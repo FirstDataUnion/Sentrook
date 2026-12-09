@@ -3,7 +3,7 @@
  *
  * Such a hold offers `allow` alone: a one-use pass for the exact call, from any unattended run with no job or source.
  * The hold keeps the session key and agent id of the session it was held in (in holds.json only), and
- * `/sentrook-allow <id>` also posts a short note there through `runtime.system.enqueueSessionEvent` (OpenClaw 2026.11.5
+ * `/sentrook allow <id>` also posts a short note there through `runtime.system.enqueueSessionEvent` (OpenClaw 2026.11.5
  * and newer). Older OpenClaw has no way to start a turn in the session that the pass would cover, so nothing is posted
  * there. When the note cannot be posted, only the pass is set and the reply says the agent was not told. A hold on a cron job or with a source, a
  * sub-agent's or heartbeat's hold, `deny` and older holds post nothing. The note's text is shared with the Hermes
@@ -21,6 +21,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { clearScanTokenCache } from "./auth.ts";
 import * as hold from "./hold.ts";
 import plugin from "./index.ts";
+import { chatCommand } from "./owner.ts";
 import * as passes from "./passes.ts";
 import { readTime, Store } from "./store.ts";
 
@@ -175,11 +176,11 @@ const stored = () => {
 };
 const noteFor = (h: any) => passes.fill(RETRY.note, { tool: h.tool, what: h.description ? ` (${h.description})` : "" });
 const replyOf = (outcome: string, p: any) =>
-  passes.fill(hold.RETRY_REPLIES[outcome]!, { until: passes.show(readTime(p.expires_at)!), passes: "/sentrook-passes", allow: "/sentrook-allow", pass: p.id });
+  passes.fill(hold.RETRY_REPLIES[outcome]!, { until: passes.show(readTime(p.expires_at)!), passes: "/sentrook passes", allow: "/sentrook allow", pass: p.id });
 
 async function withNotify(system: unknown = undefined) {
   const r = registered(system);
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   return r;
 }
 
@@ -203,7 +204,7 @@ test("OpenClaw 2026.11.5 and newer: allow posts one note into the held session; 
   assert.deepEqual(rec.hold.offers, ["allow"]);
   const [entry] = holds();
   assert.deepEqual([entry.session_key, entry.agent_id, entry.session_id], [KEY, "main", SID]);
-  const answer = await r.command("sentrook-allow", rec.hold.id);
+  const answer = await r.command("sentrook", `allow ${rec.hold.id}`);
   const [p] = stored();
   assert.equal(answer, replyOf("posted", p));
   assert.doesNotMatch(answer, /from that session|bound to/, "the pass is not bound to the session");
@@ -235,7 +236,7 @@ test("OpenClaw before session events: nothing is posted, the reply says so, and 
     const system = given === "events" ? systemEvents(calls, true, "requestHeartbeat") : given;
     const r = await withNotify(system);
     const { rec } = await r.hook(1, `${KEY}-${name.length}`);
-    const answer = await r.command("sentrook-allow", rec.hold.id);
+    const answer = await r.command("sentrook", `allow ${rec.hold.id}`);
     const p = stored().at(-1);
     assert.equal(answer, replyOf("unsupported", p), name);
     assert.deepEqual(calls, [], name);
@@ -249,7 +250,7 @@ test("the agent id comes from the session key when the hook context has none", a
   const r = await withNotify(sessionEvents(calls));
   const { rec } = await r.send({ sessionKey: "agent:ops:hook:x1", sessionId: "s-ops", runId: "r-ops", trigger: "event" });
   assert.equal(holds()[0].agent_id, "ops");
-  await r.command("sentrook-allow", rec.hold.id);
+  await r.command("sentrook", `allow ${rec.hold.id}`);
   assert.deepEqual((calls[0]![2] as any), { agentId: "ops", sessionKey: "agent:ops:hook:x1" });
 });
 
@@ -271,7 +272,7 @@ test("a note OpenClaw does not take: the pass is set and the reply says the agen
   for (const [name, system] of systems) {
     const r = await withNotify(system);
     const { rec } = await r.hook(1, `${KEY}-${name.length}`);
-    const answer = await r.command("sentrook-allow", rec.hold.id);
+    const answer = await r.command("sentrook", `allow ${rec.hold.id}`);
     const p = stored().at(-1);
     assert.equal(answer, replyOf("refused", p), name);
     assert.deepEqual([p.kind, p.uses, p.job_ref, p.source_ref], ["allow", "once", null, null], name);
@@ -293,11 +294,11 @@ test("a hold that kept no session key (an earlier version's): the old reply and 
     delete h.session_id;
   }
   writeFileSync(file, JSON.stringify(data));
-  const answer = await r.command("sentrook-allow", rec.hold.id);
+  const answer = await r.command("sentrook", `allow ${rec.hold.id}`);
   const [p] = stored();
   assert.equal(
     answer,
-    `The next identical call from an unattended run may go through once, until ${passes.show(readTime(p.expires_at)!)}. Sentrook does not run the held call itself. Undo: /sentrook-passes revoke ${p.id}.`,
+    `The next identical call from an unattended run may go through once, until ${passes.show(readTime(p.expires_at)!)}. Sentrook does not run the held call itself. Undo: /sentrook passes revoke ${p.id}.`,
   );
   assert.equal(answer, replyOf("none", p));
   assert.deepEqual(calls, []);
@@ -310,7 +311,7 @@ test("the chat has started another conversation since: no note, and the reply sa
   const { rec } = await r.hook(1);
   // a turn of the same session key in another conversation (after /new or a reset)
   await r.fire("before_agent_run", { runId: "r-new", prompt: "hello" }, { sessionKey: KEY, sessionId: "hook-session-2", agentId: "main", runId: "r-new", trigger: "event" });
-  const answer = await r.command("sentrook-allow", rec.hold.id);
+  const answer = await r.command("sentrook", `allow ${rec.hold.id}`);
   const [p] = stored();
   assert.equal(answer, replyOf("moved", p));
   assert.deepEqual(calls, []);
@@ -324,7 +325,7 @@ test("a key whose conversation is unknown, or the same, is posted to", async () 
   await r.fire("before_agent_run", { runId: "r-same", prompt: "hi" }, { sessionKey: KEY, sessionId: SID, agentId: "main", runId: "r-same" });
   assert.equal(new Store(stateDir).sessionOfKey(KEY), SID);
   assert.equal(new Store(stateDir).sessionOfKey("agent:main:never"), null);
-  await r.command("sentrook-allow", rec.hold.id);
+  await r.command("sentrook", `allow ${rec.hold.id}`);
   assert.equal(calls.length, 1);
 });
 
@@ -333,7 +334,7 @@ test("answered from the command line: the pass is set, and the reply says only a
   const r = await withNotify(sessionEvents(calls));
   const { rec } = await r.hook(1);
   const by = { basis: ["local_terminal"], channel: null, sender_ref: null };
-  const done = await hold.answer(stateDir, "allow", rec.hold.id, by, new Date(), (s) => `/sentrook-${s}`, () => undefined, () => undefined, null, null);
+  const done = await hold.answer(stateDir, "allow", rec.hold.id, by, new Date(), chatCommand, () => undefined, () => undefined, null, null);
   const [p] = stored();
   assert.equal(done.reply, replyOf("no_route", p));
   assert.match(done.reply, /openclaw sentrook allow/);
@@ -359,7 +360,7 @@ test("holds on a cron job, a cron run with no job id, a heartbeat or a sub-agent
   for (const made of [cron, beat, nojob, sub]) assert.deepEqual(made.out, HELD);
   assert.deepEqual(sub.rec.hold.offers, ["allow"]);
   for (const h of holds()) assert.deepEqual([h.session_key, h.agent_id, h.session_id], [undefined, undefined, undefined], h.where);
-  for (const made of [cron, beat, nojob, sub]) await r.command("sentrook-allow", made.rec.hold.id);
+  for (const made of [cron, beat, nojob, sub]) await r.command("sentrook", `allow ${made.rec.hold.id}`);
   assert.deepEqual(calls, []);
   assert.deepEqual(r.records("retry_note"), []);
 });
@@ -368,8 +369,8 @@ test("deny and allow always on a hold with no job or source are refused and post
   const calls: Calls = [];
   const r = await withNotify(sessionEvents(calls));
   const { rec } = await r.hook(1);
-  assert.match(await r.command("sentrook-deny", rec.hold.id), /no cron job or other source/);
-  assert.match(await r.command("sentrook-allow", `${rec.hold.id} always`), /no cron job or other source/);
+  assert.match(await r.command("sentrook", `deny ${rec.hold.id}`), /no cron job or other source/);
+  assert.match(await r.command("sentrook", `allow ${rec.hold.id} always`), /no cron job or other source/);
   assert.deepEqual(calls, []);
   assert.equal(holds().length, 1, "still waiting");
 });
@@ -378,10 +379,10 @@ test("the session key never reaches the traffic log, why, status or the passes l
   const calls: Calls = [];
   const r = await withNotify(sessionEvents(calls));
   const { rec } = await r.hook(1);
-  const why = await r.command("sentrook-why", rec.hold.id);
+  const why = await r.command("sentrook", `why ${rec.hold.id}`);
   const status = await r.command("sentrook", "status");
-  await r.command("sentrook-allow", rec.hold.id);
-  const listed = await r.command("sentrook-passes", "");
+  await r.command("sentrook", `allow ${rec.hold.id}`);
+  const listed = await r.command("sentrook", "passes");
   const log = readFileSync(path.join(stateDir, "traffic.jsonl"), "utf8");
   for (const [name, text] of [["traffic log", log], ["why", why], ["status", status], ["passes", listed], ["passes file", JSON.stringify(stored())]]) {
     assert.ok(!text!.includes(KEY) && !text!.includes("retry-7f3a"), `${name} names the session key`);

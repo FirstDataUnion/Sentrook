@@ -1,5 +1,5 @@
 /**
- * A check the owner chooses to send (`/sentrook-report`): one scan from the traffic log, stripped of personal details
+ * A check the owner chooses to send (`/sentrook report`): one scan from the traffic log, stripped of personal details
  * on this machine, as the exact text that is uploaded.
  *
  * The scan's PlanIR in the log already has secrets replaced (the redactor runs before every scan). Stripping then:

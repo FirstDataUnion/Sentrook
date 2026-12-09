@@ -88,6 +88,6 @@ export function setupToolsCheck(hostConfig: unknown): { name: string; ok: boolea
     ok: true,
     detail:
       `warning: hidden from the agent, so it cannot help set Sentrook up (${by}). ` +
-      `Add "${PLUGIN_ID}" to that allow list or take it out of that deny list; /sentrook-setup still works without them.`,
+      `Add "${PLUGIN_ID}" to that allow list or take it out of that deny list; /sentrook setup still works without them.`,
   };
 }

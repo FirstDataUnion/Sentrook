@@ -20,7 +20,7 @@ import {
 import { resolveApprovalTiming, type IntentKind } from "./approvalPolicy.ts";
 import { approvalRoutes } from "./approvalRoutes.ts";
 import * as bg from "./backgroundSave.ts";
-import { CMD, OWNER_SUBCOMMANDS, runSentrookCommand } from "./commands.ts";
+import { CMD, OWNER_SUBCOMMANDS, parseInvocation, runSentrookCommand } from "./commands.ts";
 import {
   configProblemsNotice,
   configProblemsSummary,
@@ -65,7 +65,16 @@ import { invalidEndpointEffect, type ScanFailure, scanErrorToHookResult } from "
 import * as freeLimit from "./freeLimit.ts";
 import * as scanFailure from "./scanFailureNotice.ts";
 import * as consent from "./consent.ts";
-import { fullStatusFor, ownerCommand, type OwnerContext, senderRef } from "./owner.ts";
+import {
+  appsWithoutOwner,
+  chatCommand,
+  fullStatusFor,
+  noOwnerWarning,
+  OWNER_SCOPES,
+  ownerCommand,
+  type OwnerContext,
+  senderRef,
+} from "./owner.ts";
 import * as selfEdit from "./selfEdit.ts";
 import * as setup from "./setup.ts";
 import * as proposals from "./proposals.ts";
@@ -317,23 +326,36 @@ const plugin = {
       if (mode === "cli-metadata") return;
     }
 
-    // `/sentrook <subcommand>` in chat; the host answers it without a model request. Its prompt guidance carries the
-    // agent rules, so the agent has them whether or not it opens one of the plugin's skills.
+    // `/sentrook <subcommand>` in chat; the host answers it without a model request. It requires the owner scope, the
+    // only way OpenClaw tells a third-party plugin's command who the owner is, so only the owner runs any of it (see
+    // owner.ts). `status` and `help` run here; every other verb runs through the owner check, room refusal and audit
+    // of `ownerVerbs`, which the owner commands below fill. Its prompt guidance carries the agent rules, so the agent
+    // has them whether or not it opens one of the plugin's skills.
+    const ownerVerbs = new Map<string, (ctx: any) => Promise<{ text?: string }>>();
     try {
       const rules = agentRules();
       if (!rules.length) api.logger.warn(`${LOG} agent rules missing from the plugin folder; the agent is not given them`);
+      const noOwner = mode === "full" ? appsWithoutOwner(hostConfig()) : [];
+      if (noOwner.length) api.logger.warn(`${LOG} ${noOwnerWarning(noOwner)}`);
       api.registerCommand?.({
         name: "sentrook",
-        description: "Sentrook plugin status and help",
+        description: "Sentrook: status, held calls, scans, grants and setup (owner only)",
         acceptsArgs: true,
+        requiredScopes: [...OWNER_SCOPES],
         ...(rules.length ? { agentPromptGuidance: rules } : {}),
-        handler: async (ctx) => ({
-          text: await runSentrookCommand(ctx?.args, {
-            pluginConfig: api.pluginConfig ?? {},
-            env: process.env,
-            statusView: fullStatusFor(ctx ?? {}, hostConfig()) ? "full" : "short",
-          }),
-        }),
+        handler: async (ctx) => {
+          const { verb, rest } = parseInvocation(ctx?.args);
+          const owned = ownerVerbs.get(verb);
+          if (owned) return await owned({ ...(ctx ?? {}), args: rest });
+          return {
+            text: await runSentrookCommand(ctx?.args, {
+              pluginConfig: api.pluginConfig ?? {},
+              env: process.env,
+              hostConfig: hostConfig(),
+              statusView: fullStatusFor(ctx ?? {}, hostConfig()) ? "full" : "short",
+            }),
+          };
+        },
       });
     } catch (err) {
       api.logger.warn(`${LOG} /sentrook command unavailable: ${String(err)}`);
@@ -349,7 +371,7 @@ const plugin = {
       const issuer = bootCfg.endpoints.issuer;
       if (issuer.ok && !resolveOidcCredentials(api.pluginConfig ?? {}, bootEnv, issuer.url)) {
         api.logger.warn(
-          `${LOG} not signed in; every tool call is stopped until the owner sends /sentrook-login to the agent in a ` +
+          `${LOG} not signed in; every tool call is stopped until the owner sends /sentrook login to the agent in a ` +
             "direct message or runs openclaw sentrook login on this machine",
         );
       }
@@ -402,14 +424,15 @@ const plugin = {
       safely("setup window", () => checkSetupDone(new Date()));
       return text;
     };
-    // `/sentrook-history`, `/sentrook-why`, the grants commands and the rest: owner only, never in a group or channel
+    // `/sentrook history`, `/sentrook why`, the grants commands and the rest: owner only, never in a group or channel
     // room, audited in the traffic log.
     for (const [verb, sub] of Object.entries(OWNER_SUBCOMMANDS)) {
       try {
-        api.registerCommand?.({
-          ...ownerCommand<OwnerContext & { args?: string; sessionId?: string; sessionKey?: string }>(
+        ownerVerbs.set(
+          verb,
+          ownerCommand<OwnerContext & { args?: string; sessionId?: string; sessionKey?: string }>(
             {
-              name: sub.command,
+              name: "sentrook",
               verb,
               description: sub.description,
               handler: async (ctx, gate) => ({
@@ -431,7 +454,7 @@ const plugin = {
                     hostConfig: hostConfig(),
                     hostVersion,
                     openclawDir: ocDir,
-                    send: (target, text) => sendLine(target, text, `/${sub.command} reply`),
+                    send: (target, text) => sendLine(target, text, `${chatCommand(verb)} reply`),
                     chat: {
                       channel: ctx.channel,
                       senderId: ctx.senderId,
@@ -448,11 +471,10 @@ const plugin = {
             },
             { traffic, salt: () => store.salt() },
             hostConfig,
-          ),
-          acceptsArgs: true,
-        });
+          ).handler,
+        );
       } catch (err) {
-        api.logger.warn(`${LOG} /${sub.command} command unavailable: ${String(err)}`);
+        api.logger.warn(`${LOG} ${chatCommand(verb)} unavailable: ${String(err)}`);
       }
     }
     // ---- the plugin's own agent tools, for the owner's own direct chat: the read-only setup report (setupReport.ts)
@@ -509,11 +531,18 @@ const plugin = {
           resolveSecretString(pc.clientSecret, env, CLIENT_SECRET_VAR) ? null : CLIENT_SECRET_VAR,
         ].filter((v): v is string => v !== null),
         notice: target
-          ? { target: hold.targetText(target), source: "/sentrook-notify here" }
+          ? { target: hold.targetText(target), source: "/sentrook notify here" }
           : { target: null, why: hold.NOTIFY_UNSET },
         attended_platforms: null,
         unsent_grants: Object.keys(cfg.unsentGrants ?? {}).length,
         shadowed_skills: [...new Set(shadowed)],
+        apps_without_owner: (() => {
+          try {
+            return appsWithoutOwner(hostConfig());
+          } catch {
+            return null;
+          }
+        })(),
         traffic_log: cfg.trafficLog.enabled,
         held_waiting: hold.waiting(cfg.stateDir, now),
         setup_applied_at: setup.appliedAt(cfg.stateDir)?.toISOString() ?? null,
@@ -2047,7 +2076,7 @@ const plugin = {
           let notice: Json = { status: "unsent", target: null, reason: hold.NOTIFY_UNSET };
           if (target && outbound?.loadAdapter) {
             notice = queuedTo(target, via);
-            sendLine(target, noticeFor(hold.endLineText(lead, members, (v) => `/sentrook-${v}`, canAll), via), "run end line");
+            sendLine(target, noticeFor(hold.endLineText(lead, members, chatCommand, canAll), via), "run end line");
           } else if (target) {
             notice = { status: "unsent", target: null, reason: "this OpenClaw has no outbound adapters for plugins" };
           }
@@ -2409,7 +2438,7 @@ const plugin = {
         // an earlier run of the job that ended where the plugin could not see it: its end line goes out first
         try {
           for (const [lead, members, canAll] of hold.staleGroups(cfg.stateDir, ref, bound.runKey ?? null, bound.runStart ?? null, now)) {
-            sendLine(target, noticeFor(hold.endLineText(lead, members, (v) => `/sentrook-${v}`, canAll), via), "earlier run's end line");
+            sendLine(target, noticeFor(hold.endLineText(lead, members, chatCommand, canAll), via), "earlier run's end line");
           }
         } catch (err) {
           // those holds stay listed in status
@@ -2459,7 +2488,7 @@ const plugin = {
       } else if (id !== null && target && notice.status === "queued") {
         try {
           const scope: hold.Scope = bound.jobId !== null ? "job" : (source?.kind ?? null);
-          const text = noticeFor(hold.noticeText(resp, tool, where, id, offers, (v) => `/sentrook-${v}`, scope), via);
+          const text = noticeFor(hold.noticeText(resp, tool, where, id, offers, chatCommand, scope), via);
           const sent = hold.deliver(outbound, hostConfig(), target, text).then((why) => {
             if (why) api.logger.warn(`${LOG} held-call notice not delivered: ${why}`);
           });
@@ -2508,7 +2537,7 @@ const plugin = {
     if (unsent) {
       api.logger.warn(
         `${LOG} config grants never sent: ${unsent}. A config grant has no session: drop its scope to apply it in ` +
-          "every session, or use /sentrook-grant for one session; see /sentrook-grants",
+          "every session, or use /sentrook grant for one session; see /sentrook grants",
       );
     }
   },

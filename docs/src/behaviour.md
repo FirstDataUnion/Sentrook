@@ -240,7 +240,7 @@ buttons:
 Sends ~/notes/q3-plan.md to paste.example.net.
 Because paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.
 "Always allow" also trusts paste.example.net for 30 days.
-Details: /sentrook-why 3f9c2a1b
+Details: /sentrook why 3f9c2a1b
 ```
 {{/openclaw}}
 
@@ -595,7 +595,7 @@ The same call from another agent's heartbeat or another parent session is held a
 #### A hold in a session that is still open
 
 A call held with no cron job and no source, in a session of the agent's own run (a webhook or event run, or a chat
-you added with `--owner-only`; not a subagent's), offers only `allow`. `/sentrook-allow <id>` sets the pass, then
+you added with `--owner-only`; not a subagent's), offers only `allow`. `/sentrook allow <id>` sets the pass, then
 posts a note into that session: you allowed the call and the agent may retry it now, unchanged. The retried call
 goes through on the pass once. The note names the tool and the target as the notice did, and starts a turn in that
 session. It needs OpenClaw 2026.11.5 or newer.

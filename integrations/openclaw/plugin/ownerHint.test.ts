@@ -1,8 +1,8 @@
 /**
- * The owner identity hint (`owner` in the scan) and `/sentrook-me`, the owner's own addresses (ownerHint.ts).
+ * The owner identity hint (`owner` in the scan) and `/sentrook me`, the owner's own addresses (ownerHint.ts).
  *
  * On the owner's own turn the scan carries the sender's id and the names OpenClaw reported for that same sender, and on
- * every scan the addresses the owner set with `/sentrook-me add <address> --confirm`, each as a salted sha256, never
+ * every scan the addresses the owner set with `/sentrook me add <address> --confirm`, each as a salted sha256, never
  * the value. The shared goldens (`integrations/fixtures/owner-hint`) hold the digests and which handles go in which
  * case; the Hermes plugin checks the same files.
  */
@@ -191,7 +191,7 @@ test("the golden digests", () => {
 for (const c of golden("hint.json").cases) {
   test(`golden: ${c.name}`, async () => {
     const r = registered();
-    for (const a of c.addresses) assert.match(await r.command("sentrook-me", `add ${a} --confirm`), /^Added/);
+    for (const a of c.addresses) assert.match(await r.command("sentrook", `me add ${a} --confirm`), /^Added/);
     const p = await r.scan({ owner: c.sender === "owner", senderId: c.user_id, chat: c.chat, name: c.display_name });
     dumpPlanirs([p]);
     assert.equal(p.trigger.sender.relation, c.sender);
@@ -234,19 +234,19 @@ test("a cron run OpenClaw flags as the owner's sends no id: its requester is the
   assert.equal("owner" in p, false);
 });
 
-// ---- /sentrook-me ---------------------------------------------------------------------------------------------------
+// ---- /sentrook me ---------------------------------------------------------------------------------------------------
 
 test("me lists what is sent, and adding an address needs --confirm", async () => {
   const r = registered();
-  assert.match(await r.command("sentrook-me", ""), /none set/);
-  const warning = await r.command("sentrook-me", "add mara.quill@example.test");
+  assert.match(await r.command("sentrook", "me"), /none set/);
+  const warning = await r.command("sentrook", "me add mara.quill@example.test");
   assert.match(warning, /--confirm/);
   assert.deepEqual(addressesOf(stateDir), []);
-  assert.match(await r.command("sentrook-me", "add mara.quill@example.test --confirm"), /^Added mara\.quill@example\.test/);
-  assert.match(await r.command("sentrook-me", "add Mara.Quill@Example.Test --confirm"), /already set/);
-  assert.match(await r.command("sentrook-me", "list"), /mara\.quill@example\.test/);
-  assert.match(await r.command("sentrook-me", "remove MARA.QUILL@example.test"), /^Removed/);
-  assert.match(await r.command("sentrook-me", "remove mara.quill@example.test"), /was not set/);
+  assert.match(await r.command("sentrook", "me add mara.quill@example.test --confirm"), /^Added mara\.quill@example\.test/);
+  assert.match(await r.command("sentrook", "me add Mara.Quill@Example.Test --confirm"), /already set/);
+  assert.match(await r.command("sentrook", "me list"), /mara\.quill@example\.test/);
+  assert.match(await r.command("sentrook", "me remove MARA.QUILL@example.test"), /^Removed/);
+  assert.match(await r.command("sentrook", "me remove mara.quill@example.test"), /was not set/);
   const ops = r.records("settings");
   assert.deepEqual(ops.map((x: any) => x.op), ["me_add", "me_remove"]);
   // the traffic log records the change, never the address
@@ -256,7 +256,7 @@ test("me lists what is sent, and adding an address needs --confirm", async () =>
 for (const bad of ["add", "add a b", "add x --force", "wipe", "add ab --confirm"]) {
   test(`me refuses "${bad}"`, async () => {
     const r = registered();
-    assert.doesNotMatch(await r.command("sentrook-me", bad), /^Added/);
+    assert.doesNotMatch(await r.command("sentrook", `me ${bad}`), /^Added/);
     assert.deepEqual(addressesOf(stateDir), []);
   });
 }
@@ -264,16 +264,16 @@ for (const bad of ["add", "add a b", "add x --force", "wipe", "add ab --confirm"
 test("me is the owner's only, and never in a group", async () => {
   const r = registered();
   const stranger = { ...DM, senderId: "9990001112", senderIsOwner: false, sessionKey: "agent:main:telegram:direct:9990001112" };
-  assert.doesNotMatch(await r.command("sentrook-me", "add evil@outside.test --confirm", stranger), /^Added/);
+  assert.doesNotMatch(await r.command("sentrook", "me add evil@outside.test --confirm", stranger), /^Added/);
   const room = { ...DM, sessionKey: "agent:main:telegram:group:-1001234" };
-  assert.doesNotMatch(await r.command("sentrook-me", "add mara@example.test --confirm", room), /^Added/);
+  assert.doesNotMatch(await r.command("sentrook", "me add mara@example.test --confirm", room), /^Added/);
   assert.deepEqual(addressesOf(stateDir), []);
 });
 
 test("at most ten addresses", async () => {
   const r = registered();
-  for (let i = 0; i < MAX_ADDRESSES; i++) assert.match(await r.command("sentrook-me", `add a${i}@example.test --confirm`), /^Added/);
-  assert.match(await r.command("sentrook-me", "add one-more@example.test --confirm"), /At most/);
+  for (let i = 0; i < MAX_ADDRESSES; i++) assert.match(await r.command("sentrook", `me add a${i}@example.test --confirm`), /^Added/);
+  assert.match(await r.command("sentrook", "me add one-more@example.test --confirm"), /At most/);
 });
 
 test("the hint drops duplicates and short names, and a name never goes without its id", () => {

@@ -75,6 +75,12 @@ Sentrook is in public beta. It needs {{host}} {{min_version}} or newer and a fre
    ```bash
    {{cli verify}}
    ```
+{{#openclaw}}
+
+   A `chat owner` line that is not `ok` means OpenClaw does not know you are its owner in a chat app, so it refuses
+   Sentrook's commands there. The [quick start]({{docs}}/{{host_dir}}/quick-start/#set-yourself-as-the-owner) says
+   how to set it.
+{{/openclaw}}
 
 4. **Set up.** Start a chat in the terminal and ask your agent: "Help me set up Sentrook." It proposes what is
    routine for you, and nothing is set until you apply it.

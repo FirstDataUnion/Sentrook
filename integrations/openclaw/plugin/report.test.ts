@@ -13,6 +13,7 @@ import { LOG_OFF, NO_SCANS, parseRef } from "./history.ts";
 import plugin from "./index.ts";
 import * as report from "./report.ts";
 import { keepAllRecordsForTests } from "./traffic.ts";
+import { verbCommand } from "./ownerVerb.testutil.ts";
 
 /** Shared with the Hermes plugin's tests: both hosts build the same check for the same log. */
 const FIXTURES = fileURLToPath(new URL("../../fixtures/traffic-log/report/", import.meta.url));
@@ -117,7 +118,7 @@ async function registered(pluginConfig: Record<string, unknown> = {}) {
 
 async function run(args: string, pluginConfig: Record<string, unknown> = {}) {
   const { commands } = await registered(pluginConfig);
-  return (await commands["sentrook-report"].handler({ ...OWNER, args })).text as string;
+  return (await verbCommand(commands, "report").handler({ ...OWNER, args })).text as string;
 }
 
 async function captureLog(fn: () => Promise<void> | void): Promise<string> {
@@ -156,7 +157,7 @@ test("must fire: the send screen shows the exact bytes and the consent", async (
   assert.equal(text, golden("case-aaaa1b2c.txt"));
   assert.equal(code, createHash("sha256").update(text, "utf8").digest("hex").slice(0, 8));
   assert.ok(out.includes(report.CONSENT) && out.includes(report.INTRO));
-  assert.ok(out.includes("/sentrook-report aaaa1b2c --drop <field>"));
+  assert.ok(out.includes("/sentrook report aaaa1b2c --drop <field>"));
   assert.deepEqual(sent, []);
   assert.equal(await run("last"), await run(""));
   assert.equal(shown(await run(""))[0], golden("case-cccc1b2c.txt"));
@@ -166,7 +167,7 @@ test("must fire: send uploads the bytes shown with the consent", async () => {
   const [text, code] = shown(await run("aaaa1b2c"));
   const out = await run(`send ${code}`);
   assert.ok(out.startsWith("Sent (case cs_1). FIDU keeps this check for up to 30 days"), out);
-  assert.ok(out.includes("/sentrook-feedback forget"));
+  assert.ok(out.includes("/sentrook feedback forget"));
   assert.equal(sent.length, 1);
   const { url, body } = sent[0]!;
   assert.ok(url.endsWith("/feedback/v1/cases"));
@@ -225,7 +226,7 @@ test("a check waits seven days, then is gone", async () => {
 test("forget deletes checks waiting to be sent", async () => {
   const [, code] = shown(await run("aaaa1b2c"));
   const { commands } = await registered();
-  const reply = (await commands["sentrook-feedback"].handler({ ...OWNER, args: "forget" })).text as string;
+  const reply = (await verbCommand(commands, "feedback").handler({ ...OWNER, args: "forget" })).text as string;
   assert.ok(reply.startsWith("Deleted the checks waiting to be sent."), reply);
   assert.ok((await run(`send ${code}`)).startsWith(`No check ${code} is waiting`));
 });

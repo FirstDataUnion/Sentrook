@@ -60,6 +60,10 @@ Sentrook is in public beta. It needs OpenClaw 2026.9.5 or newer and a free FIDU 
    openclaw sentrook verify
    ```
 
+   A `chat owner` line that is not `ok` means OpenClaw does not know you are its owner in a chat app, so it refuses
+   Sentrook's commands there. The [quick start](https://firstdataunion.org/sentrook/docs/openclaw/quick-start/#set-yourself-as-the-owner) says
+   how to set it.
+
 4. **Set up.** Start a chat in the terminal and ask your agent: "Help me set up Sentrook." It proposes what is
    routine for you, and nothing is set until you apply it.
 
@@ -90,10 +94,10 @@ A check card says what the action does, why Sentrook is asking, and what your an
 Sends ~/notes/q3-plan.md to paste.example.net.
 Because paste.example.net is new to Sentrook as a place to send data.
 "Always allow" also trusts paste.example.net for 30 days.
-Details: /sentrook-why 3f9c2a1b
+Details: /sentrook why 3f9c2a1b
 ```
 
-Every check is in the dashboard, and in `/sentrook-history` and `/sentrook-why`. In observe mode, Sentrook scores and
+Every check is in the dashboard, and in `/sentrook history` and `/sentrook why`. In observe mode, Sentrook scores and
 records every action without asking or blocking.
 
 ## What is sent
@@ -115,9 +119,9 @@ To judge an action, the service may pass it to an AI model through OpenRouter an
 The scan service does not store the content of checks. A redacted copy of each check stays on your machine for 30
 days so that you can review it.
 
-Unless you turn them off with `/sentrook-feedback off`, the plugin also sends daily usage statistics, including counts
+Unless you turn them off with `/sentrook feedback off`, the plugin also sends daily usage statistics, including counts
 of how you answer checks, without message or file content. Turning them off is free and the same for everyone.
-`/sentrook-feedback show` prints the next upload exactly as it will be sent. Once a week the plugin also checks a
+`/sentrook feedback show` prints the next upload exactly as it will be sent. Once a week the plugin also checks a
 short hash prefix of each installed skill and MCP server name against our list of public names. A name is sent only
 if it is public and widely used. A check you think was wrong is sent only when you choose to report it and confirm.
 
@@ -187,7 +191,7 @@ Uninstalling leaves the plugin's own folder and your scan credentials in place. 
 ## Help and feedback
 
 - **Something isn't working:** open an [issue](https://github.com/FirstDataUnion/Sentrook/issues).
-- **A check got it wrong:** send `/sentrook-report <id>`. It shows you exactly what would be sent, with
+- **A check got it wrong:** send `/sentrook report <id>`. It shows you exactly what would be sent, with
   names and contact details masked on your machine, and sends nothing until you confirm.
 - **You found a vulnerability:** please don't open a public issue. Follow the
   [security policy](https://github.com/FirstDataUnion/Sentrook/blob/main/SECURITY.md).
@@ -205,7 +209,7 @@ against our list of public names; a name is sent only if it is public and widely
 check they think was wrong, with names and contact details masked, and tool results and file contents left out, on their
 machine first. It mints a short-lived token from identity.firstdataunion.org with the scan credentials kept in
 OpenClaw's ~/.openclaw/.env (SENTROOK_SCAN_CLIENT_ID / SENTROOK_SCAN_CLIENT_SECRET). openclaw sentrook login, run by the
-user (or /sentrook-login, sent by the owner in a direct message), signs in through identity.firstdataunion.org in a
+user (or /sentrook login, sent by the owner in a direct message), signs in through identity.firstdataunion.org in a
 browser, writes those two lines there and keeps a random id for the machine in ~/.openclaw/sentrook/device-id. With
 skillReview: allow (default) the redacted conversation goes with OpenClaw's own background skill and memory saves and is
 kept redacted on disk for up to 7 days for that. Its session, run and message files are deleted 7 days after their last
@@ -213,7 +217,7 @@ change, and expired grants as they expire. Apart from those two lines, writes on
 (~/.openclaw/sentrook). Its other network calls: the scan service's health check when the user runs openclaw sentrook
 verify; for a folder grant the owner sets with --follow, git ls-remote to that repository's own remote at most every 5
 minutes; and the scan service's feedback address (sentrook.firstdataunion.org/feedback/v1), for the usage statistics and
-the name lookup unless the owner runs /sentrook-feedback off, for /sentrook-feedback forget, and for a check the owner
+the name lookup unless the owner runs /sentrook feedback off, for /sentrook feedback forget, and for a check the owner
 sends. The programs it runs are git, for folder grants the owner sets, and OpenClaw's own openclaw cron run, when the
 owner allows a held cron call; it runs no shell commands and starts no background processes. Sentrook is a beta and does
 not guarantee protection.

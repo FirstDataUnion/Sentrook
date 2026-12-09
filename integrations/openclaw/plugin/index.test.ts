@@ -11,6 +11,7 @@ import { runSentrookCommand } from "./commands.ts";
 import plugin, { MIDDLEWARE_RUNTIMES } from "./index.ts";
 import { execPolicy, idHash, priorMessage, sessionRef } from "./planir.ts";
 import { invalidEndpointEffect } from "./scanErrorPolicy.ts";
+import { verbCommand } from "./ownerVerb.testutil.ts";
 
 type Handler = (event: any, ctx: any) => any;
 
@@ -1232,7 +1233,7 @@ test("must fire: a harmful exec save is blocked, and a reviewed one held, never 
     { kind: "background_review", store: "skills" },
     { kind: "background_review", store: "skills" },
   ]);
-  // a held save is not kept for /sentrook-approve: approving it could not make the save
+  // a held save is not kept for /sentrook approve: approving it could not make the save
   assert.equal(t[1].hold.background, true);
 });
 
@@ -1474,7 +1475,7 @@ async function withNotices(pluginConfig: Record<string, unknown>) {
       },
     },
   });
-  await commands["sentrook-notify"].handler({
+  await verbCommand(commands, "notify").handler({
     args: "here",
     senderId: "100200300",
     channel: "telegram",

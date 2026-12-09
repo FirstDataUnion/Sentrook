@@ -138,7 +138,7 @@ plugins produce byte-identical bodies from the same events (`integrations/fixtur
 
 ## Sending a check
 
-`/sentrook report <id|last>` (OpenClaw: `/sentrook-report`) is the only way to send Sentrook a scan it got wrong. It
+`/sentrook report <id|last>` (OpenClaw: `/sentrook report`) is the only way to send Sentrook a scan it got wrong. It
 reads the scan from the local traffic log (so it needs the log on), builds a check from it, strips it on the owner's
 machine, and shows it exactly as it would be sent, with the consent text and a code. Nothing is sent until the owner
 runs `/sentrook report send <code>`. Only the owner runs either command; the agent never runs `report send`. The

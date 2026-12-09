@@ -70,6 +70,16 @@ export function senderRef(senderId: unknown, salt: string): string | null {
   return typeof senderId === "string" && senderId ? `u_${createHmac("sha256", salt).update(senderId).digest("hex").slice(0, 16)}` : null;
 }
 
+/**
+ * A Sentrook command as the owner types it in chat: `/sentrook <verb>`, the same on every channel and on Hermes.
+ * `/sentrook` is one command that requires the owner scope, because OpenClaw tells a third-party plugin's command
+ * who the owner is (`senderIsOwner`) only when the command requires a gateway scope; so only the owner can run any of
+ * it, `status` and `help` included.
+ */
+export function chatCommand(verb: string): string {
+  return `/sentrook ${verb}`;
+}
+
 /** Where an owner command runs, for refusals and help. */
 export const OWNER_ROUTES =
   "from the owner's own direct message to the agent (a sender in commands.ownerAllowFrom, which the first pairing " +
@@ -77,7 +87,7 @@ export const OWNER_ROUTES =
 
 export function refusal(verb: string): string {
   return (
-    `Only the owner can run /sentrook ${verb}: send /sentrook-${verb} ${OWNER_ROUTES}. A group chat or server ` +
+    `Only the owner can run ${chatCommand(verb)}: send it ${OWNER_ROUTES}. A group chat or server ` +
     "channel, even a private one, never runs it."
   );
 }
@@ -85,7 +95,7 @@ export function refusal(verb: string): string {
 /** The reply to the owner's command in a room, in a session a room shares, or in a chat Sentrook cannot tell from one. */
 export function roomRefusal(verb: string): string {
   return (
-    `/sentrook-${verb} only runs in your own direct message with the agent, the Control UI (in a session no room ` +
+    `${chatCommand(verb)} only runs in your own direct message with the agent, the Control UI (in a session no room ` +
     `shares) or as openclaw sentrook ${verb} on the machine. This chat is a group or server channel (private ones ` +
     "too), shares a session with one, or Sentrook cannot tell, so anyone there could see the reply. Nothing was " +
     "shown or changed."
@@ -115,11 +125,11 @@ export function roomOf(ctx: OwnerContext, hostConfig: unknown, admin: boolean): 
 
 /**
  * Whether `/sentrook status` may show its full text (file paths, the scan host, held-call ids, where notices go) in
- * this chat: only outside a room (`roomOf`), and only to someone Sentrook can tell is the owner. OpenClaw marks the
- * owner (`senderIsOwner`) only on commands that require a gateway scope, and `/sentrook` requires none, so on a chat
- * channel the owner is a sender listed in `commands.ownerAllowFrom` (as `<channel>:<id>`, or `<id>` on every
- * channel; a wildcard names no one). A gateway client with the admin scope (the Control UI) and the host's own owner
- * flag, where it gives one, count too. Anyone else, or a chat Sentrook cannot tell from a room, gets the short form.
+ * this chat: only outside a room (`roomOf`), and only to someone Sentrook can tell is the owner. `/sentrook` requires
+ * the owner scope, so OpenClaw marks the owner (`senderIsOwner`) and refuses anyone else before it runs; a gateway
+ * client with the admin scope (the Control UI) and a sender listed in `commands.ownerAllowFrom` (as
+ * `<channel>:<id>`, or `<id>` on every channel; a wildcard names no one) count too. In a room, or a chat Sentrook
+ * cannot tell from one, status gives the short form.
  */
 export function fullStatusFor(ctx: OwnerContext, hostConfig: unknown): boolean {
   const scopes = ctx.gatewayClientScopes;
@@ -136,6 +146,67 @@ function listedOwner(ctx: OwnerContext, hostConfig: any): boolean {
   const names = new Set([sender, `${channel}:${sender}`, `${channel}:user:${sender}`]);
   return (Array.isArray(raw) ? raw : []).some(
     (e) => typeof e === "string" && !e.includes("*") && names.has(e.trim().toLowerCase()),
+  );
+}
+
+/**
+ * The chat apps OpenClaw has on (a `channels.<app>` entry not set `enabled: false`) where `commands.ownerAllowFrom`
+ * names no owner: no entry for that app (`<app>:<id>`) and no entry without an app (`<id>`, every app). There
+ * OpenClaw counts no sender as the owner, so it refuses every `/sentrook` command, `status` and `help` included,
+ * before the plugin sees it ("This command requires gateway scope: operator.admin"). A `*` entry names no one.
+ * OpenClaw fills the list with the first pairing it approves, so an install whose chats were let in another way
+ * (an `allowFrom` list in the config, an open direct-message policy) has none. Empty when OpenClaw's config cannot
+ * be read. An entry whose prefix is not an app name (`+15551234567`, `user:123`) counts for every app, as OpenClaw
+ * reads it.
+ */
+export function appsWithoutOwner(hostConfig: unknown): string[] {
+  const cfg = hostConfig as any;
+  const apps = chatApps(hostConfig);
+  if (!apps.length) return [];
+  const raw: unknown = cfg.commands?.ownerAllowFrom;
+  const entries = (Array.isArray(raw) ? raw : [])
+    .filter((e): e is string | number => typeof e === "string" || typeof e === "number")
+    .map((e) => String(e).trim().toLowerCase())
+    .filter((e) => e && e !== "*");
+  const named = new Set<string>();
+  for (const e of entries) {
+    const colon = e.indexOf(":");
+    const prefix = colon > 0 ? e.slice(0, colon) : "";
+    if (!prefix || !(apps.includes(prefix) || KNOWN_APPS.has(prefix))) return [];
+    if (e.slice(colon + 1).trim() && e.slice(colon + 1).trim() !== "*") named.add(prefix);
+  }
+  return apps.filter((app) => !named.has(app)).sort();
+}
+
+/** The chat apps OpenClaw has on: a `channels.<app>` entry not set `enabled: false`, lower-cased. */
+export function chatApps(hostConfig: unknown): string[] {
+  const cfg = hostConfig as any;
+  if (!cfg || typeof cfg !== "object") return [];
+  const channels = cfg.channels && typeof cfg.channels === "object" ? cfg.channels : {};
+  return Object.keys(channels)
+    .filter((app) => channels[app] && typeof channels[app] === "object" && channels[app].enabled !== false)
+    .map((app) => app.toLowerCase());
+}
+
+/** Chat apps OpenClaw ships, so an `<app>:<id>` entry for one not switched on counts for that app only. */
+const KNOWN_APPS = new Set([
+  "bluebubbles", "discord", "feishu", "googlechat", "imessage", "irc", "line", "matrix", "mattermost", "msteams",
+  "nextcloud-talk", "nostr", "signal", "slack", "synology-chat", "telegram", "tlon", "twitch", "whatsapp", "zalo",
+  "zalouser",
+]);
+
+/**
+ * What the owner reads when `appsWithoutOwner` names `apps`: what goes wrong, in plain words, and the one line to
+ * run. Empty for none.
+ */
+export function noOwnerWarning(apps: string[]): string {
+  if (!apps.length) return "";
+  const first = apps[0]!;
+  return (
+    `OpenClaw does not know who its owner is in ${apps.join(", ")}, so it refuses every /sentrook command there ` +
+    '(it answers "This command requires gateway scope: operator.admin"). Set yourself as the owner: in a terminal ' +
+    `on the gateway machine, run openclaw config get commands.ownerAllowFrom, then openclaw config set ` +
+    `commands.ownerAllowFrom '["${first}:<your ${first} user id>"]', keeping any entries it already has.`
   );
 }
 

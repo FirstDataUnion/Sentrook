@@ -196,7 +196,7 @@ export interface PassesFile {
   [key: string]: unknown;
 }
 
-/** Where the owner gets notices: a direct message on one channel, as `/sentrook-notify here` recorded it. */
+/** Where the owner gets notices: a direct message on one channel, as `/sentrook notify here` recorded it. */
 export interface NotifyTarget {
   channel: string;
   to: string;

@@ -48,7 +48,7 @@ export const COMMANDS = {
   stop: "openclaw plugins disable sentrook && openclaw gateway restart",
   reconnect: "openclaw sentrook login",
   observe: "openclaw config set plugins.entries.sentrook.config.mode observe && openclaw gateway restart",
-  feedback: "/sentrook-feedback",
+  feedback: "/sentrook feedback",
 } as const;
 
 export const FILE = "consent-notice.json";

@@ -204,8 +204,8 @@ def test_the_cli_forms_match_the_slash_forms(log, capsys):
 
 def test_help_lists_the_owner_commands(log):
     help_text = slash(log, "help")
-    assert "/sentrook history [n]" in help_text
-    assert "/sentrook why [request_id|last]" in help_text
+    assert "/sentrook history " in help_text
+    assert "/sentrook why <id> " in help_text
     assert "history" in log.ctx.commands["sentrook"]["args_hint"]
 
 

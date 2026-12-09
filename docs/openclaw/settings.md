@@ -54,7 +54,7 @@ or remove it.
 ### Hide tool calls
 
 `hideToolCalls`, default `false`. With `true`, the call itself (tool and arguments, secrets masked, long text cut)
-is left out of the three places that show it: `/sentrook-why`, background-save notices and the dashboard's
+is left out of the three places that show it: `/sentrook why`, background-save notices and the dashboard's
 **Show the call**.
 
 - A shown call is read by anyone who can read your chat or open the tab, and anyone with gateway access can open the
@@ -84,11 +84,11 @@ is left out of the three places that show it: `/sentrook-why`, background-save n
 ## Credentials
 
 The scan credentials: `SENTROOK_SCAN_CLIENT_ID` and `SENTROOK_SCAN_CLIENT_SECRET`, from the identity service. Set
-them with `openclaw sentrook login` ([quick start, step 2](quick-start.md#2-sign-in)), with `/sentrook-login` in a chat,
+them with `openclaw sentrook login` ([quick start, step 2](quick-start.md#2-sign-in)), with `/sentrook login` in a chat,
 or by hand.
 
 - Stored: as two lines in `~/.openclaw/.env` (mode 600).
-- Written by: `openclaw sentrook login`, or `/sentrook-login` from the running gateway. Both contact the identity
+- Written by: `openclaw sentrook login`, or `/sentrook login` from the running gateway. Both contact the identity
   service, replace earlier lines and leave every other line as it was.
 - Read: the plugin reads `~/.openclaw/.env` itself, at each scan and command, whether or not `clientId` and
   `clientSecret` are set. It uses only its own `SENTROOK_*` entries (the credentials, and settings such as
@@ -97,7 +97,7 @@ or by hand.
 
 ### Sign in from a chat
 
-1. Send `/sentrook-login` to the agent in a direct message, or in the Control UI.
+1. Send `/sentrook login` to the agent in a direct message, or in the Control UI.
 2. The reply gives the same link and code as `openclaw sentrook login`. Approve as in the
    [quick start, step 2](quick-start.md#2-sign-in).
 3. Sentrook saves the credentials to `~/.openclaw/.env` and uses them at once, with no gateway restart.
@@ -108,8 +108,8 @@ or by hand.
   group or channel room → refused, so the link never reaches a room. Cron jobs, heartbeats, subagents and the agent
   cannot run it.
 - You stop being the owner before you approve → nothing is saved.
-- One sign-in waits at a time. Sending `/sentrook-login` again → the same link.
-- `/sentrook-login cancel`, or a code that expires → the sign-in stops and nothing is saved.
+- One sign-in waits at a time. Sending `/sentrook login` again → the same link.
+- `/sentrook login cancel`, or a code that expires → the sign-in stops and nothing is saved.
 - A cancel that arrives while the identity service is already answering → cannot stop it. If you had approved, the
   identity service has replaced this machine's earlier credentials, so Sentrook keeps the new ones and says so.
 - In the Control UI → Sentrook cannot send a message afterwards. `/sentrook status` shows a sign-in that is waiting
@@ -201,11 +201,11 @@ Both services are run by First Data Union.
 | Destination | When | What |
 | --- | --- | --- |
 | Scan service, `sentrook.firstdataunion.org` | Once per tool call | The redacted scan request |
-| Identity service, `identity.firstdataunion.org` | A token is needed; `openclaw sentrook login` or `/sentrook-login` | Exchanges the scan credentials for a short-lived token; the sign-in |
+| Identity service, `identity.firstdataunion.org` | A token is needed; `openclaw sentrook login` or `/sentrook login` | Exchanges the scan credentials for a short-lived token; the sign-in |
 | Scan service, `/healthz` | `openclaw sentrook verify` | Health check. Carries nothing about you |
 | A trusted folder's own Git remote | A [folder grant](commands.md#trusted-folders) set with `--follow`, at most every 5 minutes | `git ls-remote`, for the branch tip |
-| Scan service's feedback address | Daily, unless `/sentrook-feedback off` | Usage statistics, with a weekly install profile and a name lookup that sends only short hash prefixes |
-| Scan service's feedback address | `/sentrook-feedback forget` | Asks it to delete what it holds for this install |
+| Scan service's feedback address | Daily, unless `/sentrook feedback off` | Usage statistics, with a weekly install profile and a name lookup that sends only short hash prefixes |
+| Scan service's feedback address | `/sentrook feedback forget` | Asks it to delete what it holds for this install |
 | Scan service's feedback address | You confirm a [report](commands.md#report-a-wrong-scan) | The scan you chose to send. Nothing is sent before you confirm |
 
 ### Calls and messages
@@ -227,8 +227,8 @@ Messages it sends (where: [Notices](behaviour.md#notices); how often: [Rate limi
 | Let-through notice | A cron job's memory save of its last run is let through |
 | Free-limit notice | The first scan over the free daily limit, once per UTC day |
 | Consent notice | You withdraw consent on the FIDU portal: one, saying scans stopped |
-| Sign-in result | After `/sentrook-login` in a direct message: in that chat, when the sign-in completes or fails |
-| Settings notice | A setting cannot be read as written. Goes only to the `/sentrook-notify here` target; with none set it is not sent |
+| Sign-in result | After `/sentrook login` in a direct message: in that chat, when the sign-in completes or fails |
+| Settings notice | A setting cannot be read as written. Goes only to the `/sentrook notify here` target; with none set it is not sent |
 
 ### Programs
 
@@ -260,15 +260,15 @@ It deletes what is past its time when it starts and at most once an hour while i
 | `subagents.json`, `jobruns.json` | Each subagent session's parent; the cron run a session serves | |
 | `snooze.json`, `setup-window.json` | Snoozes; that this install's setup mode has started | |
 | `holds.json`, `passes.json` | Held calls; the passes and denials your answers set | [Held calls](behaviour.md#held-calls-on-unattended-runs) |
-| `setup.json`, `proposals.json` | The last `/sentrook-setup` list with its code; the agent's setup proposals | A proposal: a day; at most three open |
+| `setup.json`, `proposals.json` | The last `/sentrook setup` list with its code; the agent's setup proposals | A proposal: a day; at most three open |
 | `trust-hints.json` | Folders of instruction files read as outside content, for the hint in `status` | |
 | `foreign-tools.json` | The plugin's agent tools that another plugin's tool of the same name ran in place of | |
 | `report-tool.json` | The same, left by an earlier beta; still read | |
 | `scan-failure-notices.json`, `consent-notice.json` | When each job or run last had a notice with a quiet period; whether the consent notice was sent | |
 | `free-limit.json` | The day's count of AI checks and its time | |
 | `chat-login.json` | How the last chat sign-in ended | Shown by `status` for a day |
-| `feedback/install.json`, `feedback/outbox.json`, `feedback/names.json` | The random install id; the usage counts for the next upload; the name-lookup cache | Until `/sentrook-feedback forget` |
-| `feedback/cases/` | Report drafts waiting for you to confirm | 7 days, or until `/sentrook-feedback forget` |
+| `feedback/install.json`, `feedback/outbox.json`, `feedback/names.json` | The random install id; the usage counts for the next upload; the name-lookup cache | Until `/sentrook feedback forget` |
+| `feedback/cases/` | Report drafts waiting for you to confirm | 7 days, or until `/sentrook feedback forget` |
 | `salt` | The random value that keys the hashes of session, run, chat and agent references | |
 | `device-id` | A random id for this machine, so signing in again replaces this machine's credentials | |
 | `account.json` | The masked FIDU account that approved the sign-in, when the identity service gives one | |

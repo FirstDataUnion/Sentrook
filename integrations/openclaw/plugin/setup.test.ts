@@ -1,5 +1,5 @@
 /**
- * The owner's setup list (`/sentrook-setup`): items from config, reviews the owner approved and the agent's
+ * The owner's setup list (`/sentrook setup`): items from config, reviews the owner approved and the agent's
  * proposals, described in the plugin's words; `apply` sets them only with the screen's code.
  *
  * The rules, the screen and what applying does are shared with the Hermes plugin's tests (`integrations/fixtures/setup`).
@@ -13,12 +13,13 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { OWNER_SUBCOMMANDS, runSentrookCommand } from "./commands.ts";
-import { roomRefusal } from "./owner.ts";
+import { chatCommand, refusal, roomRefusal } from "./owner.ts";
 import { resolveConfig } from "./config.ts";
 import { deliveryPattern } from "./cronDelivery.ts";
 import * as grants from "./grants.ts";
 import * as setup from "./setup.ts";
 import { readTime, Store } from "./store.ts";
+import { verbCommand } from "./ownerVerb.testutil.ts";
 
 const FIXTURES = path.join(import.meta.dirname, "..", "..", "fixtures", "setup");
 const RULES = JSON.parse(readFileSync(path.join(FIXTURES, "rules.json"), "utf8"));
@@ -26,13 +27,13 @@ const SCENARIO = path.join(FIXTURES, "scenario");
 const META = JSON.parse(readFileSync(path.join(SCENARIO, "scenario.json"), "utf8"));
 const APPLY = JSON.parse(readFileSync(path.join(SCENARIO, "apply.json"), "utf8"));
 const NOW = new Date(META.now);
-const CMD = (sub: string) => `/sentrook-${sub}`;
+const CMD = chatCommand;
 const BY = { basis: ["local_terminal"], channel: null, sender_ref: null };
 const HOST: Record<string, string> = {
-  "{setup}": "/sentrook-setup",
-  "{revoke}": "/sentrook-revoke",
-  "{bind}": "/sentrook-bind",
-  "{grants}": "/sentrook-grants",
+  "{setup}": "/sentrook setup",
+  "{revoke}": "/sentrook revoke",
+  "{bind}": "/sentrook bind",
+  "{grants}": "/sentrook grants",
 };
 const hostText = (text: string) => Object.entries(HOST).reduce((t, [k, v]) => t.replaceAll(k, v), text);
 const noIds = (text: string) => text.replace(/gr-[0-9a-f]{6}/g, "gr-??????");
@@ -259,7 +260,7 @@ for (const c of APPLY.cases) {
     s.run("");
     for (const step of c.steps) {
       const reply = s.run(step.args, step.minutes_later ?? 0);
-      if (reply.startsWith("Set from the setup list:")) applied = reply;
+      if (/^(✅|⚠️|❌) /u.test(reply)) applied = reply;
     }
     const last = setup.lastApply(dir);
     assert.deepEqual(last, c.last_apply === null ? null : { at: last?.at, ...c.last_apply });
@@ -309,14 +310,14 @@ test("setup counts as done once the owner applies from the screen, and stays don
   const s = scene();
   const cfg = s.cfg();
   assert.equal(setup.appliedAt(cfg.stateDir), null);
-  assert.equal(setup.statusLine(null, CMD), "not done yet (nothing applied from /sentrook-setup)");
+  assert.equal(setup.statusLine(null, CMD), "not done yet (nothing applied from /sentrook setup)");
   s.run("");
   assert.equal(setup.appliedAt(cfg.stateDir), null, "showing the screen is not setting anything");
   assert.ok(s.run("apply 0000").startsWith("That is not the code on the setup list"));
   assert.equal(setup.appliedAt(cfg.stateDir), null, "a refused apply sets nothing");
   s.run("apply 4821 1");
   assert.deepEqual(setup.appliedAt(cfg.stateDir), NOW);
-  assert.equal(setup.statusLine(NOW, CMD), `done, last applied from /sentrook-setup ${NOW.toISOString().slice(0, 16).replace("T", " ")} UTC`);
+  assert.equal(setup.statusLine(NOW, CMD), `done, last applied from /sentrook setup ${NOW.toISOString().slice(0, 16).replace("T", " ")} UTC`);
   s.run("");
   assert.deepEqual(setup.appliedAt(cfg.stateDir), NOW, "a later screen keeps it");
 });
@@ -325,10 +326,10 @@ test("status says whether setup was done, so the agent need not ask again in ano
   const s = scene();
   const env = { OPENCLAW_STATE_DIR: s.oc, HOME: s.oc };
   const status = async () => runSentrookCommand("status", { pluginConfig: {}, env });
-  assert.match(await status(), /^setup: not done yet \(nothing applied from \/sentrook-setup\)$/m);
+  assert.match(await status(), /^setup: not done yet \(nothing applied from \/sentrook setup\)$/m);
   s.run("");
   s.run("apply 4821 1");
-  assert.match(await status(), /^setup: done, last applied from \/sentrook-setup \d{4}-\d\d-\d\d \d\d:\d\d UTC$/m);
+  assert.match(await status(), /^setup: done, last applied from \/sentrook setup \d{4}-\d\d-\d\d \d\d:\d\d UTC$/m);
 });
 
 test("nine unapproved reviews give no evidence", () => {
@@ -417,11 +418,10 @@ test("a write after the owner lost authority stops before anything changes", () 
 
 test("setup is an owner command, refused without the owner, on chat and the command line", async () => {
   const o = OWNER_SUBCOMMANDS.setup!;
-  assert.equal(o.command, "sentrook-setup");
   assert.equal(o.cliRest, true);
   assert.match(await o.run({ pluginConfig: {}, env: {} }, ""), /^Only the owner can run \/sentrook setup/);
   assert.match(await o.run({ pluginConfig: {}, env: {} }, "apply 4821"), /^Only the owner can run \/sentrook setup/);
-  assert.match(await runSentrookCommand("setup", { pluginConfig: {}, env: {} }), /owner only: use \/sentrook-setup/);
+  assert.equal(await runSentrookCommand("setup", { pluginConfig: {}, env: {} }), refusal("setup"));
   const s = scene();
   const records: unknown[] = [];
   const ctx = {
@@ -433,12 +433,12 @@ test("setup is an owner command, refused without the owner, on chat and the comm
   };
   const reply = await o.run(ctx, "");
   assert.ok(reply.startsWith("Sentrook setup: "), reply);
-  const code = /\/sentrook-setup apply ([0-9]{4})\n/.exec(reply)![1];
+  const code = /\/sentrook setup apply ([0-9]{4})\n/.exec(reply)![1];
   const applied = await o.run(ctx, `apply ${code} 1`);
   assert.equal(applied.split("\n")[1], "1. Channel binding added: `discord:#daily-brief` (until you remove it).");
 });
 
-test("the registered /sentrook-setup reads OpenClaw's MCP servers and job store, and runs from the owner's own DM", async () => {
+test("the registered /sentrook setup reads OpenClaw's MCP servers and job store, and runs from the owner's own DM", async () => {
   const { default: plugin } = await import("./index.ts");
   const s = scene();
   const saved = { OPENCLAW_STATE_DIR: process.env.OPENCLAW_STATE_DIR, HOME: process.env.HOME };
@@ -455,7 +455,7 @@ test("the registered /sentrook-setup reads OpenClaw's MCP servers and job store,
         commands[def.name] = def;
       },
     } as any);
-    const def = commands["sentrook-setup"];
+    const def = verbCommand(commands, "setup");
     assert.deepEqual(def.requiredScopes, ["operator.admin"]);
     // A chat sender holds no gateway scopes; the host marks the owner's own DM with senderIsOwner.
     // Under OpenClaw's default `session.dmScope: "main"`, the owner's DM runs in the agent's main session.
@@ -470,7 +470,7 @@ test("the registered /sentrook-setup reads OpenClaw's MCP servers and job store,
     const screen = String((await def.handler(dm(""))).text);
     assert.ok(screen.includes("1. Send messages to the channel `discord:#daily-brief`"), screen);
     assert.ok(screen.includes("From your config: MCP server `notes`."), screen);
-    const code = /\/sentrook-setup apply ([0-9]{4})\n/.exec(screen)![1];
+    const code = /\/sentrook setup apply ([0-9]{4})\n/.exec(screen)![1];
     const reply = String((await def.handler(dm(`apply ${code} 2`))).text);
     assert.match(reply, /^2\. Granted gr-[0-9a-f]{6}: provider `npm:@example\/notes-mcp` \(persistent, expires /m);
     const added = JSON.parse(readFileSync(path.join(s.state, "grants.json"), "utf8")).grants.at(-1);
@@ -499,7 +499,7 @@ test("the registered /sentrook-setup reads OpenClaw's MCP servers and job store,
   }
 });
 
-test("/sentrook-setup refuses a chat it cannot tell from a room and a main session rooms share; the command line still works", async () => {
+test("/sentrook setup refuses a chat it cannot tell from a room and a main session rooms share; the command line still works", async () => {
   const { default: plugin } = await import("./index.ts");
   const s = scene();
   const saved = { OPENCLAW_STATE_DIR: process.env.OPENCLAW_STATE_DIR };
@@ -517,7 +517,7 @@ test("/sentrook-setup refuses a chat it cannot tell from a room and a main sessi
         commands[def.name] = def;
       },
     } as any);
-    const def = commands["sentrook-setup"];
+    const def = verbCommand(commands, "setup");
     const owner = { senderIsOwner: true, assertOwnerCurrent: () => undefined, args: "" };
     const text = async (ctx: Record<string, unknown>) => String((await def.handler({ ...owner, ...ctx })).text);
     // A group message on the main key, a chat channel with no session key, a reply address that names no person.
@@ -555,4 +555,22 @@ test("/sentrook-setup refuses a chat it cannot tell from a room and a main sessi
     if (saved.OPENCLAW_STATE_DIR === undefined) delete process.env.OPENCLAW_STATE_DIR;
     else process.env.OPENCLAW_STATE_DIR = saved.OPENCLAW_STATE_DIR;
   }
+});
+
+test("the apply reply's first line says plainly whether it worked", () => {
+  assert.equal(
+    setup.applyHeadline(3, 0, 0),
+    "✅ Done: Sentrook set 3 items from your setup list and will stop asking you about the work they cover.",
+  );
+  assert.equal(
+    setup.applyHeadline(1, 1, 0),
+    "✅ Done: Sentrook set 1 item from your setup list (1 was already set) and will stop asking you about the work they cover.",
+  );
+  assert.equal(
+    setup.applyHeadline(2, 1, 2),
+    "⚠️ Partly done: Sentrook set 2 of 5 items from your setup list (1 was already set); 2 could not be set, see below.",
+  );
+  assert.equal(setup.applyHeadline(0, 1, 0), "✅ Nothing to change: the item you chose was already set.");
+  assert.equal(setup.applyHeadline(0, 3, 0), "✅ Nothing to change: every item you chose was already set.");
+  assert.equal(setup.applyHeadline(0, 2, 1), "❌ Nothing was set from your setup list (2 were already set): see below for why.");
 });

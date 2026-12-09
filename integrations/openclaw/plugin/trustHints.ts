@@ -2,7 +2,7 @@
  * Trust hints: tell the owner once when their own instruction file was read as outside content.
  *
  * An agent that follows a project's `AGENTS.md` (or `CLAUDE.md`, a job's instruction file) reads it with `read` or in
- * the shell. Unless the owner trusts the folder (`/sentrook-grant folder <dir>`), Sentrook reads that file as outside
+ * the shell. Unless the owner trusts the folder (`/sentrook grant folder <dir>`), Sentrook reads that file as outside
  * content, and when it reads like instructions the session counts as exposed from then on. Nothing tells the owner
  * that a trusted folder would change that.
  *

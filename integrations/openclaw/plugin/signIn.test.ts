@@ -16,7 +16,7 @@ test("unattended: the block reason tells the agent the owner must run the login"
     assert.equal(
       r!.blockReason,
       "Sentrook is not signed in on this machine, so this tool call was not scanned or run. This is a setup problem, " +
-        "not a security finding. Tell the owner to send `/sentrook-login` to you in a direct message (never in a group " +
+        "not a security finding. Tell the owner to send `/sentrook login` to you in a direct message (never in a group " +
         "or channel), or to run `openclaw sentrook login` in a terminal on the gateway machine. " +
         "Do not try to run it yourself or work around this.",
     );
@@ -38,7 +38,7 @@ test("revoked credentials say to sign in again; other auth failures keep their t
   assert.equal(
     r!.blockReason,
     "Sentrook's sign-in was revoked or is wrong, so this tool call was not scanned or run. This is a setup problem, " +
-      "not a security finding. Tell the owner to send `/sentrook-login` to you in a direct message (never in a group " +
+      "not a security finding. Tell the owner to send `/sentrook login` to you in a direct message (never in a group " +
       "or channel), or to run `openclaw sentrook login` again in a terminal on the gateway machine. Do not try to run " +
       "it yourself or work around this.",
   );

@@ -1,7 +1,7 @@
 /**
  * Passes and denials: what the owner's answer to a held call sets for the run that made it.
  *
- * A held call (hold.ts) is answered with `/sentrook-allow`, `/sentrook-allow <id> always` or `/sentrook-deny`. Each
+ * A held call (hold.ts) is answered with `/sentrook allow`, `/sentrook allow <id> always` or `/sentrook deny`. Each
  * answer is kept here, in `<state>/sentrook/passes.json`, bound to the cron job the held call came from and to the
  * action:
  * - allow (once): a one-use pass. When the plugin starts a new run of the job for the answer (runNow.ts), the pass is

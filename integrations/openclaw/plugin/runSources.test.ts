@@ -2,9 +2,9 @@
  * Held calls on unattended runs that are not cron jobs: the answers bind to where the run came from.
  *
  * OpenClaw names a heartbeat's agent (`ctx.agentId`, one heartbeat per agent in its settings) and a subagent's parent
- * session (the spawn hooks' requester session key). On a hold from such a run `/sentrook-allow` is a one-use pass for
- * the next matching call from the same source within 7 days (nothing is started), and `/sentrook-allow <id> always`
- * and `/sentrook-deny` are bound to the same source. A webhook or event run has no source OpenClaw names (no hook or
+ * session (the spawn hooks' requester session key). On a hold from such a run `/sentrook allow` is a one-use pass for
+ * the next matching call from the same source within 7 days (nothing is started), and `/sentrook allow <id> always`
+ * and `/sentrook deny` are bound to the same source. A webhook or event run has no source OpenClaw names (no hook or
  * mapping id reaches plugins; job, run and session ids are new per request): it keeps allow alone, bound to the exact
  * call. The texts are shared with the Hermes plugin (`integrations/fixtures/hold/cases.json`, `sources`).
  */
@@ -161,7 +161,7 @@ const stored = () => {
 
 async function withNotify() {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   return r;
 }
 
@@ -176,15 +176,15 @@ test("allow on a heartbeat hold of agent A: A's next heartbeat makes the same ca
   assert.deepEqual(entry.source, passes.sourceOf("heartbeat", "main"));
   assert.equal(entry.source.ref, SOURCES.refs.find((x: any) => x.kind === "heartbeat" && x.value === "main").ref);
   assert.equal(entry.where, `heartbeat run, agent "main", session ${rec.session_ref}`);
-  assert.match(r.sent.at(-1).text, /let this call through once more from this agent's heartbeat, within 7 days: \/sentrook-allow h-/);
-  const answer = await r.command("sentrook-allow", rec.hold.id);
+  assert.match(r.sent.at(-1).text, /let this call through once more from this agent's heartbeat, within 7 days: \/sentrook allow h-/);
+  const answer = await r.command("sentrook", `allow ${rec.hold.id}`);
   const [p] = stored();
   assert.equal(
     answer,
     passes.fill(SOURCES.replies.allow, {
       subject: 'The heartbeat of agent "main"',
       until: passes.show(readTime(p.expires_at)!),
-      passes: "/sentrook-passes",
+      passes: "/sentrook passes",
       pass: p.id,
     }),
   );
@@ -204,13 +204,13 @@ test("allow always on a heartbeat hold lets the agent's heartbeat make the call 
   const r = await withNotify();
   const { rec } = await r.beat(1);
   assert.deepEqual(rec.hold.offers, ["allow", "allow always", "deny"]);
-  const answer = await r.command("sentrook-allow", `${rec.hold.id} always`);
+  const answer = await r.command("sentrook", `allow ${rec.hold.id} always`);
   assert.ok(answer.startsWith('The heartbeat of agent "main" may make this call until '), answer);
   const [p] = stored();
   assert.equal(readTime(p.expires_at)!.getTime() - readTime(p.set_at)!.getTime(), 30 * DAY);
   for (const n of [2, 3, 4]) assert.equal((await r.beat(n)).out, undefined);
   assert.equal(stored()[0].use_count, 3);
-  const listed = await r.command("sentrook-passes", "");
+  const listed = await r.command("sentrook", "passes");
   assert.ok(listed.includes('allowed from the heartbeat of agent "main" until ') && listed.includes("used 3 times"), listed);
 });
 
@@ -223,7 +223,7 @@ test("allow on a subagent hold lets the next matching call from a subagent of th
   assert.equal(entry.source.kind, "subagent");
   assert.match(entry.source.name, /^h_[0-9a-f]{12}$/, "the parent session's ref, never its key");
   assert.equal(entry.source.ref, passes.sourceRef("subagent", entry.source.name));
-  await r.command("sentrook-allow", rec.hold.id);
+  await r.command("sentrook", `allow ${rec.hold.id}`);
   assert.equal((await r.sub(2)).out, undefined);
   assert.deepEqual((await r.sub(3)).out, HELD);
 });
@@ -233,7 +233,7 @@ test("allow on a subagent hold lets the next matching call from a subagent of th
 test("the same call from agent B's heartbeat is held", async () => {
   const r = await withNotify();
   const { rec } = await r.beat(1, "main");
-  await r.command("sentrook-allow", rec.hold.id);
+  await r.command("sentrook", `allow ${rec.hold.id}`);
   const { out } = await r.beat(1, "ops");
   assert.deepEqual(out, HELD);
   assert.equal(stored().length, 1, "agent main's pass is still there");
@@ -242,7 +242,7 @@ test("the same call from agent B's heartbeat is held", async () => {
 test("a subagent of a different parent session is held", async () => {
   const r = await withNotify();
   const { rec } = await r.sub(1, "agent:main:main");
-  await r.command("sentrook-allow", rec.hold.id);
+  await r.command("sentrook", `allow ${rec.hold.id}`);
   const { out } = await r.sub(1, "agent:main:telegram:direct:42");
   assert.deepEqual(out, HELD);
 });
@@ -250,7 +250,7 @@ test("a subagent of a different parent session is held", async () => {
 test("deny is bound to the source: the agent's heartbeat is refused with no notice, another agent's is held", async () => {
   const r = await withNotify();
   const { rec } = await r.beat(1, "main");
-  const answer = await r.command("sentrook-deny", rec.hold.id);
+  const answer = await r.command("sentrook", `deny ${rec.hold.id}`);
   assert.ok(answer.startsWith('The heartbeat of agent "main" will not make this call until '), answer);
   const sent = r.sent.length;
   const again = await r.beat(2, "main");
@@ -259,7 +259,7 @@ test("deny is bound to the source: the agent's heartbeat is refused with no noti
   assert.equal(r.sent.length, sent, "no notice for a denied call");
   assert.deepEqual((await r.beat(1, "ops")).out, HELD);
   assert.equal(r.sent.length, sent + 1);
-  assert.match(await r.command("sentrook-passes", ""), /denied from the heartbeat of agent "main" until /);
+  assert.match(await r.command("sentrook", "passes"), /denied from the heartbeat of agent "main" until /);
 });
 
 test("a source that cannot be determined offers no always or deny: a webhook run, a subagent with no reported parent", async () => {
@@ -268,8 +268,8 @@ test("a source that cannot be determined offers no always or deny: a webhook run
   for (const made of [await r.hook(1), await r.sub(1, null)]) {
     assert.deepEqual(made.out, HELD);
     assert.deepEqual(made.rec.hold.offers, ["allow"]);
-    assert.match(await r.command("sentrook-deny", made.rec.hold.id), /no cron job or other source/);
-    assert.match(await r.command("sentrook-allow", `${made.rec.hold.id} always`), /no cron job or other source/);
+    assert.match(await r.command("sentrook", `deny ${made.rec.hold.id}`), /no cron job or other source/);
+    assert.match(await r.command("sentrook", `allow ${made.rec.hold.id} always`), /no cron job or other source/);
   }
   assert.equal(holds()[0].source, null);
 });
@@ -277,7 +277,7 @@ test("a source that cannot be determined offers no always or deny: a webhook run
 test("a heartbeat's pass does not cover the same call from a run with no source", async () => {
   const r = await withNotify();
   const { rec } = await r.beat(1);
-  await r.command("sentrook-allow", rec.hold.id);
+  await r.command("sentrook", `allow ${rec.hold.id}`);
   assert.deepEqual((await r.hook(1)).out, HELD);
 });
 

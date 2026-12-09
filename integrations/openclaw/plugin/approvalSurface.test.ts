@@ -142,14 +142,14 @@ async function registered(pluginConfig: Record<string, unknown> = {}) {
     return { out, rec: records("scan").at(-1) };
   };
   const command = async (name: string, args: string) => (await commands[name].handler({ ...DM, args })).text as string;
-  await command("sentrook-notify", "here");
+  await command("sentrook", "notify here");
   r_commands = command;
   return { sent, records, call, command };
 }
 
 let r_commands: (name: string, args: string) => Promise<string> = async () => "";
 
-/** A snooze of every session for an hour, as `/sentrook-snooze` writes it. */
+/** A snooze of every session for an hour, as `/sentrook snooze` writes it. */
 function snoozeAll() {
   mkdirSync(stateDir, { recursive: true });
   const now = new Date();
@@ -244,12 +244,12 @@ test("a review whose prompt OpenClaw cancels becomes a hold with a notice", asyn
   assert.equal(resolution.decision, "held");
   assert.equal(resolution.hold.id, entry.id);
   // the owner's allow is offered, bound to the exact call
-  assert.match(String(r.sent.at(-1).text), new RegExp(`/sentrook-allow ${entry.id}`));
+  assert.match(String(r.sent.at(-1).text), new RegExp(`/sentrook allow ${entry.id}`));
   assert.match(entry.where, /^run whose prompt OpenClaw cancelled, session /);
   // the chat is still there: allow can tell its agent that it may retry (allowRetry.test.ts)
   assert.deepEqual([entry.session_key, entry.session_id], [DM_KEY, "s-dm"]);
   // and the notice's why command finds it
-  assert.match(await r_commands("sentrook-why", entry.id), new RegExp(`hold: waiting`));
+  assert.match(await r_commands("sentrook", `why ${entry.id}`), new RegExp(`hold: waiting`));
 });
 
 test("the owner's allow on a cancelled prompt's hold lets the same call through once, then it asks again", async () => {
@@ -257,7 +257,7 @@ test("the owner's allow on a cancelled prompt's hold lets the same call through 
   const first = await r.call(OWNER_DM);
   await first.out.requireApproval.onResolution("cancelled");
   await hold.waitForNotices();
-  await r_commands("sentrook-allow", holds()[0].id);
+  await r_commands("sentrook", `allow ${holds()[0].id}`);
   const again = await r.call({ ...OWNER_DM, agent: { ...OWNER_DM.agent, runId: "r-dm-2" } });
   assert.equal(again.out, undefined);
   assert.equal(again.rec.decision, "allowed_by_pass");

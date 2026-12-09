@@ -150,7 +150,7 @@ buttons:
 Sends ~/notes/q3-plan.md to paste.example.net.
 Because paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.
 "Always allow" also trusts paste.example.net for 30 days.
-Details: /sentrook-why 3f9c2a1b
+Details: /sentrook why 3f9c2a1b
 ```
 
 | Part | Content |
@@ -160,7 +160,7 @@ Details: /sentrook-why 3f9c2a1b
 | "Saves:" | When the call saves to the agent's memory, its skills or its configuration: the start of what it saves, with secrets masked, and a host it sends to further on. |
 | "Only a web page or message the agent read asked for this, not you." | When the main reasons say that only content the agent read (a web page, an issue, a message) put the call up. A strong reason to deny. |
 | Options | What an answer also sets, or the grant's command: [Answers](#answers). |
-| "Details:" | `/sentrook-why <id>` shows the scores, the checks that fired, the files and addresses in full, and every grant that would allow it next time. |
+| "Details:" | `/sentrook why <id>` shows the scores, the checks that fired, the files and addresses in full, and every grant that would allow it next time. |
 
 ### Answers
 
@@ -188,7 +188,7 @@ A later call goes through without asking if all hold:
 Except, it still asks for: another tool; another server, or the same name pointed somewhere else; a new warning; a
 floor; an enforced review; a block.
 
-`/sentrook-grants` lists these answers; `/sentrook-revoke <id>` removes one.
+`/sentrook grants` lists these answers; `/sentrook revoke <id>` removes one.
 
 ### Approval cards in chat apps
 
@@ -217,12 +217,12 @@ settings itself. OpenClaw's own guide: [Exec approvals](https://docs.openclaw.ai
 
 ## Snooze and setup mode
 
-A snooze is set with `/sentrook-snooze` ([entry](commands.md#snooze)). Setup mode works like a snooze on every
+A snooze is set with `/sentrook snooze` ([entry](commands.md#snooze)). Setup mode works like a snooze on every
 session, for reviews only. The score is the same with or without either.
 
 | Situation | With a snooze | With setup mode |
 | --- | --- | --- |
-| Review on an owner message, in a direct chat or a group or channel room | Allowed and logged (`snoozed`). | Allowed and logged (`snoozed`, with `snooze_scope: "setup"` in the traffic log; `/sentrook-history` and the dashboard say "setup mode"). |
+| Review on an owner message, in a direct chat or a group or channel room | Allowed and logged (`snoozed`). | Allowed and logged (`snoozed`, with `snooze_scope: "setup"` in the traffic log; `/sentrook history` and the dashboard say "setup mode"). |
 | The same, on a spoofable platform | Allowed and logged. | Asks. |
 | Review of an action you were already asked about under a snooze (either prompt) | Asks with the stronger warning while the snooze lasts, even if Sentrook now scores it as an ordinary review. | Asks. |
 | Review on someone else's message (a trusted member's included) or on a message whose sender OpenClaw cannot tell; enforced review; review from a review ceiling | Asks. | Asks. |
@@ -267,8 +267,8 @@ changes to approval settings ask with the stronger warning.
 ### Setup mode
 
 - Starts: at a new install's first successful scan in enforce mode (in observe mode it waits for that scan).
-- Lasts: one hour; less when setup is complete or you send `/sentrook-snooze off`.
-- Shown by: `/sentrook-snooze status`, `/sentrook status`.
+- Lasts: one hour; less when setup is complete or you send `/sentrook snooze off`.
+- Shown by: `/sentrook snooze status`, `/sentrook status`.
 - Once per install: signing in again starts no second one. An install used before (an update: earlier scans,
   grants, an Always answer, the setup list applied or a notice target) gets none.
 - Off: `SENTROOK_SETUP_WINDOW=off` in the gateway's environment.
@@ -305,11 +305,11 @@ the agent's conversation like any other tool output, so the model provider sees 
    Logged as: decision `held`.
 2. **Notice.** One per cron run, [where notices go](#where-notices-go): the run's first hold sends it. It says
    only: that a call was held, which run, the tool
-   and its target, a broad category, and the commands. `/sentrook-why <id>` has the risk, the reasons and any grant
+   and its target, a broad category, and the commands. `/sentrook why <id>` has the risk, the reasons and any grant
    Sentrook suggests.
    The run is a cron job by its id, and its name in quotes, or a heartbeat, subagent, or webhook or event run.
 3. **Held again before you answer.** No new notice: the waiting hold counts it, and `/sentrook status` and
-   `/sentrook-why` say how many times it was held.
+   `/sentrook why` say how many times it was held.
 4. **Run's end line.** A later hold of another call in the same cron run (a subagent of the run included) sends
    nothing then. When the run ends, one line lists those holds: each by its id, tool and description, and how to
    answer them. A hold that joins after the line went out gets a notice of its own. A run whose end the plugin
@@ -319,9 +319,9 @@ the agent's conversation like any other tool output, so the model provider sees 
    (nothing set).
 6. **Expiry.** A hold nobody answers expires after 7 days, and nothing runs.
 7. **Record.** The traffic log records your answer or the expiry; a call a pass let through as `allowed_by_pass`;
-   one a denial refused as `denied_by_owner`. `/sentrook-history` shows them.
+   one a denial refused as `denied_by_owner`. `/sentrook history` shows them.
 
-`/sentrook-allow <id> all`, on the id the end line names (the run's first hold):
+`/sentrook allow <id> all`, on the id the end line names (the run's first hold):
 
 - answers that hold and every hold a line listed, in one new run of the job. Each gets a one-use pass of its own
   and is still decided by its own scan;
@@ -343,7 +343,7 @@ nothing enforced.
 - A call that names nothing Sentrook can recognise is matched on its exact arguments, and only `allow` is offered
   for it.
 - A call held for a floor can be allowed like any other: once, or always where the notice offers it. The floor is
-  why the call was held, and `/sentrook-why <id>` names it.
+  why the call was held, and `/sentrook why <id>` names it.
 - Only an enforced call offers no allow.
 - The job is the one OpenClaw's run metadata names, never the `[cron:...]` tag in the prompt.
 
@@ -363,7 +363,7 @@ The same call from another agent's heartbeat or another parent session is held a
 #### A hold in a session that is still open
 
 A call held with no cron job and no source, in a session of the agent's own run (a webhook or event run, or a chat
-you added with `--owner-only`; not a subagent's), offers only `allow`. `/sentrook-allow <id>` sets the pass, then
+you added with `--owner-only`; not a subagent's), offers only `allow`. `/sentrook allow <id>` sets the pass, then
 posts a note into that session: you allowed the call and the agent may retry it now, unchanged. The retried call
 goes through on the pass once. The note names the tool and the target as the notice did, and starts a turn in that
 session. It needs OpenClaw 2026.11.5 or newer.
@@ -397,7 +397,7 @@ if anything changed" saving the incidents it saw) and the scanner finds all thre
 - You get a notice saying so ([Rate limits](#rate-limits)). Your `deny` for that job and save still refuses it.
 - Except: any other memory save; a save from a heartbeat, a webhook or event run or a subagent; anything scoring at
   `blockAt` or above. Those are held or blocked like any other call.
-- Logged as: `allowed (let through)` in `/sentrook-history`.
+- Logged as: `allowed (let through)` in `/sentrook history`.
 
 ## Notices
 
@@ -405,7 +405,7 @@ Sent for held calls, scan failures on unattended runs and OpenClaw's background 
 
 ### Where notices go
 
-1. The direct message where you ran `/sentrook-notify here` ([entry](commands.md#notify)): once, as a direct message
+1. The direct message where you ran `/sentrook notify here` ([entry](commands.md#notify)): once, as a direct message
    to the agent on the channel where you want the notices, not in a group or channel. On Discord the notice goes to
    you as a user.
 2. Else, for a held call: the chat the cron job delivers its own output to, when its delivery names one (`announce`
@@ -496,7 +496,7 @@ A draft of a changed skill:
 
 - The plugin reads the live skill, applies the change the way OpenClaw's own patch does (the old text must appear
   exactly once), and sends the whole changed skill to the drafts.
-- The draft's note says it was held by Sentrook, names the scan (for `/sentrook-why`), and says it is the skill as it
+- The draft's note says it was held by Sentrook, names the scan (for `/sentrook why`), and says it is the skill as it
   stood at that time with one change.
 - The kept-draft notice adds that applying it replaces the skill with the version from when the change was held, so
   a later change to that skill would be undone (it can be brought back from the skill's history).
@@ -519,7 +519,7 @@ Secrets:
 
 ### Background-save notices
 
-- Go where held-call notices go (`/sentrook-notify here`), within the [rate limits](#rate-limits).
+- Go where held-call notices go (`/sentrook notify here`), within the [rate limits](#rate-limits).
 - Name the run (the Skill Workshop background review, the memory flush before compaction, or the skill collection
   review's cron job), the kind of save and what it saves, as a review card would describe it. Right after that
   line comes the save itself as the agent wrote it: secrets masked, long text cut, and marked as data so the agent
@@ -527,9 +527,9 @@ Secrets:
   [`hideToolCalls`](settings.md#hide-tool-calls) leaves it out.
 - No notice target → the verdicts are unchanged but you are not told; `status` and `verify` say that
   background-save notices cannot be delivered. With OpenClaw used only from the Control UI or the terminal there is
-  no direct message to send notices to: check `/sentrook-history`.
+  no direct message to send notices to: check `/sentrook history`.
 
-| Save | `/sentrook-history` shows |
+| Save | `/sentrook history` shows |
 | --- | --- |
 | Let through | `allowed (let through, self-edit)` |
 | Sent to the drafts, until OpenClaw reports | `sent to drafts` |
@@ -538,7 +538,7 @@ Secrets:
 | OpenClaw saved the skill itself | `saved live (draft ignored)` |
 | Held | `held (self-edit)` |
 
-`/sentrook-why <id>` shows the id from a notice in detail.
+`/sentrook why <id>` shows the id from a notice in detail.
 
 ### Other calls of background runs
 
@@ -547,7 +547,7 @@ The same runs' other calls (a command, a file read) never ask either.
 - Allow → runs. Block → blocked.
 - Review → **held**: it does not run, and the run is told nobody can approve it and not to retry it. One notice
   ([Rate limits](#rate-limits)) names the run and the call as a review card would describe it. It is not kept with
-  the held calls you can approve. Logged as: `held` in `/sentrook-history`.
+  the held calls you can approve. Logged as: `held` in `/sentrook history`.
 - Scan failure → follows the policy for unattended runs, as for a save.
 
 ### Memory Sentrook does not see
@@ -591,13 +591,13 @@ A [run OpenClaw cannot ask in](#runs-openclaw-cannot-ask-in) counts as unattende
 
 - A snooze does not change this.
 - Observe mode → the failure is logged and the call runs.
-- Logged as: decision `blocked_on_error` or `allowed_on_error`; `/sentrook-history` shows them as scan errors.
+- Logged as: decision `blocked_on_error` or `allowed_on_error`; `/sentrook history` shows them as scan errors.
 
 A call blocked on an unattended run:
 
 - The agent is told that Sentrook did not scan the call, that this is a service problem rather than a security
   block, and that the call did not run. The call is not held, so there is nothing to approve.
-- The notice goes where held-call notices go (`/sentrook-notify here`). It names the run as a held-call notice does
+- The notice goes where held-call notices go (`/sentrook notify here`). It names the run as a held-call notice does
   (the cron job, or a heartbeat's agent or a subagent's parent session), the tool and the reason (the service could
   not be reached, did not answer in time, returned an error or rate-limited the scan, or the endpoint or credentials
   are wrong).
@@ -608,13 +608,13 @@ A call blocked on an unattended run:
 
 | Case | Effect |
 | --- | --- |
-| No credentials (you have not signed in, or a setting is missing) | No scan request is sent at all, not even one without a token. Calls are handled as in the table. The prompt and the agent's message say to send `/sentrook-login` in a direct message or run `openclaw sentrook login`. |
+| No credentials (you have not signed in, or a setting is missing) | No scan request is sent at all, not even one without a token. Calls are handled as in the table. The prompt and the agent's message say to send `/sentrook login` in a direct message or run `openclaw sentrook login`. |
 | Consent withdrawn on the FIDU portal | The identity service refuses this machine's credentials and Sentrook cannot scan. Calls are handled as in the table (bad credentials). The prompt and the agent's message say consent was withdrawn. |
 
 When consent is withdrawn, one notice replaces the per-job notices:
 
-- it goes through the channel you chose with `/sentrook-notify here`, in observe mode too;
-- it says scans stopped and that you can send `/sentrook-login` or run `openclaw sentrook login` to connect again,
+- it goes through the channel you chose with `/sentrook notify here`, in observe mode too;
+- it says scans stopped and that you can send `/sentrook login` or run `openclaw sentrook login` to connect again,
   switch to observe mode, or uninstall;
 - it is sent once for these credentials ([Rate limits](#rate-limits));
 - logged as: the scan's `notice` in the traffic log.
@@ -624,9 +624,9 @@ When consent is withdrawn, one notice replaces the per-job notices:
 When a scan ran without some of its checks (one failed or timed out, for example) → it still decides the call, and
 an allowed call is not interrupted for it. Protection was weaker:
 
-- the approval prompt, the block message and `/sentrook-why` add "Ran without some checks, so protection was weaker
+- the approval prompt, the block message and `/sentrook why` add "Ran without some checks, so protection was weaker
   for this call.";
-- `/sentrook-history` marks its risk with `*` and explains the mark under the table.
+- `/sentrook history` marks its risk with `*` and explains the mark under the table.
 
 ## Observe mode
 

@@ -23,7 +23,7 @@
  *   such as a restore, an older or unknown OpenClaw, or a block-level score the scanner
  *   capped at review because it retries a review nobody answered) is held: it does not run, the run is told it was not
  *   saved and not to retry it (`HELD_TEXT`), and the owner is told, with where to make an archive or restore
- *   themselves. These holds are not kept in the holds file: `/sentrook-approve` could do nothing for them (it never
+ *   themselves. These holds are not kept in the holds file: `/sentrook approve` could do nothing for them (it never
  *   makes the save), and they must not push out holds it can approve;
  * - a scan that gives no answer: the scan-error policy for unattended runs, with its failure notice
  *   (`scanErrorPolicy.ts`, `scanFailureNotice.ts`).
@@ -35,11 +35,11 @@
  * come after every turn, and their calls must not push out holds of the owner's own jobs. A scan that gives no answer
  * follows the unattended policy, as for a save.
  *
- * The notices go where held-call notices go (`/sentrook-notify here`). They are built only from fixed text, the run
+ * The notices go where held-call notices go (`/sentrook notify here`). They are built only from fixed text, the run
  * label, the tool name and the call's description as a review card shows it (entity display strings, made inert), so
  * nothing the saving model wrote reaches the owner beyond what a card shows. A notice of each kind goes once per run
  * (per cron job for the collection review) in the scan-failure notices' quiet period. A hold of a block-level score
- * has its own kind, so the first one in a run is announced whatever was announced before; `/sentrook-history` lists
+ * has its own kind, so the first one in a run is announced whatever was announced before; `/sentrook history` lists
  * every save. Observe mode changes nothing and sends nothing.
  */
 
@@ -291,7 +291,7 @@ export function readLiveSkill(agentDir: string, name: string): { live: string } 
 }
 
 /**
- * The reason stored with a patch draft: fixed words, the scan's short id (what `/sentrook-why` takes, so two drafts of
+ * The reason stored with a patch draft: fixed words, the scan's short id (what `/sentrook why` takes, so two drafts of
  * one skill can be told apart) and the UTC minute the live skill was read.
  */
 export function patchDraftReason(now: Date, requestId: string): string {
@@ -437,7 +437,7 @@ export function noticeText(
   const what = `${STORE_WORDS[store]}: ${inert(describe(resp, tool), 160)} (${inert(tool, 80)})`;
   // the id only means something while the traffic log keeps the scan
   const id = requestId === null ? null : inert(requestId, 36).slice(0, 8);
-  const look = id ? `/sentrook-why ${id}; /sentrook-history lists every background save.` : "/sentrook-history lists every background save.";
+  const look = id ? `/sentrook why ${id}; /sentrook history lists every background save.` : "/sentrook history lists every background save.";
   const scope = isJob ? "job" : "run";
   if (patchDraftNotice(outcome, tool, action)) {
     return withCall(patchNotice(outcome as "drafted" | "draft_ignored" | "draft_failed", what, where, id, look, scope, drafts), call).join("\n");
@@ -484,7 +484,7 @@ export function noticeText(
       `Run: ${where}`,
       `Draft ${what}`,
       "To review and apply it: the Skill Workshop drafts in the Control UI, or /learn drafts in a chat with the agent.",
-      ...(id ? [`Why it was not saved directly: /sentrook-why ${id}`] : []),
+      ...(id ? [`Why it was not saved directly: /sentrook why ${id}`] : []),
       `More drafts from this ${scope} are not announced for ${QUIET_HOURS} hours.`,
     ],
     blocked: [
@@ -492,7 +492,7 @@ export function noticeText(
       `Run: ${where}`,
       `Save ${what}`,
       `Blocked because ${BLOCK_CATEGORIES[blockCategory(resp)]}.`,
-      ...(id ? [`For the reasons: /sentrook-why ${id}`] : []),
+      ...(id ? [`For the reasons: /sentrook why ${id}`] : []),
       `More blocked saves in this ${scope} are not announced for ${QUIET_HOURS} hours.`,
     ],
   };
@@ -527,7 +527,7 @@ export function heldCallText(
     `Tool: ${inert(tool, 80)}: ${inert(describe(resp, tool), 160)}`,
     `Held because ${BLOCK_CATEGORIES[blockCategory(resp)]}.`,
     "The run may have ended without saving what it learned; to keep something, ask the agent for it in a chat.",
-    id ? `To look at it: /sentrook-why ${id}; /sentrook-history lists the run's calls.` : "/sentrook-history lists the run's calls.",
+    id ? `To look at it: /sentrook why ${id}; /sentrook history lists the run's calls.` : "/sentrook history lists the run's calls.",
     `More held calls in this ${scope} are not announced for ${QUIET_HOURS} hours.`,
   ];
   return withCall(lines, call).join("\n");
@@ -561,7 +561,7 @@ function patchNotice(
               "Each draft's note names its scan.",
           ]
         : []),
-      ...(id ? [`Why it was not saved directly: /sentrook-why ${id}`] : []),
+      ...(id ? [`Why it was not saved directly: /sentrook why ${id}`] : []),
       last
         ? `Further changes sent to drafts from this ${scope} are not announced for ${QUIET_HOURS} hours; the Skill ` +
           "Workshop drafts list them all."

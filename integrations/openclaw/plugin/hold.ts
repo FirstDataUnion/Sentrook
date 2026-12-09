@@ -5,26 +5,26 @@
  * There the plugin holds the call:
  * - the call does not run, and the agent is told it is held for the owner's approval and must not be retried in
  *   this run (`HELD_TEXT`);
- * - the owner gets one notice as a direct message, on the channel where they ran `/sentrook-notify here`: which
+ * - the owner gets one notice as a direct message, on the channel where they ran `/sentrook notify here`: which
  *   run, the tool and its target as a review names them, the block category, the hold's id and the answers it
  *   offers. It carries nothing a steered agent could use (the Hermes plugin's notice can reach the agent's
  *   transcript, and both send the same text); the owner reads the risk, reasons and suggested grant with
- *   `/sentrook-why <id>`;
+ *   `/sentrook why <id>`;
  * - the owner answers within 7 days (`answer`):
- *   - `/sentrook-allow <id>`: a one-use pass for this job and action, bound to a new run of the job, which the plugin
+ *   - `/sentrook allow <id>`: a one-use pass for this job and action, bound to a new run of the job, which the plugin
  *     starts now (runNow.ts). The held call itself is never run by the plugin: the job runs again, and the same call
  *     goes through once in that run. When the run ends, the owner gets one line saying what happened
  *     (`passes.outcomeText`). Nothing is started, and the pass waits for the job's next run, when the job cannot be
  *     started now (the reply says why: observe mode, the job gone, finished, disabled, running or changed since the
  *     hold), or when the held run had already sent or written something before the held call (`acted`): a new run
- *     would do that again, so only `/sentrook-allow <id> now` starts it then. A hold is answered once, so it starts
+ *     would do that again, so only `/sentrook allow <id> now` starts it then. A hold is answered once, so it starts
  *     at most one run.
- *   - `/sentrook-allow <id> later`: the same pass, for the job's next run; nothing is started.
- *   - `/sentrook-allow <id> always`: a standing pass for this job and action, for 30 days. Offered only when the
+ *   - `/sentrook allow <id> later`: the same pass, for the job's next run; nothing is started.
+ *   - `/sentrook allow <id> always`: a standing pass for this job and action, for 30 days. Offered only when the
  *     scan's `owner_pass` is `always` and the call names its parties.
- *   - `/sentrook-deny <id>`: a standing denial for this job and action, for 30 days. A matching call is refused with a
+ *   - `/sentrook deny <id>`: a standing denial for this job and action, for 30 days. A matching call is refused with a
  *     plain declined result and no notice.
- *   - `/sentrook-approve <id>` is the same as `/sentrook-allow <id>`, kept for one release.
+ *   - `/sentrook approve <id>` is the same as `/sentrook allow <id>`, kept for one release.
  *   A floor raises the score but does not take these answers away: a call held for a floor offers allow (and allow
  *   always) as far as its `owner_pass` allows. Only a scan the scanner enforced offers no allow.
  *   A hold on another unattended run is bound to where the run came from, when OpenClaw names it (`passes.Source`: a
@@ -47,7 +47,7 @@
  *   leads the run's group; a later hold of another action in the same run joins the group (`lead`) and sends nothing
  *   then. When the run ends (`endOfRun`), one line lists the group's holds that no line listed yet, by tool and
  *   description, with their ids (`listed`); holds whose lead was answered or expired first are listed too, with no
- *   `all`. `/sentrook-allow <lead> all` then answers the lead and every hold of its group a line listed, in one started
+ *   `all`. `/sentrook allow <lead> all` then answers the lead and every hold of its group a line listed, in one started
  *   run: each gets a one-use pass of its own that serves only that run (`run_with`), and is still gated by its own
  *   scan. A hold whose call itself sends or writes (`acts`) is never covered by `all`: it is answered on its own id;
  *   and when a covered call, like the lead, came after its run had sent or written something, nothing is started
@@ -56,7 +56,7 @@
  *   its line when the job's next run makes its first hold (`staleGroups`).
  * - After 7 days the hold expires and nothing runs. Expiry is found and recorded when the holds are next changed
  *   (a new hold or an answer).
- * - `/sentrook-dismiss <id>` (or `all`) takes waiting holds off the list as if they had expired now (`dismiss`), on any
+ * - `/sentrook dismiss <id>` (or `all`) takes waiting holds off the list as if they had expired now (`dismiss`), on any
  *   hold, whatever answers it offers: nothing is set and the session history is left as an expiry leaves it, so a call
  *   like it is held again.
  *
@@ -85,7 +85,7 @@ import { formatWhy, recentScans, recordsBackward } from "./history.ts";
 import { HIDE_SETTING } from "./config.ts";
 import { roomPattern } from "./cronDelivery.ts";
 import * as grants from "./grants.ts";
-import { OwnerRefused } from "./owner.ts";
+import { chatCommand, OwnerRefused } from "./owner.ts";
 import * as passes from "./passes.ts";
 import { THREAD_SUFFIX } from "./planir.ts";
 import type { ScanResponse } from "./scanClient.ts";
@@ -1339,7 +1339,7 @@ export function whyText(
   stateDir: string,
   log: string,
   id: string,
-  cmd: grants.Cmd = (sub) => `/sentrook-${sub}`,
+  cmd: grants.Cmd = chatCommand,
   showCall = true,
   trustHint: ((sessionRef: string) => string | null) | null = null,
 ): string {
@@ -1389,12 +1389,12 @@ export function whyText(
 
 // ---- where the notice goes ----------------------------------------------------------------------------
 
-export const NOTIFY_UNSET = "no notify target is set; run /sentrook-notify here from your direct message";
+export const NOTIFY_UNSET = "no notify target is set; run /sentrook notify here from your direct message";
 
 /** Where notices go with no target set, for status, verify and the notify command (see `fallbackTarget`). */
 export const NO_TARGET =
   "no notify target is set, so a held call's notice goes only to its job's own delivery chat or your direct message " +
-  "where Sentrook can find one, and other notices are not sent; run /sentrook-notify here from your direct message";
+  "where Sentrook can find one, and other notices are not sent; run /sentrook notify here from your direct message";
 
 /** The target as status shows it; the recipient id is not shown. */
 export function targetText(t: NotifyTarget): string {
@@ -1491,15 +1491,15 @@ export function fallbackTarget(delivery: unknown, hostConfig: any): Fallback | n
 export function fallbackNote(via: Via): string {
   return via === VIA_JOB
     ? "No notice target is set, so this notice went to the chat this job delivers to. Answer it in a direct message " +
-        "to the agent, and run /sentrook-notify here there to choose where notices go."
-    : "No notice target is set, so this notice went to your direct message. Run /sentrook-notify here in it to keep " +
+        "to the agent, and run /sentrook notify here there to choose where notices go."
+    : "No notice target is set, so this notice went to your direct message. Run /sentrook notify here in it to keep " +
         "notices there.";
 }
 
 /** Status and verify, when calls are held and no target is set. */
 export const UNSET_WARNING =
   "WARNING: {n} held call(s) waiting and no notify target is set, so their notices go only to a job's own delivery " +
-  "chat or your direct message where Sentrook can find one. Run /sentrook-notify here in a direct message to the agent";
+  "chat or your direct message where Sentrook can find one. Run /sentrook notify here in a direct message to the agent";
 
 /** `UNSET_WARNING` when holds are waiting and the owner has set no notify target; "" otherwise. */
 export function unsetWarning(stateDir: string, target: NotifyTarget | null, now: Date): string {
@@ -1508,7 +1508,7 @@ export function unsetWarning(stateDir: string, target: NotifyTarget | null, now:
   return count ? UNSET_WARNING.replace("{n}", String(count)) : "";
 }
 
-/** The fields of a command context `/sentrook-notify here` reads, as OpenClaw passes them. */
+/** The fields of a command context `/sentrook notify here` reads, as OpenClaw passes them. */
 export interface NotifyContext {
   channel?: unknown;
   senderId?: unknown;
@@ -1548,13 +1548,13 @@ const THREAD_CHANNELS = new Set(["telegram", "slack"]);
 export function targetOf(ctx: NotifyContext, by: Entry, now: Date): NotifyTarget | string {
   const channel = str(ctx.channel);
   if (!channel || ["webchat", "control-ui", "cli"].includes(channel.toLowerCase())) {
-    return "Run /sentrook-notify here as a direct message to the agent on a chat channel: it records that chat as where held-call notices go.";
+    return "Run /sentrook notify here as a direct message to the agent on a chat channel: it records that chat as where held-call notices go.";
   }
   const sender = str(ctx.senderId);
   if (!sender) return "OpenClaw did not say who sent this, so there is no one to send notices to; nothing was changed.";
   const kind = chatKindOf(ctx);
   if (kind === "group" || sender.startsWith("channel:")) {
-    return "Run /sentrook-notify here in a direct message to the agent, not in a group or channel: notices go to you alone.";
+    return "Run /sentrook notify here in a direct message to the agent, not in a group or channel: notices go to you alone.";
   }
   const to = channel === "discord" && !sender.startsWith("user:") ? `user:${sender}` : sender;
   const raw = ctx.messageThreadId;
@@ -1574,7 +1574,7 @@ export function targetOf(ctx: NotifyContext, by: Entry, now: Date): NotifyTarget
   };
 }
 
-/** `/sentrook-notify here|off|status`; returns the reply and the change to record (none for status). */
+/** `/sentrook notify here|off|status`; returns the reply and the change to record (none for status). */
 export function runNotify(
   stateDir: string,
   rest: string,
@@ -1596,9 +1596,9 @@ export function runNotify(
     if (!current) return { reply: "No notify target is set.", change: null };
     beforeWrite();
     store.saveNotify(null);
-    return { reply: `Notify target cleared: ${NO_TARGET}. Held calls still wait for /sentrook-allow or /sentrook-deny.`, change: { op: "notify_off", channel: current.channel } };
+    return { reply: `Notify target cleared: ${NO_TARGET}. Held calls still wait for /sentrook allow or /sentrook deny.`, change: { op: "notify_off", channel: current.channel } };
   }
-  if (op !== "here") return { reply: "usage: /sentrook-notify here|off|status", change: null };
+  if (op !== "here") return { reply: "usage: /sentrook notify here|off|status", change: null };
   const target = targetOf(ctx, by, now);
   if (typeof target === "string") return { reply: target, change: null };
   beforeWrite();

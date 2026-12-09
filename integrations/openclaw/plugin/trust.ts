@@ -1,14 +1,14 @@
 /**
  * Who the owner trusts besides themselves: trusted users and trusted chats.
  *
- * A trusted user (`/sentrook-trust-user add <platform>:<user id>`, or `trustedSenders` in the config) is a person the
+ * A trusted user (`/sentrook trust-user add <platform>:<user id>`, or `trustedSenders` in the config) is a person the
  * owner knows. Their messages are sent as `relation: trusted` (basis `plugin_allowlist:sender`, plus `group_chat` in a
- * group), not as someone else's (`other`). A trusted chat (`/sentrook-trust-chat add <platform>:<chat id>`, or
+ * group), not as someone else's (`other`). A trusted chat (`/sentrook trust-chat add <platform>:<chat id>`, or
  * `trustedChats`) is a group or server channel where the owner knows everyone who can post: every member's message
  * there is `trusted` (basis `plugin_allowlist:chat` and `group_chat`). A thread or topic in a trusted chat is covered
  * too: OpenClaw's session key for it starts with its chat's. The owner's own messages stay the owner's.
  *
- * A trusted Discord server (`/sentrook-trust-chat add discord:server:<server id>`, or the same text in `trustedChats`)
+ * A trusted Discord server (`/sentrook trust-chat add discord:server:<server id>`, or the same text in `trustedChats`)
  * covers every channel and thread in it, including ones created later. OpenClaw names the server only on the message
  * that starts a turn (`message_received`, `metadata.guildId`), not in the tool hook, so the plugin keeps which server
  * each Discord room is in (`Store.noteServer`) and a turn matches when its room's server is trusted. The `server:` word
@@ -23,8 +23,8 @@
  * **Reviews in a trusted chat.** OpenClaw decides who may answer an approval card in a chat (the approvers in
  * `channels.<channel>.execApprovals.approvers`, else `commands.ownerAllowFrom`), so by default reviews in a trusted
  * chat are answered as anywhere else. A chat added with `--owner-only` holds its reviews on anyone's turn but the
- * owner's instead: the agent says it is waiting, the owner gets a notice where `/sentrook-notify here` sends them and
- * answers it with `/sentrook-allow <id>`, which lets that exact call through once.
+ * owner's instead: the agent says it is waiting, the owner gets a notice where `/sentrook notify here` sends them and
+ * answers it with `/sentrook allow <id>`, which lets that exact call through once.
  *
  * Both lists are owner-only, changed only where the other owner commands run (never in a group or channel room), and
  * every change is written to the traffic log as a `settings` record that names the platform, never an id. The chat
@@ -412,7 +412,7 @@ export interface TrustResult {
 }
 
 /**
- * `/sentrook-trust-chat ...` or `/sentrook-trust-user ...` (`kind` chat or user): the reply and the change record for
+ * `/sentrook trust-chat ...` or `/sentrook trust-user ...` (`kind` chat or user): the reply and the change record for
  * the traffic log (a `settings` record naming the platform only), or null when nothing changed. `chat` is the chat the
  * command was sent from (none on the command line); `hostConfig` is OpenClaw's config, for the louder warning on a
  * platform open to any group.

@@ -1,5 +1,5 @@
 /**
- * Run now: `/sentrook-allow` on a held call of a cron job starts the job again, so the owner's answer acts at once.
+ * Run now: `/sentrook allow` on a held call of a cron job starts the job again, so the owner's answer acts at once.
  *
  * OpenClaw lets no plugin keep a cron call waiting for a person, so the held call is never run by the plugin itself: the
  * job runs again, and the one-use pass the answer set lets the same call through in that run (passes.ts, `run_bound`).

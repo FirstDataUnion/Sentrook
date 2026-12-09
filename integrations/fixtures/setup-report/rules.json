@@ -72,8 +72,8 @@
     }
   ],
   "gaps": [
-    {"state": {"approval_routes": null, "notice": {"target": "a direct message on telegram", "source": "/sentrook-notify here"}, "unsent_grants": 0, "shadowed_skills": null}, "gaps": []},
-    {"state": {"approval_routes": null, "notice": {"target": "a direct message on telegram", "source": "/sentrook-notify here"}, "held_waiting": 3, "unsent_grants": 0, "shadowed_skills": null}, "gaps": []},
+    {"state": {"approval_routes": null, "notice": {"target": "a direct message on telegram", "source": "/sentrook notify here"}, "unsent_grants": 0, "shadowed_skills": null}, "gaps": []},
+    {"state": {"approval_routes": null, "notice": {"target": "a direct message on telegram", "source": "/sentrook notify here"}, "held_waiting": 3, "unsent_grants": 0, "shadowed_skills": null}, "gaps": []},
     {
       "state": {"approval_routes": null, "held_waiting": 1, "unsent_grants": 0, "shadowed_skills": null},
       "gaps": [
@@ -99,8 +99,8 @@
         "The traffic log is off: Sentrook cannot count the reviews the owner approved or show what it has seen."
       ]
     },
-    {"state": {"approval_routes": [{"app": "slack", "ok": true, "text": "cards show in the chat; nothing to set up."}, {"app": "irc", "ok": null, "text": "Sentrook cannot tell whether cards reach the owner there."}], "notice": {"target": "a direct message on telegram", "source": "/sentrook-notify here"}, "unsent_grants": 0, "shadowed_skills": null}, "gaps": []},
-    {"state": {"approval_routes": [{"app": "slack", "ok": true, "text": "cards show in the chat; nothing to set up."}, {"app": "whatsapp", "ok": false, "text": "..."}, {"app": "signal", "ok": false, "text": "..."}], "notice": {"target": "a direct message on telegram", "source": "/sentrook-notify here"}, "unsent_grants": 0, "shadowed_skills": null}, "gaps": ["Approval cards do not reach the owner in whatsapp, signal: a review there cannot be answered. \"Approval cards in chat apps\" says what the owner runs."]}
+    {"state": {"approval_routes": [{"app": "slack", "ok": true, "text": "cards show in the chat; nothing to set up."}, {"app": "irc", "ok": null, "text": "Sentrook cannot tell whether cards reach the owner there."}], "notice": {"target": "a direct message on telegram", "source": "/sentrook notify here"}, "unsent_grants": 0, "shadowed_skills": null}, "gaps": []},
+    {"state": {"approval_routes": [{"app": "slack", "ok": true, "text": "cards show in the chat; nothing to set up."}, {"app": "whatsapp", "ok": false, "text": "..."}, {"app": "signal", "ok": false, "text": "..."}], "notice": {"target": "a direct message on telegram", "source": "/sentrook notify here"}, "unsent_grants": 0, "shadowed_skills": null}, "gaps": ["Approval cards do not reach the owner in whatsapp, signal: a review there cannot be answered. \"Approval cards in chat apps\" says what the owner runs."]}
   ],
   "unreached_bindings": [
     {

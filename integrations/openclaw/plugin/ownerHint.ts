@@ -1,5 +1,5 @@
 /**
- * The owner identity hint (`owner` in the scan), and the addresses the owner sets for it with `/sentrook-me`.
+ * The owner identity hint (`owner` in the scan), and the addresses the owner sets for it with `/sentrook me`.
  *
  * An owner who says "assign it to me" or "email me the summary" may see the agent fill in their own name or address.
  * The request never spells that value out, so Sentrook would read a person the request never named. The hint tells
@@ -9,7 +9,7 @@
  *   agent's own account), the sender's id on that channel, and the display name and
  *   username OpenClaw reported for that same sender on the message that started the run (`message_received`); a name
  *   under `MIN_NAME_CHARS` is left out, and a name goes only with the id it belongs to;
- * - on every scan, each address the owner set with `/sentrook-me add <address> --confirm` (`me.json` in the state
+ * - on every scan, each address the owner set with `/sentrook me add <address> --confirm` (`me.json` in the state
  *   directory).
  *
  * Each handle goes as `sha256(<salt>:<normalized value>)` with a new random salt per scan, never the value itself: the

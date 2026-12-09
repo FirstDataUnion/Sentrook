@@ -308,9 +308,9 @@ test("after 30 days it asks again", async () => {
 test("listed with the grants, and revoked it asks again", async () => {
   const { r } = await alwaysThen();
   const [entry] = kept();
-  const listing = await r.command("sentrook-grants", "");
+  const listing = await r.command("sentrook", "grants");
   assert.ok(listing.includes(entry.id) && listing.includes("wiki__update_page") && listing.includes("remote:wiki.example-team.test"), listing);
-  assert.equal(await r.command("sentrook-revoke", entry.id), `Revoked ${entry.id}: Always for wiki__update_page on wiki.`);
+  assert.equal(await r.command("sentrook", `revoke ${entry.id}`), `Revoked ${entry.id}: Always for wiki__update_page on wiki.`);
   assert.deepEqual(kept(), []);
   assert.ok(asked(await r.call("c3")));
 });

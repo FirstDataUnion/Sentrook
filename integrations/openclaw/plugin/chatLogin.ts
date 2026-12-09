@@ -1,10 +1,10 @@
 /**
- * `/sentrook-login`: sign in from the owner's own direct message to the agent, for owners who talk to it only from a
+ * `/sentrook login`: sign in from the owner's own direct message to the agent, for owners who talk to it only from a
  * chat app (or the Control UI) and have no terminal on the gateway machine.
  *
  * The same device sign-in as `openclaw sentrook login` (login.ts): the reply gives the link and the code; the wait for
  * approval runs in the gateway in the background, one sign-in at a time, and ends when the code expires or with
- * `/sentrook-login cancel`. Once approved, the credentials go into OpenClaw's state-dir `.env` and into the running
+ * `/sentrook login cancel`. Once approved, the credentials go into OpenClaw's state-dir `.env` and into the running
  * gateway (its environment and the scan token cache), so no restart is needed, and the owner is told in the same direct
  * message, with the FIDU account that approved it when the identity service names one. From the Control UI, which
  * Sentrook cannot send to, `/sentrook status` shows how the last one ended.
@@ -42,7 +42,7 @@ import {
 } from "./login.ts";
 import { trimEndChars } from "./text.ts";
 
-export const CMD = "/sentrook-login";
+export const CMD = "/sentrook login";
 export const USAGE = `usage: ${CMD} [cancel]`;
 export const RETRY: Retry = { again: (sentence) => `${sentence ? "Send" : "send"} ${CMD} again${sentence ? "." : ""}` };
 export const CANCELLED = "Sign-in cancelled. Nothing was changed.";
@@ -219,7 +219,7 @@ function cancel(run: ChatLoginRun): string {
   return CANCELLED;
 }
 
-/** `/sentrook-login [cancel]` for the owner; returns the reply. */
+/** `/sentrook login [cancel]` for the owner; returns the reply. */
 export async function chatLogin(rest: string, run: ChatLoginRun): Promise<string> {
   const op = rest.trim().toLowerCase();
   if (op === "cancel") return cancel(run);

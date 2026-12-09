@@ -332,7 +332,7 @@ export interface Gaps {
   /** The chat app the owner is using, and whether approval cards reach them there (with what they run if not). */
   route?: { app: string; ok: boolean | null; text: string } | null;
   noticeMissing?: boolean;
-  /** How the owner types a subcommand, e.g. `/sentrook-notify`. */
+  /** How the owner types a subcommand, e.g. `/sentrook notify`. */
   cmd: (sub: string) => string;
 }
 

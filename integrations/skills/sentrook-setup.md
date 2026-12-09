@@ -49,7 +49,7 @@ still needs doing and never start "Just installed" on your own: follow it only w
    should start with `ok` and the policy should say `mode=enforce`. Explain any `FAIL` line in one sentence and send the owner to the
    install guide's "Check the setup" table; never ask for the scan credentials or handle them yourself. If Sentrook
    is not signed in, the owner sends `{{cmd login}}` to you in a direct message (never in a group or channel), or runs
-   `{{cli login}}` in a terminal on this machine; never run either yourself (Sentrook blocks it). {{restart_after_install}}
+   `{{cli login}}` in a terminal on this machine; never run either yourself (Sentrook blocks it). {{restart_after_install}}{{owner_check}}
 
    If `{{cli status}}` or the setup report says setup mode is on, a new install's first hour is running: until it
    ends, a call on the owner's own message that Sentrook would ask about goes through and is logged, and blocks still

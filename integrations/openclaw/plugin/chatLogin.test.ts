@@ -1,5 +1,5 @@
 /**
- * `/sentrook-login`: sign in from the owner's own direct message. Must answer: the owner's DM gets the link, the
+ * `/sentrook login`: sign in from the owner's own direct message. Must answer: the owner's DM gets the link, the
  * credentials are saved and used without a restart, and the owner is told in the same DM with the approving account;
  * the Control UI is pointed to status. Must stay silent: anyone but the owner, a group or channel room, a chat Sentrook
  * cannot tell from a room, and `/sentrook login` (open to everyone) start no sign-in and never show a link.
@@ -27,6 +27,7 @@ import {
 import { type CommandContext, OWNER_SUBCOMMANDS, runSentrookCommand } from "./commands.ts";
 import { DEVICE_ID_FILE, deviceId, loadAccount, type LoginDeps, rememberDotenvCredentials } from "./login.ts";
 import { roomRefusal, refusal } from "./owner.ts";
+import { verbCommand } from "./ownerVerb.testutil.ts";
 
 const FIXTURE = JSON.parse(
   readFileSync(fileURLToPath(new URL("../../fixtures/login/cases.json", import.meta.url)), "utf8"),
@@ -71,7 +72,7 @@ function identity(polls: any[], code: Record<string, unknown> = CODE, pollHold?:
   return { fetchImpl, requests };
 }
 
-/** The state folder, OpenClaw's folder (for `.env`) and a chat context for the owner, ready for `/sentrook-login`. */
+/** The state folder, OpenClaw's folder (for `.env`) and a chat context for the owner, ready for `/sentrook login`. */
 function harness(
   polls: any[],
   opts: {
@@ -134,7 +135,7 @@ test("the owner's DM gets the link; once approved the credentials are saved and 
   assert.ok(reply.includes(LINK), reply);
   assert.ok(reply.includes(CODE.user_code), reply);
   assert.ok(reply.includes("Sentrook says here when it is connected."), reply);
-  assert.ok(reply.includes("/sentrook-login cancel"), reply);
+  assert.ok(reply.includes("/sentrook login cancel"), reply);
   await waitForChatLogins();
   const values = { [CLIENT_ID_VAR]: ID, [CLIENT_SECRET_VAR]: SECRET };
   assert.deepEqual(h.saved, [values]);
@@ -179,7 +180,7 @@ test("full status names the recorded account", async () => {
   assert.match(other, /^credentials: yes$/m);
 });
 
-test("two /sentrook-login at once start one sign-in: one device code, the other says it is starting", async () => {
+test("two /sentrook login at once start one sign-in: one device code, the other says it is starting", async () => {
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   const h = harness([approved()], { gate });
@@ -271,7 +272,7 @@ test("status shows a waiting sign-in, and how one from the Control UI ended when
   const gate = new Promise<void>((r) => (release = r));
   const h = harness([], { gate, chat: { channel: "webchat", senderId: "" }, code: { ...CODE, expires_in: 10 } });
   await h.login();
-  assert.match(await h.status(), /^chat sign-in: waiting for approval \(\/sentrook-login cancel stops it\)$/m);
+  assert.match(await h.status(), /^chat sign-in: waiting for approval \(\/sentrook login cancel stops it\)$/m);
   release();
   await waitForChatLogins();
   assert.deepEqual(h.sent, []);
@@ -346,8 +347,8 @@ test("a code that expires is reported in the DM, with nothing saved", async () =
   await h.login();
   await waitForChatLogins();
   assert.deepEqual(h.saved, []);
-  assert.equal(h.sent[0]!.text, "The code expired before it was approved. Send /sentrook-login again.");
-  // the next /sentrook-login starts a new sign-in
+  assert.equal(h.sent[0]!.text, "The code expired before it was approved. Send /sentrook login again.");
+  // the next /sentrook login starts a new sign-in
   await h.login();
   assert.deepEqual(h.requests.filter((r) => r === "code").length, 2);
 });
@@ -377,17 +378,17 @@ test("credentials set where they would win start no sign-in", async () => {
   assert.deepEqual(h.requests, []);
 });
 
-test("without the owner, /sentrook-login is refused and starts nothing", async () => {
+test("without the owner, /sentrook login is refused and starts nothing", async () => {
   const h = harness([approved()]);
   delete (h.ctx as any).owner;
   assert.equal(await h.login(), refusal("login"));
   assert.deepEqual(h.requests, []);
 });
 
-test("/sentrook login, open to everyone, points to the owner command and starts nothing", async () => {
+test("/sentrook login outside the owner check is refused and starts nothing", async () => {
   const h = harness([approved()]);
   const reply = await runSentrookCommand("login", { pluginConfig: h.ctx.pluginConfig, env: h.ctx.env });
-  assert.equal(reply, "/sentrook login is for the owner only: use /sentrook-login [cancel].");
+  assert.equal(reply, refusal("login"));
   assert.deepEqual(h.requests, []);
 });
 
@@ -443,7 +444,7 @@ async function registered() {
       return [];
     }
   };
-  return { def: commands["sentrook-login"], commands, tools, calls, loginRecords, restore };
+  return { def: verbCommand(commands, "login"), commands, tools, calls, loginRecords, restore };
 }
 
 const owner = (extra: Record<string, unknown>) => ({
@@ -526,7 +527,6 @@ test("the model cannot sign in: there is no login tool among the plugin's own to
   try {
     assert.ok(h.tools.length > 0, "the plugin's own tools are registered");
     assert.ok(h.tools.every((name) => !/login|sign.?in|credential/i.test(name)), h.tools.join(", "));
-    assert.equal(h.commands["sentrook-login"].agentPromptGuidance, undefined);
     assert.deepEqual(h.calls, []);
   } finally {
     h.restore();

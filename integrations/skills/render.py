@@ -6,7 +6,7 @@ settings, into that plugin's folder (`HOSTS[host]["dir"]`): the two skills as `s
 plugins' tests render them again and compare, so a template edit without a render fails CI.
 
 A template holds plain text and placeholders, nothing else:
-- `{{cmd VERB}}`: the chat command as the owner types it on the host (`/sentrook grant`, `/sentrook-grant`);
+- `{{cmd VERB}}`: the chat command as the owner types it on the host (`/sentrook grant`, `/sentrook grant`);
 - `{{cli VERB}}`: its command-line form (`hermes sentrook grant`);
 - `{{NAME}}`: the host's value for NAME (`values`), which may itself hold `{{cmd ...}}` and `{{cli ...}}`;
 - `{{commands}}`: the host's commands, one line each, and `{{change_commands}}`: the ones that change what Sentrook
@@ -220,6 +220,8 @@ HOSTS: dict[str, dict] = {
             "report send",
         ),
         "values": {
+            "owner_check": "",
+            "owner_rule": "",
             "host": "Hermes",
             "docs_url": "https://firstdataunion.org/sentrook/docs/hermes/quick-start/",
             "approvers_setting": "`approvals.approvers` in Hermes's `config.yaml`",
@@ -326,6 +328,14 @@ HOSTS: dict[str, dict] = {
     "openclaw": {
         "dir": "integrations/openclaw/plugin",
         "cli": "openclaw sentrook",
+        "summaries": {
+            "status": (
+                "",
+                "plugin version, mode and thresholds, scan host, whether credentials are set, how many grants and "
+                "bindings, snooze, held calls and where notices go. Only the owner can run `/sentrook` at all; in a "
+                "group or channel it shows the version, the mode and whether the scanner is set up",
+            ),
+        },
         "commands": (
             "status",
             "help",
@@ -351,7 +361,7 @@ HOSTS: dict[str, dict] = {
             "feedback",
         ),
         "open": ("status", "help"),
-        "owner_spelling": "/sentrook-{}",
+        "owner_spelling": "/sentrook {}",
         "change": (
             "login",
             "grant",
@@ -377,6 +387,23 @@ HOSTS: dict[str, dict] = {
             "report send",
         ),
         "values": {
+            "owner_check": (
+                "\n\n   **The owner first.** If the `chat owner` line warns that OpenClaw does not know who its owner is "
+                "in a chat app, tell the owner before any other step: until it is set, OpenClaw refuses every Sentrook "
+                'command in that app ("This command requires gateway scope: operator.admin"), so `{{cmd notify}} '
+                "here` and `{{cmd setup}} apply` cannot work there. Give them the two commands the line names, to run "
+                "in a terminal on this machine, and carry on in the Control UI or the terminal meanwhile."
+            ),
+            #: A rule line of its own, after the last shared one.
+            "owner_rule": (
+                '\nIf the owner says Sentrook\'s commands answer "This command requires gateway scope: operator.admin", '
+                "OpenClaw does not know they are its owner in that chat app, so it refuses every Sentrook command "
+                "there; `{{cli status}}` and `{{cli verify}}` say so on a `chat owner` line. Give the owner, to run in "
+                "a terminal on this machine, `openclaw config get commands.ownerAllowFrom`, then `openclaw config set "
+                "commands.ownerAllowFrom '[\"<app>:<their user id>\"]'`, keeping any entries it already has; until "
+                "then they can run Sentrook's commands in the Control UI or as `{{cli_prefix}} <command>` on this "
+                "machine."
+            ),
             "host": "OpenClaw",
             "docs_url": "https://firstdataunion.org/sentrook/docs/openclaw/quick-start/",
             "approvers_setting": "`channels.<app>.execApprovals.approvers` in `openclaw.json`",

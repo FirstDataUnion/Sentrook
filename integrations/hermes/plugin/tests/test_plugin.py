@@ -786,11 +786,15 @@ def test_status_never_echoes_an_unparseable_scan_url(harness):
     assert "pw-91c7e2" not in out
 
 
-def test_unknown_or_empty_input_returns_help(harness):
+def test_empty_input_returns_help_and_an_unknown_word_is_not_recognised(harness):
     help_text = slash(harness, "help")
     assert "/sentrook status" in help_text and "hermes sentrook" in help_text
     assert slash(harness, "") == help_text
-    assert slash(harness, "frobnicate now") == help_text
+    for typed in ("frobnicate now", "-notify here", "statuss", "__class__"):
+        reply = slash(harness, typed)
+        assert (
+            reply == "Command not recognised. Please try /sentrook help for a list of commands."
+        ), typed
 
 
 def test_the_handler_takes_hermes_session_context(harness):
@@ -865,3 +869,28 @@ def test_episode_review_loop_auto_deny_on_the_terminal(loop_h, review_fork, monk
     )
     assert [x["decision"] for x in h.scans[-1]["history"]] == ["blocked"]
     dump_planirs("review-loop-auto-deny", h.scans)
+
+
+def test_the_help_list_is_the_one_both_plugins_share_and_names_every_command():
+    from plugin import commands
+
+    shared = json.loads(
+        (Path(__file__).resolve().parents[3] / "fixtures" / "help" / "help.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    groups = [[title, [list(line) for line in lines]] for title, lines in shared["groups"]]
+    for extra in shared["host_only"]["hermes"]:
+        lines = next(lines for title, lines in groups if title == extra["group"])
+        at = next(i for i, (usage, _) in enumerate(lines) if usage == extra["after"])
+        lines.insert(at + 1, extra["line"])
+    assert [[title, [list(line) for line in lines]] for title, lines in commands.HELP] == groups
+    listed = {usage.split(" ")[0] for _, lines in commands.HELP for usage, _ in lines}
+    assert set(commands.COMMANDS) - {"approve"} <= listed
+    help_text = commands.run_help()
+    assert re.search(
+        r"^ {2}/sentrook setup apply <code> +Accept everything on the list, using its code\.",
+        help_text,
+        re.M,
+    )
+    assert f"Every option: {commands.COMMANDS_PAGE}" in help_text

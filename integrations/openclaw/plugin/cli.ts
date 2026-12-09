@@ -2,7 +2,7 @@
  * `openclaw sentrook login` (sign in in a browser and store the scan credentials), `verify`, `status`, `history [n]`, `why [request_id]`, `grants`, `grant`, `revoke`
  * and `bind`.
  *
- * The owner-only ones print what their `/sentrook-<verb>` chat commands return. On the command line
+ * The owner-only ones print what their `/sentrook_<verb>` chat commands return. On the command line
  * the person typing is at the gateway host's shell, so counts as the owner; each run is audited as a
  * `command` record with basis `local_terminal`.
  */
@@ -53,7 +53,7 @@ export function registerSentrookCli(
     .command("status")
     .description(SUBCOMMANDS.status!.description)
     .action(async () => {
-      console.log(await runSentrookCommand("status", { pluginConfig: pluginConfig(), env: process.env }));
+      console.log(await runSentrookCommand("status", { pluginConfig: pluginConfig(), env: process.env, hostConfig: hostConfig() }));
     });
   for (const [verb, sub] of Object.entries(OWNER_SUBCOMMANDS)) {
     if (sub.chatOnly) continue;

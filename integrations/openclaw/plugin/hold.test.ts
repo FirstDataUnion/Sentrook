@@ -2,7 +2,7 @@
  * Holds: a review on an unattended run waits for the owner, who is told once and may answer it.
  *
  * The agent is told the call is held and must not be retried in this run; the owner gets one notice as a
- * direct message where they ran `/sentrook-notify here`, and answers within 7 days (holdsV2.test.ts covers what
+ * direct message where they ran `/sentrook notify here`, and answers within 7 days (holdsV2.test.ts covers what
  * each answer sets). A hold from before version 2 is still answered as approve answered it: the suggested grant,
  * persistent for 30 days. Blocks stay blocks, and attended runs still get the host's approval prompt. The texts are
  * shared with the Hermes plugin's tests (`integrations/fixtures/hold`).
@@ -24,7 +24,7 @@ import * as consent from "./consent.ts";
 import { SIGN_IN_FIXES } from "./scanErrorPolicy.ts";
 import { formatHistory, recentScans, actionOf, reviewOf } from "./history.ts";
 import * as hold from "./hold.ts";
-import { roomRefusal } from "./owner.ts";
+import { chatCommand, roomRefusal } from "./owner.ts";
 import * as passes from "./passes.ts";
 import * as scanFailure from "./scanFailureNotice.ts";
 import plugin from "./index.ts";
@@ -243,34 +243,34 @@ const grantsFile = () => JSON.parse(readFileSync(path.join(stateDir, "grants.jso
 
 // ---- where the notice goes ------------------------------------------------------------------------------
 
-test("/sentrook-notify here from the owner's direct message records that chat", async () => {
+test("/sentrook notify here from the owner's direct message records that chat", async () => {
   const r = registered();
-  assert.match(await r.command("sentrook-notify", "status"), /^Held-call notices: no notify target is set, so a held call's notice goes only to its job's own delivery chat or your direct message where Sentrook can find one, and other notices are not sent; run \/sentrook-notify here/);
-  assert.equal(await r.command("sentrook-notify", "here"), "Held-call notices now go to you by a direct message on telegram.");
+  assert.match(await r.command("sentrook", "notify status"), /^Held-call notices: no notify target is set, so a held call's notice goes only to its job's own delivery chat or your direct message where Sentrook can find one, and other notices are not sent; run \/sentrook notify here/);
+  assert.equal(await r.command("sentrook", "notify here"), "Held-call notices now go to you by a direct message on telegram.");
   const saved = JSON.parse(readFileSync(path.join(stateDir, "notify.json"), "utf8")).target;
   assert.deepEqual(
     { channel: saved.channel, to: saved.to, accountId: saved.accountId, basis: saved.set_by.basis },
     { channel: "telegram", to: "100200300", accountId: "default", basis: ["sender_is_owner"] },
   );
-  assert.equal(await r.command("sentrook-notify", "status"), "Held-call notices go by a direct message on telegram.");
+  assert.equal(await r.command("sentrook", "notify status"), "Held-call notices go by a direct message on telegram.");
   const [rec] = r.records("notify");
   assert.equal(rec.op, "notify_here");
   assert.ok(!JSON.stringify(rec).includes("100200300"), "the recipient id is not logged");
-  assert.equal(await r.command("sentrook-notify", "off"), `Notify target cleared: ${hold.NO_TARGET}. Held calls still wait for /sentrook-allow or /sentrook-deny.`);
-  assert.match(await r.command("sentrook-notify", "status"), /not sent/);
+  assert.equal(await r.command("sentrook", "notify off"), `Notify target cleared: ${hold.NO_TARGET}. Held calls still wait for /sentrook allow or /sentrook deny.`);
+  assert.match(await r.command("sentrook", "notify status"), /not sent/);
 });
 
-test("/sentrook-notify here from the Control UI has no chat to record", async () => {
+test("/sentrook notify here from the Control UI has no chat to record", async () => {
   const r = registered();
   const ui = { ...DM, senderId: "", channel: "webchat", gatewayClientScopes: ["operator.admin"] };
-  assert.match(await r.command("sentrook-notify", "here", ui), /^Run \/sentrook-notify here as a direct message/);
+  assert.match(await r.command("sentrook", "notify here", ui), /^Run \/sentrook notify here as a direct message/);
 });
 
-test("/sentrook-notify and the answers to a hold are owner commands like the others", async () => {
+test("/sentrook notify and the answers to a hold are owner commands like the others", async () => {
   const r = registered();
-  for (const name of ["sentrook-notify", "sentrook-approve", "sentrook-allow", "sentrook-deny", "sentrook-passes"]) {
-    assert.deepEqual(r.commands[name].requiredScopes, ["operator.admin"]);
-    assert.match(await r.command(name, "here", { ...DM, senderIsOwner: false }), /^Only the owner can run/);
+  assert.deepEqual(r.commands.sentrook.requiredScopes, ["operator.admin"]);
+  for (const verb of ["notify", "approve", "allow", "deny", "passes"]) {
+    assert.match(await r.command("sentrook", `${verb} here`, { ...DM, senderIsOwner: false }), /^Only the owner can run/);
   }
 });
 
@@ -278,7 +278,7 @@ test("/sentrook-notify and the answers to a hold are owner commands like the oth
 
 test("a scheduled send at risk 47 is held, the agent told not to retry, and the owner told once", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   const { out, rec } = await r.send("cron");
   assert.deepEqual(out, { block: true, blockReason: FIXTURES.held_text });
   assert.equal(rec.verdict, "review");
@@ -296,7 +296,7 @@ test("a scheduled send at risk 47 is held, the agent told not to retry, and the 
   assert.equal(r.sent.length, 1);
   const [notice] = r.sent;
   assert.deepEqual({ channel: notice.channel, to: notice.to, accountId: notice.accountId }, { channel: "telegram", to: "100200300", accountId: "default" });
-  const text = hold.noticeText({ ...SEND.response, ...reply }, "message", where, entry.id, ["allow"], (v) => `/sentrook-${v}`, null);
+  const text = hold.noticeText({ ...SEND.response, ...reply }, "message", where, entry.id, ["allow"], chatCommand, null);
   assert.equal(notice.text, text);
   assert.match(formatHistory(recentScans(path.join(stateDir, "traffic.jsonl"), 1), "w"), / held +no answer$/m);
 });
@@ -321,12 +321,12 @@ test("with no notify target the call is still held and the notice logged as unse
   assert.deepEqual(rec.hold.notice, { status: "unsent", target: null, reason: hold.NOTIFY_UNSET });
   assert.equal(r.sent.length, 0);
   assert.ok(r.logs.some((m) => m.includes("held a call but sent no notice")));
-  assert.match(await r.command("sentrook-notify", "status"), /not sent/);
+  assert.match(await r.command("sentrook", "notify status"), /not sent/);
 });
 
 test("without outbound adapters the notice is logged as unsent", async () => {
   const r = registered({}, null);
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   const { rec } = await r.send("cron");
   assert.equal(rec.decision, "held");
   assert.deepEqual(rec.hold.notice, { status: "unsent", target: null, reason: "this OpenClaw has no outbound adapters for plugins" });
@@ -334,7 +334,7 @@ test("without outbound adapters the notice is logged as unsent", async () => {
 
 test("a notice the channel refuses is logged, and the call stays held", async () => {
   const r = registered({}, { loadAdapter: async () => ({ sendText: async () => Promise.reject(new Error("chat not found")) }) });
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   const { rec } = await r.send("cron");
   assert.equal(rec.decision, "held");
   assert.ok(r.logs.some((m) => m.includes("held-call notice not delivered: Error: chat not found")));
@@ -344,15 +344,15 @@ test("a notice the channel refuses is logged, and the call stays held", async ()
 
 test("a hold from before v2 is approved as before: the suggested grant, persistent for 30 days", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   const { rec } = await r.send("cron");
   const id = rec.hold.id;
   asV1({ ...HINT });
   // Only allow (or approve) answers it: a standing pass or a denial needs what a v2 hold keeps.
-  for (const [name, args] of [["sentrook-deny", id], ["sentrook-allow", `${id} always`]] as const) {
-    assert.ok((await r.command(name, args)).startsWith(`Held call ${id} was made by an earlier version`));
+  for (const args of [`deny ${id}`, `allow ${id} always`]) {
+    assert.ok((await r.command("sentrook", args)).startsWith(`Held call ${id} was made by an earlier version`));
   }
-  const answer = await r.command("sentrook-approve", id);
+  const answer = await r.command("sentrook", `approve ${id}`);
   assert.ok(answer.startsWith(`Approved ${id}. Granted gr-`), answer);
   assert.ok(answer.includes("(persistent, expires ") && answer.includes("The held call is not run again"));
   const [g] = grantsFile();
@@ -372,7 +372,7 @@ test("a hold from before v2 is approved as before: the suggested grant, persiste
   assert.deepEqual(sent, [
     { grant_ref: "g_1", kind: "destination", pattern: "discord:#ops-reports", scope: "persistent", granted_at: g.granted_at, expires_at: g.expires_at },
   ]);
-  assert.ok((await r.command("sentrook-approve", id)).startsWith(`No held call ${id}`));
+  assert.ok((await r.command("sentrook", `approve ${id}`)).startsWith(`No held call ${id}`));
 });
 
 test("approve is allow: it sets a one-use pass, never the suggested grant", async () => {
@@ -383,7 +383,7 @@ test("approve is allow: it sets a one-use pass, never the suggested grant", asyn
   const data = JSON.parse(readFileSync(file, "utf8"));
   data.holds[0].hint = { ...HINT };
   writeFileSync(file, JSON.stringify(data));
-  const answer = await r.command("sentrook-approve", id);
+  const answer = await r.command("sentrook", `approve ${id}`);
   assert.ok(answer.startsWith("The next identical call from an unattended run may go through once"), answer);
   assert.throws(() => grantsFile());
   const [res] = r.records("resolution");
@@ -394,9 +394,9 @@ test("approve is allow: it sets a one-use pass, never the suggested grant", asyn
 test("a malformed or unknown id is refused", async () => {
   const r = registered();
   for (const bad of ["", "h-zzzzzz", "gr-1a2b3c", "h-1a2b3c h-1a2b3c"]) {
-    assert.ok((await r.command("sentrook-approve", bad)).startsWith("usage: /sentrook-approve <id>"), bad);
+    assert.ok((await r.command("sentrook", `approve ${bad}`)).startsWith("usage: /sentrook approve <id>"), bad);
   }
-  assert.equal(await r.command("sentrook-approve", "h-abcdef"), "No held call h-abcdef: the id is unknown, already answered or expired.");
+  assert.equal(await r.command("sentrook", "approve h-abcdef"), "No held call h-abcdef: the id is unknown, already answered or expired.");
 });
 
 // ---- expiry --------------------------------------------------------------------------------------------
@@ -410,13 +410,13 @@ test("after 7 days the hold expires, an answer is refused and hold_expired is re
   data.holds[0].expires_at = `${new Date(Date.now() - 1000).toISOString().slice(0, 19)}Z`;
   writeFileSync(file, JSON.stringify(data));
   assert.equal(
-    await r.command("sentrook-allow", id),
+    await r.command("sentrook", `allow ${id}`),
     `Held call ${id} expired: a hold can be answered for 7 days. Nothing was set; the next run is scanned as before.`,
   );
   const [res] = r.records("resolution");
   assert.deepEqual([res.request_id, res.resolution, res.decision, res.hold_id], [rec.request_id, "hold_expired", "held", id]);
   assert.deepEqual(holds(), []);
-  assert.ok((await r.command("sentrook-approve", id)).startsWith(`No held call ${id}`));
+  assert.ok((await r.command("sentrook", `approve ${id}`)).startsWith(`No held call ${id}`));
   assert.equal(r.records("resolution").length, 1);
 });
 
@@ -437,7 +437,7 @@ test("expiry is exactly 7 days and recorded when the holds next change", async (
   hold.sweep(dir, new Date(t0.getTime() + DAYS), (x) => log.push(x));
   assert.deepEqual(log.map((x) => [x.resolution, x.hold_id]), [["hold_expired", id]]);
   const by = { basis: ["sender_is_owner"], channel: "telegram", sender_ref: null };
-  const answer = await hold.answer(dir, "allow", id!, by, new Date(t0.getTime() + DAYS + HOUR), (s) => `/sentrook-${s}`, (x) => log.push(x), () => undefined);
+  const answer = await hold.answer(dir, "allow", id!, by, new Date(t0.getTime() + DAYS + HOUR), chatCommand, (x) => log.push(x), () => undefined);
   assert.ok(answer.reply.startsWith(`No held call ${id}`));
 });
 
@@ -446,7 +446,7 @@ test("status counts waiting holds and says where notices go", async () => {
   const r = registered();
   const status = () => runSentrookCommand("status", { pluginConfig: {}, env: process.env });
   assert.match(await status(), /^held calls: 0 waiting; notices: no notify target is set, so a held call's notice goes only to/m);
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   await r.send("cron");
   assert.match(await status(), /^held calls: 1 waiting; notices by a direct message on telegram$/m);
 });
@@ -457,7 +457,7 @@ for (const c of FIXTURES.outcomes) {
   for (const attended of [true, false]) {
     test(`${c.name}, ${attended ? "attended" : "unattended"}: ${attended ? c.attended : c.unattended}`, async () => {
       const r = registered();
-      await r.command("sentrook-notify", "here");
+      await r.command("sentrook", "notify here");
       reply = { risk: c.risk, enforced: c.enforced, ceiling: c.ceiling ?? null, reasons: (c.reasons ?? []).map((code) => ({ code })) };
       const { out, rec } = await r.send(attended ? "user" : "cron");
       const want = attended ? c.attended : c.unattended;
@@ -623,7 +623,7 @@ test("three processes after a holder crashed never hold the lock at once, round 
 
 test("a hold whose file is locked still holds, and the notice is logged unsent", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   mkdirSync(stateDir, { recursive: true });
   // Another process holds the holds file's lock for as long as this scan waits.
   const other = new DatabaseSync(path.join(stateDir, "holds.json.lockdb"));
@@ -653,12 +653,12 @@ test("approving a v1 hold keeps it when the grant cannot be written", async () =
   const id = rec.hold.id;
   asV1({ ...HINT });
   writeFileSync(path.join(stateDir, "grants.json"), "{not json");
-  const answer = await r.command("sentrook-approve", id);
+  const answer = await r.command("sentrook", `approve ${id}`);
   assert.ok(answer.startsWith("Not approved: The grants file ") && answer.includes(`${id} is still waiting`), answer);
   assert.deepEqual(holds().map((h: any) => h.id), [id]);
   assert.equal(r.records("resolution").length, 0);
   rmSync(path.join(stateDir, "grants.json"));
-  assert.ok((await r.command("sentrook-approve", id)).startsWith(`Approved ${id}. Granted gr-`));
+  assert.ok((await r.command("sentrook", `approve ${id}`)).startsWith(`Approved ${id}. Granted gr-`));
   assert.deepEqual(holds(), []);
 });
 
@@ -675,7 +675,7 @@ function leaked(text: string, ids: string[]): string[] {
 }
 
 test("the leak check ignores digits inside the hold id and session ref, and still finds the risk score", () => {
-  const text = "To approve: /sentrook-approve h-a47b00\nsession s_1f47c9";
+  const text = "To approve: /sentrook approve h-a47b00\nsession s_1f47c9";
   assert.deepEqual(leaked(text, ["h-a47b00", "s_1f47c9"]), []);
   assert.deepEqual(leaked(`${text}\nrisk 47`, ["h-a47b00", "s_1f47c9"]), ["47", "risk"]);
   assert.deepEqual(leaked(`${text}\nscore 47`, ["h-a47b00", "s_1f47c9"]), ["47"]);
@@ -683,7 +683,7 @@ test("the leak check ignores digits inside the hold id and session ref, and stil
 
 test("the notice carries only the minimal fields: no risk, reasons, scores, entities, arguments or secrets", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   reply = {
     risk: 47,
     reasons: [{ code: "send.unbound_channel" }, { code: "exfil.exec_egress" }],
@@ -707,51 +707,51 @@ test("the notice carries only the minimal fields: no risk, reasons, scores, enti
       "Tool: message: Sends a message to discord:#ops-reports\n" +
       "Held because it sends data to a destination outside this machine.\n" +
       "Reply within 7 days:\n" +
-      `- let this exact call through once, within 7 days: /sentrook-allow ${id}\n` +
-      `For the reasons: /sentrook-why ${id}`,
+      `- let this exact call through once, within 7 days: /sentrook allow ${id}\n` +
+      `For the reasons: /sentrook why ${id}`,
   );
   assert.deepEqual(leaked(r.sent[0].text, [id, rec.session_ref]), []);
 });
 
-test("/sentrook-why with a hold id gives the owner the reasons", async () => {
+test("/sentrook why with a hold id gives the owner the reasons", async () => {
   const r = registered();
   const { rec } = await r.send("cron");
   const id = rec.hold.id;
-  const why = await r.command("sentrook-why", id);
+  const why = await r.command("sentrook", `why ${id}`);
   assert.ok(why.startsWith(`scan: ${rec.request_id}`), why);
   assert.ok(why.includes("risk: 47") && why.includes("reasons: trigger.scheduled, send.unbound_channel"), why);
   assert.ok(why.includes("action: held") && why.includes("review: no answer"), why);
   assert.ok(why.includes("hold: waiting, until ") && why.includes("answers: allow"), why);
   assert.ok(!why.includes("suggested grant"), why);
-  await r.command("sentrook-allow", id);
-  assert.ok((await r.command("sentrook-why", id)).endsWith("hold: answered or expired"));
-  assert.equal(await r.command("sentrook-why", "h-abcdef"), "No held call h-abcdef in the recent traffic log.");
-  assert.match(await r.command("sentrook-why", id, { ...DM, senderIsOwner: false }), /^Only the owner can run/);
+  await r.command("sentrook", `allow ${id}`);
+  assert.ok((await r.command("sentrook", `why ${id}`)).endsWith("hold: answered or expired"));
+  assert.equal(await r.command("sentrook", "why h-abcdef"), "No held call h-abcdef in the recent traffic log.");
+  assert.match(await r.command("sentrook", `why ${id}`, { ...DM, senderIsOwner: false }), /^Only the owner can run/);
 });
 
 // ---- the notify target ---------------------------------------------------------------------------------
 
-test("/sentrook-notify here refuses a group or channel, and a message with no sender", async () => {
+test("/sentrook notify here refuses a group or channel, and a message with no sender", async () => {
   const r = registered();
   // A room, by its session key or reply address: refused like every owner command.
   for (const ctx of [
     { ...DM, sessionKey: "agent:main:telegram:group:-1002003004" },
     { ...DM, channel: "discord", sessionKey: "agent:main:main", to: "channel:1498333845953712258" },
   ]) {
-    assert.equal(await r.command("sentrook-notify", "here", ctx), roomRefusal("notify"));
+    assert.equal(await r.command("sentrook", "notify here", ctx), roomRefusal("notify"));
   }
   // A sender that is a channel: notify's own rule, a notice goes to one person.
   assert.match(
-    await r.command("sentrook-notify", "here", { ...DM, channel: "discord", senderId: "channel:1498333845953712258", sessionKey: "agent:main:main" }),
+    await r.command("sentrook", "notify here", { ...DM, channel: "discord", senderId: "channel:1498333845953712258", sessionKey: "agent:main:main" }),
     /not in a group or channel/,
   );
-  assert.match(await r.command("sentrook-notify", "here", { ...DM, senderId: "", from: "telegram:100200300" }), /did not say who sent this/);
+  assert.match(await r.command("sentrook", "notify here", { ...DM, senderId: "", from: "telegram:100200300" }), /did not say who sent this/);
   assert.equal(existsSync(path.join(stateDir, "notify.json")), false);
 });
 
-test("/sentrook-notify here on Discord records the user: form", async () => {
+test("/sentrook notify here on Discord records the user: form", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here", { ...DM, channel: "discord", senderId: "811122233344455566", sessionKey: "agent:main:discord:direct:811122233344455566" });
+  await r.command("sentrook", "notify here", { ...DM, channel: "discord", senderId: "811122233344455566", sessionKey: "agent:main:discord:direct:811122233344455566" });
   const saved = JSON.parse(readFileSync(path.join(stateDir, "notify.json"), "utf8")).target;
   assert.equal(saved.to, "user:811122233344455566");
 });
@@ -806,7 +806,7 @@ test("a thread or topic in the owner's direct chat is that direct chat: notify h
 
 test("a cron marker in the prompt names a job only on a run the host calls a cron run", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   const scan = async (trigger: string, sid: string) => {
     const runId = `r-${sid}`;
     const chat = trigger === "user" ? { channel: "telegram", messageProvider: "telegram" } : {};
@@ -834,7 +834,7 @@ test("a cron marker in the prompt names a job only on a run the host calls a cro
 test("a webhook or event run (trigger event) is unattended: a review is held and labelled", async () => {
   // Must fire: OpenClaw starts webhook, mapped-hook and channel-join runs with trigger "event"; nobody can answer there.
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   const { out, rec } = await r.send("event", "hook-1");
   assert.equal(scans.at(-1).trigger.kind, "hook");
   assert.deepEqual(out, { block: true, blockReason: FIXTURES.held_text });
@@ -846,7 +846,7 @@ test("a webhook or event run (trigger event) is unattended: a review is held and
 test("only the event trigger becomes a hook run: chat, cron, heartbeat and others keep their kinds", async () => {
   // Must stay silent: a chat still asks; cron and heartbeat are still held; manual, memory and no trigger are unchanged.
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   const chat = await r.send("user", "chat-1");
   assert.equal(scans.at(-1).trigger.kind, "message");
   assert.ok(chat.out.requireApproval, "a chat run asks");
@@ -874,13 +874,13 @@ test("a retried approve of a v1 hold after the holds file failed to save sets on
   };
   let first: string;
   try {
-    first = await r.command("sentrook-approve", id);
+    first = await r.command("sentrook", `approve ${id}`);
   } finally {
     Store.prototype.saveHolds = real;
   }
   assert.ok(first.startsWith("Not finished: Granted gr-") && first.includes(`approve ${id} again to finish`), first);
   assert.deepEqual(holds().map((h: any) => h.id), [id]);
-  const second = await r.command("sentrook-approve", id);
+  const second = await r.command("sentrook", `approve ${id}`);
   assert.ok(second.startsWith(`Approved ${id}. Granted gr-`), second);
   const [g] = grantsFile();
   assert.equal(grantsFile().length, 1);
@@ -893,7 +893,7 @@ test("a retried approve of a v1 hold after the holds file failed to save sets on
 
 test("a malformed response still holds, with the traffic record written and the notice unsent", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   reply = { risk: 47, tool_description: { template: 42 } };
   const { out, rec } = await r.send("cron");
   assert.deepEqual(out, { block: true, blockReason: FIXTURES.held_text });
@@ -941,7 +941,7 @@ test("a scan failure on an unattended run blocks the call and tells the owner on
   // Must fire: the first failure in a job is announced; repeats in the same job are blocked quietly; another job is
   // announced; after the quiet period the job is announced again.
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   unreachable = true;
   const first = await cronSend(r, "cron-1");
   assert.equal(first.out.block, true);
@@ -973,7 +973,7 @@ test("a scan failure on an unattended run blocks the call and tells the owner on
 
 test("an unattended run with no cron job is quieted by its session", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   unreachable = true;
   await cronSend(r, "beat-1", null, "heartbeat");
   await cronSend(r, "beat-1", null, "heartbeat");
@@ -990,7 +990,7 @@ test("with no notify target the failure is still blocked, logged unsent, and ann
   const first = await cronSend(r, "cron-1");
   assert.equal(first.out.block, true);
   assert.deepEqual(first.rec.notice, { status: "unsent", target: null, reason: hold.NOTIFY_UNSET });
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   await cronSend(r, "cron-2");
   assert.equal(r.sent.length, 1, "an unsent notice does not start the quiet period");
 });
@@ -999,7 +999,7 @@ test("scan failures send no notice when attended, in observe mode, or when the s
   // Must stay silent: an attended failure asks; observe mode lets the call run; a usable answer is unaffected, and an
   // unattended review keeps its own hold notice.
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   unreachable = true;
   const chat = await r.send("user", "chat-1");
   assert.ok(chat.out.requireApproval);
@@ -1020,7 +1020,7 @@ test("scan failures send no notice when attended, in observe mode, or when the s
 test("observe mode sends no scan-failure notice", async () => {
   process.env.SENTROOK_MODE = "observe";
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   unreachable = true;
   const { out, rec } = await cronSend(r, "cron-1");
   assert.equal(out, undefined);
@@ -1040,7 +1040,7 @@ test("a notice that cannot be delivered does not quiet the job", async () => {
     }),
   };
   const r = registered({}, failing);
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   unreachable = true;
   const first = await cronSend(r, "cron-1");
   assert.equal(first.out.block, true);
@@ -1053,7 +1053,7 @@ test("only a block on an unattended run is announced, whatever the scan-error po
   // Must stay silent: deny in a chat blocks without a notice; allow on an unattended run lets the call run; a usable
   // block is a security block, not a scan failure. Must fire: bad credentials still block under allow, and notify.
   const deny = registered({ onScanError: "deny" });
-  await deny.command("sentrook-notify", "here");
+  await deny.command("sentrook", "notify here");
   unreachable = true;
   const chat = await deny.send("user", "chat-1");
   assert.equal(chat.out.block, true);
@@ -1068,7 +1068,7 @@ test("only a block on an unattended run is announced, whatever the scan-error po
   assert.equal(deny.sent.length, 0);
 
   const allow = registered({ onScanError: "allow" });
-  await allow.command("sentrook-notify", "here");
+  await allow.command("sentrook", "notify here");
   unreachable = true;
   const ran = await cronSend(allow, "cron-allow");
   assert.equal(ran.out, undefined);
@@ -1094,7 +1094,7 @@ function withdraw() {
 
 test("after consent is withdrawn the owner is told once, not again after a restart", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   withdraw();
   const first = await cronSend(r, "cron-1");
   assert.equal(first.out.block, true);
@@ -1112,7 +1112,7 @@ test("after consent is withdrawn the owner is told once, not again after a resta
 
 test("after consent is withdrawn enforce mode still asks when attended and blocks when not", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   withdraw();
   const chat = await r.send("user", "chat-1");
   assert.ok(chat.out.requireApproval);
@@ -1135,7 +1135,7 @@ test("after consent is withdrawn onScanError allow still blocks", async () => {
 test("after consent is withdrawn observe mode does not ask, and the owner is still told once", async () => {
   process.env.SENTROOK_MODE = "observe";
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   withdraw();
   const chat = await r.send("user", "chat-1");
   assert.equal(chat.out, undefined);
@@ -1147,7 +1147,7 @@ test("after consent is withdrawn observe mode does not ask, and the owner is sti
 
 test("signing in again or new credentials announce a later withdrawal", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   withdraw();
   await cronSend(r, "cron-1");
   await cronSend(r, "cron-2");
@@ -1165,14 +1165,14 @@ test("a consent notice with nowhere to go is announced once a target is set", as
   withdraw();
   const first = await cronSend(r, "cron-1");
   assert.deepEqual(first.rec.notice, { status: "unsent", target: null, reason: hold.NOTIFY_UNSET });
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   const next = await cronSend(r, "cron-2");
   assert.deepEqual(next.rec.notice, { status: "queued", target: "telegram" });
 });
 
 test("other refused credentials send no consent notice", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   withdraw();
   tokenAnswer = { status: 401, body: { error: "invalid_client" } };
   const chat = await r.send("user", "chat-1");
@@ -1221,7 +1221,7 @@ test("a degraded block tells the agent protection was weaker; an ok one does not
 test("an allowed degraded call is not interrupted", async () => {
   // Must stay silent: a degraded scan that allows the call shows nothing at the time and sends no notice.
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   reply = { risk: 5, enforced: null, status: "degraded" };
   const { out, rec } = await cronSend(r, "cron-1");
   assert.equal(out, undefined);
@@ -1245,7 +1245,7 @@ test("over the free daily limit the owner is told once a day, and why and status
   const { runSentrookCommand } = await import("./commands.ts");
   const status = () => runSentrookCommand("status", { pluginConfig: {}, env: process.env });
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   assert.match(await status(), /\nAI checks today: none yet\n/);
   reply = { risk: 12, enforced: null, status: "ok", ai_model: aiModel(null, 299) };
   const under = await cronSend(r, "cron-1");
@@ -1263,7 +1263,7 @@ test("over the free daily limit the owner is told once a day, and why and status
   assert.equal(r.sent.length, 1, "told once, not again after a restart");
   assert.match(await status(), /\nAI checks today: 300 of 300, limit reached: rules only until 00:00 UTC\n/);
 
-  const why = await r.command("sentrook-why", over.rec.request_id);
+  const why = await r.command("sentrook", `why ${over.rec.request_id}`);
   assert.ok(why.includes(`\n${DEGRADED_LINE}\nAI model: off, the free daily limit of 300 checks is used up (resets 00:00 UTC)\n`), why);
 });
 
@@ -1272,7 +1272,7 @@ test("the free-limit notice with nowhere to go is announced once a target is set
   reply = { risk: 12, enforced: null, status: "degraded", ai_model: aiModel("limit_reached", 300) };
   const first = await cronSend(r, "cron-1");
   assert.equal(first.rec.notice.status, "unsent");
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   const second = await cronSend(r, "cron-2");
   assert.deepEqual(second.rec.notice, { status: "queued", target: "telegram" });
   assert.equal(r.sent.length, 1);
@@ -1280,7 +1280,7 @@ test("the free-limit notice with nowhere to go is announced once a target is set
 
 test("a scan under the limit or without a count sends no free-limit notice", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   reply = { risk: 12, enforced: null, status: "ok" };
   assert.equal((await cronSend(r, "cron-1")).rec.notice, undefined);
   reply = { risk: 12, enforced: null, status: "degraded", ai_model: { off: "no_key" } };

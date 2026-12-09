@@ -72,7 +72,7 @@ export function letThroughText(
     `Run: ${where}`,
     `Save: ${inert(tool, 80)}: ${inert(shown, 160)}`,
     ...call,
-    ...(id ? [`Details: /sentrook-why ${id}; every call is in /sentrook-history.`] : []),
+    ...(id ? [`Details: /sentrook why ${id}; every call is in /sentrook history.`] : []),
     `More saves let through in this job are not announced for ${QUIET_MS / 3600_000} hours.`,
   ].join("\n");
 }

@@ -253,7 +253,7 @@ def test_after_an_apply_the_report_counts_what_the_apply_reply_lists(scene, case
     scene["run"]("")
     for step in case["steps"]:
         reply = scene["run"](step["args"], minutes=step.get("minutes_later", 0))
-        if reply.startswith("Set from the setup list:"):
+        if reply.startswith(("✅ ", "⚠️ ", "❌ ")):
             applied = reply
     last = setup.last_apply(scene["state"])
     assert last == (
@@ -496,4 +496,28 @@ def test_setup_is_an_owner_command_on_chat_and_command_line(scene, monkeypatch):
     assert (
         reply.splitlines()[1]
         == "1. Channel binding added: `discord:#daily-brief` (until you remove it)."
+    )
+
+
+def test_the_apply_replys_first_line_says_plainly_whether_it_worked():
+    assert setup.apply_headline(3, 0, 0) == (
+        "✅ Done: Sentrook set 3 items from your setup list and will stop asking you about the work they cover."
+    )
+    assert setup.apply_headline(1, 1, 0) == (
+        "✅ Done: Sentrook set 1 item from your setup list (1 was already set) and will stop asking you about the "
+        "work they cover."
+    )
+    assert setup.apply_headline(2, 1, 2) == (
+        "⚠️ Partly done: Sentrook set 2 of 5 items from your setup list (1 was already set); 2 could not be set, "
+        "see below."
+    )
+    assert (
+        setup.apply_headline(0, 1, 0) == "✅ Nothing to change: the item you chose was already set."
+    )
+    assert (
+        setup.apply_headline(0, 3, 0)
+        == "✅ Nothing to change: every item you chose was already set."
+    )
+    assert setup.apply_headline(0, 2, 1) == (
+        "❌ Nothing was set from your setup list (2 were already set): see below for why."
     )

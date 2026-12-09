@@ -13,10 +13,11 @@ import { helpText } from "./commands.ts";
 import { scanModel } from "./dashboard.ts";
 import { actionOf, recentScans, reviewOf } from "./history.ts";
 import plugin from "./index.ts";
-import { refusal } from "./owner.ts";
+import { chatCommand, refusal } from "./owner.ts";
 import * as setupWindow from "./setupWindow.ts";
 import * as snooze from "./snooze.ts";
 import { readTime, Store } from "./store.ts";
+import { verbCommand } from "./ownerVerb.testutil.ts";
 
 /**
  * Snooze: owner-only relief from review prompts, kept in `<state>/sentrook/snooze.json`.
@@ -176,7 +177,7 @@ function ownerCtx(args: string, extra: Record<string, unknown> = {}) {
 }
 
 async function run(r: Registered, args: string, extra: Record<string, unknown> = {}) {
-  return (await r.commands["sentrook-snooze"].handler(ownerCtx(args, extra))).text as string;
+  return (await verbCommand(r.commands, "snooze").handler(ownerCtx(args, extra))).text as string;
 }
 
 async function cli(r: Registered, ...args: string[]): Promise<string> {
@@ -567,7 +568,7 @@ test("a strong block asks every time, Allow once and Deny only, and suggests no 
     assert.equal(ask.severity, "critical");
     assert.deepEqual(ask.allowedDecisions, ["allow-once", "deny"]);
     assert.ok(ask.description.split("\n").includes(STRONG_NOTE));
-    assert.ok(!ask.description.includes("/sentrook-grant") && !ask.description.includes("30 days"), ask.description);
+    assert.ok(!ask.description.includes("/sentrook grant") && !ask.description.includes("30 days"), ask.description);
     assert.deepEqual([rec.verdict, rec.relaxed, rec.relaxed_strong, rec.response.risk], ["review", true, true, 92]);
     // the owner allows this call once; the next identical call asks again
     await ask.onResolution("allow-once");
@@ -713,13 +714,13 @@ test("a run whose trigger was not recorded is never relaxed", async () => {
 
 test("only the owner may snooze", async () => {
   const r = await registered();
-  assert.deepEqual(r.commands["sentrook-snooze"].requiredScopes, ["operator.admin"]);
+  assert.deepEqual(verbCommand(r.commands, "snooze").requiredScopes, ["operator.admin"]);
   assert.equal(await run(r, "--all", { senderIsOwner: false }), refusal("snooze"));
   assert.equal(await run(r, "status", { senderIsOwner: false }), refusal("snooze"));
   assert.ok(!existsSync(file));
   const audit = records("command").at(-1);
   assert.deepEqual([audit.verb, audit.outcome], ["snooze", "refused"]);
-  assert.match((await r.commands.sentrook.handler({ args: "snooze" })).text, /is for the owner only: use \/sentrook-snooze/);
+  assert.equal((await r.commands.sentrook.handler({ args: "snooze", senderIsOwner: false })).text, refusal("snooze"));
 });
 
 test("an owner demoted before the write changes nothing", async () => {
@@ -745,7 +746,7 @@ test("duration: default, limits and refusals", async () => {
   }
   assert.ok((await run(r, "0m")).startsWith('Unknown duration "0m"'));
   assert.ok((await run(r, "--forever")).startsWith("Unknown option --forever."));
-  assert.ok((await run(r, "1h 2h")).startsWith("usage: /sentrook-snooze"));
+  assert.ok((await run(r, "1h 2h")).startsWith("usage: /sentrook snooze"));
   // A later snooze for the same session replaces the earlier one.
   assert.equal(stored().snoozes.length, 1);
 });
@@ -755,7 +756,7 @@ test("a snooze needs a session unless --all", async () => {
   const reply = await run(r, "1h", { sessionId: undefined, sessionKey: undefined });
   assert.equal(
     reply,
-    "There is no current session here, so a snooze cannot be bound to one; use /sentrook-snooze --all to snooze every session.",
+    "There is no current session here, so a snooze cannot be bound to one; use /sentrook snooze --all to snooze every session.",
   );
   assert.equal(await cli(r, "2h"), reply);
   assert.ok(!existsSync(file));
@@ -819,11 +820,11 @@ test("a write drops expired entries", async () => {
   );
 });
 
-test("help lists /sentrook-snooze as an owner command", () => {
+test("help lists /sentrook snooze", () => {
   const line = helpText()
     .split("\n")
-    .find((l) => l.trim().startsWith("/sentrook-snooze"));
-  assert.ok(line?.includes("[duration|off|status] [--all]"));
+    .find((l) => l.trim().startsWith("/sentrook snooze"));
+  assert.ok(line?.includes("For an hour"), line);
 });
 
 // ---- two processes at once ------------------------------------------------------------------------------
@@ -849,7 +850,7 @@ test("two processes setting and clearing snoozes at the same time lose no change
     script,
     `import * as snooze from ${JSON.stringify(pathToFileURL(path.resolve("snooze.ts")).href)};
 const [dir, label, count, startAt] = process.argv.slice(2);
-const cmd = (sub: string) => "/sentrook-" + sub;
+const cmd = (sub) => "/sentrook_" + sub;
 while (Date.now() < Number(startAt)) {}
 for (let i = 0; i < Number(count); i++) {
   const r = snooze.run(dir, "1h", "s_" + label + "_" + i, {}, new Date(), cmd, () => {});
@@ -881,7 +882,7 @@ function heldElsewhere<T>(file: string, fn: () => T): T {
   }
 }
 
-const cmdOf = (sub: string) => `/sentrook-${sub}`;
+const cmdOf = chatCommand;
 
 test("a snooze whose file stays locked is not set", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "sentrook-snooze-locked-"));
@@ -1075,7 +1076,7 @@ test("setup window: ends as soon as setup is complete (an owner command sets the
   await r.scan("ls");
   // nothing else is missing here: signed in, enforce mode, and no chat app without approval cards
   const DM = { ...ownerCtx("here"), channel: "telegram", senderId: "424242", accountId: "default", sessionKey: OWNER_DM.sessionKey };
-  const reply = (await r.commands["sentrook-notify"].handler(DM)).text as string;
+  const reply = (await verbCommand(r.commands, "notify").handler(DM)).text as string;
   assert.match(reply, /^Held-call notices now go to you/);
   assert.equal(setupWindow.until(stored(), new Date()), null);
   assert.equal(marker().end_reason, "complete");
@@ -1091,7 +1092,7 @@ test("setup window: a chat app without approval cards keeps it open", async () =
   const r = await registered({}, { channels: { telegram: { enabled: true } } });
   await r.scan("ls");
   const DM = { ...ownerCtx("here"), channel: "telegram", senderId: "424242", accountId: "default", sessionKey: OWNER_DM.sessionKey };
-  await r.commands["sentrook-notify"].handler(DM);
+  await verbCommand(r.commands, "notify").handler(DM);
   assert.ok(setupWindow.until(stored(), new Date()));
 });
 
@@ -1105,7 +1106,7 @@ test("setup window: the start line goes on the owner's next reply in their direc
   assert.equal(
     await replyTo(r, OWNER_DM),
     `Done.\n\n🪶 Sentrook is connected. Setup mode until ${ends}: actions you ask for that would need your approval ` +
-      "are allowed and logged; blocks still stop. End it now: /sentrook-snooze off.",
+      "are allowed and logged; blocks still stop. End it now: /sentrook snooze off.",
   );
   assert.equal(await replyTo(r, OWNER_DM), "Done.");
   assert.equal(marker().start_shown, true);
@@ -1117,7 +1118,7 @@ test("setup window: in a room the lines say only that Sentrook is connected, and
   await r.scan("ls");
   assert.equal(await replyTo(r, OWNER_ROOM), "Done.\n\n🪶 Sentrook is connected.");
   assert.equal(await replyTo(r, OWNER_ROOM), "Done.");
-  assert.match(await replyTo(r, OWNER_DM), /^Done\.\n\n🪶 Sentrook is connected\. Setup mode until \d\d:\d\d UTC: .+ End it now: \/sentrook-snooze off\.$/);
+  assert.match(await replyTo(r, OWNER_DM), /^Done\.\n\n🪶 Sentrook is connected\. Setup mode until \d\d:\d\d UTC: .+ End it now: \/sentrook snooze off\.$/);
   windowEndsIn(0);
   assert.equal(await replyTo(r, OWNER_ROOM), "Done.\n\n🪶 Sentrook setup mode has ended.");
   assert.equal(await replyTo(r, OWNER_ROOM), "Done.");
@@ -1144,7 +1145,7 @@ test("setup window: lines reach the owner with the run context OpenClaw really g
   await turn(room);
   assert.equal(await reply(room.sessionKey, "-100777"), "Done.\n\n🪶 Sentrook is connected.");
   await turn(dm);
-  assert.match(await reply(dm.sessionKey, "424242"), /^Done\.\n\n🪶 Sentrook is connected\. Setup mode until \d\d:\d\d UTC: .+ End it now: \/sentrook-snooze off\.$/);
+  assert.match(await reply(dm.sessionKey, "424242"), /^Done\.\n\n🪶 Sentrook is connected\. Setup mode until \d\d:\d\d UTC: .+ End it now: \/sentrook snooze off\.$/);
   assert.equal(marker().start_shown, true);
 });
 
@@ -1275,7 +1276,7 @@ test("setup window: at expiry the end line names what is still missing for the c
   const shown = await replyTo(r, OWNER_DM);
   assert.match(
     shown,
-    /^Done\.\n\n🪶 Setup mode ended: actions that need your approval ask you again\. Approval cards do not reach you in telegram yet: .+ No notice target is set: send \/sentrook-notify here in this chat\.$/,
+    /^Done\.\n\n🪶 Setup mode ended: actions that need your approval ask you again\. Approval cards do not reach you in telegram yet: .+ No notice target is set: send \/sentrook notify here in this chat\.$/,
   );
   assert.ok((await r.scan("REVIEW tidy")).out?.requireApproval);
 });

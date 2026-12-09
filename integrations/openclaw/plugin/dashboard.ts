@@ -6,7 +6,7 @@
  * the plugin's own labels for what it did. The PlanIR as sent, the call's arguments, `reasons[].detail` and
  * failure details are never included; a scan's report panel (`reportOf`) holds only the command that shows the check to send.
  * One exception, on by default: each scan carries its call (tool and arguments, as sent to the scanner and so
- * redacted, bounded by `callOf`), as `/sentrook-why` shows it; anyone who can open the tab can read it, and the
+ * redacted, bounded by `callOf`), as `/sentrook why` shows it; anyone who can open the tab can read it, and the
  * owner's `hideToolCalls` leaves it out. The Hermes plugin builds the same model for the same log
  * (fixtures/traffic-log/dashboard).
  *
@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 
 import type { PluginConfig } from "./config.ts";
 import * as grants from "./grants.ts";
+import { chatCommand } from "./owner.ts";
 import * as passes from "./passes.ts";
 import { actionOf, HISTORY_DEFAULT, HISTORY_MAX, parseRef, recentScans, responseOf, reviewOf, text } from "./history.ts";
 import * as report from "./report.ts";
@@ -419,7 +420,7 @@ export async function queryScans(file: string, q: Query, budgetBytes = QUERY_BUD
   };
 }
 
-const CMD: grants.Cmd = (sub) => `/sentrook-${sub}`;
+const CMD: grants.Cmd = chatCommand;
 
 /**
  * What waits for the owner, read on its own so it does not depend on the page's search: approval prompts still
@@ -502,7 +503,7 @@ export async function pendingOf(
 
 /**
  * The report panel for the scan the page asked about (`report=<request id or its start>`), or null when it asked
- * about none: the summary `/sentrook-report` prints, the issue and email links, and the owner's commands for the
+ * about none: the summary `/sentrook report` prints, the issue and email links, and the owner's commands for the
  * full record, which the model never holds.
  */
 export function reportOf(cfg: PluginConfig, ref: string | null | undefined, budget: number): Rec | null {
@@ -556,7 +557,7 @@ export async function buildModel(cfg: PluginConfig, q: Query, now: Date = new Da
 
 /** How the page names this host's commands: the plugin's own (prefix + verb) and the host's approval answers. */
 export const COMMANDS = {
-  prefix: "/sentrook-",
+  prefix: "/sentrook ",
   /** The setting that shows calls again once the owner hid them, as the owner writes it in this host's config. */
   call_setting: "openclaw config set plugins.entries.sentrook.config.hideToolCalls false",
   review_answer: [

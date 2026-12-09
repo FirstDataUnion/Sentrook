@@ -26,7 +26,7 @@ const FIXTURES = path.join(import.meta.dirname, "..", "..", "fixtures", "setup-p
 const RULES = JSON.parse(readFileSync(path.join(FIXTURES, "rules.json"), "utf8"));
 const REFUSAL: string = RULES.refusal;
 const CALLS: Record<string, any> = Object.fromEntries(RULES.calls.map((c: any) => [c.name, c]));
-const host = (text: string) => text.replaceAll("{setup}", "/sentrook-setup");
+const host = (text: string) => text.replaceAll("{setup}", "/sentrook setup");
 const tmp = () => mkdtempSync(path.join(tmpdir(), "sentrook-proposals-"));
 const onDisk = (dir: string): any[] => {
   const f = path.join(dir, "proposals.json");
@@ -188,7 +188,7 @@ test("the tools are registered as factories and declared, and none applies anyth
   assert.deepEqual(manifest.contracts.tools, [report.TOOL, proposals.TOOL]);
   const tool = h.offer({ senderIsOwner: true, sessionKey: "agent:main:main" });
   assert.equal(tool.name, proposals.TOOL);
-  assert.ok(tool.description.includes("/sentrook-setup"));
+  assert.ok(tool.description.includes("/sentrook setup"));
   assert.equal(h.offer({ sessionKey: "agent:main:main" }), null);
   assert.equal(h.offer({ senderIsOwner: false, sessionKey: "agent:main:main" }), null);
 });
@@ -197,7 +197,7 @@ test("the owner's own message in a direct chat proposes three grants and a bindi
   const h = harness();
   const { tool, hook } = await h.ask(OWNER, "user", THREE_AND_A_BINDING);
   assert.equal(hook, undefined);
-  assert.equal(await h.run(tool, THREE_AND_A_BINDING), "Added 4 items to Sentrook's setup list. Ask the owner to send /sentrook-setup to review them.");
+  assert.equal(await h.run(tool, THREE_AND_A_BINDING), "Added 4 items to Sentrook's setup list. Ask the owner to send /sentrook setup to review them.");
   const [p, ...rest] = h.stored();
   assert.equal(rest.length, 0);
   assert.match(p.id, /^p-[0-9a-f]{6}$/);
@@ -611,12 +611,12 @@ test("an expired proposal is gone from the screen", async () => {
 test("the setup skill hands over with a proposal", () => {
   const skill = readFileSync(path.join(import.meta.dirname, "skills", "sentrook-setup", "SKILL.md"), "utf8");
   const hand = skill.slice(skill.indexOf("## Hand over"), skill.indexOf("## Check-in"));
-  assert.ok(hand.includes(`\`${proposals.TOOL}\``) && hand.includes("Then tell the owner to open `/sentrook-setup`"));
+  assert.ok(hand.includes(`\`${proposals.TOOL}\``) && hand.includes("Then tell the owner to open `/sentrook setup`"));
   assert.ok(hand.includes("Offer to explain any item") && hand.includes(REFUSAL));
   // no grant or bind command for the owner to paste, except in the fallback for when the setup tools are missing
   const fallback = hand.indexOf("### If the setup tools are missing");
   const outside = skill.replace(hand.slice(fallback, hand.indexOf("### Notes")), "");
-  assert.ok(fallback > 0 && !outside.includes("/sentrook-grant destination") && !outside.includes("/sentrook-bind add"));
+  assert.ok(fallback > 0 && !outside.includes("/sentrook grant destination") && !outside.includes("/sentrook bind add"));
 });
 
 test("the setup skill looks for the setup tools in OpenClaw's tool catalog before giving up on them", () => {

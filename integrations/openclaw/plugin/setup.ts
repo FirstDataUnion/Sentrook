@@ -1,6 +1,6 @@
 /**
- * The owner's setup list: `/sentrook-setup` lists what would stop Sentrook asking about routine work, and
- * `/sentrook-setup apply <code>` sets it.
+ * The owner's setup list: `/sentrook setup` lists what would stop Sentrook asking about routine work, and
+ * `/sentrook setup apply <code>` sets it.
  *
  * The screen is a numbered list of items, each a grant or a channel binding, from three places:
  * - **Your config.** Each cron job's delivery target (a room, not a person) that is not bound yet, as a channel
@@ -48,6 +48,7 @@ import * as folders from "./folders.ts";
 import * as grants from "./grants.ts";
 import { actionOf, recordsBackward, reviewOf } from "./history.ts";
 import * as hold from "./hold.ts";
+import { chatCommand } from "./owner.ts";
 import { bindingProblem, callPlatform, relevantGrants, serverIdentity } from "./planir.ts";
 import { type GrantsFile, type ProposalsFile, readTime, Store, withFileLock } from "./store.ts";
 import { trimEndChars } from "./text.ts";
@@ -1284,7 +1285,7 @@ export function apply(
   const lock = <T>(file: string, fn: () => T) => withFileLock(path.join(state, file), fn);
   const result = lock("setup.json", () =>
     lock("grants.json", () =>
-      lock("proposals.json", (): { reply: string; changes: Entry[]; trusts: Entry[]; chosen: number[]; closed: string[] } | string => {
+      lock("proposals.json", (): Applied | string => {
         const kept = store.loadSetup();
         if (!codeOk(kept, parsed.code, now)) return refused;
         const shown: unknown[] = Array.isArray(kept.items) ? kept.items : [];
@@ -1347,7 +1348,7 @@ export function apply(
           applied_at: iso(now),
           last_apply: { at: iso(now), set, already, not_set: notSet },
         });
-        return { reply: lines.join("\n"), changes, trusts, chosen, closed: closed ?? [] };
+        return { reply: lines.join("\n"), changes, trusts, chosen, closed: closed ?? [], already, notSet };
       }),
     ),
   );
@@ -1356,7 +1357,38 @@ export function apply(
   for (const change of result.trusts) record({ ...change, by });
   record({ kind: "setup", op: "apply", items: result.chosen, closed: result.closed, by });
   const end = `Remove a grant with ${cmd("revoke")} <id> and a channel with ${cmd("bind")} remove <channel>; ${cmd("grants")} lists what is in force.`;
-  return ["Set from the setup list:", result.reply, end].join("\n");
+  const headline = applyHeadline(result.changes.length + result.trusts.length, result.already, result.notSet);
+  return [headline, result.reply, end].join("\n");
+}
+
+/** What one apply did, for its reply and the audit records. */
+interface Applied {
+  reply: string;
+  changes: Entry[];
+  trusts: Entry[];
+  chosen: number[];
+  closed: string[];
+  already: number;
+  notSet: number;
+}
+
+const items = (n: number) => `${n} item${plural(n)}`;
+
+/**
+ * The first line of the reply to `apply`, saying plainly whether it worked: how many items it set, how many were
+ * already set and how many it could not set (each item's own line follows).
+ */
+export function applyHeadline(set: number, already: number, notSet: number): string {
+  const was = already ? ` (${already} ${already === 1 ? "was" : "were"} already set)` : "";
+  if (set && !notSet) {
+    return `✅ Done: Sentrook set ${items(set)} from your setup list${was} and will stop asking you about the work they cover.`;
+  }
+  if (set) {
+    const of = items(set + already + notSet);
+    return `⚠️ Partly done: Sentrook set ${set} of ${of} from your setup list${was}; ${notSet} could not be set, see below.`;
+  }
+  if (!notSet) return `✅ Nothing to change: ${already === 1 ? "the item you chose was" : "every item you chose was"} already set.`;
+  return `❌ Nothing was set from your setup list${was}: see below for why.`;
 }
 
 function applyOne(
@@ -1427,7 +1459,7 @@ function applyTrust(
 ): [string, Entry | null] {
   const kind = item.kind === "trusted_chat" ? "chat" : "user";
   const rest = `add ${item.pattern}${item.owner_only ? " --owner-only" : ""} --confirm`;
-  const { reply, change } = trust.run(cfg, kind, rest, by, { hostVersion }, {}, now, (sub) => `/sentrook-${sub}`, beforeWrite);
+  const { reply, change } = trust.run(cfg, kind, rest, by, { hostVersion }, {}, now, chatCommand, beforeWrite);
   if (change === null) return [`${n}. Not set: ${reply}`, null];
   return [`${n}. ${reply}`, { ...change, kind: "settings", source: tags }];
 }

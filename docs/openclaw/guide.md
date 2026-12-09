@@ -22,7 +22,7 @@ Almost every Sentrook command has two forms that do the same thing:
 
 | Where | Form | Example |
 | --- | --- | --- |
-| In a chat with the agent | `/sentrook-history` | `/sentrook-why last` |
+| In a chat with the agent | `/sentrook history` | `/sentrook why last` |
 | In a terminal on the machine | `openclaw sentrook history` | `openclaw sentrook why last` |
 
 A chat command goes straight to Sentrook, not to your agent. Your agent can run the commands that only show
@@ -59,7 +59,7 @@ When an action scores 45 or more, Sentrook asks you before it runs. The check ca
 Sends ~/notes/q3-plan.md to paste.example.net.
 Because paste.example.net is new to Sentrook as a place to send data.
 "Always allow" also trusts paste.example.net for 30 days.
-Details: /sentrook-why 3f9c2a1b
+Details: /sentrook why 3f9c2a1b
 ```
 
 In the terminal chat it looks like this:
@@ -83,8 +83,8 @@ Your answers:
 that would cover the action, or a tool on one of your MCP servers. In a chat, a card nobody answers denies the
 action after 5 minutes.
 
-What you set this way never covers a block, a safety rule or an action with a new warning. `/sentrook-grants` lists
-what is set, and `/sentrook-revoke <id>` removes one.
+What you set this way never covers a block, a safety rule or an action with a new warning. `/sentrook grants` lists
+what is set, and `/sentrook revoke <id>` removes one.
 
 ### Check cards in chat apps
 
@@ -108,7 +108,7 @@ commands for your apps. OpenClaw's own guide has the detail:
 ### Blocks
 
 A blocked action did not run, and there is nothing to answer. Your agent is told only a broad
-reason and is asked not to retry. To see why, run `/sentrook-why last`. If you did want that action, see
+reason and is asked not to retry. To see why, run `/sentrook why last`. If you did want that action, see
 [When something seems wrong](#when-something-seems-wrong).
 
 ## Setting up routine work
@@ -130,7 +130,7 @@ Ask your agent "Help me set up Sentrook", best in the terminal chat (`openclaw t
 routine from its own jobs, skills and tools, and proposes a list. Then send:
 
 ```text
-/sentrook-setup
+/sentrook setup
 ```
 
 Sentrook replies with everything that could be set, in its own words: your agent's proposals, the channels your
@@ -140,8 +140,8 @@ scheduled jobs deliver to, your MCP servers, and grants it suggested on checks y
 3. Send data to `api.example.com`, from any chat or job, until you revoke it.
    Sentrook suggested this in 3 reviews you approved, the last one 2 days ago.
 
-To set them all, send: /sentrook-setup apply 4821
-To set some, list their numbers: /sentrook-setup apply 4821 1,3
+To set them all, send: /sentrook setup apply 4821
+To set some, list their numbers: /sentrook setup apply 4821 1,3
 ```
 
 A full list in the terminal chat:
@@ -155,24 +155,24 @@ read can be applied. Run setup again whenever your routine changes.
 
 When a grant would cover the action on a card, the card names it. Answering
 **Allow always**
-sets it for 30 days. `/sentrook-why <id>` shows the command for the same grant if you would rather set it by hand.
+sets it for 30 days. `/sentrook why <id>` shows the command for the same grant if you would rather set it by hand.
 
 ### By hand
 
 ```text
-/sentrook-grant <kind> <pattern> [--persistent] [--expires 4h]
+/sentrook grant <kind> <pattern> [--persistent] [--expires 4h]
 ```
 
 | You want the agent to | Grant |
 | --- | --- |
-| Call your company's APIs and email your team | `/sentrook-grant destination *.example.com --persistent` |
-| Post to one webhook or partner API | `/sentrook-grant destination hooks.partner.example --persistent` |
-| Keep notes in a folder | `/sentrook-grant file ~/notes/* --allows read,write --persistent` |
-| Work on a client's site for the afternoon | `/sentrook-grant destination *.client.example --expires 4h` |
-| Use your team's MCP servers | `/sentrook-grant provider npm:@yourteam/ --persistent` |
-| Run install scripts from a repository you trust | `/sentrook-grant repo github.com/yourteam/tools --persistent` |
-| Use your own API key with its service | `/sentrook-grant credential MY_SERVICE_TOKEN@api.myservice.example` |
-| Follow instructions you keep in your own repository | `/sentrook-grant folder ~/src/my-jobs` |
+| Call your company's APIs and email your team | `/sentrook grant destination *.example.com --persistent` |
+| Post to one webhook or partner API | `/sentrook grant destination hooks.partner.example --persistent` |
+| Keep notes in a folder | `/sentrook grant file ~/notes/* --allows read,write --persistent` |
+| Work on a client's site for the afternoon | `/sentrook grant destination *.client.example --expires 4h` |
+| Use your team's MCP servers | `/sentrook grant provider npm:@yourteam/ --persistent` |
+| Run install scripts from a repository you trust | `/sentrook grant repo github.com/yourteam/tools --persistent` |
+| Use your own API key with its service | `/sentrook grant credential MY_SERVICE_TOKEN@api.myservice.example` |
+| Follow instructions you keep in your own repository | `/sentrook grant folder ~/src/my-jobs` |
 
 What to know:
 
@@ -183,7 +183,7 @@ What to know:
   action that also sends data off the machine.
 - **Sentrook refuses patterns that are too broad,** such as `*.com`, and says so.
 
-`/sentrook-grants` lists every grant in force with its id, and `/sentrook-revoke <id>` removes one. The
+`/sentrook grants` lists every grant in force with its id, and `/sentrook revoke <id>` removes one. The
 [command reference](commands.md) has every kind, flag and pattern rule.
 
 ## Scheduled jobs and the channels they post to
@@ -191,15 +191,15 @@ What to know:
 If a scheduled job posts to the same channel every day and Sentrook asks each time, bind the channel:
 
 ```text
-/sentrook-bind add discord:#daily-brief
-/sentrook-bind list
+/sentrook bind add discord:#daily-brief
+/sentrook bind list
 ```
 
 A send to a bound channel is no longer treated as going somewhere unfamiliar. A binding stays until you remove it
-with `/sentrook-bind remove`. It covers channels only, never a direct message or an email address.
+with `/sentrook bind remove`. It covers channels only, never a direct message or an email address.
 
-Not sure how Sentrook saw the channel? Run `/sentrook-why <id>` on the check and bind the value listed there.
-`/sentrook-setup` also suggests a binding for each channel your scheduled jobs deliver to.
+Not sure how Sentrook saw the channel? Run `/sentrook why <id>` on the check and bind the value listed there.
+`/sentrook setup` also suggests a binding for each channel your scheduled jobs deliver to.
 
 You don't need a binding for the channel a cron job is itself set up to deliver to (its `--channel` and `--to`):
 Sentrook reads that from the job.
@@ -214,7 +214,7 @@ A run nobody is watching (a scheduled job, a heartbeat, a sub-agent or a webhook
 Do this once. In a direct message with the agent, in the chat app where you want to hear from Sentrook, send:
 
 ```text
-/sentrook-notify here
+/sentrook notify here
 ```
 
 Until you do, a held action's notice goes only to the chat its job delivers to, or to your direct message where
@@ -228,36 +228,36 @@ offers only the answers that apply:
 
 | Answer | What it does |
 | --- | --- |
-| `/sentrook-allow <id>` | Lets that action through once. On a scheduled job, Sentrook also runs the job again now. |
-| `/sentrook-allow <id> later` | Lets it through once on the job's next scheduled run instead. |
-| `/sentrook-allow <id> always` | Lets that job take the same action for 30 days. |
-| `/sentrook-deny <id>` | Refuses that job the same action for 30 days, with no more notices. |
-| `/sentrook-dismiss <id>` | Takes it off the list unanswered. `/sentrook-dismiss all` clears the list. |
+| `/sentrook allow <id>` | Lets that action through once. On a scheduled job, Sentrook also runs the job again now. |
+| `/sentrook allow <id> later` | Lets it through once on the job's next scheduled run instead. |
+| `/sentrook allow <id> always` | Lets that job take the same action for 30 days. |
+| `/sentrook deny <id>` | Refuses that job the same action for 30 days, with no more notices. |
+| `/sentrook dismiss <id>` | Takes it off the list unanswered. `/sentrook dismiss all` clears the list. |
 
 An action can also be held in a run OpenClaw shows no card in, such as a webhook run or a command-line run with no
-chat. `/sentrook-allow <id>` then lets that exact action through once. Where the session is still open, on OpenClaw
+chat. `/sentrook allow <id>` then lets that exact action through once. Where the session is still open, on OpenClaw
 2026.11.5 or newer, Sentrook also posts a short note there telling the agent it may try again. If the reply says the
 agent was not told, tell it yourself.
 
 Sentrook never runs the held action itself: it lets the job run again, and the job takes the action. If the first
 run already sent or wrote something, a second run would repeat it. In that case the notice offers
-`/sentrook-allow <id> now`, for when you accept the repeat.
+`/sentrook allow <id> now`, for when you accept the repeat.
 
-An answer applies only to that job, or to whatever started the run, and sets no grant. `/sentrook-why <id>` shows the detail behind a held action and
-the grant that would cover it everywhere. `/sentrook-passes` lists what your answers have set, and
-`/sentrook-passes revoke <id>` removes one.
+An answer applies only to that job, or to whatever started the run, and sets no grant. `/sentrook why <id>` shows the detail behind a held action and
+the grant that would cover it everywhere. `/sentrook passes` lists what your answers have set, and
+`/sentrook passes revoke <id>` removes one.
 
 ## Snoozes
 
 A snooze is for a stretch of your own work where Sentrook's questions get in the way, such as installing tools.
 
 ```text
-/sentrook-snooze 2h
+/sentrook snooze 2h
 ```
 
 For that time, Sentrook does not ask about actions your own messages set off in this session. They run and are
-recorded. The default is 1 hour and the longest is 24. `--all` covers every session, `/sentrook-snooze status` shows
-what is on, and `/sentrook-snooze off` ends it.
+recorded. The default is 1 hour and the longest is 24. `--all` covers every session, `/sentrook snooze status` shows
+what is on, and `/sentrook snooze off` ends it.
 
 What a snooze never does:
 
@@ -278,8 +278,8 @@ OpenClaw fills this in when you approve your first pairing in a direct message.
 If you know the people, tell Sentrook, from a direct message or the terminal:
 
 ```text
-/sentrook-trust-user add discord:<user id> --confirm
-/sentrook-trust-chat add discord:<chat id> --confirm
+/sentrook trust-user add discord:<user id> --confirm
+/sentrook trust-chat add discord:<chat id> --confirm
 ```
 
 - **A trusted user** is a person you know. Their messages count as trusted in any chat.
@@ -294,7 +294,7 @@ Sentrook command stay yours, and risky actions are still stopped. Each command a
 cannot know, such as your email, add it so that an action naming it is not read as naming a stranger:
 
 ```text
-/sentrook-me add you@example.com --confirm
+/sentrook me add you@example.com --confirm
 ```
 
 Sentrook stores the address on your machine and sends only a hash of it, to match against the action.
@@ -317,11 +317,11 @@ that came from something the agent read, weakens one of your rules, or stores a 
 | To see | Use |
 | --- | --- |
 | Whether Sentrook is working, and what is waiting for you | `/sentrook status` |
-| The recent checks | `/sentrook-history` (add a number for more, up to 50) |
-| One check in full | `/sentrook-why <id>`, or `/sentrook-why last` |
+| The recent checks | `/sentrook history` (add a number for more, up to 50) |
+| One check in full | `/sentrook why <id>`, or `/sentrook why last` |
 | Everything, with search | The dashboard |
 
-`/sentrook-why` shows the action itself with secrets masked, the score, the reasons, the hosts and files Sentrook
+`/sentrook why` shows the action itself with secrets masked, the score, the reasons, the hosts and files Sentrook
 found, and the grant that would let actions like it through.
 
 **The dashboard** is the **Sentrook** tab in the Control UI (`openclaw dashboard`). Anything waiting for you comes first. Open a check to
@@ -335,18 +335,18 @@ openclaw config set plugins.entries.sentrook.config.hideToolCalls true
 
 ## When something seems wrong
 
-**Sentrook asks too often.** Run [setup](#setting-up-routine-work) again, or look at `/sentrook-why <id>` for a check
+**Sentrook asks too often.** Run [setup](#setting-up-routine-work) again, or look at `/sentrook why <id>` for a check
 you keep approving: it names the grant that would cover it.
 
 **A check got it wrong.** Whether it stopped something harmless or let something through, tell us:
 
 ```text
-/sentrook-report <id>
+/sentrook report <id>
 ```
 
 This sends nothing yet. It shows the check as it would be sent and gives you a code. Names, email addresses and home
 paths are replaced on your machine, and message bodies the report does not need are dropped. The replacement is best
-effort, so read it before you send. Only `/sentrook-report send <code>` sends it. A person at FIDU
+effort, so read it before you send. Only `/sentrook report send <code>` sends it. A person at FIDU
 reads each report, and we keep it for up to 30 days.
 
 **Sentrook blocked something you need right now.** [Snooze](#snoozes), then ask your agent again in your own direct
@@ -356,7 +356,7 @@ chat. Most blocks become a question with a warning.
 silently. Where you can answer, it asks whether to run the action unchecked. On a run nobody is watching, it blocks
 the action and sends you one notice. `openclaw sentrook verify` shows what is failing.
 
-**You are not signed in, or you withdrew consent.** The same happens until you sign in again: send `/sentrook-login`
+**You are not signed in, or you withdrew consent.** The same happens until you sign in again: send `/sentrook login`
 in a direct message, or run `openclaw sentrook login`.
 
 **It is in the way.** Switch to observe mode. Sentrook scores and records every action and never asks or blocks:
