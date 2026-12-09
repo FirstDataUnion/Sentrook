@@ -74,7 +74,7 @@ is left out of the three places that show it: `/sentrook-why`, background-save n
 
 ## Requirements
 
-- OpenClaw **2026.9.5 or newer** (`openclaw --version`). Tested on 2026.9.5 and 2026.12.5. Older releases refuse to
+- OpenClaw **2026.9.5 or newer** (`openclaw --version`). Tested on 2026.9.5 and 2026.12.6. Older releases refuse to
   install the plugin.
 - A shell on the machine that runs the OpenClaw gateway, as the user that runs it.
 - A FIDU account. It is free, and you can create one while signing in.
