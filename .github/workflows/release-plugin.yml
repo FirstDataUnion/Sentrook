@@ -138,7 +138,8 @@ jobs:
           tgz=$(ls "$RUNNER_TEMP"/release/package/*.tgz)
           npx -y "${CLAWHUB_CLI}" package publish "${tgz}" --dry-run \
             --owner "${CLAWHUB_OWNER}" --tags "${CLAWHUB_TAG}" \
-            --source-repo "${{ github.repository }}" --source-commit "${SHA}" --source-path "${PLUGIN_DIR}"
+            --source-repo "${{ github.repository }}" --source-commit "${SHA}" --source-ref "${GITHUB_REF}" \
+            --source-path "${PLUGIN_DIR}"
 
       - name: Keep the package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -251,12 +252,14 @@ jobs:
           set -uo pipefail
           # Trusted publishing: the CLI mints a publish token from the job's OIDC token (id-token: write).
           # No --owner: the trusted publisher already ties the package to its owner, and ClawHub refuses a
-          # trusted publish that names one.
+          # trusted publish that names one. --source-ref is the dispatched branch (refs/heads/main): ClawHub
+          # checks it against the ref in the OIDC token, and without it the CLI sends the commit sha.
           # --wait: exits non-zero on blocked / failed / expired, and on a release still pending at the deadline.
           rc=0
           npx -y "${CLAWHUB_CLI}" package publish "${TGZ}" \
             --tags "${CLAWHUB_TAG}" \
-            --source-repo "${{ github.repository }}" --source-commit "${SHA}" --source-path "${PLUGIN_DIR}" \
+            --source-repo "${{ github.repository }}" --source-commit "${SHA}" --source-ref "${GITHUB_REF}" \
+            --source-path "${PLUGIN_DIR}" \
             --wait --wait-timeout 1800 --json > "${RUNNER_TEMP}/clawhub.out" 2> "${RUNNER_TEMP}/clawhub.err" || rc=$?
           cat "${RUNNER_TEMP}/clawhub.err" >&2
           # The release's own security scan (clean | suspicious | malicious | pending | not-run).
