@@ -123,6 +123,10 @@ jobs:
       - name: Host compatibility helper tests
         run: make compat-test
 
+      # The simulation harness's own tests; simulated runs need a model key and are run by hand.
+      - name: Simulation harness tests
+        run: make sim-unit-test
+
       - name: Hermes plugin release steps
         run: make hermes-release-test
 

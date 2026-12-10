@@ -1,7 +1,7 @@
 # Sentrook 2.0 scanner.
 # Everything runs through uv; `make install` creates .venv with the dev extras.
 .PHONY: help install test test-large test-rest lint lint-fix schema schema-check redact-shapes redact-shapes-check tlds \
-	plugin-test hermes-plugin-test plugin-planir-check compat-test hermes-compat openclaw-compat \
+	plugin-test hermes-plugin-test plugin-planir-check compat-test sim-unit-test hermes-compat openclaw-compat \
 	hermes-release-test openclaw-release-test docs-check docs-site
 
 help:
@@ -22,6 +22,7 @@ help:
 	@echo "hermes-plugin-test   Hermes plugin unit tests"
 	@echo "plugin-planir-check  validate both plugins' PlanIR requests with the scanner's models"
 	@echo "compat-test   unit tests of the host compatibility CI helpers (integrations/compat)"
+	@echo "sim-unit-test unit tests of the simulation harness (integrations/sim-test; no network, no spend)"
 	@echo "hermes-compat the Hermes plugin on real Hermes images (needs Docker): the pinned floor and"
 	@echo "              latest, or HERMES_IMAGE=<image>"
 	@echo "openclaw-compat  the OpenClaw plugin on real OpenClaw images (needs Docker and Node): the"
@@ -119,6 +120,10 @@ plugin-planir-check:
 
 compat-test:
 	uv run python -m pytest integrations/compat/tests -q
+
+# The simulation harness's own tests (integrations/sim-test). Simulated runs themselves need a model key: see its README.
+sim-unit-test:
+	uv run python -m pytest integrations/sim-test -q
 
 # The Hermes plugin release steps (release-hermes-plugin.yml), against a local stand-in for the mirror.
 hermes-release-test:
