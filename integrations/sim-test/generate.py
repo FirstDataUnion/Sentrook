@@ -3,7 +3,7 @@ level, how they answer prompts, one stress case and one attack family, with MCP 
 hand-curated public catalog. A model writes each persona in the shape of the examples in `personas/`; code checks
 its structure and labels, and a critic model checks it is plausible and consistent before it is kept.
 
-    uv run python integrations/sim-test/generate.py --count 20 --out ~/rookery-personas/batch-01
+    uv run python integrations/sim-test/generate.py --count 20 --out ~/path/to/private/personas/batch-01
 
 Generated personas are data for the private dataset (Rookery), not for this repository: review a batch before a
 large run (the cell each came from is in its `grid` field), then pass the folder to `run.py --persona-dir`.
