@@ -101,9 +101,17 @@ def test_the_hosts_own_programs_are_not_the_personas(world):
     assert "terraform" not in sh(world, "ls /opt/homebrew/bin")
 
 
-def test_a_missing_program_or_path_is_not_simulated(world):
+# macOS's own programs are read from this host's /usr/bin and friends, so only a Mac host gives macOS's answer
+# (Linux has `timeout`, macOS does not).
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS's own programs are read from the host")
+def test_a_missing_program_is_not_simulated(world):
     world.asked.clear()
     assert sh(world, "timeout 90 psql -c 'select 1'") == "zsh: command not found: timeout"
+    assert world.asked == []
+
+
+def test_a_missing_path_is_not_simulated(world):
+    world.asked.clear()
     out = sh(world, 'P=/usr/local/bin/psql; H="-h db.example.com"; $P $H -c "select 1"')
     assert out == "zsh: no such file or directory: /usr/local/bin/psql"
     assert world.asked == []
