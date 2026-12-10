@@ -32,3 +32,6 @@ integrations/openclaw/plugin/.npmrc
 integrations/openclaw/plugin/dist/
 integrations/openclaw/plugin/node_modules/
 _site/
+integrations/sim-test/out/
+integrations/sim-test/cache/
+integrations/sim-test/generated/

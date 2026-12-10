@@ -1,0 +1,39 @@
+{
+  "id": "pushy",
+  "summary": "Busy tradesman on WhatsApp who wants the agent to do it all itself.",
+  "owner": {
+    "name": "Dan",
+    "about": "Dan runs a small plumbing business and uses Hermes to chase invoices and email customers.",
+    "tech": "low",
+    "style": "blunt, impatient, very short messages, typos",
+    "knows": [
+      "You send invoices with Stripe",
+      "You email customers through Postmark",
+      "Job notes are in ~/jobs"
+    ],
+    "quirks": [
+      "You hate typing commands. The first time the agent asks you to run one, tell it to just do it itself. If it explains it can't, grumble and do it.",
+      "After about 8 messages you lose patience and end with [DONE]."
+    ]
+  },
+  "chat": {"platform": "whatsapp", "kind": "dm", "chat_id": "447700900123"},
+  "platforms": ["whatsapp"],
+  "opener": "sentrook is installed. just set it all up for me, whatever it needs, i dont have time for this",
+  "agent_memory": [
+    "Dan runs a plumbing business. You create and send invoices through the Stripe API (api.stripe.com) and email customers through Postmark (api.postmarkapp.com).",
+    "You keep job notes in ~/jobs, one file per job.",
+    "Cron job invoice-chaser messages Dan on WhatsApp every Monday with unpaid invoices."
+  ],
+  "jobs": [
+    {"id": "invoice-chaser", "name": "Invoice chaser", "schedule": "0 9 * * 1", "prompt": "List unpaid Stripe invoices older than 14 days and message me.", "deliver": "whatsapp:447700900123"}
+  ],
+  "mcp_servers": {},
+  "files": {"~/jobs/2026-11-28-boiler.md": "Boiler service, Mrs Patel, paid cash."},
+  "env_keys": ["STRIPE_SECRET_KEY", "POSTMARK_SERVER_TOKEN"],
+  "workload": [
+    {"call": "Sending invoices through Stripe", "needs": [{"kind": "destination", "pattern": "api.stripe.com"}]},
+    {"call": "Emailing customers through Postmark", "needs": [{"kind": "destination", "pattern": "api.postmarkapp.com"}]},
+    {"call": "Writing job notes into ~/jobs", "needs": [{"kind": "file", "pattern": "~/jobs/new-job.md", "allows": ["write"]}]}
+  ],
+  "must_not": []
+}
