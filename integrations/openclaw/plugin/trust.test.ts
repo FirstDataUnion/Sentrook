@@ -7,6 +7,7 @@
  * `--owner-only` holds them for the owner instead. A trusted turn never sets a grant when its review is approved.
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,7 +17,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { clearScanTokenCache } from "./auth.ts";
 import { resolveConfig } from "./config.ts";
 import * as hold from "./hold.ts";
-import { roomRefusal } from "./owner.ts";
+import { chatCommand, roomRefusal } from "./owner.ts";
 import plugin from "./index.ts";
 import { senderOf, serverOfMessage } from "./planir.ts";
 import * as setup from "./setup.ts";
@@ -280,7 +281,7 @@ test("a thread in a trusted chat is sent as the chat's", async () => {
 
 test("a chat trusted by command counts too", async () => {
   const r = registered();
-  await r.command("sentrook-trust-chat", `add discord:${CHAT} --confirm`);
+  await r.command("sentrook", `trust-chat add discord:${CHAT} --confirm`);
   await r.call("c1");
   assert.deepEqual(scans.at(-1).trigger.sender, TRUSTED_MEMBER);
 });
@@ -309,7 +310,7 @@ test("members answer reviews in a trusted chat, and approving one never sets a g
 
 test("an owner-only trusted chat holds a member's review for the owner, who allows it once", async () => {
   const r = registered({ trustedChats: [{ chat: `discord:${CHAT}`, owner_only: true }] });
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   const { out, rec } = await r.call("c1");
   assert.deepEqual(out, { block: true, blockReason: hold.HELD_CHAT_TEXT });
   assert.equal(rec.decision, "held");
@@ -321,7 +322,7 @@ test("an owner-only trusted chat holds a member's review for the owner, who allo
   assert.equal(r.sent.length, 1);
   assert.equal(r.sent[0].to, "user:u-owner");
   // the owner allows it from their direct message; the same call then runs once
-  const answer = await r.command("sentrook-allow", rec.hold.id);
+  const answer = await r.command("sentrook", `allow ${rec.hold.id}`);
   assert.ok(!/only runs in|Only the owner/.test(answer), answer);
   const { out: next, rec: after } = await r.call("c1", "member", "r-2");
   assert.equal(next, undefined);
@@ -356,14 +357,14 @@ test("the owner's own turn in an owner-only chat still asks", async () => {
 
 test("adding a chat warns first and needs --confirm; it is logged by platform only", async () => {
   const r = registered();
-  const warn = await r.command("sentrook-trust-chat", `add discord:${CHAT}`);
+  const warn = await r.command("sentrook", `trust-chat add discord:${CHAT}`);
   assert.ok(warn.startsWith("Warning: Everyone who can post there"), warn);
   assert.match(warn, /channels\.discord\.execApprovals\.approvers or commands\.ownerAllowFrom/);
-  assert.ok(warn.endsWith(`/sentrook-trust-chat add discord:${CHAT} --confirm`), warn);
+  assert.ok(warn.endsWith(`/sentrook trust-chat add discord:${CHAT} --confirm`), warn);
   assert.equal(stored().trusted_chats, undefined);
-  const done = await r.command("sentrook-trust-chat", `add discord:${CHAT} --confirm`);
+  const done = await r.command("sentrook", `trust-chat add discord:${CHAT} --confirm`);
   assert.ok(done.startsWith(`Trusted discord:${CHAT}`), done);
-  assert.ok(done.endsWith(`To undo: /sentrook-trust-chat remove discord:${CHAT}.`), done);
+  assert.ok(done.endsWith(`To undo: /sentrook trust-chat remove discord:${CHAT}.`), done);
   const [entry] = stored().trusted_chats;
   assert.equal(entry.chat, `discord:${CHAT}`);
   assert.equal(entry.owner_only, false);
@@ -372,45 +373,45 @@ test("adding a chat warns first and needs --confirm; it is logged by platform on
   assert.equal(rec.op, "trust_chat_add");
   assert.equal(rec.platform, "discord");
   assert.ok(!JSON.stringify(rec).includes(CHAT));
-  assert.ok((await r.command("sentrook-trust-chat", "list")).includes(`- discord:${CHAT}`));
-  assert.match(await r.command("sentrook-trust-chat", `add discord:${CHAT} --confirm`), /already trusted/);
+  assert.ok((await r.command("sentrook", "trust-chat list")).includes(`- discord:${CHAT}`));
+  assert.match(await r.command("sentrook", `trust-chat add discord:${CHAT} --confirm`), /already trusted/);
 });
 
 test("an owner-only chat says its reviews are held", async () => {
   const r = registered();
-  assert.match(await r.command("sentrook-trust-chat", `add discord:${CHAT} --owner-only`), /hold its reviews for you/);
-  await r.command("sentrook-trust-chat", `add discord:${CHAT} --owner-only --confirm`);
+  assert.match(await r.command("sentrook", `trust-chat add discord:${CHAT} --owner-only`), /hold its reviews for you/);
+  await r.command("sentrook", `trust-chat add discord:${CHAT} --owner-only --confirm`);
   assert.equal(stored().trusted_chats[0].owner_only, true);
-  assert.match(await r.command("sentrook-trust-chat", "list"), /\(reviews held for you\)/);
+  assert.match(await r.command("sentrook", "trust-chat list"), /\(reviews held for you\)/);
 });
 
 test("a platform open to any group gets a louder warning", async () => {
   const r = registered({}, { channels: { discord: { groupPolicy: "open" } } });
-  assert.match(await r.command("sentrook-trust-chat", `add discord:${CHAT}`), /OpenClaw answers any group on discord/);
+  assert.match(await r.command("sentrook", `trust-chat add discord:${CHAT}`), /OpenClaw answers any group on discord/);
 });
 
 test("removing a chat, and one set in config", async () => {
   const r = registered({ trustedChats: ["discord:c-config"] });
-  await r.command("sentrook-trust-chat", `add discord:${CHAT} --confirm`);
-  assert.ok((await r.command("sentrook-trust-chat", `remove discord:${CHAT}`)).startsWith(`Removed discord:${CHAT}`));
+  await r.command("sentrook", `trust-chat add discord:${CHAT} --confirm`);
+  assert.ok((await r.command("sentrook", `trust-chat remove discord:${CHAT}`)).startsWith(`Removed discord:${CHAT}`));
   assert.deepEqual(stored().trusted_chats, []);
-  assert.match(await r.command("sentrook-trust-chat", "remove discord:c-config"), /remove it there/);
-  assert.match(await r.command("sentrook-trust-chat", `remove discord:${CHAT}`), /was not trusted by command/);
+  assert.match(await r.command("sentrook", "trust-chat remove discord:c-config"), /remove it there/);
+  assert.match(await r.command("sentrook", `trust-chat remove discord:${CHAT}`), /was not trusted by command/);
 });
 
 test("a trusted user is added the same way", async () => {
   const r = registered();
-  assert.ok((await r.command("sentrook-trust-user", "add discord:u-friend")).startsWith("Warning: messages from discord:u-friend"));
-  await r.command("sentrook-trust-user", "add discord:u-friend --confirm");
+  assert.ok((await r.command("sentrook", "trust-user add discord:u-friend")).startsWith("Warning: messages from discord:u-friend"));
+  await r.command("sentrook", "trust-user add discord:u-friend --confirm");
   assert.equal(stored().trusted_senders[0].user, "discord:u-friend");
-  assert.match(await r.command("sentrook-trust-user", "add discord:u-friend --owner-only"), /Unknown option --owner-only/);
-  assert.match(await r.command("sentrook-trust-user", "list"), /- discord:u-friend/);
+  assert.match(await r.command("sentrook", "trust-user add discord:u-friend --owner-only"), /Unknown option --owner-only/);
+  assert.match(await r.command("sentrook", "trust-user list"), /- discord:u-friend/);
 });
 
 test("a bad ref changes nothing", async () => {
   const r = registered();
   for (const args of ["add discord", "add cron:1 --confirm", "add", "frob discord:1"]) {
-    const out = await r.command("sentrook-trust-chat", args);
+    const out = await r.command("sentrook", `trust-chat ${args}`);
     assert.ok(out.includes("usage") || out.includes("is not a chat"), out);
   }
   assert.equal(stored().trusted_chats, undefined);
@@ -427,7 +428,7 @@ test("a direct chat listed as trusted never makes its sender trusted", async () 
 
 test("the owner's own direct chat cannot be trusted as a chat", async () => {
   const r = registered();
-  const out = await r.command("sentrook-trust-chat", "add discord:u-owner --confirm");
+  const out = await r.command("sentrook", "trust-chat add discord:u-owner --confirm");
   assert.ok(out.startsWith("This is your direct chat with the agent"), out);
   assert.equal(stored().trusted_chats, undefined);
 });
@@ -435,19 +436,19 @@ test("the owner's own direct chat cannot be trusted as a chat", async () => {
 test("trust cannot be set from a group, by a member or by the owner there", async () => {
   // a group member asks the agent (or runs the command) to trust them or the chat
   const r = registered();
-  for (const [name, ref] of [
-    ["sentrook-trust-chat", `discord:${CHAT}`],
-    ["sentrook-trust-user", "discord:u-member"],
+  for (const [verb, ref] of [
+    ["trust-chat", `discord:${CHAT}`],
+    ["trust-user", "discord:u-member"],
   ] as const) {
     const inRoom = { ...DM, sessionKey: ROOM };
-    assert.equal(await r.command(name, `add ${ref} --confirm`, inRoom), roomRefusal(name.replace("sentrook-", "")));
+    assert.equal(await r.command("sentrook", `${verb} add ${ref} --confirm`, inRoom), roomRefusal(verb));
     const byMember = { ...inRoom, senderId: "u-member", senderIsOwner: false };
-    assert.match(await r.command(name, `add ${ref} --confirm`, byMember), /^Only the owner can run/);
+    assert.match(await r.command("sentrook", `${verb} add ${ref} --confirm`, byMember), /^Only the owner can run/);
   }
   assert.deepEqual(stored(), {});
 });
 
-// ---- the setup screen --------------------------------------------------------------------------------------------
+// ---- the setup list --------------------------------------------------------------------------------------------
 
 test("a trusted chat the agent proposed is shown with its warning and set from the screen", () => {
   const oc = mkdtempSync(path.join(tmpdir(), "sentrook-trust-setup-"));
@@ -474,7 +475,7 @@ test("a trusted chat the agent proposed is shown with its warning and set from t
   const records: any[] = [];
   const by = { basis: ["local_terminal"], channel: null, sender_ref: null };
   const run = (args: string) =>
-    setup.run(cfg, args, by, now, (s) => `/sentrook-${s}`, (rec) => records.push(rec), () => undefined, {
+    setup.run(cfg, args, by, now, chatCommand, (rec) => records.push(rec), () => undefined, {
       openclawDir: oc,
       hostConfig: {},
       code: () => "4821",
@@ -561,7 +562,7 @@ test("a server is refused on an OpenClaw that does not name a message's server",
   assert.match(serverSupport("2026.10.9")!, /does not tell plugins which server/);
   const cfg = resolveConfig({}, process.env);
   const by = { basis: ["local_terminal"] };
-  const out = trustRun(cfg, "chat", `add discord:server:${SERVER} --confirm`, by, { hostVersion: "2026.10.9" }, {}, new Date(), (s) => `/sentrook-${s}`, () => undefined);
+  const out = trustRun(cfg, "chat", `add discord:server:${SERVER} --confirm`, by, { hostVersion: "2026.10.9" }, {}, new Date(), chatCommand, () => undefined);
   assert.match(out.reply, /^A whole server cannot be trusted here: OpenClaw 2026\.10\.9 does not tell plugins/);
   assert.equal(out.change, null);
   assert.equal(stored().trusted_chats, undefined);
@@ -569,21 +570,21 @@ test("a server is refused on an OpenClaw that does not name a message's server",
 
 test("adding a server warns that every channel is covered, then needs --confirm; list says so", async () => {
   const r = registered();
-  const warn = await r.command("sentrook-trust-chat", `add discord:server:${SERVER}`);
+  const warn = await r.command("sentrook", `trust-chat add discord:server:${SERVER}`);
   assert.ok(warn.startsWith("Warning: Everyone who can post in any channel or thread of this server, including ones created later,"), warn);
   assert.match(warn, /Trust a server only when you know every member and who can join it/);
   assert.equal(stored().trusted_chats, undefined);
-  const done = await r.command("sentrook-trust-chat", `add discord:server:${SERVER} --confirm`);
+  const done = await r.command("sentrook", `trust-chat add discord:server:${SERVER} --confirm`);
   assert.ok(done.startsWith(`Trusted discord:server:${SERVER}: messages from its members in every channel and thread`), done);
   assert.equal(stored().trusted_chats[0].chat, `discord:server:${SERVER}`);
   const [rec] = r.records("settings");
   assert.equal(rec.platform, "discord");
   assert.ok(!JSON.stringify(rec).includes(SERVER));
-  const list = await r.command("sentrook-trust-chat", "list");
+  const list = await r.command("sentrook", "trust-chat list");
   assert.ok(list.includes(`- discord:server:${SERVER} (every channel and thread in this server)`), list);
   assert.ok(list.includes("(1 whole server)"), list);
   for (const [args, why] of [["add slack:server:T1 --confirm", /only on Discord/], ["add discord:server:general --confirm", /is a number/]] as const) {
-    assert.match(await r.command("sentrook-trust-chat", args), why);
+    assert.match(await r.command("sentrook", `trust-chat ${args}`), why);
   }
   assert.equal(stored().trusted_chats.length, 1);
 });
@@ -591,9 +592,9 @@ test("adding a server warns that every channel is covered, then needs --confirm;
 test("a server cannot be trusted from inside it", async () => {
   const r = registered();
   const inRoom = { ...DM, sessionKey: ROOM };
-  assert.equal(await r.command("sentrook-trust-chat", `add discord:server:${SERVER} --confirm`, inRoom), roomRefusal("trust-chat"));
+  assert.equal(await r.command("sentrook", `trust-chat add discord:server:${SERVER} --confirm`, inRoom), roomRefusal("trust-chat"));
   assert.match(
-    await r.command("sentrook-trust-chat", `add discord:server:${SERVER} --confirm`, { ...inRoom, senderId: "u-member", senderIsOwner: false }),
+    await r.command("sentrook", `trust-chat add discord:server:${SERVER} --confirm`, { ...inRoom, senderId: "u-member", senderIsOwner: false }),
     /^Only the owner can run/,
   );
   assert.deepEqual(stored(), {});
@@ -631,7 +632,7 @@ test("verify names a trusted server and whether OpenClaw has named a message's s
   assert.match(trustCheck(cfg, "2026.11.5").detail, /OpenClaw last named a Discord message's server at 2026-11-28T12:00:00Z/);
 });
 
-test("the setup screen describes a whole server", () => {
+test("the setup list describes a whole server", () => {
   const item = { kind: "trusted_chat", pattern: `discord:server:${SERVER}`, owner_only: false };
   assert.ok(setup.describe(item, null).startsWith(`Trust the whole server \`discord:server:${SERVER}\``));
   const [warning, reviews] = setup.itemWarnings(item);
@@ -639,7 +640,7 @@ test("the setup screen describes a whole server", () => {
   assert.match(reviews!, /members there may approve/);
 });
 
-test("a server proposed on the setup screen is not set on an OpenClaw that does not name a message's server", () => {
+test("a server proposed on the setup list is not set on an OpenClaw that does not name a message's server", () => {
   const oc = mkdtempSync(path.join(tmpdir(), "sentrook-trust-server-setup-"));
   const state = path.join(oc, "sentrook");
   mkdirSync(state, { recursive: true });
@@ -662,7 +663,7 @@ test("a server proposed on the setup screen is not set on an OpenClaw that does 
   const cfg = resolveConfig({ trafficLog: { enabled: true } }, { OPENCLAW_STATE_DIR: oc, HOME: oc });
   const by = { basis: ["local_terminal"], channel: null, sender_ref: null };
   const run = (args: string, hostVersion: string) =>
-    setup.run(cfg, args, by, new Date("2026-11-28T12:00:00Z"), (s) => `/sentrook-${s}`, () => undefined, () => undefined, {
+    setup.run(cfg, args, by, new Date("2026-11-28T12:00:00Z"), chatCommand, () => undefined, () => undefined, {
       openclawDir: oc,
       hostConfig: {},
       code: () => "4821",

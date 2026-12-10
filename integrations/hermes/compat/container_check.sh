@@ -12,7 +12,8 @@
 # call and allow the next; and the digest of this Hermes's background-review memory gate, which must be on the
 # plugin's list of verified builds (`gate_build.py`); and every session platform value this Hermes uses must be classified
 # by the plugin as attended or not (`platforms.py`); and `hermes send` must take one chat as its target, where
-# `/sentrook notify here` sends notices. Every step runs even after a failure; the exit code is 1 when any failed.
+# `/sentrook notify here` sends notices; and the attendance rows (`attendance.json`): each way of starting a session
+# is read as attended (a review asked) or not (held), checked by run.sh. Every step runs even after a failure; the exit code is 1 when any failed.
 #
 # Synthetic credentials only. COMPAT_CLIENT_SECRET overrides the secret given to Hermes (the mock
 # accepts only compat-secret), which is how the self-test makes the token mint fail.
@@ -203,5 +204,14 @@ if run "send target" hermes send --help && grep -q "platform:chat_id:thread_id" 
 else
   record "send target" FAIL "hermes send --help does not list platform:chat_id:thread_id targets"
 fi
+
+# 10. The attendance matrix (attendance.json): each way of starting a session the plugin must read as attended (a
+# review is asked, here answered in the terminal by attended_turn.py) or not (a review is held). attendance.sh drives
+# each row; integrations/compat/attendance.py checks the plugin's traffic log and holds after the container exits.
+# Setup mode (which allows owner reviews on a new install, from its first scan) is ended first.
+run "setup off" hermes sentrook snooze off || record "setup off" FAIL "hermes sentrook snooze off failed (see setup off.log)"
+# shellcheck source=attendance.sh
+. /compat/attendance.sh
+drive_rows /compat/attendance.json
 
 exit "$failed"

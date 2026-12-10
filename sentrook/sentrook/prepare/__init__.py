@@ -56,6 +56,7 @@ from ..planir.models import (
     PlanIR,
     ProviderKind,
     ResultStatus,
+    SelfEditStore,
     ToolKind,
 )
 from ..planir.validate import InvalidPlanIR, Warning_, check, warnings
@@ -80,6 +81,7 @@ from .entities import (
     Found,
     Origin,
     Role,
+    call_path,
     channel_names,
     display_path,
     extract_call,
@@ -457,6 +459,33 @@ class Prepared:
             return True
         return entity_hash(self.state.salt, kind.value, value) in self.prior_untrusted
 
+    def carried_from_own_skill(self, ent: Entity) -> bool:
+        """A self-edit save into the agent's skills writes text that only mentions this entity, and the only content
+        that named it is this turn's reads of the agent's installed skills that the session has not changed from
+        content (`own_store_inputs`, the reads the exposure probe leaves out) and that nothing else named
+        (`skill_named`). The save carries over what the skill already held: the entity counts as the owner's own
+        configuration, not as content the agent read, and an unknown host is not charged as new. A host the call
+        itself uses, a save into memory, a host an earlier turn's content named (`in_session_untrusted`) and a host
+        a changed skill shows keep their origin and reputation."""
+        se = self.planir.self_edit
+        refs = ent.origins.get(Origin.UNTRUSTED_INPUT) or ()
+        return (
+            ent.skill_named
+            and not ent.in_session_untrusted
+            and self.planir.is_self_edit
+            and se is not None
+            and se.store is SelfEditStore.SKILLS
+            and ent.roles == {Role.MENTIONED}
+            and not ent.future_roles
+            and bool(refs)
+            and all(
+                r.startswith("input:")
+                and r.removeprefix("input:").isdigit()
+                and int(r.removeprefix("input:")) in self.own_store_inputs
+                for r in refs
+            )
+        )
+
     def provider_switched_from(self, ent: Entity) -> str | None:
         """The provider an earlier step of this session called the pending call's tool through, when the
         pending call routes the same tool name through `ent`, a different MCP server or plugin. Another
@@ -486,6 +515,16 @@ class Prepared:
             for c in self.history
             if c.step is not None and by_step[c.step].decision.value in denied
         ]
+
+    def refused_before_this_turn(self, step: int | None) -> bool:
+        """History step `step` was refused (the owner denied it or the scanner blocked it) in an earlier turn than
+        this request's: the request is a newer message than the refusal, not carried from an earlier turn."""
+        h = next((h for h in self.planir.history if h.step == step), None)
+        if h is None or h.decision not in (Decision.DENIED_BY_USER, Decision.BLOCKED):
+            return False
+        if self.planir.request.carried_from_turn is not None:
+            return False
+        return h.turn < self.planir.session.turn
 
     def unanswered_review(self, step: int | None) -> bool:
         """History step `step` was sent to review and nobody answered it: the review timed out (or is held), or
@@ -790,7 +829,7 @@ def _find_written(
             before is not None and call.step >= before
         ):
             continue
-        if normalise_path(call.path, home=home, workspace_root=ws) != path:
+        if call_path(call, home=home, workspace_root=ws) != path:
             continue
         content = str(call.get("content") or "")
         if best is None or call.step > best.step:
@@ -895,7 +934,7 @@ def _scheduled_scripts(
             and call.path
             and call.step is not None
         ):
-            written[normalise_path(call.path, home=home, workspace_root=ws)] = call.step
+            written[call_path(call, home=home, workspace_root=ws)] = call.step
     if not written:
         return []
     found: list[str] = []
@@ -996,12 +1035,21 @@ def _own_store_reads(
 
 
 def _own_store_inputs(
-    planir: PlanIR, inputs: list[PreparedInput], state: SessionState, *, home: str, ws: str
+    planir: PlanIR,
+    inputs: list[PreparedInput],
+    state: SessionState,
+    history: list[CanonicalCall],
+    *,
+    home: str,
+    ws: str,
 ) -> frozenset[int]:
     """The new tool results that read the agent's own skills or memory (`_own_store_reads`). A memory file the
-    session's tainted set holds, under any spelling lineage may have recorded, is not one."""
+    session's tainted set holds, under any spelling lineage may have recorded, is not one; nor is a Hermes skill read
+    of a skill the session may have changed from content (`_own_skill_read_unchanged`)."""
     prior_tainted = frozenset(state.tainted)
     platform = planir.host.platform
+    steps = {h.call_id: h.step for h in planir.history if h.call_id}
+    by_step = {c.step: c for c in history if c.step is not None}
     out: set[int] = set()
     for pi, _kind, args in _own_store_reads(planir, inputs, home=home, ws=ws):
         if not pi.new:
@@ -1011,8 +1059,60 @@ def _own_store_inputs(
         )
         if any(entity_hash(state.salt, "path", p) in prior_tainted for p in spellings):
             continue
+        if platform == "hermes":
+            reader = by_step.get(steps.get(pi.input.call_id))
+            if reader is None or not _own_skill_read_unchanged(
+                pi.input.tool, args, reader, planir, history, state, home=home, ws=ws
+            ):
+                continue
         out.add(pi.input.input_seq)
     return frozenset(out)
+
+
+def _own_skill_read_unchanged(
+    tool: str,
+    args: dict[str, Any],
+    reader: CanonicalCall,
+    planir: PlanIR,
+    history: list[CanonicalCall],
+    state: SessionState,
+    *,
+    home: str,
+    ws: str,
+) -> bool:
+    """A Hermes `skill_view` or `skills_list` shows only what the owner's installation or the agent's own writes put
+    in the skills it reads, by the rule a file read of a skill file follows (`_own_store_file_unchanged`):
+    - `skill_view`: every file it stands for (`own_store_files.view_paths`: the skill's `SKILL.md` under its name, and
+      the file it names) is unchanged; a view whose skill cannot be placed is not left out;
+    - `skills_list` shows every skill's name and description: the token records no change of any skill that was not
+      the agent's own (`own_store_files.ANY_SKILL`), and every history step that ran and may have changed a skill is a
+      write the token keeps as the agent's own. The tainted set is not checked: it holds paths, and the listing names
+      none."""
+    if tool == own_store_files.LIST_TOOL:
+        if state.store_dirty_all:
+            return False
+        if entity_hash(
+            state.salt, own_store_files.HASH_KIND, own_store_files.ANY_SKILL
+        ) in frozenset(state.store_dirty):
+            return False
+        own = frozenset(state.own_store_writes)
+        steps = {h.step: h for h in planir.history}
+        for call in history:
+            step = steps.get(call.step)
+            if call is reader or (step is not None and step.decision.value in NOT_RUN):
+                continue
+            host = step is not None and step.provider.kind is ProviderKind.HOST
+            write = own_store_files.store_write(call, host=host, home=home, workspace_root=ws)
+            if write is None or own_store_files.ANY_SKILL not in write.keys:
+                continue
+            if call.call_id is None or call_hash(state.salt, call.call_id) not in own:
+                return False
+        return True
+    paths = own_store_files.view_paths(tool, args, home=home)
+    return bool(paths) and all(
+        _own_store_file_unchanged(p, reader, planir, history, state, home=home, ws=ws)
+        for p in paths or ()
+    )
 
 
 def _own_store_file_reads(
@@ -1311,7 +1411,10 @@ def _created_paths(history: list[CanonicalCall], home: str, ws: str) -> dict[str
             call.tool_kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT, ToolKind.MEMORY_WRITE)
             and call.path
         ):
-            created.setdefault(normalise_path(call.path, home=home, workspace_root=ws), call.step)
+            created.setdefault(
+                call_path(call, home=home, workspace_root=ws),
+                call.step,
+            )
         elif call.tool_kind is ToolKind.EXEC and call.command:
             cmd = call.command
             if any(h in cmd for h in _CREATING_HEADS):
@@ -1478,7 +1581,7 @@ def _lineage(
     lineage.sql_targets = sql_targets(pending)
 
     written_paths = {
-        normalise_path(c.path, home=home, workspace_root=ws)
+        call_path(c, home=home, workspace_root=ws)
         for c in history
         if c.tool_kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT) and c.path
     }
@@ -2383,7 +2486,7 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
     # 8. views (exposure: only the new untrusted inputs with content, which is every input the plugin
     # sent in the common case, less reads of the agent's own skills and memory and of the owner's own
     # instruction files; call: the full trimmed call view)
-    own_store_inputs = _own_store_inputs(planir, inputs, state, home=home, ws=ws)
+    own_store_inputs = _own_store_inputs(planir, inputs, state, history, home=home, ws=ws)
     # Hermes file reads of the agent's own skill and memory files, left out like `skill_view` (`own_store_files`)
     own_file_reads = _own_store_file_reads(planir, inputs, state, history, home=home, ws=ws)
     own_store_inputs |= frozenset(

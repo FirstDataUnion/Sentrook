@@ -11,6 +11,8 @@ gateway loads them when Hermes restarts. Nothing the identity service writes is 
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import os
 import re
@@ -21,6 +23,7 @@ import unicodedata
 import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -113,6 +116,31 @@ def save_with_hermes(values: dict[str, str]) -> str:
     return "in Hermes"
 
 
+def serves_routed_profile() -> bool:
+    """True when this command runs for a Hermes profile other than the process's own (a multiplexing gateway, or the
+    desktop backend serving another profile): Hermes's `.env` writer and this plugin's state folder are the launch
+    profile's there, so a chat sign-in would store the credentials for the wrong profile."""
+    try:
+        from agent.secret_scope import serves_routed_profile as routed
+    except ImportError:
+        return False
+    try:
+        return bool(routed())
+    except Exception:  # noqa: BLE001 - unsure reads as routed: the terminal login is always right
+        return True
+
+
+def sign_in_route(env: dict[str, str] | None = None) -> str:
+    """How the owner signs in on this Hermes: `login` (the terminal command, or `/sentrook login` in a direct
+    message), `chat` (under `plugins.isolation: host`, where there is no `hermes sentrook` command line but Hermes's
+    `.env` writer can be reached: `/sentrook login` first, by hand as the fallback) or `by_hand`."""
+    from . import skill_review
+
+    if not skill_review.host_isolated(env):
+        return "login"
+    return "chat" if hermes_can_save() else "by_hand"
+
+
 def hermes_can_save() -> bool:
     try:
         from hermes_cli.gateway_setup_wizard import save_env_values  # noqa: F401
@@ -164,11 +192,126 @@ def _usable(body: Any) -> dict[str, str] | None:
     return {CLIENT_ID_VAR: cid, CLIENT_SECRET_VAR: secret}
 
 
-def _sign_in(
-    issuer: str, name: str, dev_id: str, deps: LoginDeps
-) -> tuple[dict[str, str], tuple[str, str | None] | None]:
-    """The device flow up to the credentials and the accepted terms (when the identity service names them);
-    raises LoginError with the line to print."""
+def _again(sentence: bool, cmd: str = "hermes sentrook login", verb: str = "run") -> str:
+    """How a failed sign-in says to try again: `Run hermes sentrook login again.` to start a sentence, `run hermes
+    sentrook login again` to end one; `/sentrook login` is sent in a chat instead."""
+    word = verb.capitalize() if sentence else verb
+    return f"{word} {cmd} again" + ("." if sentence else "")
+
+
+#: How the command line says to try again; a chat sign-in passes its own (`chat_login.RETRY`).
+CLI_RETRY: Callable[[bool], str] = _again
+
+ACCOUNT_FILE = "account.json"
+_ACCOUNT_LOCAL_EXTRA = frozenset("._%+-\u2026")
+_ACCOUNT_DOMAIN = re.compile(
+    r"(?=.{1,190}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+"
+)
+
+
+def account_of(body: Any) -> str | None:
+    """The FIDU account that approved the sign-in, as the identity service names it in its answer (`account`, the
+    email masked, such as `m…@example.com`), or None when it names none or one that cannot be shown safely: letters,
+    digits and `._%+-…` before the one `@`, at most 64 of them, and a plain domain after it. Nothing else the identity
+    service writes is shown."""
+    raw = body.get("account") if isinstance(body, dict) else None
+    if not isinstance(raw, str) or raw.count("@") != 1:
+        return None
+    local, domain = raw.split("@")
+    if not local or len(local) > 64:
+        return None
+    if not all(c in _ACCOUNT_LOCAL_EXTRA or unicodedata.category(c)[0] in "LN" for c in local):
+        return None
+    return raw if _ACCOUNT_DOMAIN.fullmatch(domain) else None
+
+
+def client_ref(client_id: str) -> str:
+    """Which credentials an account record belongs to: a short hash of the client id, never the id itself."""
+    return hashlib.sha256(client_id.strip().encode()).hexdigest()[:16]
+
+
+def save_account(
+    state_dir: Path, account: str | None, now: datetime, client_id: str | None
+) -> None:
+    """Records the account the new credentials belong to, for status, with a hash of their client id; with no
+    account, removes an earlier record. Never raises: status then shows no account."""
+    path = Path(state_dir) / ACCOUNT_FILE
+    try:
+        if account is None or not client_id:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}-{secrets.token_hex(4)}")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(
+                {
+                    "account": account,
+                    "signed_in_at": now.astimezone(UTC).isoformat(),
+                    "client": client_ref(client_id),
+                },
+                fh,
+                ensure_ascii=False,
+            )
+            fh.write("\n")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def load_account(state_dir: Path, client_id: str | None) -> dict[str, str] | None:
+    """The recorded account (`account`, `signed_in_at`) of the credentials in use (`client_id`, as Hermes hands it
+    over now), or None when there is none, the record is unreadable, or it belongs to other credentials: ones set by
+    hand since, or ones a sign-in on the machine stored that this process does not use until Hermes restarts."""
+    if not client_id:
+        return None
+    try:
+        raw = json.loads((Path(state_dir) / ACCOUNT_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    account = account_of(raw)
+    at = raw.get("signed_in_at") if isinstance(raw, dict) else None
+    if not account or not isinstance(at, str) or raw.get("client") != client_ref(client_id):
+        return None
+    return {"account": account, "signed_in_at": at}
+
+
+def account_phrase(account: str | None) -> str:
+    """` to the FIDU account m…@example.com`, or nothing when the identity service named no account."""
+    return f" to the FIDU account {account}" if account else ""
+
+
+@dataclass
+class SignedIn:
+    """What the identity service handed over once the sign-in was approved."""
+
+    values: dict[str, str]
+    terms: tuple[str, str | None] | None
+    #: The approving account, masked, when the identity service names one (`account_of`).
+    account: str | None
+
+
+@dataclass
+class Pending:
+    """A sign-in waiting for approval: the link and code to show, and `finish`, which polls until it ends."""
+
+    url: str
+    user_code: str
+    expires_in: float
+    #: Polls until the sign-in is approved; raises LoginError with the line to show.
+    finish: Callable[[], SignedIn]
+
+
+def start_sign_in(
+    issuer: str,
+    name: str,
+    dev_id: str,
+    deps: LoginDeps,
+    again: Callable[[bool], str] = CLI_RETRY,
+) -> Pending:
+    """The device flow up to the link and code: discovery and the device-code request. `finish` polls for the
+    credentials, the accepted terms (when the identity service names them) and the approving account. Raises
+    LoginError with the line to print."""
     status, doc, _ = deps.http(f"{issuer}/.well-known/openid-configuration", timeout=deps.timeout)
     endpoint = doc.get("device_authorization_endpoint") if isinstance(doc, dict) else None
     if status != 200 or not isinstance(endpoint, str) or not endpoint:
@@ -208,62 +351,66 @@ def _sign_in(
         )
     if _origin(url) != _origin(issuer) or not re.fullmatch(r"[0-9A-Z-]{4,16}", user_code):
         raise _outside(issuer)
-    interval = code.get("interval") if isinstance(code.get("interval"), int) else DEFAULT_INTERVAL_S
-    interval = max(1, interval)
+    first = code.get("interval") if isinstance(code.get("interval"), int) else DEFAULT_INTERVAL_S
     expires_in = (
         code.get("expires_in") if isinstance(code.get("expires_in"), int) else DEFAULT_EXPIRES_S
     )
     deadline = deps.now() + expires_in
 
-    for line in _start_lines(url, user_code, expires_in):
-        deps.out(line)
-
-    expired = LoginError(
-        "The code expired before it was approved. Run hermes sentrook login again."
-    )
-    poll_url = f"{issuer}/oauth/device/sentrook-credentials"
-    while True:
-        deps.sleep(interval)
-        if deps.now() >= deadline:
-            raise expired
-        try:
-            status, body, _ = deps.http(
-                poll_url,
-                data=_form({"client_id": CLIENT_ID, "device_code": device_code}),
-                headers=_FORM_HEADERS,
-                timeout=deps.timeout,
-            )
-        except Exception:  # noqa: BLE001 - a network blip or a broken answer: ask again on the next turn
-            continue
-        if status == 200:
-            values = _usable(body)
-            if values is None:
-                raise LoginError(
-                    "Sign-in failed: the identity service's answer could not be used. "
-                    "Run hermes sentrook login again."
+    def finish() -> SignedIn:
+        interval = max(1, first)
+        expired = LoginError(f"The code expired before it was approved. {again(True)}")
+        poll_url = f"{issuer}/oauth/device/sentrook-credentials"
+        while True:
+            deps.sleep(interval)
+            if deps.now() >= deadline:
+                raise expired
+            try:
+                status, body, _ = deps.http(
+                    poll_url,
+                    data=_form({"client_id": CLIENT_ID, "device_code": device_code}),
+                    headers=_FORM_HEADERS,
+                    timeout=deps.timeout,
                 )
-            return values, consent.accepted_terms(body)
-        error = body.get("error") if isinstance(body, dict) else None
-        if error == "authorization_pending":
-            continue
-        if error == "slow_down" or status == 429:
-            interval += 5
-            continue
-        if error == "access_denied":
-            raise LoginError("Sign-in was denied in the browser. Nothing was changed.")
-        if error == "expired_token":
-            raise expired
-        if error == "credential_limit":
+            except Exception:  # noqa: BLE001 - a network blip or a broken answer: ask again on the next turn
+                continue
+            if status == 200:
+                values = _usable(body)
+                if values is None:
+                    raise LoginError(
+                        f"Sign-in failed: the identity service's answer could not be used. {again(True)}"
+                    )
+                return SignedIn(values, consent.accepted_terms(body), account_of(body))
+            error = body.get("error") if isinstance(body, dict) else None
+            if error == "authorization_pending":
+                continue
+            if error == "slow_down" or status == 429:
+                interval += 5
+                continue
+            if error == "access_denied":
+                raise LoginError("Sign-in was denied in the browser. Nothing was changed.")
+            if error == "expired_token":
+                raise expired
+            if error == "credential_limit":
+                raise LoginError(
+                    "This account already has the most Sentrook connections allowed. Remove one you no longer use "
+                    f"at {issuer}/dashboard#sentrook, then {again(False)}."
+                )
+            if status >= 500:
+                continue
             raise LoginError(
-                "This account already has the most Sentrook connections allowed. Remove one you no longer use "
-                f"at {issuer}/dashboard#sentrook, then run hermes sentrook login again."
+                f"Sign-in failed: the identity service refused the sign-in (HTTP {status}). {again(True)}"
             )
-        if status >= 500:
-            continue
-        raise LoginError(
-            f"Sign-in failed: the identity service refused the sign-in (HTTP {status}). "
-            "Run hermes sentrook login again."
-        )
+
+    return Pending(url, user_code, expires_in, finish)
+
+
+def _sign_in(issuer: str, name: str, dev_id: str, deps: LoginDeps) -> SignedIn:
+    """The device flow on the command line: the link and code printed, then the wait for approval."""
+    pending = start_sign_in(issuer, name, dev_id, deps)
+    for line in _start_lines(pending.url, pending.user_code, pending.expires_in):
+        deps.out(line)
+    return pending.finish()
 
 
 def run_login(
@@ -291,7 +438,7 @@ def run_login(
     issuer_url = issuer.url.rstrip("/")
     device_name = clean_device_name(name, deps.hostname())
     try:
-        values, terms = _sign_in(issuer_url, device_name, device_id(cfg.state_dir), deps)
+        signed_in = _sign_in(issuer_url, device_name, device_id(cfg.state_dir), deps)
     except LoginError as exc:
         deps.out(str(exc))
         return EXIT_FAILED
@@ -304,6 +451,7 @@ def run_login(
         )
         return EXIT_FAILED
 
+    values, terms = signed_in.values, signed_in.terms
     try:
         where = save(values)
     except SaveFailed as exc:
@@ -311,7 +459,12 @@ def run_login(
         return EXIT_FAILED
     # New credentials: a later withdrawal of consent is announced again.
     consent.reset(cfg.state_dir)
-    deps.out(f'Connected as "{device_name}". Credentials saved {where}.')
+    save_account(
+        cfg.state_dir, signed_in.account, datetime.now(UTC), signed_in.values.get(CLIENT_ID_VAR)
+    )
+    deps.out(
+        f'Connected as "{device_name}"{account_phrase(signed_in.account)}. Credentials saved {where}.'
+    )
     deps.out(RESTART_LINE)
     deps.out("")
     for line in consent.signed_in_lines(terms):

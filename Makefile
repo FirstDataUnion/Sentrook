@@ -2,7 +2,7 @@
 # Everything runs through uv; `make install` creates .venv with the dev extras.
 .PHONY: help install test test-large test-rest lint lint-fix schema schema-check redact-shapes redact-shapes-check tlds \
 	plugin-test hermes-plugin-test plugin-planir-check compat-test hermes-compat openclaw-compat \
-	hermes-release-test openclaw-release-test docs-check
+	hermes-release-test openclaw-release-test docs-check docs-site
 
 help:
 	@echo "install       uv sync with dev extras"
@@ -30,6 +30,7 @@ help:
 	@echo "openclaw-release-test  the OpenClaw plugin release steps (integrations/openclaw/release; needs npm)"
 	@echo "docs-check    the listing disclosure is current; guides, skills and listings never say Sentrook"
 	@echo "              learns or changes by itself (integrations/docs)"
+	@echo "docs-site     build the documentation website from docs/ into _site (DOCS_SITE_OUT, DOCS_SITE_BASE)"
 
 # The gitleaks release the vendor key shapes of the second redaction pass are generated from.
 # Also the gitleaks image security.yml scans with. CI checks the file against it;
@@ -91,14 +92,16 @@ hermes-plugin-test:
 	uv run python -m pytest integrations/hermes/plugin/tests -q
 
 # Each plugin's integration test dumps the PlanIR requests it built; the scanner's models and invariant
-# checks must accept every one.
+# checks must accept every one. Test files that add to the same dump run one at a time: each reads the file and
+# writes it back, so two at once can read it half written.
 plugin-planir-check:
 	mkdir -p tmp
 	rm -f tmp/openclaw-planirs.json
 	cd $(OPENCLAW_PLUGIN) && SENTROOK_PLANIR_DUMP=$(CURDIR)/tmp/openclaw-planirs.json \
 		node --experimental-strip-types --test --test-name-pattern="allow, block|tool_call wrapper is not scanned|must declare|Code Mode cell|own shipped skill" index.test.ts
 	cd $(OPENCLAW_PLUGIN) && SENTROOK_PLANIR_DUMP=$(CURDIR)/tmp/openclaw-planirs.json \
-		node --experimental-strip-types --test --test-name-pattern="goes to the next scan" setupReport.test.ts proposals.test.ts
+		node --experimental-strip-types --test --test-concurrency=1 --test-name-pattern="goes to the next scan" \
+		setupReport.test.ts proposals.test.ts
 	cd $(OPENCLAW_PLUGIN) && SENTROOK_PLANIR_DUMP=$(CURDIR)/tmp/openclaw-planirs.json \
 		node --experimental-strip-types --test --test-name-pattern="trusted_by" folders.test.ts
 	cd $(OPENCLAW_PLUGIN) && SENTROOK_PLANIR_DUMP=$(CURDIR)/tmp/openclaw-planirs.json \
@@ -129,6 +132,11 @@ openclaw-release-test:
 docs-check:
 	uv run python integrations/docs/docs.py check
 	uv run python -m pytest integrations/docs/tests -q
+
+DOCS_SITE_OUT ?= _site
+DOCS_SITE_BASE ?= /sentrook/docs/
+docs-site:
+	uv run python integrations/docs/website.py build --out $(DOCS_SITE_OUT) --base $(DOCS_SITE_BASE)
 
 # The blocking set by default; HERMES_IMAGE=nousresearch/hermes-agent:main for any other image.
 HERMES_IMAGE ?= $(shell python3 integrations/compat/compat.py images --host hermes)

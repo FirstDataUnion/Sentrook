@@ -3,6 +3,7 @@
  * plugin's tests check too (`integrations/fixtures/setup-report`), and who may get it.
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,6 +17,7 @@ import plugin from "./index.ts";
 import { sessionRef } from "./planir.ts";
 import * as setup from "./setup.ts";
 import * as report from "./setupReport.ts";
+import { Store } from "./store.ts";
 import { runVerify } from "./verify.ts";
 
 const FIXTURES = path.join(import.meta.dirname, "..", "..", "fixtures", "setup-report");
@@ -84,7 +86,7 @@ test("gaps in plain words", () => {
 
 // After the owner applies, the agent reports only what the report says, so the report says it plainly: what that
 // apply set, by kind, and that its code is used, so the owner is never asked to apply the same screen again.
-const SETUP_PREFIXES = ["- Setup done:", "- Last apply:", "- Setup screen waiting to apply:"];
+const SETUP_PREFIXES = ["- Setup done:", "- Last apply:", "- Setup list waiting to apply:"];
 for (const c of RULES.setup_lines) {
   test(`the report says what the last apply set and whether a screen waits: ${c.name}`, () => {
     const t = report.render({ ...STATE, ...c.state }, force(), new setup.Evidence(false), NOW, 14);
@@ -167,6 +169,9 @@ test("a log larger than a history read is capped", () => {
 type Handler = (event: any, ctx: any) => any;
 const savedEnv: Record<string, string | undefined> = {};
 const ENV_KEYS = ["OPENCLAW_STATE_DIR", "SENTROOK_DEV_ENDPOINTS", "SENTROOK_SCAN_URL", "SENTROOK_OIDC_ISSUER", "SENTROOK_SCAN_CLIENT_ID", "SENTROOK_SCAN_CLIENT_SECRET"];
+
+/** A session's ref under the salt of the state directory the current test runs on. */
+const refHere = (sid: string) => sessionRef(sid, new Store(path.join(process.env.OPENCLAW_STATE_DIR!, "sentrook")).salt());
 const realFetch = globalThis.fetch;
 beforeEach(() => {
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
@@ -282,7 +287,7 @@ test("the owner's own message in a direct chat gets the report", async () => {
   assert.ok(t.includes("Approval cards in chat apps:\n- No chat app is on."));
   assert.equal(h.scans.length, 0); // not scanned as a risky call
   const [rec] = h.records();
-  assert.deepEqual([rec.outcome, rec.days, rec.session_ref], ["answered", 14, sessionRef("S1")]);
+  assert.deepEqual([rec.outcome, rec.days, rec.session_ref], ["answered", 14, refHere("S1")]);
 });
 
 test("the days argument reaches the report", async () => {

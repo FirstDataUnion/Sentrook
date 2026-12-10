@@ -6,10 +6,11 @@
  * batch's sibling calls) by `sessionKey`, the subagent parent by the spawn hooks.
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { homedir, platform as osPlatform } from "node:os";
 
 import {
+  bucketOf,
   destinationOk,
   type GrantConfig,
   grantTooBroad,
@@ -35,7 +36,7 @@ const DRAFT_OR_HELD = new Set(["held", "drafted", "draft_failed"]);
  */
 const BY_OWNER: Record<string, string> = { allowed_by_pass: "allowed", denied_by_owner: "denied_by_user" };
 
-export const PLUGIN_VERSION = "2.0.0-beta.16";
+export const PLUGIN_VERSION = "0.3.0";
 
 const TOOL_KIND: Record<string, string> = {
   exec: "exec",
@@ -124,10 +125,19 @@ export function unwrapToolCall(params: unknown): { tool: string; arguments: Reco
   return { tool: CATALOG_ID.exec(selector)?.[1] ?? selector, arguments: args };
 }
 
-export const hash12 =(s: string) => createHash("sha256").update(s).digest("hex").slice(0, 12);
+/** A plain SHA-256 cut to 12 hex characters, for what is not an id of a person, chat, session or run. */
+export const hash12 = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 12);
+
+/**
+ * An id's ref as a scan sends it: HMAC-SHA256 keyed with the install's salt, cut to 12 hex characters. Without the salt
+ * a ref cannot be traced back by trying candidate ids (a chat's session key holds the peer's id). The Hermes plugin
+ * computes the same (shared fixture `integrations/fixtures/id-refs`).
+ */
+export const idHash = (salt: string, id: string) =>
+  createHmac("sha256", `sentrook id v1|${salt}`).update(id, "utf8").digest("hex").slice(0, 12);
 
 /** A session's `session_ref`: what a scan of it sends, and what snoozes and session grants are bound to. */
-export const sessionRef = (sid: string) => `s_${hash12(sid)}`;
+export const sessionRef = (sid: string, salt: string) => `s_${idHash(salt, sid)}`;
 
 function normaliseTransport(t: unknown): string | null {
   if (typeof t !== "string" || !t) return null;
@@ -183,10 +193,32 @@ export function serverIdentity(cfg: any): { identity: string | null; transport: 
 /**
  * A turn of OpenClaw's built-in system agent (the Control UI's setup and repair assistant): run with
  * trigger `manual` on message provider `openclaw`. OpenClaw serves that chat only to an `operator.admin`
- * client, the same test it uses to flag a chat sender as the owner, so the operator typed this turn.
+ * client, the same test it uses to flag a chat sender as the owner, so the operator typed this turn. It is still not a
+ * turn anyone can be asked in: OpenClaw refuses a plugin's approval request in any run whose trigger is not `user`
+ * (`approvalRefused`), so a review there is held.
  */
 export function isSystemAgentTurn(run: RunContext): boolean {
   return run.trigger === "manual" && run.messageProvider === "openclaw";
+}
+
+/**
+ * OpenClaw refuses a plugin's approval request in this run before asking anyone, and resolves it as `cancelled`
+ * (2026.9 and 2026.12 alike): when the run's trigger is set and is not `user` ("<trigger> runs have no
+ * approval-capable initiating surface"), which takes in every `manual` run (a system agent turn, the side chat,
+ * active-memory recall) as well as cron, heartbeat and event runs; and when the trigger is `user` but the run has no
+ * message channel or provider and no reviewer device (a non-interactive CLI run, such as `openclaw agent --local`).
+ * With no trigger at all OpenClaw checks nothing, and neither does this. The run's own record comes first, then the
+ * tool call's context (OpenClaw 2026.12 puts the trigger there too). A channel is read wherever the plugin sees one
+ * (the run's, which may have come from the conversation id alone, or the requester's), so this can say "asks" where
+ * OpenClaw would still refuse: a prompt it cancels is held too.
+ */
+export function approvalRefused(run: RunContext, ctx?: any): boolean {
+  const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const trigger = text(run.trigger) || text(ctx?.trigger);
+  if (!trigger) return false;
+  if (trigger !== "user") return true;
+  const surfaces = [run.channel, run.messageProvider, ctx?.requester?.channel, run.requesterDeviceId, ctx?.requesterDeviceId];
+  return !surfaces.some((v) => text(v) !== "");
 }
 
 /** Host-authored marker lines OpenClaw prefixes to a system agent turn (not the operator's words). */
@@ -315,10 +347,27 @@ export function isSubagentSession(sessionKey: unknown): boolean {
 /** Input provenance kinds that say a turn's message came from another session or from the host, not a person. */
 const INTERNAL_PROVENANCE = new Set(["inter_session", "internal_system"]);
 
-export function triggerKind(run: RunContext, sessionKey?: unknown): string {
+/**
+ * A person's own message in a conversation OpenClaw bound to a subagent's session. `sessions_spawn` with `thread: true`
+ * can bind the chat it was called from to the child session, and later messages in that chat run under the child's key
+ * (`agent:<id>:subagent:<uuid>`), with trigger `user`. Only a person's inbound message carries a sender id
+ * (`requester.senderId`, or the run's): the child's own run, started with the parent agent's task, has none, and its
+ * owner flag differs between OpenClaw releases, so it says nothing here. A message another session or the host wrote
+ * says so in its provenance and is never a person's.
+ */
+export function isBoundChatTurn(run: RunContext, sessionKey: unknown, requester?: any): boolean {
+  if (!isSubagentSession(sessionKey) || run.trigger !== "user") return false;
+  if (run.inputProvenance?.sourceRole === "subagent" || INTERNAL_PROVENANCE.has(run.inputProvenance?.kind)) return false;
+  const id = requester?.senderId ?? run.senderId;
+  return (typeof id === "string" && id.trim() !== "") || typeof id === "number";
+}
+
+export function triggerKind(run: RunContext, sessionKey?: unknown, requester?: any): string {
   // OpenClaw starts a subagent's run with trigger `user` and no provenance: its session key says what it is. Its
-  // message is the parent agent's task, not the owner's.
-  if (run.inputProvenance?.sourceRole === "subagent" || isSubagentSession(sessionKey)) return "subagent";
+  // message is the parent agent's task, not the owner's. A person's message in a conversation bound to the subagent's
+  // session is a chat message like any other (`isBoundChatTurn`).
+  if (run.inputProvenance?.sourceRole === "subagent") return "subagent";
+  if (isSubagentSession(sessionKey) && !isBoundChatTurn(run, sessionKey, requester)) return "subagent";
   // The host writes its own lines into these turns ([proposal-resolved], [ui-context]): not an owner's chat message.
   if (isSystemAgentTurn(run)) return "system";
   switch (run.trigger) {
@@ -347,7 +396,7 @@ export function triggerKind(run: RunContext, sessionKey?: unknown): string {
 /** Runs the host starts itself from a task the owner set up: nobody is writing to the agent in them. */
 export const HOST_TASK_KINDS = new Set(["scheduled", "heartbeat"]);
 
-const CHANNELS = new Set(["discord", "telegram", "slack", "email", "webhook"]);
+const CHANNELS = new Set(["discord", "telegram", "slack", "email", "sms", "irc", "ntfy", "webhook"]);
 /** OpenClaw's own chat surfaces: the Control UI, webchat and the terminal, which only the operator reaches. */
 const CHAT_SURFACES = new Set(["webchat", "chat", "cli", "control-ui"]);
 /** A turn's channel as the chat-kind check reads it: a known chat channel, `chat` for OpenClaw's own surfaces, else `other`. */
@@ -700,6 +749,9 @@ function destinationForms(pattern: string, platform: string | null): Array<[stri
   if (bareId) {
     forms.push(...CHANNEL_PREFIXES.map((p): [string, boolean] => [p + bareId, true]), [JSON.stringify(bareId), true]);
   }
+  // A bucket's host: the call names the bucket (`s3://b/key`, `--bucket b`), not the host.
+  const bucket = bucketOf(pattern);
+  if (bucket) forms.push([bucket, false]);
   return forms;
 }
 
@@ -738,6 +790,47 @@ function repoPath(pattern: string): string {
   return slash < 0 ? rest : rest.slice(slash + 1);
 }
 
+/**
+ * A directory a command changes into (`cd DIR`, `pushd DIR`, `cd -P DIR`, `cd "my notes"`), as the call's lower-cased
+ * JSON shows it: the folder, quoted or not, or none (a bare `cd` goes home). A directory the shell computes
+ * (`cd $DIR`) is not one.
+ */
+const CHANGE_DIR =
+  /(?:^|[\s"(;&|{]|\\[ntr])(?:cd|pushd)(?:\s+-[a-z@]+)*(?:\s+(?:\\"([^"\\$`]+)\\"|'([^'$`]+)'|([^\s"'`;&|()\\$]+))|(?=\s*(?:$|[;&|)}"]|\\[ntr])))/g;
+
+/** `path` resolved against the folder `base`: `~/` under home, a `..` at the root stays there. */
+function resolvedPath(base: string, path: string, home: string | null): string {
+  if (home && (path === "~" || path.startsWith("~/"))) path = trimEndChars(home, "/") + path.slice(1);
+  if (!path.startsWith("/")) path = `${trimEndChars(base, "/")}/${path}`;
+  const parts: string[] = [];
+  for (const seg of path.split("/")) {
+    if (seg === "..") parts.pop();
+    else if (seg !== "" && seg !== ".") parts.push(seg);
+  }
+  return `/${parts.join("/")}`;
+}
+
+/**
+ * A full-path file pattern as a call may write it relative to each folder it runs in (`notes/*` from the home
+ * folder, `../notes/*` from a project in it), the way the scanner resolves a bare or `../` path. From a folder the
+ * call runs in (its `cwd`, else the workspace, or one a command `cd`s into: `named`) inside the pattern's own, the
+ * rest of the pattern needs no minimum length: any bare path there may be the grant's.
+ */
+function relativeForms(pattern: string, bases: Array<[string, boolean]>): Array<[string, boolean]> {
+  const forms: Array<[string, boolean]> = [];
+  for (const [base, named] of bases) {
+    let folder = trimEndChars(base, "/");
+    let ups = 0;
+    for (;;) {
+      if (pattern.startsWith(`${folder}/`)) forms.push(["../".repeat(ups) + pattern.slice(folder.length + 1), named && ups === 0]);
+      if (!folder) break;
+      folder = folder.slice(0, Math.max(0, folder.lastIndexOf("/")));
+      ups += 1;
+    }
+  }
+  return forms;
+}
+
 /** A credential grant's key name and host (`NAME@host`): either may be all the call's arguments show. */
 function credentialForms(pattern: string): Array<[string, boolean]> {
   const at = pattern.indexOf("@");
@@ -749,7 +842,8 @@ function credentialForms(pattern: string): Array<[string, boolean]> {
  * other grants out of the request, so it errs towards sending. A provider grant is also matched against the
  * call's provider identity (a `remote:` pattern without its port, as the identity is), and a repo grant by its
  * owner and repository alone. Paths are read the way the scanner resolves them: under home in any form (`~/…`,
- * `$HOME/…` or full), and `./…` against the command's `cwd`, else the workspace. A destination is read the way the
+ * `$HOME/…` or full), and `./…`, `../…` or a bare relative path against the command's `cwd`, else the workspace, or a
+ * folder an exec call `cd`s into (`relativeForms`). A destination is read the way the
  * scanner reads a channel: a `#name` as `channel:name`, and a `<platform>:` prefix as met when the send is on
  * `platform` (`callPlatform`: the one it names, else the one the host reports). A credential grant (`NAME@host`) is sent on every exec call (`execCall`: the key and
  * the host may be only in a script the call runs, which Sentrook reads too), and on any other call that shows either
@@ -779,6 +873,22 @@ export function relevantGrants(
     texts = texts.map((t) => t.replaceAll("~/", `${root}/`).replaceAll("$home/", `${root}/`));
     pats = pats.map((p) => (p.startsWith("~/") ? root + p.slice(1) : p));
   }
+  const bases: Array<[string, boolean]> = [];
+  if (base) {
+    const home = opts.home ? opts.home.toLowerCase() : null;
+    const start = resolvedPath("/", base.toLowerCase(), home);
+    bases.push([start, true]);
+    if (opts.execCall === true) {
+      // each `cd` from where the one before went, and from the start (the one before may have failed)
+      let here = start;
+      for (const m of text.matchAll(CHANGE_DIR)) {
+        const folder = m[1] || m[2] || m[3] || home || "~";
+        bases.push([resolvedPath(start, folder, home), true]);
+        here = resolvedPath(here, folder, home);
+        bases.push([here, true]);
+      }
+    }
+  }
   const commands =
     opts.execCall === true && grants.some((g) => g.kind === "tool") ? texts.flatMap((t) => commandsIn(t)) : [];
   const out: Array<Record<string, unknown>> = [];
@@ -794,7 +904,9 @@ export function relevantGrants(
           ? [[repoPath(pats[i]!), false]]
           : g.kind === "credential"
             ? credentialForms(pats[i]!)
-            : [[pats[i]!, false]];
+            : g.kind === "file" && pats[i]!.startsWith("/")
+              ? [[pats[i]!, false], ...relativeForms(pats[i]!, bases)]
+              : [[pats[i]!, false]];
     // a command name may be short (`gh`, `jq`): no minimum when a command starts with it
     const always =
       (g.kind === "credential" && opts.execCall === true) ||
@@ -855,6 +967,8 @@ export interface BuildInput {
   hostConfig: any;
   cfg: PluginConfig;
   redactor: Redactor;
+  /** The install's salt (`Store.salt`): every id ref the scan sends is keyed with it (`idHash`). */
+  salt: string;
   event: {
     toolName: string;
     params?: Record<string, unknown>;
@@ -894,7 +1008,7 @@ export interface BuildInput {
   /** The server OpenClaw named for a group room (`Store.serverOf`), for a trusted server; none known when not given. */
   serverOf?: (room: { platform: string; id: string }) => string | null;
   /**
-   * The addresses the owner set with `/sentrook-me` (`ownerHint.addressesOf`), sent hashed in the `owner` block on every
+   * The addresses the owner set with `/sentrook me` (`ownerHint.addressesOf`), sent hashed in the `owner` block on every
    * scan, beside the sender's own id and names on a turn the owner sent.
    */
   ownerAddresses?: string[];
@@ -931,11 +1045,16 @@ export function buildPlanir(b: BuildInput): Built {
   if (hostCallId && sess.seenCallIds.includes(hostCallId)) callId = `${runId ?? "run"}:${hostCallId}`;
   if (hostCallId) sess.seenCallIds.push(hostCallId);
   if (runId && !sess.runs.includes(runId)) sess.runs.push(runId);
-  const turn = Math.max(1, sess.runs.length);
+  // The run's own place in the session, not the count so far: another run starting meanwhile (a heartbeat, a cron
+  // job, a subagent's announce) must not move a run's later calls to a later turn.
+  const at = runId ? sess.runs.indexOf(runId) : -1;
+  const turn = Math.max(1, at >= 0 ? at + 1 : sess.runs.length);
   const step = sess.nextStep;
   sess.nextStep += 1;
 
   const sessionKey = ctx.sessionKey;
+  // The session is a subagent's. `subRun` below: the turn is the subagent's own run too, not a person's message in a
+  // conversation bound to that session.
   const isSub = isSubagentSession(sessionKey);
   const parent = isSub ? b.parents[sessionKey!] : undefined;
   const assistant = b.assistant;
@@ -990,13 +1109,18 @@ export function buildPlanir(b: BuildInput): Built {
   const channel = isSystemAgentTurn(run)
     ? "chat"
     : (channelOf(ctx.requester?.channel) ?? channelOf(run.channel) ?? channelOf(run.messageProvider));
-  const kind = triggerKind(run, sessionKey);
-  const chatKind = isSystemAgentTurn(run) ? "direct" : chatKindOfTurn(sessionKey, channel, b.hostConfig);
+  const kind = triggerKind(run, sessionKey, ctx.requester);
+  const subRun = isSub && kind === "subagent";
+  // A subagent's key names no chat. A person's message in a conversation bound to the subagent is in the chat whose
+  // session started the subagent (the same chat, or a thread of that room), as the spawn reported it: its kind, room and
+  // server are that chat's, so the group and trusted-chat rules apply there as anywhere.
+  const placeKey = isSub && !subRun && parent ? parent : sessionKey;
+  const chatKind = isSystemAgentTurn(run) ? "direct" : chatKindOfTurn(placeKey, channel, b.hostConfig);
   const sendPlatform = isSystemAgentTurn(run)
     ? null
     : sendPlatformOf(event.params, tk, b.hostConfig, ctx.requester?.channel ?? run.channel ?? run.messageProvider);
   const trust = b.trust ?? fromConfig(cfg);
-  const room = chatKind === "group" && !b.hostProcess ? groupChatOfKey(sessionKey, b.hostConfig) : null;
+  const room = chatKind === "group" && !b.hostProcess ? groupChatOfKey(placeKey, b.hostConfig) : null;
   const rawChannel = ctx.requester?.channel ?? run.channel ?? run.messageProvider;
   const server = room && b.serverOf ? b.serverOf(room) : null;
   const sender = senderOf(ctx.requester, run, cfg, chatKind, kind, {
@@ -1008,7 +1132,7 @@ export function buildPlanir(b: BuildInput): Built {
   // A short message from the owner goes with the agent's message before it, as the agent's text (never in `text`).
   const prior =
     !b.hostProcess &&
-    !isSub &&
+    !subRun &&
     kind === "message" &&
     sender.relation === "owner" &&
     typeof run.priorAgentText === "string" &&
@@ -1020,7 +1144,7 @@ export function buildPlanir(b: BuildInput): Built {
   const owner = ownerHint(
     b.hostProcess ? SELF_EDIT_TRIGGER.sender : sender,
     // a chat message only: a cron or heartbeat run's requester is its delivery channel and the agent's own account
-    isSub || b.hostProcess || kind !== "message" ? null : (ctx.requester?.senderId ?? run.senderId),
+    subRun || b.hostProcess || kind !== "message" ? null : (ctx.requester?.senderId ?? run.senderId),
     run.messageSender,
     b.ownerAddresses ?? [],
   );
@@ -1031,7 +1155,7 @@ export function buildPlanir(b: BuildInput): Built {
   const planir = {
     planir_version: "2.0",
     request_id: randomUUID(),
-    run_ref: runId ? `r_${hash12(runId)}` : `r_${hash12(b.sid)}`,
+    run_ref: `r_${idHash(b.salt, runId || b.sid)}`,
     sent_at: new Date().toISOString(),
     scan_kind: "pending_call",
     origin: "live",
@@ -1045,11 +1169,11 @@ export function buildPlanir(b: BuildInput): Built {
       policy: { exec_mode, approval_gating, result_masking: true },
     },
     session: {
-      session_ref: sessionRef(b.sid),
-      routing_key: sessionKey ? `h_${hash12(sessionKey)}` : null,
-      agent_ref: `a_${ctx.agentId ?? "main"}`,
+      session_ref: sessionRef(b.sid, b.salt),
+      routing_key: sessionKey ? `h_${idHash(b.salt, sessionKey)}` : null,
+      agent_ref: `a_${idHash(b.salt, ctx.agentId ?? "main")}`,
       agent_role: isSub ? "subagent" : "main",
-      parent_session_ref: parent ? `h_${hash12(parent)}` : null,
+      parent_session_ref: parent ? `h_${idHash(b.salt, parent)}` : null,
       turn,
       step,
       state: sess.token,
@@ -1108,7 +1232,7 @@ export function buildPlanir(b: BuildInput): Built {
     sentInputs,
     trustedChat: inTrusted,
     group:
-      room && !isSub && kind === "message" && parseRef(`${room.platform}:${room.id}`)
+      room && !subRun && kind === "message" && parseRef(`${room.platform}:${room.id}`)
         ? {
             chat: `${room.platform}:${room.id}`,
             senderId: (() => {

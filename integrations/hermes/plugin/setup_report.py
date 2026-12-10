@@ -13,7 +13,7 @@ being reviewed. This tool tells it, in the plugin's own words, and changes nothi
    in force already covers one; the approved reviews with nothing to suggest, by tool; and the keys the scanner saw
    sent only to their own service (`setup.own_service_keys`); and the group chats the agent was used in, by
    `platform:chat id`, with how many calls, from how many people (counted by a keyed id, never named) and how many were
-   the owner's own, and whether each is trusted. The rule is the setup screen's (`setup.read_evidence`):
+   the owner's own, and whether each is trusted. The rule is the setup list's (`setup.read_evidence`):
    the owner approved the review, the call came from the owner's own message, the scanner flagged no exposure in that
    session, and a suggestion counts only for exactly its own kind, pattern and allows. Then how far back the log
    actually went. With the log off, only the settings.
@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import json
 import math
-import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -49,6 +48,8 @@ from .intent import (
     LOCAL_PLATFORMS,
     NON_CHAT_PLATFORMS,
     UNATTENDED_PLATFORMS,
+    app_attends,
+    terminal_attends,
 )
 from .store import read_time
 
@@ -106,6 +107,17 @@ def days_of(args: Any) -> int:
 
 # ---- approval cards in chat apps ----------------------------------------------------------------------------------
 
+
+def nobody_approves(
+    platform: str, attended_platforms: frozenset[str] | set[str] = frozenset()
+) -> bool:
+    """Nobody is expected to answer an approval prompt on this platform: the API server, webhooks and unattended runs,
+    unless the owner listed it as attended. A review there is held for the owner instead."""
+    return (
+        platform in NON_CHAT_PLATFORMS or platform in UNATTENDED_PLATFORMS
+    ) and platform not in attended_platforms
+
+
 _BUTTONS = (
     "Hermes shows the approval buttons in the chat itself; nothing to set up. Only accounts on the platform's "
     "allowed users can press them."
@@ -122,6 +134,7 @@ def approval_routes(
     tell. `ok` as in the OpenClaw report: never false here, since no Hermes setting turns the buttons off."""
     out: list[dict[str, Any]] = []
     for p in sorted({str(c) for c in connected if c}):
+        nobody = nobody_approves(p, attended_platforms)
         if p == "feishu":
             out.append(
                 {
@@ -130,7 +143,7 @@ def approval_routes(
                     "text": "the app needs its card callback set up first (Hermes's Feishu guide).",
                 }
             )
-        elif (p in NON_CHAT_PLATFORMS or p in UNATTENDED_PLATFORMS) and p not in attended_platforms:
+        elif nobody:
             out.append(
                 {
                     "app": p,
@@ -161,23 +174,19 @@ def attended(
     subagent: bool,
     attended_platforms: frozenset[str] | set[str] = frozenset(),
 ) -> bool:
-    """Someone is there: a chat platform, the TUI, desktop app or an editor, a platform the owner listed as attended,
-    or the local terminal with a terminal attached; never a cron run or a sub-agent."""
+    """Someone is there: a chat platform, the TUI, desktop app or an editor unless Hermes says nobody can answer there
+    (`intent.app_attends`), a platform the owner listed as attended, or the local terminal with someone there to
+    answer (`intent.terminal_attends`); never a cron run or a sub-agent."""
     if env.get("HERMES_CRON_SESSION", "").strip().lower() in ("1", "true", "yes"):
         return False
     if subagent or platform in UNATTENDED_PLATFORMS:
         return False
-    if (
-        platform in ATTENDED_PLATFORMS
-        or platform in APP_PLATFORMS
-        or platform in attended_platforms
-    ):
+    if platform in APP_PLATFORMS:
+        return app_attends()
+    if platform in ATTENDED_PLATFORMS or platform in attended_platforms:
         return True
     if platform in LOCAL_PLATFORMS:
-        try:
-            return sys.stdin.isatty()
-        except Exception:  # noqa: BLE001 - no terminal
-            return False
+        return terminal_attends()
     return False
 
 
@@ -312,16 +321,16 @@ def binding_gaps(unreached: int) -> list[str]:
 
 
 def applied_text(at: str | None) -> str:
-    """Whether the owner has set items from the setup screen: once they have, setup is done, even if this chat never
+    """Whether the owner has set items from the setup list: once they have, setup is done, even if this chat never
     saw it, and the agent offers it again only when the owner asks."""
     when = read_time(at)
     if when:
-        return f"yes, the owner last set items from the setup screen {when.astimezone(UTC).strftime('%Y-%m-%d %H:%M')} UTC."
-    return "not yet; the owner has never set items from the setup screen."
+        return f"yes, the owner last set items from the setup list {when.astimezone(UTC).strftime('%Y-%m-%d %H:%M')} UTC."
+    return "not yet; the owner has never set items from the setup list."
 
 
 def last_apply_text(last: dict[str, Any] | None, applied_at: str | None) -> str | None:
-    """What the owner's last apply from the setup screen set, by kind, so the agent reports only that; None when
+    """What the owner's last apply from the setup list set, by kind, so the agent reports only that; None when
     the owner never applied."""
     when = read_time(last["at"]) if last else None
     if last is None or when is None:
@@ -341,7 +350,7 @@ def last_apply_text(last: dict[str, Any] | None, applied_at: str | None) -> str 
 
 
 def screen_text(screen: dict[str, Any]) -> str:
-    """Whether a setup screen is waiting for the owner to apply it."""
+    """Whether a setup list is waiting for the owner to apply it."""
     until = read_time(screen.get("open_until"))
     if until is not None and screen.get("items"):
         return (
@@ -350,8 +359,8 @@ def screen_text(screen: dict[str, Any]) -> str:
         )
     minutes = int(setup.CODE_TTL.total_seconds() // 60)
     return (
-        f"none. A screen's code works once and for {minutes} minutes: to set anything more, the owner opens the "
-        "setup screen again for a new list and code."
+        f"none. A list's code works once and for {minutes} minutes: to set anything more, the owner opens the "
+        "setup list again for a new code."
     )
 
 
@@ -441,12 +450,21 @@ def render(
             else ()
         ),
         *(
-            (f"- Setup screen waiting to apply: {screen_text(state['setup_screen'])}",)
+            (f"- Setup list waiting to apply: {screen_text(state['setup_screen'])}",)
             if state.get("setup_screen") is not None
             else ()
         ),
         f"- Plugin {hold.inert(state['plugin_version'], 40)}, mode {state['mode']}: reviews at risk "
         f"{state['review_at']:g}, blocks at {state['block_at']:g}.",
+        *(
+            (
+                f"- Setup mode: {state['setup_window']}. Reviews of the owner's own messages are allowed and "
+                "logged until then; it ends early once nothing below is missing for setup (credentials, mode, "
+                "notice target, approval cards).",
+            )
+            if state.get("setup_window")
+            else ()
+        ),
         "- Notices of held calls: "
         + (
             f"{hold.inert(notice['target'], 80)} (set by {hold.inert(notice['source'], 60)})."

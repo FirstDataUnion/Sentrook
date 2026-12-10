@@ -13,7 +13,7 @@ services with synthetic hosts and credentials, so it needs no secrets.
 | Same | the newest pre-release (Hermes release candidate, OpenClaw beta), when it is newer than latest | no (report-only) |
 | Plugin release workflows (`host-compat.yml`, mode `release`, for their host) | the floor and latest, on the tree about to be published when the workflow passes it as `plugin-artifact` (Hermes) | yes |
 | Nightly (`host-compat-nightly.yml`) | the host's `main` build and the newest pre-release | no: one issue per failing target, labelled `host-compat`, closed when it passes |
-| Nightly bump (`host-compat-nightly.yml`) | a new stable release | opens a PR moving `latest` and the install guide's "Tested on" line; its checks decide whether it can merge |
+| Nightly bump (`host-compat-nightly.yml`) | a new stable release | opens a PR moving `latest` and the documentation pages that name it; its checks decide whether it can merge |
 
 A pull request runs the checks only for the hosts whose plugin it changes (every host when it changes this tooling);
 pushes to `main` run every host. The canary skips a `main` build older than the latest stable release, with a
@@ -23,7 +23,7 @@ require in branch protection; the per-version job names change with each bump.
 **Version policy:** the plugin supports its declared floor and the latest stable release. The floor is the plugin's
 declared minimum (`requires_hermes` for Hermes, `openclaw.compat.pluginApi` and `openclaw.build.openclawVersion` in
 `package.json` for OpenClaw) and moves only with it; `make compat-test` fails if the two differ,
-or if the install guide's "Tested on" line names other versions than `versions.txt`.
+or if the settings page's "Tested on" line names other versions than `versions.txt`.
 
 ## Layout
 
@@ -63,8 +63,31 @@ versions). Inside the image, as the `hermes` user, it runs:
    bump to a Hermes that adds a platform fails here until someone decides whether a human answers approvals there.
 8. `hermes send --help` must list `platform:chat_id:thread_id` targets: `/sentrook notify here` stores the chat it
    was sent in and sends notices there that way.
+9. the attendance rows (`attendance.json`, driven by `attendance.sh`): see [Attendance matrix](#attendance-matrix).
 
 Results land in the output directory (`steps.tsv`, `validate.json`, a log per step, and the mock's request log).
+
+## Attendance matrix
+
+Whether a review is asked (someone can answer it) or held for the owner depends on how the host started the session,
+and that depends on host internals that change between versions: Hermes 0.23 moved every `hermes chat` turn into a
+gateway with no terminal of its own, which unit tests with a stubbed host could not see. So each host's check also
+starts its sessions the ways a user does and checks what the plugin did.
+
+- `integrations/<host>/compat/attendance.json`: one row per kind of session. `session` says how it is started,
+  `driver` names how the container check starts it (null, with `not_driven` saying why, for one a container cannot
+  start: the row reports `n/a`), `call` is `review` (the mock scanner puts the call in the review band) or `plain`,
+  and `expect` gives `attended` (what the plugin records on every scan of the row, as `attended` in its traffic log),
+  optionally `surface`, and for a review row `outcome`: `asked` (no hold; with `answered`, the owner's answer is
+  recorded and the call ran) or `held` (a hold, and the call did not run).
+- The driver puts `row=<id>` in its prompt; `mock_services.py` then makes the row's call carry the id, so each row's
+  scans are told apart in one traffic log.
+- `attendance.py check` reads the plugin's traffic log and holds (copied to `<out>/state/`) and the driver's results
+  (`<out>/attendance/<id>.json`) and adds one `attendance <id>` line per row to `steps.tsv`; any failing row fails the
+  check. `attendance.py rows` validates a rows file (also run by `make compat-test`).
+
+To cover a new kind of session, add a row and, if needed, a driver; a session a container cannot start still gets a
+row, so the gap is listed.
 
 ## OpenClaw
 

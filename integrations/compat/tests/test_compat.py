@@ -25,10 +25,10 @@ def test_floor_is_the_plugins_declared_minimum():
     assert compat.read_versions(HERMES.compat_dir / "versions.txt")["floor"] == f"v{declared[1]}"
 
 
-def test_install_guide_names_the_tested_versions():
+def test_settings_page_names_the_tested_versions():
     pinned = compat.read_versions(HERMES.compat_dir / "versions.txt")
-    found = compat.TESTED_ON.findall(HERMES.readme.read_text())
-    assert found == [(pinned["floor"], pinned["latest"])]
+    page = " ".join((compat.REPO_ROOT / "docs/hermes/settings.md").read_text().split())
+    assert f"Tested on {pinned['floor']} and {pinned['latest']}." in page
 
 
 def test_baseline_reads_without_comments():
@@ -151,24 +151,27 @@ def test_warnings_cli_fails_without_a_report(tmp_path):
 # --- bump ------------------------------------------------------------------------------------------
 
 
+#: One entry per time a bump rendered the documentation pages.
+RENDERED: list[bool] = []
+
+
 @pytest.fixture
-def host_copy(tmp_path):
+def host_copy(tmp_path, monkeypatch):
     (tmp_path / "compat").mkdir()
     (tmp_path / "compat/versions.txt").write_text("# pinned\nfloor v0.23.0\nlatest v0.23.2\n")
-    (tmp_path / "README.md").write_text("Needs v0.23.0.\n  Tested on v0.23.0 and v0.23.2.\nMore.\n")
-    return dataclasses.replace(
-        HERMES, compat_dir=tmp_path / "compat", readme=tmp_path / "README.md"
-    )
+    RENDERED.clear()
+    monkeypatch.setattr(compat, "render_pages", lambda: RENDERED.append(True))
+    return dataclasses.replace(HERMES, compat_dir=tmp_path / "compat")
 
 
-def test_bump_moves_latest_and_the_guide(host_copy):
+def test_bump_moves_latest_and_renders_the_pages(host_copy):
     assert compat.bump(host_copy, "v0.24.0") is True
     assert compat.read_versions(host_copy.compat_dir / "versions.txt") == {
         "floor": "v0.23.0",
         "latest": "v0.24.0",
     }
     assert "# pinned" in (host_copy.compat_dir / "versions.txt").read_text()
-    assert "Tested on v0.23.0 and v0.24.0." in host_copy.readme.read_text()
+    assert RENDERED == [True]
 
 
 def test_bump_never_moves_backwards(host_copy):
@@ -273,10 +276,10 @@ def test_openclaw_floor_is_the_plugins_declared_minimum():
     assert floor == declared[1] == pkg["openclaw"]["build"]["openclawVersion"]
 
 
-def test_openclaw_install_guide_names_the_tested_versions():
+def test_openclaw_settings_page_names_the_tested_versions():
     pinned = compat.read_versions(OPENCLAW.compat_dir / "versions.txt")
-    found = compat.TESTED_ON.findall(OPENCLAW.readme.read_text())
-    assert found == [(pinned["floor"], pinned["latest"])]
+    page = " ".join((compat.REPO_ROOT / "docs/openclaw/settings.md").read_text().split())
+    assert f"Tested on {pinned['floor']} and {pinned['latest']}." in page
 
 
 def test_openclaw_baseline_reads_without_comments():
@@ -331,17 +334,13 @@ def test_canary_targets_are_named_per_host():
     )
 
 
-def test_bump_moves_an_openclaw_guide(tmp_path):
+def test_bump_moves_an_openclaw_latest(tmp_path, monkeypatch):
     (tmp_path / "compat").mkdir()
     (tmp_path / "compat/versions.txt").write_text("floor 2026.9.5\nlatest 2026.11.5\n")
-    (tmp_path / "README.md").write_text(
-        "Tested on 2026.9.5 and 2026.11.5. Older releases refuse.\n"
-    )
-    host = dataclasses.replace(
-        OPENCLAW, compat_dir=tmp_path / "compat", readme=tmp_path / "README.md"
-    )
+    monkeypatch.setattr(compat, "render_pages", lambda: None)
+    host = dataclasses.replace(OPENCLAW, compat_dir=tmp_path / "compat")
     assert compat.bump(host, "2026.11.12") is True
-    assert "Tested on 2026.9.5 and 2026.11.12." in host.readme.read_text()
+    assert compat.read_versions(host.compat_dir / "versions.txt")["latest"] == "2026.11.12"
     assert compat.bump(host, "2026.9.38") is False
     with pytest.raises(ValueError):
         compat.bump(host, "2026.12.1-beta.1")

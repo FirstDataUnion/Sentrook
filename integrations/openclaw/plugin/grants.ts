@@ -25,14 +25,14 @@
  * no session to be bound to, so one with scope session, or with an unknown scope (read as session), is
  * never sent either; the listing, status, verify and the startup log name it. A scan sends a session
  * grant with its `session_ref` and a grant with an expiry with its `expires_at`, and Sentrook checks
- * both. An expired grant is not sent, and is dropped from the file on the next change. Other patterns
+ * both. An expired grant is not sent, and is dropped from the file on the next change or prune (`Store.prune`). Other patterns
  * are passed on as typed: Sentrook itself refuses patterns too broad to relieve on.
  *
  * A `folder` grant (`grant folder <dir> [--follow origin/main]`) trusts a folder the owner keeps as their own: a file
  * the agent reads from it while it is unchanged since then counts as the owner's own content, not outside text
  * (`folders.ts`). It is `persistent` unless the owner asks for `session`. Setting it records what the folder holds;
  * setting it again for the same folder replaces it and records the folder afresh. It is only ever set by command or
- * from the setup screen: a folder grant in the plugin config is never sent, and a suggested grant is never a folder.
+ * from the setup list: a folder grant in the plugin config is never sent, and a suggested grant is never a folder.
  *
  * Every change is written to the traffic log as a `grants` record (none when the owner has turned the
  * traffic log off). The Hermes plugin keeps the same file format and prints the same text.
@@ -57,7 +57,7 @@ import {
 } from "./config.ts";
 import * as folders from "./folders.ts";
 import { bindingProblem, HOST_TASK_KINDS } from "./planir.ts";
-import { type GrantsFile, readTime, Store, withFileLock } from "./store.ts";
+import { grantExpired, type GrantsFile, readTime, Store, withFileLock } from "./store.ts";
 
 export const KINDS = ["destination", "file", "provider", "repo", "credential", "folder"];
 /** Why the grant command refuses a destination `destinationOk` refuses; `{pattern}` is the pattern as typed. */
@@ -77,6 +77,9 @@ export const PROVIDER_TOO_BROAD =
 export const HOST_FORM_NOTES: Record<string, string> = {
   destination:
     "Stored as `{stored}`, the host without its scheme or port: a destination grant covers a host on every port.",
+  destination_bucket:
+    "Stored as `{stored}`, the host the bucket is served on: the grant covers copies into that bucket, and no other " +
+    "bucket.",
   provider:
     "Stored as `{stored}`, the server's host without its scheme or port: a provider grant names a remote MCP server " +
     "as `remote:` and its host.",
@@ -114,7 +117,7 @@ export const MAX_PATTERN = 256;
 export const MAX_EXPIRY_MS = 365 * 24 * 3600_000;
 const UNIT_MS: Record<string, number> = { m: 60_000, h: 3600_000, d: 24 * 3600_000 };
 
-/** (subcommand) -> the command as the owner types it, e.g. "/sentrook-bind". */
+/** (subcommand) -> the command as the owner types it, e.g. "/sentrook bind". */
 export type Cmd = (sub: string) => string;
 
 export type Entry = Record<string, any>;
@@ -166,9 +169,7 @@ export function code(s: unknown, cap = 200): string {
 
 /** Past its expiry. An expiry that cannot be read counts as past, so it never widens relief. */
 export function expired(entry: Entry, now: Date): boolean {
-  if (!("expires_at" in entry)) return false;
-  const at = readTime(entry.expires_at);
-  return at === null || at.getTime() <= now.getTime();
+  return grantExpired(entry, now);
 }
 
 /** [stored entry, PlanIR grant] for each usable entry, expired ones included. */
@@ -422,7 +423,7 @@ export function parseGrant(rest: string, cmd: Cmd, notes?: string[]): ParsedGran
       return HOST_FORM_REFUSALS[form.refusal]!.replace("`{typed}`", code(pattern, 80)).replace("`{write}`", code(form.write, 80));
     }
     if (form.pattern !== pattern) {
-      notes?.push(HOST_FORM_NOTES[kind]!.replace("`{stored}`", code(form.pattern)));
+      notes?.push(HOST_FORM_NOTES[form.note || kind]!.replace("`{stored}`", code(form.pattern)));
       pattern = form.pattern;
     }
   }
@@ -606,7 +607,7 @@ export function hintGrant(hint: unknown, opts: { folder?: boolean } = {}): Entry
   if (!hint || typeof hint !== "object" || Array.isArray(hint)) return null;
   const { kind, pattern, allows } = hint as Entry;
   if (typeof kind !== "string" || typeof pattern !== "string") return null;
-  // Trusting a folder records what it holds: only the owner's command or the setup screen (`folder`) sets one, never
+  // Trusting a folder records what it holds: only the owner's command or the setup list (`folder`) sets one, never
   // a grant Sentrook suggested.
   const isFolder = kind.trim().toLowerCase() === "folder";
   if (isFolder && !opts.folder) return null;
@@ -664,7 +665,7 @@ export function grantCommand(grant: Entry, cmd: Cmd): string {
 }
 
 export { HOST_TASK_KINDS };
-/** The line `/sentrook-why <hold id>` adds under a suggestion from a host task run. */
+/** The line `/sentrook why <hold id>` adds under a suggestion from a host task run. */
 export const HOLD_CONTEXT = "this suggestion comes from a {kind} run, not your own message: {where}";
 
 /**

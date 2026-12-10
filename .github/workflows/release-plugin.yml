@@ -17,7 +17,7 @@
 # together and writes the CHANGELOG.md entry); dispatch this workflow, dry_run first if in doubt; approve Environment
 # release-npm.
 #
-# Channels: a prerelease (2.x.y-beta.N) goes only to channel next: npm dist-tag next and ClawHub tag beta
+# Channels: a prerelease (x.y.z-beta.N) goes only to channel next: npm dist-tag next and ClawHub tag beta
 # (`openclaw plugins install <name>@beta`). A stable version goes only to latest on both.
 #
 # Batching: ClawHub reviews automatically, so there is no fixed cadence; release when a change is ready. A security
@@ -91,7 +91,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -138,7 +138,8 @@ jobs:
           tgz=$(ls "$RUNNER_TEMP"/release/package/*.tgz)
           npx -y "${CLAWHUB_CLI}" package publish "${tgz}" --dry-run \
             --owner "${CLAWHUB_OWNER}" --tags "${CLAWHUB_TAG}" \
-            --source-repo "${{ github.repository }}" --source-commit "${SHA}" --source-path "${PLUGIN_DIR}"
+            --source-repo "${{ github.repository }}" --source-commit "${SHA}" --source-ref "${GITHUB_REF}" \
+            --source-path "${PLUGIN_DIR}"
 
       - name: Keep the package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -199,7 +200,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           # Avoid registry-url here — it can write a token-shaped .npmrc that
@@ -250,11 +251,15 @@ jobs:
         run: |
           set -uo pipefail
           # Trusted publishing: the CLI mints a publish token from the job's OIDC token (id-token: write).
+          # No --owner: the trusted publisher already ties the package to its owner, and ClawHub refuses a
+          # trusted publish that names one. --source-ref is the dispatched branch (refs/heads/main): ClawHub
+          # checks it against the ref in the OIDC token, and without it the CLI sends the commit sha.
           # --wait: exits non-zero on blocked / failed / expired, and on a release still pending at the deadline.
           rc=0
           npx -y "${CLAWHUB_CLI}" package publish "${TGZ}" \
-            --owner "${CLAWHUB_OWNER}" --tags "${CLAWHUB_TAG}" \
-            --source-repo "${{ github.repository }}" --source-commit "${SHA}" --source-path "${PLUGIN_DIR}" \
+            --tags "${CLAWHUB_TAG}" \
+            --source-repo "${{ github.repository }}" --source-commit "${SHA}" --source-ref "${GITHUB_REF}" \
+            --source-path "${PLUGIN_DIR}" \
             --wait --wait-timeout 1800 --json > "${RUNNER_TEMP}/clawhub.out" 2> "${RUNNER_TEMP}/clawhub.err" || rc=$?
           cat "${RUNNER_TEMP}/clawhub.err" >&2
           # The release's own security scan (clean | suspicious | malicious | pending | not-run).

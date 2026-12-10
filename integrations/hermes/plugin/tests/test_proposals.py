@@ -1,6 +1,6 @@
 """The agent's setup proposal (`sentrook_propose_setup`): what it takes and stores, from the shared fixture the
 OpenClaw plugin's tests check too (`integrations/fixtures/setup-proposals`); who may call it; and what the owner then
-sees on the setup screen."""
+sees on the setup list."""
 
 import io
 import json
@@ -15,6 +15,7 @@ import pytest
 import plugin
 from plugin import commands, proposals, setup, setup_report
 from plugin.planir import session_ref
+from plugin.tests.conftest import TEST_SALT
 
 from .test_plugin import dump_planirs
 
@@ -169,7 +170,7 @@ def test_the_owners_direct_message_proposes_three_grants_and_a_binding(h):
     )
     [p] = stored(h)
     assert re.fullmatch(r"p-[0-9a-f]{6}", p["id"])
-    assert p["session_ref"] == session_ref("S1")
+    assert p["session_ref"] == session_ref("S1", TEST_SALT)
     assert len(p["items"]) == 4
     created = datetime.fromisoformat(p["created_at"].replace("Z", "+00:00"))
     expires = datetime.fromisoformat(p["expires_at"].replace("Z", "+00:00"))
@@ -177,7 +178,7 @@ def test_the_owners_direct_message_proposes_three_grants_and_a_binding(h):
     assert h.scans == []  # not scanned as a risky call
     [rec] = records(h)
     assert {k: rec[k] for k in ("session_ref", "outcome", "proposal", "items", "rejected")} == {
-        "session_ref": session_ref("S1"),
+        "session_ref": session_ref("S1", TEST_SALT),
         "outcome": "stored",
         "proposal": p["id"],
         "items": 4,
@@ -357,7 +358,7 @@ def test_episode_its_result_goes_to_the_next_scan_like_any_tool_result(h):
     dump_planirs("episode-setup-proposal", h.scans)
 
 
-# ---- what the owner then sees: the setup screen --------------------------------------------------------------------
+# ---- what the owner then sees: the setup list --------------------------------------------------------------------
 
 
 WHO = {"user_id": "u1", "platform": "telegram"}

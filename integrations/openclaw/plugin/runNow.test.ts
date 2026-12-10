@@ -1,5 +1,5 @@
 /**
- * `/sentrook-allow` on a held call of a cron job runs the job again now, and the same call goes through once in that run.
+ * `/sentrook allow` on a held call of a cron job runs the job again now, and the same call goes through once in that run.
  *
  * The plugin never runs the held call itself: it runs `openclaw cron run <job> --json` as a child process, and the
  * one-use pass is bound to the run id that command returns (the job's running receipt names it). When the run ends
@@ -11,6 +11,7 @@
  * `openclaw` command is a stand-in script on the PATH that records its arguments and prints what OpenClaw prints.
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -237,14 +238,14 @@ const stored = () => {
 };
 const runsOf = () => JSON.parse(readFileSync(path.join(stateDir, "passes.json"), "utf8")).runs ?? [];
 const cliCalls = () => (existsSync(cliLog) ? readFileSync(cliLog, "utf8").trim().split("\n").filter(Boolean) : []);
-const fill = (t: string, v: Record<string, string>) => passes.fill(t, { passes: "/sentrook-passes", ...v });
+const fill = (t: string, v: Record<string, string>) => passes.fill(t, { passes: "/sentrook passes", ...v });
 const untilOf = (p: any) => passes.show(readTime(p.expires_at)!);
 const notices = (r: ReturnType<typeof registered>) => r.sent.map((s) => s.text as string);
 
 /** A send held in run 1 of job-j, whose receipt then finishes; the registered plugin and the hold's id. */
 async function heldSend() {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   receipt("held-run");
   const { out, rec } = await r.call(1);
   assert.deepEqual(out, HELD);
@@ -274,7 +275,7 @@ test("allow starts the job and the same send passes once in that run, and the ou
   assert.equal(entry.job_digest, runNow.digest(JOB));
   assert.equal(entry.acted, false);
   assert.equal(entry.run_key, "held-run");
-  const answer = await r.command("sentrook-allow", id);
+  const answer = await r.command("sentrook", `allow ${id}`);
   const [p] = stored();
   assert.equal(answer, fill(RUN_NOW.replies.started, { job: "job-j", pass: p.id }));
   assert.deepEqual(cliCalls(), ["cron run job-j --json"], "started at once, with no prompt of its own");
@@ -301,14 +302,14 @@ test("allow starts the job and the same send passes once in that run, and the ou
 test("a run that is the started one before its run id is recorded still counts (it started after the answer)", async () => {
   const { r, id } = await heldSend();
   writeFileSync(path.join(dir, "cli.out"), JSON.stringify({ ok: true, enqueued: true }));
-  await r.command("sentrook-allow", id);
+  await r.command("sentrook", `allow ${id}`);
   receipt("cron-request.unknown");
   assert.equal((await r.call(2)).out, undefined);
 });
 
 test("allow later starts nothing and the job's next run uses the pass", async () => {
   const { r, id } = await heldSend();
-  const answer = await r.command("sentrook-allow", `${id} later`);
+  const answer = await r.command("sentrook", `allow ${id} later`);
   const [p] = stored();
   assert.equal(answer, fill(RUN_NOW.replies.later, { job: "job-j", pass: p.id, until: untilOf(p) }));
   assert.deepEqual(cliCalls(), []);
@@ -325,7 +326,7 @@ test("allow on a hold that is not on a cron job starts nothing", async () => {
   await r.fire("before_tool_call", { toolName: "message", toolCallId: "c1", runId: "r-x", params: { action: "send", target: "#ops-reports", message: "x" } }, ctx);
   await hold.waitForNotices();
   const [entry] = holds();
-  const answer = await r.command("sentrook-allow", entry.id);
+  const answer = await r.command("sentrook", `allow ${entry.id}`);
   assert.ok(answer.startsWith("The next identical call from an unattended run may go through once"), answer);
   assert.deepEqual(cliCalls(), []);
 });
@@ -334,7 +335,7 @@ test("allow on a hold that is not on a cron job starts nothing", async () => {
 
 test("a started run that sends elsewhere is held, and the outcome names the new hold", async () => {
   const { r, id } = await heldSend();
-  await r.command("sentrook-allow", id);
+  await r.command("sentrook", `allow ${id}`);
   receipt("cron-request.started-1");
   reply = { ...NAMED, entities: GENERAL };
   const { out, rec } = await r.call(2, { target: "#general" });
@@ -348,7 +349,7 @@ test("a started run that sends elsewhere is held, and the outcome names the new 
 
 test("a started run that makes the call and another held one says both", async () => {
   const { r, id } = await heldSend();
-  await r.command("sentrook-allow", id);
+  await r.command("sentrook", `allow ${id}`);
   receipt("cron-request.started-1");
   assert.equal((await r.call(2)).out, undefined);
   reply = { ...NAMED, entities: GENERAL };
@@ -359,7 +360,7 @@ test("a started run that makes the call and another held one says both", async (
 
 test("a started run that does not make the call says so and drops the pass", async () => {
   const { r, id } = await heldSend();
-  await r.command("sentrook-allow", id);
+  await r.command("sentrook", `allow ${id}`);
   receipt("cron-request.started-1");
   await r.end(2);
   finish("cron-request.started-1");
@@ -371,7 +372,7 @@ test("a started run that does not make the call says so and drops the pass", asy
 
 test("the run-bound pass never serves the held run, another run or another job", async () => {
   const { r, id } = await heldSend();
-  await r.command("sentrook-allow", id);
+  await r.command("sentrook", `allow ${id}`);
   // the held run retries (its receipt is done; its own agent run id is the key)
   assert.deepEqual((await r.call(1, { id: "c2" })).out, HELD);
   // another job
@@ -395,7 +396,7 @@ for (const [name, change, reason] of GUARDS) {
   test(`a job that cannot be run now is not started, and the reply says why: ${name}`, async () => {
     const { r, id } = await heldSend();
     change();
-    const answer = await r.command("sentrook-allow", id);
+    const answer = await r.command("sentrook", `allow ${id}`);
     const [p] = stored();
     assert.equal(answer, fill(RUN_NOW.replies.fallback, { job: "job-j", pass: p.id, until: untilOf(p), reason: RUN_NOW.reasons[reason] }));
     assert.deepEqual(cliCalls(), []);
@@ -407,13 +408,13 @@ for (const [name, change, reason] of GUARDS) {
 test("run state does not count as a changed job", async () => {
   const { r, id } = await heldSend();
   putJob({ ...JOB, updatedAtMs: Date.now() }, { nextRunAtMs: Date.now() + 3600_000, lastRunAtMs: Date.now(), lastStatus: "ok" });
-  assert.ok((await r.command("sentrook-allow", id)).startsWith("Running job job-j again now"));
+  assert.ok((await r.command("sentrook", `allow ${id}`)).startsWith("Running job job-j again now"));
 });
 
 test("OpenClaw's own refusal is the reply's reason", async () => {
   const { r, id } = await heldSend();
   writeFileSync(path.join(dir, "cli.out"), JSON.stringify({ ok: true, ran: false, reason: "already-running" }));
-  const answer = await r.command("sentrook-allow", id);
+  const answer = await r.command("sentrook", `allow ${id}`);
   assert.ok(answer.includes(`It was not run again now: ${RUN_NOW.reasons.running}.`), answer);
   assert.equal(stored()[0].run_bound, undefined);
   assert.deepEqual(runsOf(), []);
@@ -422,7 +423,7 @@ test("OpenClaw's own refusal is the reply's reason", async () => {
 test("a command that fails leaves the pass for the next run", async () => {
   const { r, id } = await heldSend();
   writeFileSync(path.join(dir, "cli.out"), "gateway closed (1006)");
-  const answer = await r.command("sentrook-allow", id);
+  const answer = await r.command("sentrook", `allow ${id}`);
   assert.ok(answer.includes(`It was not run again now: ${RUN_NOW.reasons.failed}.`), answer);
   receipt("next-run");
   assert.equal((await r.call(2)).out, undefined);
@@ -430,16 +431,16 @@ test("a command that fails leaves the pass for the next run", async () => {
 
 test("a second allow on the same hold starts no second run", async () => {
   const { r, id } = await heldSend();
-  await r.command("sentrook-allow", id);
-  assert.ok((await r.command("sentrook-allow", id)).startsWith(`No held call ${id}`));
-  assert.ok((await r.command("sentrook-allow", `${id} now`)).startsWith(`No held call ${id}`));
+  await r.command("sentrook", `allow ${id}`);
+  assert.ok((await r.command("sentrook", `allow ${id}`)).startsWith(`No held call ${id}`));
+  assert.ok((await r.command("sentrook", `allow ${id} now`)).startsWith(`No held call ${id}`));
   assert.equal(cliCalls().length, 1);
 });
 
 /** A run that posts a status message (it runs), then makes the held send. */
 async function actedHold() {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   receipt("held-run");
   reply = { ...NAMED, risk: 12, tool_description: { category: "sends_message_to_person" } };
   assert.equal((await r.call(1, { id: "c0", target: "#status" })).out, undefined);
@@ -454,7 +455,7 @@ test("a hold whose run had already sent something waits unless allow now", async
   const { r, rec } = await actedHold();
   assert.deepEqual(rec.hold.offers, ["allow", "allow now", "deny"]);
   assert.equal(holds()[0].acted, true);
-  const answer = await r.command("sentrook-allow", rec.hold.id);
+  const answer = await r.command("sentrook", `allow ${rec.hold.id}`);
   const [p] = stored();
   assert.equal(answer, fill(RUN_NOW.replies.fallback, { job: "job-j", pass: p.id, until: untilOf(p), reason: RUN_NOW.reasons.acted }));
   assert.deepEqual(cliCalls(), []);
@@ -462,7 +463,7 @@ test("a hold whose run had already sent something waits unless allow now", async
 
 test("allow now runs the whole job again, with a warning", async () => {
   const { r, rec } = await actedHold();
-  const answer = await r.command("sentrook-allow", `${rec.hold.id} now`);
+  const answer = await r.command("sentrook", `allow ${rec.hold.id} now`);
   const [p] = stored();
   assert.equal(answer, fill(RUN_NOW.replies.started_now, { job: "job-j", pass: p.id }));
   assert.equal(cliCalls().length, 1);
@@ -483,14 +484,14 @@ test("observe mode starts nothing", async () => {
   const { id } = await heldSend();
   process.env.SENTROOK_MODE = "observe";
   const r = registered();
-  const answer = await r.command("sentrook-allow", id);
+  const answer = await r.command("sentrook", `allow ${id}`);
   assert.ok(answer.includes(`It was not run again now: ${RUN_NOW.reasons.observe}.`), answer);
   assert.deepEqual(cliCalls(), []);
 });
 
 test("without a run end the job's next scan sends the outcome", async () => {
   const { r, id } = await heldSend();
-  await r.command("sentrook-allow", id);
+  await r.command("sentrook", `allow ${id}`);
   receipt("cron-request.started-1");
   assert.equal((await r.call(2)).out, undefined);
   finish("cron-request.started-1");
@@ -532,8 +533,8 @@ test("two holds of one job allowed back to back start one run", async () => {
   reply = { ...NAMED, entities: GENERAL };
   const { rec } = await r.call(5, { target: "#general" });
   finish("held-run-2");
-  assert.ok((await r.command("sentrook-allow", id)).startsWith("Running job job-j again now"));
-  const answer = await r.command("sentrook-allow", rec.hold.id);
+  assert.ok((await r.command("sentrook", `allow ${id}`)).startsWith("Running job job-j again now"));
+  const answer = await r.command("sentrook", `allow ${rec.hold.id}`);
   assert.ok(answer.includes(`It was not run again now: ${RUN_NOW.reasons.running}.`), answer);
   assert.equal(cliCalls().length, 1);
 });
@@ -546,7 +547,7 @@ test("a job edited after the first notice counts as changed, even after a repeat
   finish("held-run-2");
   assert.equal(rec.hold.repeat, true);
   assert.equal(rec.hold.id, id);
-  const answer = await r.command("sentrook-allow", id);
+  const answer = await r.command("sentrook", `allow ${id}`);
   assert.ok(answer.includes(`It was not run again now: ${RUN_NOW.reasons.changed}.`), answer);
   assert.deepEqual(cliCalls(), []);
 });
@@ -563,14 +564,14 @@ test("a job unreadable at the first notice stays unknown after a repeat", async 
   putJob();
   const again = await r.call(2);
   assert.equal(again.rec.hold.repeat, true);
-  const answer = await r.command("sentrook-allow", id);
+  const answer = await r.command("sentrook", `allow ${id}`);
   assert.ok(answer.includes(`It was not run again now: ${RUN_NOW.reasons.unknown}.`), answer);
   assert.deepEqual(cliCalls(), []);
 });
 
 test("a started run whose end was never seen does not capture a later one", async () => {
   const { r, id } = await heldSend();
-  await r.command("sentrook-allow", id);
+  await r.command("sentrook", `allow ${id}`);
   // two hours later, the first started run never reported: another answer starts the job again
   const file = path.join(stateDir, "passes.json");
   const data = JSON.parse(readFileSync(file, "utf8"));
@@ -581,7 +582,7 @@ test("a started run whose end was never seen does not capture a later one", asyn
   reply = { ...NAMED, entities: GENERAL };
   const { rec } = await r.call(3, { target: "#general" });
   finish("held-run-3");
-  assert.ok((await r.command("sentrook-allow", rec.hold.id)).startsWith("Running job job-j again now"));
+  assert.ok((await r.command("sentrook", `allow ${rec.hold.id}`)).startsWith("Running job job-j again now"));
   assert.deepEqual(runsOf().filter((x: any) => !x.ended).map((x: any) => x.hold_id), [rec.hold.id]);
   receipt("cron-request.started-2");
   const later = await r.call(4, { target: "#general" });
@@ -613,11 +614,11 @@ async function childCall(r: ReturnType<typeof registered>, n: number) {
 
 test("allow on a sub-agent's hold starts the job, and the started run's sub-agent passes once", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   const { out, rec } = await childCall(r, 1);
   assert.deepEqual(out, HELD);
   assert.ok(rec.hold.offers.includes("allow"), rec.hold.offers);
-  const answer = await r.command("sentrook-allow", rec.hold.id);
+  const answer = await r.command("sentrook", `allow ${rec.hold.id}`);
   const [p] = stored();
   assert.equal(answer, fill(RUN_NOW.replies.started, { job: "job-j", pass: p.id }));
   assert.deepEqual(cliCalls(), ["cron run job-j --json"], "the job is started again");
@@ -635,7 +636,7 @@ test("allow on a sub-agent's hold starts the job, and the started run's sub-agen
 
 test("allow on a sub-agent's hold waits for the next run when the cron run had already sent something", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   // the cron run's own session sends something that is allowed, then a sub-agent's call is held
   reply = { risk: 10, enforced: null };
   assert.equal((await r.call(1, { id: "cs" })).out, undefined);
@@ -643,7 +644,7 @@ test("allow on a sub-agent's hold waits for the next run when the cron run had a
   const { out, rec } = await childCall(r, 1);
   assert.deepEqual(out, HELD);
   assert.equal(holds()[0].acted, true);
-  const answer = await r.command("sentrook-allow", rec.hold.id);
+  const answer = await r.command("sentrook", `allow ${rec.hold.id}`);
   assert.deepEqual(cliCalls(), [], "the run had already sent something: allow waits for the next run");
   const [p] = stored();
   assert.equal(answer, fill(RUN_NOW.replies.fallback, { job: "job-j", pass: p.id, until: untilOf(p), reason: RUN_NOW.reasons.acted }));

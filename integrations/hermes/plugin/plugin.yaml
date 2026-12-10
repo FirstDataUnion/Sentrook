@@ -1,12 +1,13 @@
 name: sentrook
-version: 2.0.0-beta.19
+version: 0.2.1
 # Hermes installers cap install at manifest_version 1; no v2-only fields are used.
 manifest_version: 1
 api_version: 1
 # Oldest Hermes the plugin is tested on. Also declared in the catalog entry; older Hermes skips the plugin.
 requires_hermes: ">=0.23.0"
 description: >
-  Scans agent tool calls with Sentrook and allows, escalates to Hermes's native approval, or blocks them.
+  A second opinion before your agent acts: checks each tool call against what you asked for, then allows it,
+  hands it to Hermes's approval prompt, or blocks it.
 author: First Data Union
 license: MIT
 homepage: https://github.com/FirstDataUnion/Sentrook
@@ -21,7 +22,9 @@ provides_hooks:
   - post_approval_response
   # the end of a cron run the plugin started for an owner's allow: the owner's outcome line
   - on_session_end
-# The agent's read-only setup report, and its setup proposal (items for the owner's /sentrook setup screen; it sets
+  # the setup window's start and end lines, added to the agent's reply to the owner
+  - transform_llm_output
+# The agent's read-only setup report, and its setup proposal (items for the owner's /sentrook setup list; it sets
 # nothing). Hermes turns plugin toolsets on everywhere; the plugin's own pre_tool_call refuses both outside the
 # owner's own direct chat.
 provides_tools:

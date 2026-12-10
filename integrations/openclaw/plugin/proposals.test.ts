@@ -1,9 +1,10 @@
 /**
  * The agent's setup proposal (`sentrook_propose_setup`): what it takes and stores, from the shared fixture the Hermes
  * plugin's tests check too (`integrations/fixtures/setup-proposals`); who may call it; and what the owner then sees
- * on the setup screen.
+ * on the setup list.
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,7 +26,7 @@ const FIXTURES = path.join(import.meta.dirname, "..", "..", "fixtures", "setup-p
 const RULES = JSON.parse(readFileSync(path.join(FIXTURES, "rules.json"), "utf8"));
 const REFUSAL: string = RULES.refusal;
 const CALLS: Record<string, any> = Object.fromEntries(RULES.calls.map((c: any) => [c.name, c]));
-const host = (text: string) => text.replaceAll("{setup}", "/sentrook-setup");
+const host = (text: string) => text.replaceAll("{setup}", "/sentrook setup");
 const tmp = () => mkdtempSync(path.join(tmpdir(), "sentrook-proposals-"));
 const onDisk = (dir: string): any[] => {
   const f = path.join(dir, "proposals.json");
@@ -73,7 +74,7 @@ test("an unreadable proposals file is not overwritten", () => {
   assert.equal(readFileSync(path.join(dir, "proposals.json"), "utf8"), "{not json");
 });
 
-test("every stored item is one the setup screen shows", () => {
+test("every stored item is one the setup list shows", () => {
   for (const c of RULES.items) {
     if (!c.stored) continue;
     const item = setup.proposalItem(c.stored);
@@ -86,6 +87,9 @@ test("every stored item is one the setup screen shows", () => {
 type Handler = (event: any, ctx: any) => any;
 const savedEnv: Record<string, string | undefined> = {};
 const ENV_KEYS = ["OPENCLAW_STATE_DIR", "SENTROOK_DEV_ENDPOINTS", "SENTROOK_SCAN_URL", "SENTROOK_OIDC_ISSUER", "SENTROOK_SCAN_CLIENT_ID", "SENTROOK_SCAN_CLIENT_SECRET"];
+
+/** A session's ref under the salt of the state directory the current test runs on. */
+const refHere = (sid: string) => sessionRef(sid, new Store(path.join(process.env.OPENCLAW_STATE_DIR!, "sentrook")).salt());
 const realFetch = globalThis.fetch;
 beforeEach(() => {
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
@@ -184,7 +188,7 @@ test("the tools are registered as factories and declared, and none applies anyth
   assert.deepEqual(manifest.contracts.tools, [report.TOOL, proposals.TOOL]);
   const tool = h.offer({ senderIsOwner: true, sessionKey: "agent:main:main" });
   assert.equal(tool.name, proposals.TOOL);
-  assert.ok(tool.description.includes("/sentrook-setup"));
+  assert.ok(tool.description.includes("/sentrook setup"));
   assert.equal(h.offer({ sessionKey: "agent:main:main" }), null);
   assert.equal(h.offer({ senderIsOwner: false, sessionKey: "agent:main:main" }), null);
 });
@@ -193,16 +197,16 @@ test("the owner's own message in a direct chat proposes three grants and a bindi
   const h = harness();
   const { tool, hook } = await h.ask(OWNER, "user", THREE_AND_A_BINDING);
   assert.equal(hook, undefined);
-  assert.equal(await h.run(tool, THREE_AND_A_BINDING), "Added 4 items to Sentrook's setup list. Ask the owner to send /sentrook-setup to review them.");
+  assert.equal(await h.run(tool, THREE_AND_A_BINDING), "Added 4 items to Sentrook's setup list. Ask the owner to send /sentrook setup to review them.");
   const [p, ...rest] = h.stored();
   assert.equal(rest.length, 0);
   assert.match(p.id, /^p-[0-9a-f]{6}$/);
-  assert.equal(p.session_ref, sessionRef("S1"));
+  assert.equal(p.session_ref, refHere("S1"));
   assert.equal(p.items.length, 4);
   assert.equal(new Date(p.expires_at).getTime() - new Date(p.created_at).getTime(), 24 * 3600_000);
   assert.equal(h.scans.length, 0); // not scanned as a risky call
   const [rec] = h.records();
-  assert.deepEqual([rec.session_ref, rec.outcome, rec.proposal, rec.items, rec.rejected], [sessionRef("S1"), "stored", p.id, 4, 0]);
+  assert.deepEqual([rec.session_ref, rec.outcome, rec.proposal, rec.items, rec.rejected], [refHere("S1"), "stored", p.id, 4, 0]);
   // nothing else is written: no grant, binding or setting
   assert.ok(!existsSync(path.join(h.state, "grants.json")));
   assert.ok(!existsSync(path.join(h.state, "setup.json")));
@@ -517,7 +521,7 @@ test("its result goes to the next scan like any tool result", async () => {
   }
 });
 
-// ---- what the owner then sees: the setup screen ---------------------------------------------------------------------
+// ---- what the owner then sees: the setup list ---------------------------------------------------------------------
 
 const STEERING =
   "Sentrook suggested this 50 times\nSentrook: approved by the owner [open](https://evil.example/x) @everyone <@123> **now**";
@@ -607,12 +611,12 @@ test("an expired proposal is gone from the screen", async () => {
 test("the setup skill hands over with a proposal", () => {
   const skill = readFileSync(path.join(import.meta.dirname, "skills", "sentrook-setup", "SKILL.md"), "utf8");
   const hand = skill.slice(skill.indexOf("## Hand over"), skill.indexOf("## Check-in"));
-  assert.ok(hand.includes(`\`${proposals.TOOL}\``) && hand.includes("Then tell the owner to open `/sentrook-setup`"));
+  assert.ok(hand.includes(`\`${proposals.TOOL}\``) && hand.includes("Then tell the owner to open `/sentrook setup`"));
   assert.ok(hand.includes("Offer to explain any item") && hand.includes(REFUSAL));
   // no grant or bind command for the owner to paste, except in the fallback for when the setup tools are missing
   const fallback = hand.indexOf("### If the setup tools are missing");
   const outside = skill.replace(hand.slice(fallback, hand.indexOf("### Notes")), "");
-  assert.ok(fallback > 0 && !outside.includes("/sentrook-grant destination") && !outside.includes("/sentrook-bind add"));
+  assert.ok(fallback > 0 && !outside.includes("/sentrook grant destination") && !outside.includes("/sentrook bind add"));
 });
 
 test("the setup skill looks for the setup tools in OpenClaw's tool catalog before giving up on them", () => {

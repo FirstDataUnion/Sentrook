@@ -3,6 +3,7 @@
  * replace, checked against those forms on random inputs built from the characters that matter. Where a rewrite is
  * code rather than a regex, a scaling check also times it on the input that was slow.
  */
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

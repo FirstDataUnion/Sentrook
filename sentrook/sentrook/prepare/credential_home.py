@@ -147,9 +147,9 @@ _SHARED_SECOND_LEVEL = frozenset(
     {"co", "com", "org", "net", "ac", "gov", "edu", "ne", "or", "go", "ed", "lg", "gr"}
 )
 #: Common shared-hosting and shared-registration suffixes, where anyone can get a name of their own
-#: (`someone.github.io`): a wildcard on one of these, or on a domain above one (`*.amazonaws.com`), covers strangers.
-#: Not every such suffix: the most common ones. The plugins keep the same list less the tunnel services, which they
-#: leave to the scanner.
+#: (`someone.github.io`, `someone.run.app`): a wildcard on one of these, or on a domain above one (`*.amazonaws.com`),
+#: covers strangers. Not every such suffix: the most common ones. The plugins keep the same list less the tunnel
+#: services, which they leave to the scanner (`integrations/fixtures/grants/shared-domains.json`).
 SHARED_HOSTING = frozenset(
     {
         "github.io",
@@ -162,9 +162,14 @@ SHARED_HOSTING = frozenset(
         "web.app",
         "firebaseapp.com",
         "appspot.com",
+        "cloudfunctions.net",
+        "run.app",
         "azurewebsites.net",
+        "azurestaticapps.net",
+        "cloudapp.azure.com",
         "cloudfront.net",
         "s3.amazonaws.com",
+        "storage.googleapis.com",
         "blob.core.windows.net",
         "onrender.com",
         "fly.dev",
@@ -183,6 +188,20 @@ SHARED_HOSTING = frozenset(
         "uk.com",
         "us.com",
         "eu.com",
+    }
+)
+#: Domains a cloud shares among all its services and customers (`<name>.openai.azure.com`, `<vault>.vault.azure.net`):
+#: a wildcard directly on one (`*.googleapis.com`) covers every service and every customer's endpoint there. The
+#: plugins keep the same list, and refuse a credential grant on the bare domain too, as it names no API host.
+CLOUD_APEXES = frozenset(
+    {
+        "amazonaws.com",
+        "amazonaws.com.cn",
+        "on.aws",
+        "googleapis.com",
+        "azure.com",
+        "azure.net",
+        "windows.net",
     }
 )
 #: Domains under which AWS names each customer's endpoint inside a service and a region
@@ -245,6 +264,8 @@ def _wildcard_too_broad(base: str) -> bool:
         return True
     if any(s == base or s.endswith("." + base) for s in SHARED_HOSTING):
         return True
+    if base in CLOUD_APEXES:
+        return True  # every service and customer on that cloud: `*.googleapis.com`, `*.azure.com`
     # a region or service on AWS (`us-east-1.amazonaws.com`, `s3.eu-west-1.amazonaws.com`, `lambda-url.us-east-1.on.aws`)
     return _aws_wildcard_too_broad(base)
 
@@ -252,7 +273,7 @@ def _wildcard_too_broad(base: str) -> bool:
 def host_pattern_ok(host: str) -> bool:
     """A host as a grant may name it (lower-cased, no scheme, port or path): exact, or `*.` and one registrable domain,
     with at least two labels after the wildcard and not a shared suffix such as `co.uk`, a common shared-hosting suffix
-    such as `github.io` (`SHARED_HOSTING`), an AWS region or service with no customer's name in front
+    such as `github.io` (`SHARED_HOSTING`), a cloud's shared service domain (`*.googleapis.com`), an AWS region or service with no customer's name in front
     (`*.us-east-1.amazonaws.com`) or an address written in numbers. Destination grants read a wildcard host the same
     way."""
     if not _GRANT_HOST_RE.fullmatch(host):

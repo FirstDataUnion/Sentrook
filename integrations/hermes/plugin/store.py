@@ -4,16 +4,24 @@ the separate `hermes cron run` process.
 - `sessions/<sid>.json`: step counter, input sequence, state token, history, input buffer
 - `turns/<turn_id>.json`: turn context from `pre_llm_call` and `post_api_request`
 - `conversations/<sid>.json`: the session's recent messages and tool results, redacted, for a background
-  save's `self_edit` block (see `conversation`). When one is written, at most once an hour per process,
-  logs not modified in `CONVERSATION_MAX_AGE_S` are deleted and only the `CONVERSATION_KEEP` most recently
-  modified are kept
+  save's `self_edit` block (see `conversation`). Each entry is stamped with when it was added (`_at`, never
+  sent); only the `CONVERSATION_KEEP` most recently modified logs are kept
 - `reviews.json`: rule_key → the reviews waiting under it (session, request id), for joining approval answers
 - `grants.json`: grants and channel bindings set by command (see `grants`)
 - `snooze.json`: snoozes set by command (see `snooze`)
 - `holds.json`: unattended reviews held for the owner's approval (see `hold`)
 - `passes.json`: the passes and denials the owner's answers to held calls set (see `passes`)
 - `settings.json`: where notices go and the extra attended platforms, set by command (see `owner_settings`)
+- `session-keys/<hash>.json`: the session a Hermes session key (a chat) last ran a turn of its own agent in, so `allow`
+  posts its retry note only while that chat is still in the conversation the call was held in (see `hold`). The file
+  is named by a salted hash of the key and holds only the session id
 - `salt`: per-install key for placeholder refs and hashed ids
+
+Retention (`Store.prune`): a file in `sessions/`, `turns/`, `conversations/` or `session-keys/` not modified for more than
+`KEEP_DAYS` days is deleted, and so is a conversation entry added longer ago; expired grants go from
+`grants.json` and Always answers past `ALWAYS_MAX_AGE_S` from `always-allows.json`. It runs at startup and at
+most once every `PRUNE_EVERY_S` per process when a session, turn or conversation is written. The OpenClaw plugin
+keeps the same rule (shared fixture `integrations/fixtures/local-retention`).
 
 Writes are atomic (temp file then replace). One process-wide re-entrant lock serialises
 read-modify-write; `session_lock` serialises a whole scan per session. `holds.json`, `passes.json`, `grants.json`,
@@ -24,6 +32,7 @@ read-modify-write; `session_lock` serialises a whole scan per session. `holds.js
 from __future__ import annotations
 
 import calendar
+import hashlib
 import json
 import os
 import re
@@ -134,12 +143,41 @@ def file_lock(path: Path) -> Iterator[None]:
         os.close(fd)
 
 
-#: Conversation logs: deleted when not modified for 7 days; at most 100 kept; pruned at most hourly.
-CONVERSATION_MAX_AGE_S = 7 * 86_400
+#: Retention of local state: files in `AGED_FOLDERS` not modified for longer than this, and conversation
+#: entries added longer ago, are deleted.
+KEEP_DAYS = 7
+KEEP_S = KEEP_DAYS * 86_400
+#: The folders of per-session and per-turn files, some holding raw conversation text, deleted by age.
+AGED_FOLDERS = ("sessions", "turns", "conversations", "session-keys")
+#: How often a write prunes, at most, per process and state directory (`Store.prune`).
+PRUNE_EVERY_S = 3_600
+#: How long one Always answer lets later calls through (`always_allow`); older answers are deleted.
+ALWAYS_MAX_AGE_S = 30 * 86_400
+#: Conversation logs: deleted when not modified for `KEEP_DAYS`; at most 100 kept.
+CONVERSATION_MAX_AGE_S = KEEP_S
 CONVERSATION_KEEP = 100
-CONVERSATION_PRUNE_EVERY_S = 3_600
-#: When this process last pruned each state directory's conversation logs.
+CONVERSATION_PRUNE_EVERY_S = PRUNE_EVERY_S
+#: When this process last pruned each state directory.
 _PRUNED_AT: dict[str, float] = {}
+
+
+def grant_expired(entry: dict[str, Any], now: datetime) -> bool:
+    """A grant past its expiry. An expiry that cannot be read counts as past, so it never widens relief."""
+    if "expires_at" not in entry:
+        return False
+    at = read_time(entry["expires_at"])
+    return at is None or at <= now
+
+
+def live_always_answers(entry: dict[str, Any], now: datetime) -> list[dict[str, Any]]:
+    """The answers of an Always entry still in force at `now` (`ALWAYS_MAX_AGE_S` from each)."""
+    out = []
+    for a in entry.get("answers") or []:
+        at = read_time(a.get("at")) if isinstance(a, dict) else None
+        if at is not None and (now - at).total_seconds() <= ALWAYS_MAX_AGE_S:
+            out.append(a)
+    return out
+
 
 _FKEY_OK = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")
 
@@ -239,6 +277,31 @@ class Store:
         s["turns"] = s["turns"][-2000:]
         with self.lock:
             self._write(self.dir / "sessions" / f"{_fkey(sid)}.json", s)
+        self._prune_soon()
+
+    def _session_key_path(self, key: str) -> Path:
+        digest = hashlib.sha256(f"{self.salt()}|session-key|{key}".encode()).hexdigest()[:32]
+        return self.dir / "session-keys" / f"{digest}.json"
+
+    def note_session_key(self, key: str, sid: str) -> None:
+        """Remembers that Hermes's session key `key` now runs session `sid`; written only when that changes."""
+        if not key or not sid:
+            return
+        path = self._session_key_path(key)
+        with self.lock:
+            cur = self._read(path, None)
+            if isinstance(cur, dict) and cur.get("sid") == sid:
+                return
+            self._write(path, {"sid": sid})
+
+    def session_of_key(self, key: str) -> str | None:
+        """The session Hermes's session key `key` last ran (`note_session_key`), or None when not known."""
+        if not key:
+            return None
+        with self.lock:
+            cur = self._read(self._session_key_path(key), None)
+        sid = cur.get("sid") if isinstance(cur, dict) else None
+        return sid if isinstance(sid, str) and sid else None
 
     def merge_turn(
         self, turn_id: Any, patch: dict[str, Any], keep_empty: tuple[str, ...] = ()
@@ -254,6 +317,7 @@ class Store:
                 {k: v for k, v in patch.items() if k in keep_empty or v not in (None, "", [], {})}
             )
             self._write(path, cur)
+        self._prune_soon()
 
     def load_turn(self, turn_id: Any) -> dict[str, Any]:
         if not turn_id:
@@ -262,32 +326,112 @@ class Store:
             t = self._read(self.dir / "turns" / f"{_fkey(turn_id)}.json", {})
             return t if isinstance(t, dict) else {}
 
+    def _conversation_entries(self, path: Path) -> list[dict[str, Any]]:
+        """A conversation log's entries; one from before entries were stamped takes the log's own time."""
+        data = self._read(path, None)
+        entries = data.get("entries") if isinstance(data, dict) else None
+        if not isinstance(entries, list):
+            return []
+        out = [e for e in entries if isinstance(e, dict)]
+        if any(not isinstance(e.get("_at"), int | float) for e in out):
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                mtime = time.time()
+            out = [e if isinstance(e.get("_at"), int | float) else {**e, "_at": mtime} for e in out]
+        return out
+
     def load_conversation(self, sid: str) -> list[dict[str, Any]]:
         with self.lock:
-            data = self._read(self.dir / "conversations" / f"{_fkey(sid)}.json", None)
-        entries = data.get("entries") if isinstance(data, dict) else None
-        return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+            return self._conversation_entries(self.dir / "conversations" / f"{_fkey(sid)}.json")
 
     def update_conversation(
         self, sid: str, change: Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
     ) -> None:
-        """Read-modify-write of a session's conversation log under the store lock."""
-        with self.lock:
-            entries = change(self.load_conversation(sid))
-            self._write(
-                self.dir / "conversations" / f"{_fkey(sid)}.json",
-                {"version": 1, "entries": entries},
-            )
-            self._prune_conversations()
-
-    def _prune_conversations(self) -> None:
-        """At most once an hour per process: delete logs not modified in `CONVERSATION_MAX_AGE_S`, then
-        all but the `CONVERSATION_KEEP` most recently modified."""
+        """Read-modify-write of a session's conversation log under the store lock. A new entry is stamped
+        with the time it is added; entries added more than `KEEP_DAYS` days ago are dropped."""
         now = time.time()
+        path = self.dir / "conversations" / f"{_fkey(sid)}.json"
+        with self.lock:
+            new = not path.exists()
+            entries = [
+                e if isinstance(e.get("_at"), int | float) else {**e, "_at": now}
+                for e in change(self.load_conversation(sid))
+            ]
+            self._write(
+                path, {"version": 1, "entries": [e for e in entries if now - e["_at"] <= KEEP_S]}
+            )
+            if new:
+                self._cap_conversation_logs()
+        self._prune_soon()
+
+    def _prune_soon(self) -> None:
+        """`prune` after a write, never raising: a write's caller must not fail because an old file could
+        not go."""
+        try:
+            self.prune()
+        except Exception:  # noqa: BLE001 - best effort: the next prune tries again
+            pass
+
+    def prune(self, now: float | None = None, force: bool = False) -> None:
+        """Deletes what local retention no longer keeps: files in `AGED_FOLDERS` not modified for more than
+        `KEEP_DAYS` days, conversation entries added longer ago (and logs past `CONVERSATION_KEEP`), expired
+        grants and Always answers past `ALWAYS_MAX_AGE_S`. On a write it runs at most once every
+        `PRUNE_EVERY_S` per process and state directory; `force` (at startup) runs it now. A clock that has stepped
+        back since the last prune makes it due, so a corrected clock never holds retention back."""
+        now = time.time() if now is None else now
         key = str(self.dir)
-        if now - _PRUNED_AT.get(key, float("-inf")) < CONVERSATION_PRUNE_EVERY_S:
-            return
-        _PRUNED_AT[key] = now
+        if not force:
+            last = _PRUNED_AT.get(key)
+            if last is not None and 0 <= now - last < PRUNE_EVERY_S:
+                return
+            _PRUNED_AT[key] = now
+        with self.lock:
+            for folder in AGED_FOLDERS:
+                d = self.dir / folder
+                try:
+                    paths = list(d.iterdir())
+                except OSError:
+                    continue
+                for path in paths:
+                    try:
+                        if path.is_file() and now - path.stat().st_mtime > KEEP_S:
+                            path.unlink(missing_ok=True)
+                    except OSError:
+                        continue
+            self._prune_conversation_logs(now)
+        at = datetime.fromtimestamp(now, UTC)
+        self._drop_stale(
+            "grants.json", "grants", lambda g: not (isinstance(g, dict) and grant_expired(g, at))
+        )
+
+        def keep_always(e: Any) -> bool:
+            if not isinstance(e, dict):
+                return True
+            live = live_always_answers(e, at)
+            if live and isinstance(e.get("answers"), list) and len(live) != len(e["answers"]):
+                e["answers"] = live
+            return bool(live)
+
+        self._drop_stale("always-allows.json", "allows", keep_always)
+
+    def _prune_conversation_logs(self, now: float) -> None:
+        """Drops conversation entries added more than `KEEP_DAYS` days ago (a log they all leave goes), then
+        all but the `CONVERSATION_KEEP` most recently modified logs. Under the store lock."""
+        for path in (self.dir / "conversations").glob("*.json"):
+            entries = self._conversation_entries(path)
+            kept = [e for e in entries if now - e["_at"] <= KEEP_S]
+            try:
+                if entries and not kept:
+                    path.unlink(missing_ok=True)
+                elif len(kept) != len(entries):
+                    self._write(path, {"version": 1, "entries": kept})
+            except OSError:
+                continue
+        self._cap_conversation_logs()
+
+    def _cap_conversation_logs(self) -> None:
+        """Deletes all but the `CONVERSATION_KEEP` most recently modified conversation logs."""
         logs = []
         for path in (self.dir / "conversations").glob("*.json"):
             try:
@@ -295,9 +439,31 @@ class Store:
             except OSError:
                 continue
         logs.sort(reverse=True)
-        for i, (mtime, path) in enumerate(logs):
-            if i >= CONVERSATION_KEEP or now - mtime > CONVERSATION_MAX_AGE_S:
-                path.unlink(missing_ok=True)
+        for _mtime, path in logs[CONVERSATION_KEEP:]:
+            path.unlink(missing_ok=True)
+
+    def _drop_stale(self, name: str, key: str, keep: Callable[[Any], bool]) -> None:
+        """Rewrites `name` (under its cross-process lock) without the entries of its `key` list that `keep`
+        refuses; `keep` may also trim an entry in place. The file is left as it is when it cannot be read or
+        nothing changes."""
+        path = self.dir / name
+
+        def changed(data: Any) -> bool:
+            if not isinstance(data, dict) or not isinstance(data.get(key), list):
+                return False
+            before = json.dumps(data[key], sort_keys=True, default=str)
+            data[key] = [e for e in data[key] if keep(e)]
+            return json.dumps(data[key], sort_keys=True, default=str) != before
+
+        try:
+            if not path.exists() or not changed(self._read(path, None)):
+                return
+            with file_lock(path):
+                data = self._read(path, None)
+                if changed(data):
+                    self._write(path, data)
+        except Exception:  # noqa: BLE001 - another process holds it, or it cannot be written: next time
+            pass
 
     def delete_conversations(self) -> bool:
         """Deletes every conversation log; True when there were any."""
@@ -471,7 +637,7 @@ class Store:
             self._write(self.dir / "proposals.json", value)
 
     def load_setup(self) -> dict[str, Any]:
-        """`setup.json`: the setup screen last shown, its code and items; empty when absent or unreadable."""
+        """`setup.json`: the setup list last shown, its code and items; empty when absent or unreadable."""
         with self.lock:
             data = self._read(self.dir / "setup.json", None)
         return data if isinstance(data, dict) else {}

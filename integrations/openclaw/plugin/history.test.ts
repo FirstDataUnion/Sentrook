@@ -1,3 +1,4 @@
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,7 +28,7 @@ const FIXTURES = fileURLToPath(new URL("../../fixtures/traffic-log/", import.met
 const RAW = "RAW-ARG-MARKER";
 
 const golden = (name: string) =>
-  readFileSync(path.join(FIXTURES, name), "utf8").replace(/\n+$/, "").replaceAll("{why}", "/sentrook-why");
+  readFileSync(path.join(FIXTURES, name), "utf8").replace(/\n+$/, "").replaceAll("{why}", "/sentrook why");
 
 const ENV_KEYS = ["OPENCLAW_STATE_DIR", "SENTROOK_SCAN_CLIENT_ID", "SENTROOK_SCAN_CLIENT_SECRET", "SENTROOK_MODE"];
 const savedEnv: Record<string, string | undefined> = {};
@@ -128,40 +129,40 @@ async function captureLog(fn: () => Promise<void> | void): Promise<string> {
 }
 
 test("the fixture log renders", async () => {
-  assert.equal(await run("sentrook-history", ""), golden("history.txt"));
-  assert.equal(await run("sentrook-why", ""), golden("why-last.txt"));
-  assert.equal(await run("sentrook-why", "last"), golden("why-last.txt"));
-  assert.equal(await run("sentrook-why", "4444a1b2"), golden("why-4444a1b2.txt"));
-  assert.equal(await run("sentrook-why", "5555a1b2-0000-4000-8000-000000000005"), golden("why-5555a1b2.txt"));
+  assert.equal(await run("sentrook", "history"), golden("history.txt"));
+  assert.equal(await run("sentrook", "why"), golden("why-last.txt"));
+  assert.equal(await run("sentrook", "why last"), golden("why-last.txt"));
+  assert.equal(await run("sentrook", "why 4444a1b2"), golden("why-4444a1b2.txt"));
+  assert.equal(await run("sentrook", "why 5555a1b2-0000-4000-8000-000000000005"), golden("why-5555a1b2.txt"));
 });
 
 test("a resolution joins its scan across the rotation", async () => {
-  const row = (await run("sentrook-history", "")).split("\n").find((l) => l.startsWith("3333a1b2"))!;
+  const row = (await run("sentrook", "history")).split("\n").find((l) => l.startsWith("3333a1b2"))!;
   assert.equal(row.split(/\s+/).at(-1), "approved");
 });
 
 test("a torn last line and a garbled line are skipped", async () => {
-  const out = await run("sentrook-history", "50");
+  const out = await run("sentrook", "history 50");
   assert.ok(!out.includes("9999a1b2"));
   assert.ok(out.startsWith("Last 8 scans"));
-  assert.ok((await run("sentrook-history", "1")).split("\n")[2]!.startsWith("8888a1b2"));
+  assert.ok((await run("sentrook", "history 1")).split("\n")[2]!.startsWith("8888a1b2"));
 });
 
 test("only the rotated file", async () => {
   rmSync(logFile);
-  const out = await run("sentrook-history", "");
+  const out = await run("sentrook", "history");
   assert.ok(out.startsWith("Last 3 scans"), out);
   assert.ok(out.includes("3333a1b2") && out.includes("no answer"));
 });
 
 test("history takes a count up to 50", async () => {
-  const two = (await run("sentrook-history", "2")).split("\n");
+  const two = (await run("sentrook", "history 2")).split("\n");
   assert.deepEqual(
     two.slice(2, -1).map((r) => r.slice(0, 8)),
     ["8888a1b2", "7777a1b2"],
   );
   for (const bad of ["0", "-1", "two", "3 4"]) {
-    assert.ok((await run("sentrook-history", bad)).startsWith("usage: /sentrook-history [n]"), bad);
+    assert.ok((await run("sentrook", `history ${bad}`)).startsWith("usage: /sentrook history [n]"), bad);
   }
   const lines = Array.from({ length: 70 }, (_, i) =>
     JSON.stringify({
@@ -176,23 +177,23 @@ test("history takes a count up to 50", async () => {
     }),
   );
   writeFileSync(logFile, `${lines.join("\n")}\n`);
-  assert.ok((await run("sentrook-history", "999")).startsWith("Last 50 scans"));
-  assert.ok((await run("sentrook-history", "")).startsWith("Last 10 scans"));
+  assert.ok((await run("sentrook", "history 999")).startsWith("Last 50 scans"));
+  assert.ok((await run("sentrook", "history")).startsWith("Last 10 scans"));
 });
 
 test("history never shows a call; why shows it unless the owner hid calls", async () => {
-  const history = await run("sentrook-history", "50");
+  const history = await run("sentrook", "history 50");
   assert.ok(!history.includes(RAW) && !history.includes("curl"));
-  assert.ok((await run("sentrook-why", "4444a1b2")).includes("command: curl -d @~/.ssh/id_ed25519"));
+  assert.ok((await run("sentrook", "why 4444a1b2")).includes("command: curl -d @~/.ssh/id_ed25519"));
   const hide = { hideToolCalls: true };
-  const outputs = [await run("sentrook-why", "", {}, hide)];
-  for (let n = 1; n <= 8; n++) outputs.push(await run("sentrook-why", `${String(n).repeat(4)}a1b2`, {}, hide));
+  const outputs = [await run("sentrook", "why", {}, hide)];
+  for (let n = 1; n <= 8; n++) outputs.push(await run("sentrook", `why ${String(n).repeat(4)}a1b2`, {}, hide));
   for (const out of outputs) {
     assert.ok(out.includes("scan:"), out);
     assert.ok(!out.includes(RAW), out);
     assert.ok(!out.includes("curl"), out);
   }
-  assert.ok((await run("sentrook-why", "4444a1b2", {}, hide)).includes("call: hidden (hideToolCalls is on)"));
+  assert.ok((await run("sentrook", "why 4444a1b2", {}, hide)).includes("call: hidden (hideToolCalls is on)"));
 });
 
 const CALLS = JSON.parse(readFileSync(fileURLToPath(new URL("../../fixtures/call-render/cases.json", import.meta.url)), "utf8")).cases;
@@ -212,54 +213,30 @@ test("a report summary never carries the call", () => {
 });
 
 test("why for an unknown or malformed id", async () => {
-  assert.equal(await run("sentrook-why", "abcdef12"), "No scan abcdef12 in the recent traffic log.");
-  assert.ok((await run("sentrook-why", "../../etc")).startsWith("usage: /sentrook-why [request_id|last]"));
+  assert.equal(await run("sentrook", "why abcdef12"), "No scan abcdef12 in the recent traffic log.");
+  assert.ok((await run("sentrook", "why ../../etc")).startsWith("usage: /sentrook why [request_id|last]"));
 });
 
 test("a missing or disabled log", async () => {
   rmSync(logFile);
   rmSync(`${logFile}.1`);
-  assert.equal(await run("sentrook-history", ""), "No scans in the traffic log yet.");
-  assert.equal(await run("sentrook-why", ""), "No scans in the traffic log yet.");
+  assert.equal(await run("sentrook", "history"), "No scans in the traffic log yet.");
+  assert.equal(await run("sentrook", "why"), "No scans in the traffic log yet.");
   assert.equal(
-    await run("sentrook-history", "", {}, { trafficLog: { enabled: false } }),
+    await run("sentrook", "history", {}, { trafficLog: { enabled: false } }),
     "The traffic log is off, so there is no scan history.",
   );
 });
 
 test("history, why and report are owner commands that require the admin scope", async () => {
   const { commands } = await registered();
-  assert.deepEqual(Object.keys(commands).sort(), [
-    "sentrook",
-    "sentrook-allow",
-    "sentrook-approve",
-    "sentrook-bind",
-    "sentrook-deny",
-    "sentrook-dismiss",
-    "sentrook-grant",
-    "sentrook-grants",
-    "sentrook-history",
-    "sentrook-me",
-    "sentrook-notify",
-    "sentrook-passes",
-    "sentrook-report",
-    "sentrook-revoke",
-    "sentrook-setup",
-    "sentrook-snooze",
-    "sentrook-trust-chat",
-    "sentrook-trust-user",
-    "sentrook-why",
-  ]);
-  for (const name of ["sentrook-history", "sentrook-why", "sentrook-report", "sentrook-setup"]) {
-    assert.deepEqual(commands[name].requiredScopes, ["operator.admin"]);
-    assert.equal(commands[name].acceptsArgs, true);
-    assert.equal(commands[name].agentPromptGuidance, undefined);
-  }
-  assert.equal(commands.sentrook.requiredScopes, undefined, "/sentrook status stays open");
+  assert.deepEqual(Object.keys(commands), ["sentrook"]);
+  assert.deepEqual(commands.sentrook.requiredScopes, ["operator.admin"]);
+  assert.equal(commands.sentrook.acceptsArgs, true);
 });
 
-for (const [verb, sub] of Object.entries(OWNER_SUBCOMMANDS)) {
-  test(`a non-owner is refused /${sub.command} and the refusal is audited`, async () => {
+for (const verb of Object.keys(OWNER_SUBCOMMANDS)) {
+  test(`a non-owner is refused /sentrook ${verb} and the refusal is audited`, async () => {
     for (const extra of [
       { senderIsOwner: false },
       { senderIsOwner: undefined, assertOwnerCurrent: undefined },
@@ -269,7 +246,7 @@ for (const [verb, sub] of Object.entries(OWNER_SUBCOMMANDS)) {
         },
       },
     ]) {
-      const out = await run(sub.command, "5", extra);
+      const out = await run("sentrook", `${verb} 5`, extra);
       assert.equal(out, refusal(verb));
     }
     const recs = commandRecords();
@@ -285,30 +262,24 @@ for (const [verb, sub] of Object.entries(OWNER_SUBCOMMANDS)) {
 }
 
 test("the owner is audited", async () => {
-  assert.ok((await run("sentrook-history", "")).startsWith("Last "));
+  assert.ok((await run("sentrook", "history")).startsWith("Last "));
   const [rec] = commandRecords();
   assert.deepEqual([rec.verb, rec.outcome, rec.basis], ["history", "allowed", ["operator.admin"]]);
 });
 
-test("/sentrook history and why point to the owner commands and show nothing", async () => {
-  const ctx = { pluginConfig: {}, env: { OPENCLAW_STATE_DIR: process.env.OPENCLAW_STATE_DIR } };
-  assert.equal(await runSentrookCommand("history 5", ctx), "/sentrook history is for the owner only: use /sentrook-history [n].");
-  assert.equal(
-    await runSentrookCommand("WHY", ctx),
-    "/sentrook why is for the owner only: use /sentrook-why [request_id|last].",
-  );
+test("/sentrook history and why are in the help list", async () => {
   const help = helpText();
-  assert.match(help, /^ {2}\/sentrook-history \[n\] /m);
-  assert.match(help, /^ {2}\/sentrook-why \[request_id\|last\] /m);
-  assert.match(help, /^Owner only, from the owner's own direct message to the agent .*, from the Control UI, or as openclaw sentrook <command> on the machine:$/m);
+  assert.match(help, /^ {2}\/sentrook history +The last 10 checks/m);
+  assert.match(help, /^ {2}\/sentrook why <id> +Why Sentrook/m);
+  assert.match(help, /^Sentrook commands. Only you, the owner, can run them/);
 });
 
 test("the CLI forms match the chat forms and are audited as the local terminal", async () => {
   const { commands, cliActions } = await registered();
   const chat = async (name: string, args: string) => (await commands[name].handler(ownerCtx(args))).text;
-  assert.equal(await captureLog(() => cliActions["sentrook history [n]"]!()), await chat("sentrook-history", ""));
-  assert.equal(await captureLog(() => cliActions["sentrook history [n]"]!("2")), await chat("sentrook-history", "2"));
-  assert.equal(await captureLog(() => cliActions["sentrook why [request_id]"]!()), await chat("sentrook-why", ""));
+  assert.equal(await captureLog(() => cliActions["sentrook history [n]"]!()), await chat("sentrook", "history"));
+  assert.equal(await captureLog(() => cliActions["sentrook history [n]"]!("2")), await chat("sentrook", "history 2"));
+  assert.equal(await captureLog(() => cliActions["sentrook why [request_id]"]!()), await chat("sentrook", "why"));
   assert.equal(await captureLog(() => cliActions["sentrook why [request_id]"]!("4444a1b2")), golden("why-4444a1b2.txt"));
   assert.deepEqual(
     commandRecords().map((r) => r.basis[0]),
@@ -335,8 +306,8 @@ test("only the tail is read", () => {
 test("halves and wide characters print as on Hermes", async () => {
   copyFileSync(path.join(FIXTURES, "edge", "traffic.jsonl"), logFile);
   rmSync(`${logFile}.1`);
-  assert.equal(await run("sentrook-history", ""), golden("edge/history.txt"));
-  assert.equal(await run("sentrook-why", ""), golden("edge/why-last.txt"));
+  assert.equal(await run("sentrook", "history"), golden("edge/history.txt"));
+  assert.equal(await run("sentrook", "why"), golden("edge/why-last.txt"));
 });
 
 test("lines cross read chunks intact", () => {
@@ -355,7 +326,7 @@ test("lines cross read chunks intact", () => {
 
 test("a count in other digits is a usage error", async () => {
   for (const bad of ["²", "١٢", "1234567"]) {
-    assert.ok((await run("sentrook-history", bad)).startsWith("usage: /sentrook-history [n]"), bad);
+    assert.ok((await run("sentrook", `history ${bad}`)).startsWith("usage: /sentrook history [n]"), bad);
   }
 });
 

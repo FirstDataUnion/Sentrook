@@ -67,6 +67,12 @@ def caller_id_from_claims(claims: dict[str, Any]) -> str | None:
     return None
 
 
+def paid_member_from_claims(claims: dict[str, Any]) -> bool:
+    """Whether the token says the caller is a paid FIDU member (`fidu_paid`). Only a JSON `true` counts: a token
+    without the claim, or with any other value, is a free member's."""
+    return claims.get("fidu_paid") is True
+
+
 def _jwks_url(config: ServeConfig) -> str:
     override = normalize_oidc_url(config.oidc_jwks_url)
     if override:

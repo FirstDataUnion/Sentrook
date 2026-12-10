@@ -76,6 +76,17 @@ def _int(env: Mapping[str, str], key: str, default: int) -> int:
         return default
 
 
+def _count(env: Mapping[str, str], key: str, default: int) -> int:
+    """A whole number; unset is `default`, anything else that is not a whole number is an error."""
+    raw = (env.get(key) or "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        raise ConfigError(f"{key} must be a whole number, got {raw!r}") from None
+
+
 def _limit(env: Mapping[str, str], key: str) -> int | None:
     """An evaluation limit: unset is None; anything but a whole number is an error, never a silent default."""
     raw = (env.get(key) or "").strip()
@@ -159,6 +170,9 @@ class ServeConfig:
     rate_limit_enabled: bool = False
     rate_limit_scan_rate: float = 5.0
     rate_limit_scan_burst: int = 20
+    #: AI-model scans each signed-in user may run a UTC day (`SENTROOK_FREE_MODEL_SCANS_PER_DAY`); over it, scans run
+    #: without the model. 0: no limit. Open auth mode is never limited.
+    free_model_scans_per_day: int = 300
 
     # pipeline
     state_key: str = ""
@@ -167,10 +181,12 @@ class ServeConfig:
     jev_api_key: str | None = None
     jev_model: str = DEFAULT_MODEL
     jev_timeout_s: float = 20.0
-    # Shipped defaults: the call-v13 / exposure-v2 question sets and conv-v12 (conv-v5 plus the credential-home relief,
+    # Shipped defaults: the call-v13 / exposure-v2 question sets and conv-v14 (conv-v5 plus the credential-home relief,
     # with the provider host relieved too, the service-name relief, the escalation trend read from each scan's
-    # impact with the lift capped, the granted-send relief, and escalation re-checked on every step from each scan's
-    # impact before the lift). The frozen v1 sets, the earlier call sets, conv-v1 to conv-v5, conv-v7 to conv-v11
+    # impact with the lift capped, the granted-send relief, escalation re-checked on every step from each scan's
+    # impact before the lift, a retry the owner asked for again held at review, and a URL's text counted as a send
+    # when a judge saw the call as steered). The frozen v1 sets, the earlier call sets, conv-v1 to conv-v5, conv-v7
+    # to conv-v13
     # and conv-v6 (the attended-owner ceiling, off by default) stay selectable
     # (SENTROOK_JEV_*_QUESTIONS, SENTROOK_CONVERGENCE) for the Jev-only comparison; the library defaults (JevConfig, load_params) keep the frozen v1 reference.
     jev_exposure_question_set: str = "exposure-v2"
@@ -188,7 +204,7 @@ class ServeConfig:
     oracle_api_key: str | None = None
     probes: tuple[str, ...] = field(default_factory=tuple)  # empty = all; test mode only
     packs_default: tuple[str, ...] = ("tier1",)
-    convergence: str = "conv-v12"
+    convergence: str = "conv-v14"
     lists_dir: str | None = None
 
     # evaluation: requests cut down as if the plugin had sent less (test mode only)
@@ -207,6 +223,10 @@ class ServeConfig:
             raise ConfigError("SENTROOK_SCAN_AUTH_MODE=open is not allowed in production")
         if self.scan_auth_mode == AUTH_OIDC and not normalize_oidc_url(self.oidc_issuer):
             raise ConfigError("SENTROOK_SCAN_AUTH_MODE=oidc needs a valid SENTROOK_OIDC_ISSUER")
+        if self.free_model_scans_per_day < 0:
+            raise ConfigError(
+                "SENTROOK_FREE_MODEL_SCANS_PER_DAY must be 0 (no limit) or a positive count"
+            )
         if self.test_mode and self.production:
             raise ConfigError("SENTROOK_TEST_MODE cannot be enabled in production")
         if self.jev_route not in MODES:
@@ -271,6 +291,7 @@ class ServeConfig:
             rate_limit_enabled=_bool(env, "SENTROOK_RATE_LIMIT_ENABLED", False),
             rate_limit_scan_rate=_float(env, "SENTROOK_RATE_LIMIT_SCAN_RATE", 5.0),
             rate_limit_scan_burst=_int(env, "SENTROOK_RATE_LIMIT_SCAN_BURST", 20),
+            free_model_scans_per_day=_count(env, "SENTROOK_FREE_MODEL_SCANS_PER_DAY", 300),
             state_key=state_key,
             deployment=(env.get("SENTROOK_DEPLOYMENT") or "").strip() or None,
             jev_base_url=(env.get("SENTROOK_JEV_BASE_URL") or DEFAULT_BASE_URL).strip(),
@@ -298,7 +319,7 @@ class ServeConfig:
             if probes_raw
             else (),
             packs_default=tuple(p.strip() for p in packs_raw.split(",") if p.strip()) or ("tier1",),
-            convergence=(env.get("SENTROOK_CONVERGENCE") or "conv-v12").strip(),
+            convergence=(env.get("SENTROOK_CONVERGENCE") or "conv-v14").strip(),
             lists_dir=(env.get("SENTROOK_LISTS_DIR") or "").strip() or None,
             context_limits=_context_limits(env),
             test_mode=test_mode,

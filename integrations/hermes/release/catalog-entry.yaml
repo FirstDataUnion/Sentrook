@@ -10,19 +10,23 @@ subdir: ""
 # (what this plugin does with credentials and on the machine) in its middle; disclosure_details is not a catalog
 # field. release.py refuses a description that lacks what the disclosure must say.
 description: >-
-  Sentrook scans each tool call before it runs, against what the owner asked for and what the session has
-  done, and allows it, hands it to Hermes's approval prompt, or blocks it. {{disclosure}}
+  A second opinion before your agent acts. Sentrook checks each tool call before it runs, against what you
+  asked for and what the session has read and done, and allows it, hands it to Hermes's approval prompt, or
+  blocks it. {{disclosure}}
 disclosure_details: >-
   It mints a short-lived token from identity.firstdataunion.org with the scan credentials Hermes stores
   (SENTROOK_SCAN_CLIENT_ID / SENTROOK_SCAN_CLIENT_SECRET, read only through get_secret). hermes sentrook login,
-  run by the user, signs in through identity.firstdataunion.org in a browser and has Hermes store those two
-  values with its own writer; it keeps a random id for the machine in HERMES_HOME/sentrook/device-id. With
+  run by the user (or /sentrook login, sent by the owner in a direct message), signs in through
+  identity.firstdataunion.org in a browser and has Hermes store those two values with its own writer; it keeps a random id for the machine in HERMES_HOME/sentrook/device-id. With
   skill_review: allow (default) the redacted recent conversation goes with Hermes's own background skill and
-  memory saves and is kept redacted on disk for that (a log not changed for 7 days is deleted). Writes only its
+  memory saves and is kept redacted on disk for that (each message and tool result for up to 7 days). Its
+  session and turn files are deleted 7 days after their last change, and expired grants as they expire. Writes only its
   own folder (HERMES_HOME/sentrook: traffic log, grants, snooze state, held calls, conversation logs). Its other network
-  calls: the scan service's health check when the user runs hermes sentrook verify, and, for a folder grant the
-  owner sets with --follow, git ls-remote to that repository's own remote at most every 5 minutes; no telemetry
-  beyond the scans. Runs no shell commands; the programs it starts are git, for folder grants the owner sets,
+  calls: the scan service's health check when the user runs hermes sentrook verify; for a folder grant the owner
+  sets with --follow, git ls-remote to that repository's own remote at most every 5 minutes; and the scan service's
+  feedback address (sentrook.firstdataunion.org/feedback/v1), for the usage statistics and the name lookup unless
+  the owner runs /sentrook feedback off, for /sentrook feedback forget, and for a check the owner sends. Runs no
+  shell commands; the programs it starts are git, for folder grants the owner sets,
   Hermes's own hermes send, for a notice, hermes cron run, when the owner allows a held cron call, and, where
   /proc is missing, ps, to read when a Hermes process started. Never approves a call itself;
   where nobody can answer (cron, webhooks, API server) a review holds the call and sends the owner one notice on a
@@ -30,11 +34,11 @@ disclosure_details: >-
 maintainer: FirstDataUnion
 tier: community
 category: tools
-docs_url: https://github.com/FirstDataUnion/Sentrook-hermes#readme
+docs_url: https://firstdataunion.org/sentrook/docs/
 readme: true
 platforms: []
 known_issues:
-  - "Needs a free FIDU account: run hermes sentrook login after install. Until then no call is checked: in enforce mode (with the default on_scan_error: review) each tool call goes to Hermes's approval prompt where someone can answer, and is blocked where nobody can (cron, webhooks, API server)."
+  - "Needs a free FIDU account: run hermes sentrook login after install (or send /sentrook login to the bot in a direct message). Until then no call is checked: in enforce mode (with the default on_scan_error: review) each tool call goes to Hermes's approval prompt where someone can answer, and is blocked where nobody can (cron, webhooks, API server)."
   - "YOLO switched on for a session (/yolo, hermes chat --yolo) also auto-approves Sentrook's review prompts; Sentrook's blocks still apply."
 capabilities:
   provides_middleware: []

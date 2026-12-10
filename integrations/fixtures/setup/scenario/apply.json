@@ -7,7 +7,7 @@
       "steps": [
         {
           "args": "apply 4821",
-          "reply": "Set from the setup screen:\n1. Channel binding added: `discord:#daily-brief` (until you remove it).\n2. Granted gr-??????: provider `npm:@example/notes-mcp` (persistent, expires 2026-12-24 12:00 UTC).\n3. Granted gr-??????: destination `api.example.com` (persistent, until you revoke it).\n4. Granted gr-??????: destination `files.example.org` (persistent, until you revoke it).\n5. Granted gr-??????: destination `evil.example` (persistent, expires 2026-12-24 12:00 UTC).\n6. Granted gr-??????: destination `*.example.org` (persistent, expires 2026-12-24 12:00 UTC).\n7. Granted gr-??????: file `~/notes/*`, allows read,write (persistent, expires 2026-11-24 16:00 UTC).\n8. Granted gr-??????: file `~/*`, allows read,write,delete (persistent, expires 2026-12-24 12:00 UTC).\n9. Granted gr-??????: provider `npm:*` (persistent, expires 2026-12-24 12:00 UTC).\n10. Granted gr-??????: destination `аpple.com` (persistent, expires 2026-12-24 12:00 UTC).\n11. Channel binding added: `discord:#alerts` (until you remove it).\n12. Granted gr-??????: destination `ops.example.net` (persistent, expires 2026-12-24 12:00 UTC).\nRemove a grant with {revoke} <id> and a channel with {bind} remove <channel>; {grants} lists what is in force."
+          "reply": "✅ Done: Sentrook set 12 items from your setup list and will stop asking you about the work they cover.\n1. Channel binding added: `discord:#daily-brief` (until you remove it).\n2. Granted gr-??????: provider `npm:@example/notes-mcp` (persistent, expires 2026-12-24 12:00 UTC).\n3. Granted gr-??????: destination `api.example.com` (persistent, until you revoke it).\n4. Granted gr-??????: destination `files.example.org` (persistent, until you revoke it).\n5. Granted gr-??????: destination `evil.example` (persistent, expires 2026-12-24 12:00 UTC).\n6. Granted gr-??????: destination `*.example.org` (persistent, expires 2026-12-24 12:00 UTC).\n7. Granted gr-??????: file `~/notes/*`, allows read,write (persistent, expires 2026-11-24 16:00 UTC).\n8. Granted gr-??????: file `~/*`, allows read,write,delete (persistent, expires 2026-12-24 12:00 UTC).\n9. Granted gr-??????: provider `npm:*` (persistent, expires 2026-12-24 12:00 UTC).\n10. Granted gr-??????: destination `аpple.com` (persistent, expires 2026-12-24 12:00 UTC).\n11. Channel binding added: `discord:#alerts` (until you remove it).\n12. Granted gr-??????: destination `ops.example.net` (persistent, expires 2026-12-24 12:00 UTC).\nRemove a grant with {revoke} <id> and a channel with {bind} remove <channel>; {grants} lists what is in force."
         }
       ],
       "grants_added": [
@@ -134,7 +134,7 @@
       "steps": [
         {
           "args": "apply 4821 1,3",
-          "reply": "Set from the setup screen:\n1. Channel binding added: `discord:#daily-brief` (until you remove it).\n3. Granted gr-??????: destination `api.example.com` (persistent, until you revoke it).\nRemove a grant with {revoke} <id> and a channel with {bind} remove <channel>; {grants} lists what is in force."
+          "reply": "✅ Done: Sentrook set 2 items from your setup list and will stop asking you about the work they cover.\n1. Channel binding added: `discord:#daily-brief` (until you remove it).\n3. Granted gr-??????: destination `api.example.com` (persistent, until you revoke it).\nRemove a grant with {revoke} <id> and a channel with {bind} remove <channel>; {grants} lists what is in force."
         }
       ],
       "grants_added": [
@@ -168,7 +168,7 @@
       "steps": [
         {
           "args": "apply 4821 2, 1 --expires 90d",
-          "reply": "Set from the setup screen:\n1. Channel binding added: `discord:#daily-brief` (until you remove it).\n2. Granted gr-??????: provider `npm:@example/notes-mcp` (persistent, expires 2027-02-22 12:00 UTC).\nRemove a grant with {revoke} <id> and a channel with {bind} remove <channel>; {grants} lists what is in force."
+          "reply": "✅ Done: Sentrook set 2 items from your setup list and will stop asking you about the work they cover.\n1. Channel binding added: `discord:#daily-brief` (until you remove it).\n2. Granted gr-??????: provider `npm:@example/notes-mcp` (persistent, expires 2027-02-22 12:00 UTC).\nRemove a grant with {revoke} <id> and a channel with {bind} remove <channel>; {grants} lists what is in force."
         }
       ],
       "grants_added": [
@@ -202,7 +202,7 @@
       "steps": [
         {
           "args": "apply 4821 5 --until-revoked",
-          "reply": "Set from the setup screen:\n5. Granted gr-??????: destination `evil.example` (persistent, until you revoke it).\nRemove a grant with {revoke} <id> and a channel with {bind} remove <channel>; {grants} lists what is in force."
+          "reply": "✅ Done: Sentrook set 1 item from your setup list and will stop asking you about the work they cover.\n5. Granted gr-??????: destination `evil.example` (persistent, until you revoke it).\nRemove a grant with {revoke} <id> and a channel with {bind} remove <channel>; {grants} lists what is in force."
         }
       ],
       "grants_added": [
@@ -228,11 +228,11 @@
       "steps": [
         {
           "args": "apply 4821 3",
-          "reply": "Set from the setup screen:\n3. Granted gr-??????: destination `api.example.com` (persistent, until you revoke it).\nRemove a grant with {revoke} <id> and a channel with {bind} remove <channel>; {grants} lists what is in force."
+          "reply": "✅ Done: Sentrook set 1 item from your setup list and will stop asking you about the work they cover.\n3. Granted gr-??????: destination `api.example.com` (persistent, until you revoke it).\nRemove a grant with {revoke} <id> and a channel with {bind} remove <channel>; {grants} lists what is in force."
         },
         {
           "args": "apply 4821 3",
-          "reply": "That is not the code on the setup screen, or it has expired: open {setup} to see the list and its code."
+          "reply": "That is not the code on the setup list, or it has expired: open {setup} to see the list and its code."
         }
       ],
       "grants_added": [
@@ -260,7 +260,7 @@
         {
           "args": "apply 4821 4",
           "minutes_later": 14,
-          "reply": "Set from the setup screen:\n4. Granted gr-??????: destination `files.example.org` (persistent, until you revoke it).\nRemove a grant with {revoke} <id> and a channel with {bind} remove <channel>; {grants} lists what is in force."
+          "reply": "✅ Done: Sentrook set 1 item from your setup list and will stop asking you about the work they cover.\n4. Granted gr-??????: destination `files.example.org` (persistent, until you revoke it).\nRemove a grant with {revoke} <id> and a channel with {bind} remove <channel>; {grants} lists what is in force."
         }
       ],
       "grants_added": [
@@ -287,7 +287,7 @@
         {
           "args": "apply 4821",
           "minutes_later": 16,
-          "reply": "That is not the code on the setup screen, or it has expired: open {setup} to see the list and its code."
+          "reply": "That is not the code on the setup list, or it has expired: open {setup} to see the list and its code."
         }
       ],
       "grants_added": [],
@@ -304,7 +304,7 @@
       "steps": [
         {
           "args": "apply 1234 1",
-          "reply": "That is not the code on the setup screen, or it has expired: open {setup} to see the list and its code."
+          "reply": "That is not the code on the setup list, or it has expired: open {setup} to see the list and its code."
         }
       ],
       "grants_added": [],
@@ -321,11 +321,11 @@
       "steps": [
         {
           "args": "apply",
-          "reply": "apply needs the code from the setup screen: open {setup} to see the list and its code."
+          "reply": "apply needs the code from the setup list: open {setup} to see the list and its code."
         },
         {
           "args": "apply 1,3",
-          "reply": "That is not the code on the setup screen, or it has expired: open {setup} to see the list and its code."
+          "reply": "That is not the code on the setup list, or it has expired: open {setup} to see the list and its code."
         }
       ],
       "grants_added": [],
@@ -342,11 +342,11 @@
       "steps": [
         {
           "args": "apply 4821 13",
-          "reply": "There is no item 13 on the setup screen: open {setup} to see the list and its code."
+          "reply": "There is no item 13 on the setup list: open {setup} to see the list and its code."
         },
         {
           "args": "apply 4821 0",
-          "reply": "There is no item 0 on the setup screen: open {setup} to see the list and its code."
+          "reply": "There is no item 0 on the setup list: open {setup} to see the list and its code."
         },
         {
           "args": "apply 4821 1,x",
@@ -428,7 +428,7 @@
         },
         {
           "args": "apply 4821 3,7",
-          "reply": "Set from the setup screen:\n3. Granted gr-??????: destination `api.example.com` (persistent, until you revoke it).\n7. Not set: proposal p-d4e5f6 was discarded or has expired since the screen was shown.\nRemove a grant with {revoke} <id> and a channel with {bind} remove <channel>; {grants} lists what is in force."
+          "reply": "⚠️ Partly done: Sentrook set 1 of 2 items from your setup list; 1 could not be set, see below.\n3. Granted gr-??????: destination `api.example.com` (persistent, until you revoke it).\n7. Not set: proposal p-d4e5f6 was discarded or has expired since the list was shown.\nRemove a grant with {revoke} <id> and a channel with {bind} remove <channel>; {grants} lists what is in force."
         }
       ],
       "grants_added": [

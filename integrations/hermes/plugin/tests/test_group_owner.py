@@ -3,7 +3,7 @@
 A sender individually on `<PLATFORM>_ALLOWED_USERS` or `GATEWAY_ALLOWED_USERS` who writes in a group, channel or
 thread is sent as `{relation: owner, basis: [group_chat]}`, as the OpenClaw plugin sends an owner in a group. Anyone
 else there stays `other`. The `group_chat` basis keeps everything that needs the owner alone in the room off: the
-scanner's attended-owner ceiling, the snooze, remembered Session answers and grants set by approving, and owner
+scanner's attended-owner ceiling, a snooze turning a block into a prompt, remembered Session answers and grants set by approving, and owner
 commands.
 
 Hermes puts recent channel messages from other members in front of the new message (`[Recent channel messages]`,

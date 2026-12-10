@@ -384,7 +384,8 @@ def test_deeper_or_odd_memory_paths_are_still_sent(path):
 
 @pytest.mark.parametrize("spelling", ["MEMORY.md", "/home/node/.openclaw/workspace/MEMORY.md"])
 def test_a_tainted_memory_file_is_caught_under_any_spelling(spelling):
-    """Lineage keeps a bare relative path as the agent wrote it, so the guard checks every spelling."""
+    """A session state minted before bare paths were resolved holds one as the agent wrote it, so the guard checks
+    every spelling."""
     from sentrook.planir.models import PlanIR
     from sentrook.prepare import _own_store_inputs
     from sentrook.state.token import entity_hash
@@ -394,7 +395,12 @@ def test_a_tainted_memory_file_is_caught_under_any_spelling(spelling):
     assert p.own_store_inputs == {1}
     p.state.tainted = [entity_hash(p.state.salt, "path", spelling)]
     got = _own_store_inputs(
-        PlanIR.model_validate(raw), p.inputs, p.state, home=HOME["openclaw"], ws=WS["openclaw"]
+        PlanIR.model_validate(raw),
+        p.inputs,
+        p.state,
+        p.history,
+        home=HOME["openclaw"],
+        ws=WS["openclaw"],
     )
     assert got == frozenset()
 

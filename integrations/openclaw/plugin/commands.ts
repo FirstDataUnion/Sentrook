@@ -13,19 +13,22 @@
  * Sentrook asking about routine work and sets it with the screen's code (see `setup.ts`), so only the owner may run
  * them. `snooze` and a session `grant` cover the session the command was sent from; the
  * command line has none, so there a snooze needs `--all` and a session grant `--session`. OpenClaw tells a
- * command handler who the owner is only when the whole command requires a gateway scope, so they are
- * commands of their own (`/sentrook-history`, `/sentrook-grant`, ...), registered through
- * `ownerCommand`, which also refuses them in a group or channel room, where everyone would see the reply;
- * `/sentrook` and its status stay open to everyone, but status shows file paths, the scan host, held-call ids and
- * where notices go only to the owner outside a room (`statusView`); anyone else gets a short form.
+ * command handler who the owner is only when the whole command requires a gateway scope, so `/sentrook` requires
+ * one and only the owner runs any of it, as on Hermes (`/sentrook history`, `/sentrook grant`, ...). Each owner verb
+ * runs through `ownerCommand`, which also refuses it in a group or channel room, where everyone would see the reply;
+ * `status` and `help` run there too, but status shows file paths, the scan host, held-call ids and where notices go
+ * only outside a room (`statusView`); in a room it gives a short form.
  */
 
 import { homedir } from "node:os";
 
 import { CLIENT_ID_VAR, CLIENT_SECRET_VAR, envWithOpenclawDotenv, resolveSecretString } from "./auth.ts";
+import { applyToGateway, chatLogin, chatLoginStatus } from "./chatLogin.ts";
 import { configProblemsSummary, HIDE_SETTING, openclawDir, type PluginConfig, resolveConfig } from "./config.ts";
 import { noticeStatus } from "./backgroundSave.ts";
 import * as alwaysAllow from "./alwaysAllow.ts";
+import { feedbackFor } from "./feedbackHost.ts";
+import * as freeLimit from "./freeLimit.ts";
 import * as grants from "./grants.ts";
 import * as hold from "./hold.ts";
 import * as passes from "./passes.ts";
@@ -40,7 +43,8 @@ import {
   parseRef,
   recentScans,
 } from "./history.ts";
-import { OWNER_ROUTES, refusal } from "./owner.ts";
+import { defaultLoginDeps, loadAccount, type LoginDeps } from "./login.ts";
+import { appsWithoutOwner, chatApps, chatCommand, noOwnerWarning, OWNER_ROUTES, refusal } from "./owner.ts";
 import * as ownerHint from "./ownerHint.ts";
 import * as report from "./report.ts";
 import * as runNow from "./runNow.ts";
@@ -75,6 +79,11 @@ export interface CommandContext {
   chat?: hold.NotifyContext;
   /** How `allow` starts a held call's job again (runNow.ts); a test replaces it. */
   runNow?: hold.RunNow;
+  /**
+   * How `allow` posts its retry note into the session a call with no job or source was held in (`hold.postNote`);
+   * unset on the command line, which cannot reach a session.
+   */
+  postNote?: hold.PostNote;
   /** OpenClaw's config as it is now (its MCP servers), for `setup`. */
   hostConfig?: unknown;
   /** OpenClaw's state directory as the gateway started with it (its job store), for `setup`. */
@@ -86,10 +95,16 @@ export interface CommandContext {
    * for anyone but the owner outside a room (`owner.fullStatusFor`); unset on the command line, which shows it all.
    */
   statusView?: "full" | "short";
+  /** Sends one message to a chat (the host's outbound adapter); unset on the command line. */
+  send?: (target: hold.Fallback["target"], text: string) => void;
+  /** The sign-in's network, clock and `.env` writer for `/sentrook login`; a test replaces them. */
+  loginDeps?: LoginDeps;
+  /** How `/sentrook login` puts new credentials into the running gateway; a test replaces it. */
+  applyCredentials?: (values: Record<string, string>) => void;
 }
 
 /** How the owner types an owner-only subcommand, for usage and hints. */
-export const CMD: grants.Cmd = (sub) => `/sentrook-${sub}`;
+export const CMD: grants.Cmd = chatCommand;
 
 export interface Subcommand {
   description: string;
@@ -105,45 +120,51 @@ export const SUBCOMMANDS: Record<string, Subcommand> = {
     run: (ctx) => statusText(ctx),
   },
   help: {
-    description: "List these subcommands",
+    description: "List the commands",
     run: () => helpText(),
   },
 };
 
 export interface OwnerSubcommand extends Subcommand {
-  /** The chat command, registered with the owner scopes. */
-  command: string;
   /** The arguments, as shown in help. */
   args: string;
   /** The CLI takes everything after the subcommand (flags included) instead of one optional word. */
   cliRest?: boolean;
+  /** A chat command only: the command line has its own form (`openclaw sentrook login`). */
+  chatOnly?: boolean;
 }
 
 export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
+  login: {
+    args: "[cancel]",
+    description:
+      "Sign in with your FIDU account from your own direct message to the agent: the reply gives a link and a code " +
+      "to approve on any device, and Sentrook says in that chat when it is connected, naming the account that " +
+      "approved it; no restart is needed; cancel stops a sign-in that is waiting (on the gateway machine: " +
+      "openclaw sentrook login)",
+    chatOnly: true,
+    run: (ctx, rest) => loginText(ctx, rest),
+  },
   history: {
-    command: "sentrook-history",
     args: "[n]",
     description: `Last n scans (default ${HISTORY_DEFAULT}, at most ${HISTORY_MAX}): time, session, tool, risk, action, review`,
     run: (ctx, rest) => historyText(ctx, rest),
   },
   why: {
-    command: "sentrook-why",
     args: "[request_id|last]",
     description:
       "One scan's risk, tier scores, reason codes and entities; for a held call's id, also the hold, the answers it offers and the grant Sentrook suggests",
     run: (ctx, rest) => whyText(ctx, rest),
   },
   report: {
-    command: "sentrook-report",
-    args: "[request_id|last] [--full|--github|--save]",
+    args: "[request_id|last] [--drop <field>] | send <code>",
     description:
-      "A report of a scan that looks wrong, to send to Sentrook: --full adds the exact request (send it privately), " +
-      "--github links a public issue with the summary filled in, --save writes the report and full record to a file to email",
+      "Send Sentrook a scan it got wrong: shows the check stripped of personal details, exactly as it would be sent; " +
+      "--drop removes more; send <code> sends it",
     cliRest: true,
     run: (ctx, rest) => reportText(ctx, rest),
   },
   grants: {
-    command: "sentrook-grants",
     args: "",
     description: "Grants in force: from config (read-only) and set by command",
     run: (ctx) => {
@@ -155,7 +176,6 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
     },
   },
   grant: {
-    command: "sentrook-grant",
     args: "<kind> <pattern> [flags]",
     description:
       "Add a grant: kind destination|file|provider|repo; flags --persistent (default: this session only, " +
@@ -165,7 +185,6 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
       changed(ctx, "grant", (cfg, o) => grants.addGrant(cfg.stateDir, rest, refOf(ctx), o.by, new Date(), CMD, o.beforeWrite)),
   },
   revoke: {
-    command: "sentrook-revoke",
     args: "<id>",
     description: "Remove a grant set by command, or an Always answer kept for an MCP tool",
     cliRest: true,
@@ -178,7 +197,6 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
       }),
   },
   bind: {
-    command: "sentrook-bind",
     args: "add|remove|list [channel]",
     description: "List, add or remove a channel binding (an expected delivery destination)",
     cliRest: true,
@@ -186,7 +204,6 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
       changed(ctx, "bind", (cfg, o) => grants.bind(cfg.stateDir, cfg, rest, o.by, new Date(), CMD, o.beforeWrite)),
   },
   snooze: {
-    command: "sentrook-snooze",
     args: "[duration|off|status] [--all]",
     description:
       "Allow review prompts in this session (--all: every session) for a duration, default 1h, at most 24h; " +
@@ -211,7 +228,6 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
       ),
   },
   allow: {
-    command: "sentrook-allow",
     args: "<id> [now|later|always|all]",
     description:
       "Answer a call held on an unattended run, by the id in Sentrook's notice, within 7 days: run the cron job again " +
@@ -222,7 +238,6 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
     run: (ctx, rest) => answerText(ctx, "allow", rest),
   },
   deny: {
-    command: "sentrook-deny",
     args: "<id>",
     description:
       "Refuse a call held on a cron job, by the id in Sentrook's notice: that job is refused the same call for 30 " +
@@ -231,7 +246,6 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
     run: (ctx, rest) => answerText(ctx, "deny", rest),
   },
   dismiss: {
-    command: "sentrook-dismiss",
     args: "<id>|all",
     description:
       "Take a held call (or all of them) off the waiting list without answering it, as if it had expired now: the " +
@@ -244,14 +258,12 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
     },
   },
   approve: {
-    command: "sentrook-approve",
     args: "<id>",
-    description: "The same as /sentrook-allow (kept for one release)",
+    description: "The same as /sentrook allow (kept for one release)",
     cliRest: true,
     run: (ctx, rest) => answerText(ctx, "approve", rest),
   },
   passes: {
-    command: "sentrook-passes",
     args: "[revoke <id>]",
     description: "Passes and denials your answers to held calls set, with their use counts; revoke one by its id",
     cliRest: true,
@@ -265,7 +277,6 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
     },
   },
   notify: {
-    command: "sentrook-notify",
     args: "here|off|status",
     description:
       "Where the notice of a held call goes: here (run it as a direct message to the agent; notices come to you " +
@@ -280,7 +291,6 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
       ),
   },
   me: {
-    command: "sentrook-me",
     args: "[add|remove <address>] [--confirm]",
     description:
       "What Sentrook sends about who you are (hashed), so a call that assigns or sends to you where you said \"me\" " +
@@ -291,7 +301,6 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
       changed(ctx, "me", (cfg, o) => ownerHint.run(cfg.stateDir, rest, o.by, new Date(), CMD, o.beforeWrite), "settings"),
   },
   "trust-chat": {
-    command: "sentrook-trust-chat",
     args: "add|remove|list [<platform>:<chat id>] [--owner-only] [--confirm]",
     description:
       "List, add or remove a group chat whose members you all know: their messages count as from someone you trust, " +
@@ -301,7 +310,6 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
     run: (ctx, rest) => trustText(ctx, "chat", rest),
   },
   "trust-user": {
-    command: "sentrook-trust-user",
     args: "add|remove|list [<platform>:<user id>] [--confirm]",
     description:
       "List, add or remove a person you know: their messages count as from someone you trust, not a stranger " +
@@ -310,7 +318,6 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
     run: (ctx, rest) => trustText(ctx, "user", rest),
   },
   setup: {
-    command: "sentrook-setup",
     args: "[apply <code> [1,3] | discard <id>]",
     description:
       "What would stop Sentrook asking about routine work: channels your cron jobs deliver to, your MCP servers, " +
@@ -328,7 +335,38 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
       });
     },
   },
+  feedback: {
+    args: "[show|on|off|forget]",
+    description:
+      "Feedback mode (daily usage counts, no message or file content): show prints the next upload exactly, off " +
+      "stops collecting and sending, on starts again, forget deletes the local outbox and what our server holds",
+    run: (ctx, rest) => feedbackText(ctx, rest),
+  },
 };
+
+/**
+ * `/sentrook login [cancel]` (chatLogin.ts): the link goes in the reply; when it is approved, a message to the owner's
+ * direct message, where the command came from one (none from the Control UI).
+ */
+async function loginText(ctx: CommandContext, rest: string): Promise<string> {
+  if (!ctx.owner) return refusal("login");
+  const o = ctx.owner;
+  o.beforeWrite();
+  const env = envWithOpenclawDotenv(ctx.env);
+  const target = ctx.chat ? hold.targetOf(ctx.chat, o.by, new Date()) : null;
+  const send = ctx.send;
+  const tell = target && typeof target !== "string" && send ? (text: string) => send(target, text) : null;
+  return await chatLogin(rest, {
+    pluginConfig: ctx.pluginConfig,
+    env,
+    processEnv: ctx.env,
+    deps: ctx.loginDeps ?? defaultLoginDeps(env),
+    apply: ctx.applyCredentials ?? ((values) => applyToGateway(values)),
+    tell,
+    record: (record) => o.record({ ...record, by: o.by }),
+    statusCmd: "/sentrook status",
+  });
+}
 
 /** `trust-chat` or `trust-user` (trust.ts), recorded as a `settings` change naming the platform only. */
 function trustText(ctx: CommandContext, kind: "chat" | "user", rest: string): string {
@@ -342,7 +380,7 @@ function trustText(ctx: CommandContext, kind: "chat" | "user", rest: string): st
 
 /** The `session_ref` of the session the command was sent from; null when there is none. */
 function refOf(ctx: CommandContext): string | null {
-  return ctx.session ? sessionRef(ctx.session) : null;
+  return ctx.session ? sessionRef(ctx.session, new Store(configOf(ctx).stateDir).salt()) : null;
 }
 
 function configOf(ctx: CommandContext): PluginConfig {
@@ -362,29 +400,104 @@ function changed(
   return reply;
 }
 
+/** Where every option of every command is described. */
+export const COMMANDS_PAGE = "https://firstdataunion.org/sentrook/docs/openclaw/commands/";
+
+/**
+ * The help list, in groups: each line is what to type and, in plain words, what it does. It names the common forms
+ * only; `COMMANDS_PAGE` has every option. Every verb but `approve` (an old name for `allow`) is listed.
+ */
+export const HELP: ReadonlyArray<readonly [string, ReadonlyArray<readonly [string, string]>]> = [
+  [
+    "Getting set up",
+    [
+      ["status", "Is Sentrook signed in and working?"],
+      ["login", "Sign in with your FIDU account."],
+      ["notify here", "Send Sentrook's notices to this chat."],
+      ["setup", "Show your setup list: routine work Sentrook can stop asking you about, and a code to accept it."],
+      ["setup apply <code>", "Accept everything on the list, using its code. Add item numbers (1,3) to accept only those."],
+    ],
+  ],
+  [
+    "Calls held while nobody was watching",
+    [
+      ["allow <id>", "Let the held call run. The id is in Sentrook's notice."],
+      ["deny <id>", "Refuse it: that job is refused the same call for 30 days."],
+      ["dismiss <id>", "Take it off the list without answering (all: every held call)."],
+      ["passes", "What your answers have allowed or refused."],
+    ],
+  ],
+  [
+    "What Sentrook did",
+    [
+      ["history", "The last 10 checks (add a number for more)."],
+      ["why <id>", "Why Sentrook allowed, asked about or blocked one call (last: the latest)."],
+      ["report <id>", "Send us a check Sentrook got wrong. It shows exactly what would be sent first."],
+    ],
+  ],
+  [
+    "Allowing routine work yourself",
+    [
+      ["grants", "What Sentrook lets through without asking, with each one's id."],
+      ["grant <kind> <pattern>", "Let a website, file, tool provider or repo through in this chat (--persistent: everywhere)."],
+      ["revoke <id>", "Remove a grant."],
+      ["bind add <channel>", "A chat channel your jobs normally post to."],
+      ["snooze", "For an hour, let through calls that would ask you first in this chat (off: end it)."],
+    ],
+  ],
+  [
+    "People and chats you know",
+    [
+      ["trust-chat add <chat>", "A group chat whose members you all know."],
+      ["trust-user add <person>", "A person you know."],
+      ["me add <address>", "An address of yours, such as your email, so a call sending to it is sending to you."],
+    ],
+  ],
+  [
+    "Other",
+    [
+      ["feedback", "The usage counts Sentrook sends, and how to see or stop them."],
+      ["help", "This list."],
+    ],
+  ],
+];
+
 export function helpText(): string {
-  const names = Object.keys(SUBCOMMANDS);
-  const width = Math.max(...names.map((n) => n.length));
-  const owner = Object.values(OWNER_SUBCOMMANDS).map((o) => [`/${o.command} ${o.args}`.trimEnd(), o.description] as const);
-  const ownerWidth = Math.max(...owner.map(([usage]) => usage.length));
+  const width = Math.max(...HELP.flatMap(([, lines]) => lines.map(([usage]) => chatCommand(usage).length)));
   return [
-    "Sentrook commands:",
-    ...names.map((n) => `  /sentrook ${n.padEnd(width)}  ${SUBCOMMANDS[n]!.description}`),
-    `Owner only, ${OWNER_ROUTES}:`,
-    ...owner.map(([usage, description]) => `  ${usage.padEnd(ownerWidth)}  ${description}`),
+    "Sentrook commands. Only you, the owner, can run them: in your own direct message to the agent, in the Control UI,",
+    "or as openclaw sentrook <command> on the gateway machine.",
+    ...HELP.flatMap(([title, lines]) => ["", title, ...lines.map(([usage, text]) => `  ${chatCommand(usage).padEnd(width)}  ${text}`)]),
+    "",
+    `Every option: ${COMMANDS_PAGE}`,
   ].join("\n");
 }
 
-/** Runs the subcommand named by the first word of `args`; anything else gets the help text. */
-export async function runSentrookCommand(args: string | undefined, ctx: CommandContext): Promise<string> {
+/** The reply to `/sentrook` followed by a word that names no command. */
+export const NOT_RECOGNISED = "Command not recognised. Please try /sentrook help for a list of commands.";
+
+/**
+ * The verb `/sentrook` was sent with, lowercased, and what followed it; "" for no input. Telegram ends a command at
+ * its first `-`, so `/sentrook-notify here` arrives there as `/sentrook` with `-notify here`, and is read as
+ * `notify here`.
+ */
+export function parseInvocation(args: string | undefined): { verb: string; rest: string } {
   const [first = "", ...rest] = (args ?? "").trim().split(/\s+/);
-  const name = first.toLowerCase();
-  if (Object.hasOwn(OWNER_SUBCOMMANDS, name)) {
-    const o = OWNER_SUBCOMMANDS[name]!;
-    return `/sentrook ${name} is for the owner only: use ${`/${o.command} ${o.args}`.trimEnd()}.`;
-  }
-  const sub = Object.hasOwn(SUBCOMMANDS, name) ? SUBCOMMANDS[name]! : SUBCOMMANDS.help!;
-  return await sub.run(ctx, rest.join(" "));
+  const word = first.toLowerCase();
+  const verb = /^[-_]./.test(word) ? word.slice(1).replace(/_/g, "-") : word;
+  return { verb, rest: rest.join(" ") };
+}
+
+/**
+ * Runs `status` or `help` from the first word of `args`; no input gets the help text, an unknown word
+ * `NOT_RECOGNISED`. An owner verb is refused here: in chat it runs through the owner check (index.ts).
+ */
+export async function runSentrookCommand(args: string | undefined, ctx: CommandContext): Promise<string> {
+  const { verb, rest } = parseInvocation(args);
+  if (!verb) return helpText();
+  if (Object.hasOwn(SUBCOMMANDS, verb)) return await SUBCOMMANDS[verb]!.run(ctx, rest);
+  if (Object.hasOwn(OWNER_SUBCOMMANDS, verb)) return refusal(verb);
+  return NOT_RECOGNISED;
 }
 
 /** An answer to a held call (hold.answer), then the held calls' history set to the owner's answer. */
@@ -396,7 +509,7 @@ async function answerText(ctx: CommandContext, verb: "allow" | "deny" | "approve
   // directory as the gateway started with it, not from `.env`, which the agent can write.
   const starter =
     ctx.runNow ?? new runNow.Adapter(ctx.openclawDir ?? openclawDir(ctx.env), cfg.mode === "observe", runNow.runChild, runNow.openclawCommand(), cfg.stateDir);
-  const done = await hold.answer(cfg.stateDir, verb, rest, o.by, new Date(), CMD, o.record, o.beforeWrite, starter);
+  const done = await hold.answer(cfg.stateDir, verb, rest, o.by, new Date(), CMD, o.record, o.beforeWrite, starter, ctx.postNote ?? null);
   if (done.decision) await hold.settle(cfg.stateDir, done.held, done.decision);
   return done.reply;
 }
@@ -405,8 +518,8 @@ function historyText(ctx: CommandContext, rest: string): string {
   const cfg = resolveConfig(ctx.pluginConfig, envWithOpenclawDotenv(ctx.env));
   if (!cfg.trafficLog.enabled) return LOG_OFF;
   const n = parseCount(rest);
-  if (n === null) return `usage: /sentrook-history [n], n from 1 to ${HISTORY_MAX}`;
-  return formatHistory(recentScans(cfg.trafficLog.path, n), "/sentrook-why");
+  if (n === null) return `usage: /sentrook history [n], n from 1 to ${HISTORY_MAX}`;
+  return formatHistory(recentScans(cfg.trafficLog.path, n), "/sentrook why");
 }
 
 function whyText(ctx: CommandContext, rest: string): string {
@@ -419,7 +532,7 @@ function whyText(ctx: CommandContext, rest: string): string {
   }
   const match = parseRef(rest);
   if (match === null) {
-    return "usage: /sentrook-why [request_id|last], with an id (or its start) from /sentrook-history, or the id in a held-call notice";
+    return "usage: /sentrook why [request_id|last], with an id (or its start) from /sentrook history, or the id in a held-call notice";
   }
   const [found] = recentScans(cfg.trafficLog.path, 1, match);
   if (found) return formatWhy(...found, !cfg.hideToolCalls, HIDE_SETTING);
@@ -427,19 +540,63 @@ function whyText(ctx: CommandContext, rest: string): string {
 }
 
 export const REPORT_USAGE =
-  "usage: /sentrook-report [request_id|last] [--full|--github|--save], with an id (or its start) from /sentrook-history";
+  "usage: /sentrook report [request_id|last] [--drop <field>]..., with an id (or its start) from /sentrook history; " +
+  "then /sentrook report send <code> to send it";
 
-function reportText(ctx: CommandContext, rest: string): string {
-  const cfg = resolveConfig(ctx.pluginConfig, envWithOpenclawDotenv(ctx.env));
-  if (!cfg.trafficLog.enabled) return LOG_OFF;
+async function reportText(ctx: CommandContext, rest: string): Promise<string> {
   const args = report.parseArgs(rest);
-  const match = args === null ? null : parseRef(args[0]);
-  if (args === null || match === null) return REPORT_USAGE;
+  if (args === null) return REPORT_USAGE;
+  if (!ctx.owner) return refusal("report");
+  const cfg = resolveConfig(ctx.pluginConfig, envWithOpenclawDotenv(ctx.env));
+  const fb = feedbackOf(ctx);
+  if (args.verb === "send") {
+    ctx.owner.beforeWrite();
+    return report.send(args.code, CMD, fb);
+  }
+  if (!cfg.trafficLog.enabled) return `${LOG_OFF} Turn it on to send a check: only logged scans can be sent.`;
+  const match = parseRef(args.ref);
+  if (match === null) return REPORT_USAGE;
   const found = report.find(cfg.trafficLog.path, match);
   if (found === null) {
-    return args[0] === "" || args[0].toLowerCase() === "last" ? NO_SCANS : `No scan ${args[0]} in the recent traffic log.`;
+    return args.ref === "" || args.ref.toLowerCase() === "last" ? NO_SCANS : `No scan ${args.ref} in the recent traffic log.`;
   }
-  return report.reply(found, args[1], CMD, cfg.stateDir);
+  return report.screen(found, args.drops, CMD, fb);
+}
+
+export const FEEDBACK_USAGE = "usage: /sentrook feedback [show|on|off|forget]";
+
+/** The counter for a command: the host's view is what the command was given (the command line has no version). */
+function feedbackOf(ctx: CommandContext) {
+  const env = envWithOpenclawDotenv(ctx.env);
+  return feedbackFor(resolveConfig(ctx.pluginConfig, env), ctx.pluginConfig, env, () => ({
+    hostConfig: ctx.hostConfig,
+    openclawDir: ctx.openclawDir,
+    hostVersion: ctx.hostVersion,
+  }));
+}
+
+async function feedbackText(ctx: CommandContext, rest: string): Promise<string> {
+  const verb = rest.trim().toLowerCase() || "show";
+  if (!["show", "on", "off", "forget"].includes(verb)) return FEEDBACK_USAGE;
+  if (!ctx.owner) return refusal("feedback");
+  const fb = feedbackOf(ctx);
+  if (verb === "show") return fb.show();
+  ctx.owner.beforeWrite();
+  if (verb === "forget") return await fb.forget();
+  return fb.setOff(verb === "off");
+}
+
+/** Whether Sentrook is signed in, and with which FIDU account when the sign-in named one. */
+function credentialsLine(missing: (string | null)[], stateDir: string, clientId: string | null): string {
+  if (missing.length) {
+    return (
+      `no (${missing.join(", ")} not set; send /sentrook login to the agent in a direct message, or run openclaw ` +
+      "sentrook login on the gateway machine)"
+    );
+  }
+  // Named only for the credentials in use: not ones set by hand since, or saved but not yet loaded.
+  const account = loadAccount(stateDir, clientId);
+  return account ? `yes, FIDU account ${account.account} (signed in ${account.signed_in_at.slice(0, 10)})` : "yes";
 }
 
 /** Where the owner sees what the short status leaves out. */
@@ -453,6 +610,14 @@ function liveFolders(cfg: PluginConfig): string[] {
     .effective(cfg, grants.load(cfg.stateDir), new Date(), "")
     .filter((g) => g.kind === "folder" && typeof g.pattern === "string")
     .map((g) => g.pattern);
+}
+
+/** Status's line on the chat owner (`appsWithoutOwner`); none when OpenClaw's config cannot be read. */
+function chatOwnerLines(hostConfig: unknown): string[] {
+  if (!hostConfig || typeof hostConfig !== "object") return [];
+  if (!chatApps(hostConfig).length) return ["chat owner: no chat app is on"];
+  const apps = appsWithoutOwner(hostConfig);
+  return [`chat owner: ${apps.length ? `warning: ${noOwnerWarning(apps)}` : "set for every chat app (commands.ownerAllowFrom)"}`];
 }
 
 function statusText(ctx: CommandContext): string {
@@ -484,13 +649,16 @@ function statusText(ctx: CommandContext): string {
     `review at: ${cfg.reviewAt}, block at: ${cfg.blockAt}`,
     `on scan error: ${cfg.onScanError}`,
     `scan host: ${scanHost}`,
-    `credentials: ${missing.length ? `no (${missing.join(", ")} not set; run openclaw sentrook login on the gateway machine)` : "yes"}`,
+    `credentials: ${credentialsLine(missing, cfg.stateDir, resolveSecretString(ctx.pluginConfig.clientId, env, CLIENT_ID_VAR))}`,
+    ...[chatLoginStatus(cfg.stateDir, new Date())].filter((l): l is string => l !== null),
     `traffic log: ${cfg.trafficLog.enabled ? "enabled" : "disabled"}, ${cfg.trafficLog.path}`,
     `grants: ${grantCount}`,
     ...trustHints.statusLines(cfg.stateDir, liveFolders(cfg), homedir(), CMD("grant"), new Date()),
     `channel bindings: ${bindingCount}`,
     `setup: ${setup.statusLine(setup.appliedAt(cfg.stateDir), CMD)}`,
     `snooze: ${snooze.statusLine(snooze.load(cfg.stateDir), new Date())}`,
+    `feedback mode: ${feedbackOf(ctx).isOff() ? "off" : "on (daily usage counts; /sentrook feedback show)"}`,
+    freeLimit.statusLine(freeLimit.load(cfg.stateDir), new Date()),
     `held calls: ${hold.statusLine(cfg.stateDir, target, new Date())}`,
     `passes: ${passes.counts(cfg.stateDir, new Date())}`,
     `background-save notices: ${noticeStatus(target)}`,
@@ -498,6 +666,7 @@ function statusText(ctx: CommandContext): string {
       selfEdit.settingText(cfg.skillReview, cfg.skillReviewUnknown),
       cfg.trafficLog.enabled ? cfg.trafficLog.path : null,
     )}`,
+    ...chatOwnerLines(ctx.hostConfig),
     `settings: ${
       cfg.configProblems.length
         ? `${cfg.configProblems.length} not read as written: ${configProblemsSummary(cfg.configProblems)} (see openclaw sentrook verify)`

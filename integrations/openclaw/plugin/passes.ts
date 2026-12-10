@@ -1,7 +1,7 @@
 /**
  * Passes and denials: what the owner's answer to a held call sets for the run that made it.
  *
- * A held call (hold.ts) is answered with `/sentrook-allow`, `/sentrook-allow <id> always` or `/sentrook-deny`. Each
+ * A held call (hold.ts) is answered with `/sentrook allow`, `/sentrook allow <id> always` or `/sentrook deny`. Each
  * answer is kept here, in `<state>/sentrook/passes.json`, bound to the cron job the held call came from and to the
  * action:
  * - allow (once): a one-use pass. When the plugin starts a new run of the job for the answer (runNow.ts), the pass is
@@ -15,7 +15,7 @@
  * A hold on another unattended run is bound to the run's source instead (`Source`), when OpenClaw's run metadata names
  * one: a heartbeat's agent, a webhook's hook, a subagent's parent session. Its allow is a one-use pass for the next
  * matching call from the same source within 7 days (nothing is started), and allow always and deny are bound to the
- * same source. The source is hashed as `session_ref` is (`sourceRef`), and never read from the prompt or the call.
+ * same source. The source is hashed (SHA-256, 12 hex) (`sourceRef`), and never read from the prompt or the call.
  * A run with no source the plugin can name has nothing to bind to: there allow gives a one-use pass bound to the
  * call's exact arguments, for 7 days, and nothing else is offered.
  *
@@ -223,7 +223,7 @@ export function levelCovers(have: unknown, need: unknown): boolean {
   return h >= 0 && n >= 0 && h >= n;
 }
 
-/** A cron job's ref, hashed as `session_ref` is. */
+/** A cron job's ref, hashed (SHA-256, 12 hex). */
 export function jobRef(jobId: string | null | undefined): string | null {
   return jobId ? `j_${createHash("sha256").update(jobId).digest("hex").slice(0, 12)}` : null;
 }
@@ -246,7 +246,7 @@ export interface Source {
   name: string;
 }
 
-/** A source's ref: the kind and the host's value, hashed as `session_ref` is. Null with no value. */
+/** A source's ref: the kind and the host's value, hashed (SHA-256, 12 hex). Null with no value. */
 export function sourceRef(kind: SourceKind, value: string | null | undefined): string | null {
   if (typeof value !== "string" || !value.trim() || !(kind in SOURCE_PREFIX)) return null;
   return `${SOURCE_PREFIX[kind]}${createHash("sha256").update(`${kind}\n${value.trim()}`).digest("hex").slice(0, 12)}`;

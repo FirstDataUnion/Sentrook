@@ -340,13 +340,13 @@ def test_the_owners_own_direct_chat_cannot_be_trusted_as_a_chat(harness, monkeyp
     assert stored(h).get("trusted_chats") in (None, [])
 
 
-def test_help_lists_the_trust_commands_as_owner_only():
+def test_help_lists_the_trust_commands():
     text = commands.run_help()
-    assert "/sentrook trust-chat add|remove|list" in text
-    assert "/sentrook trust-user add|remove|list" in text
+    assert "/sentrook trust-chat add <chat>" in text
+    assert "/sentrook trust-user add <person>" in text
 
 
-# ---- the setup screen --------------------------------------------------------------------------------------------
+# ---- the setup list --------------------------------------------------------------------------------------------
 
 
 def test_the_setup_screen_shows_a_proposed_trusted_chat_with_its_warning_and_sets_it(tmp_path):

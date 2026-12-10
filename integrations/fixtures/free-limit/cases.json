@@ -1,0 +1,75 @@
+{
+  "_comment": "The scanner's free daily limit on scans with the AI model, as both plugins show it. `response` is a scan response's `ai_model` block. Over the limit (`off: limit_reached`) the owner gets `notice` once per UTC day (`{limit}` is `daily_limit`) at the notify target, and `why` adds `why_line`. Every response with a `daily_limit` is kept (counts and times only), and the full status shows `status` from the last one kept while `now` is before its `resets_at`. A paid member has no limit: the scanner sends `unlimited: true` with `resets_at` and no count, that is kept too, and the status says so while `now` is before its `resets_at`, with no notice ever sent. Both plugins must produce these texts exactly.",
+  "notice": "Sentrook's free daily limit of {limit} checks with the AI model is used up. Until 00:00 UTC, tool calls are checked with Sentrook's rules only and nothing is sent to OpenRouter or TypeSafe, so protection is weaker.",
+  "why": [
+    {
+      "name": "a scan over the limit says why the model was off",
+      "response": { "off": "limit_reached", "scans_today": 300, "daily_limit": 300, "resets_at": "2026-12-04T00:00:00Z" },
+      "why_line": "AI model: off, the free daily limit of 300 checks is used up (resets 00:00 UTC)"
+    },
+    {
+      "name": "a scan service with no model key",
+      "response": { "off": "no_key" },
+      "why_line": "AI model: off, the scan service has no key for it"
+    },
+    {
+      "name": "a scan under the limit adds no line",
+      "response": { "off": null, "scans_today": 12, "daily_limit": 300, "resets_at": "2026-12-04T00:00:00Z" },
+      "why_line": null
+    },
+    {
+      "name": "a paid member's scan adds no line",
+      "response": { "off": null, "unlimited": true, "resets_at": "2026-12-04T00:00:00Z" },
+      "why_line": null
+    },
+    {
+      "name": "a response without the block adds no line",
+      "response": null,
+      "why_line": null
+    }
+  ],
+  "status": [
+    {
+      "name": "under the limit",
+      "kept": { "off": null, "scans_today": 120, "daily_limit": 300, "resets_at": "2026-12-04T00:00:00Z" },
+      "now": "2026-12-03T09:30:00Z",
+      "line": "AI checks today: 120 of 300 (resets 00:00 UTC)"
+    },
+    {
+      "name": "at the limit, not yet refused",
+      "kept": { "off": null, "scans_today": 300, "daily_limit": 300, "resets_at": "2026-12-04T00:00:00Z" },
+      "now": "2026-12-03T22:00:00Z",
+      "line": "AI checks today: 300 of 300 (resets 00:00 UTC)"
+    },
+    {
+      "name": "over the limit",
+      "kept": { "off": "limit_reached", "scans_today": 300, "daily_limit": 300, "resets_at": "2026-12-04T00:00:00Z" },
+      "now": "2026-12-03T22:00:00Z",
+      "line": "AI checks today: 300 of 300, limit reached: rules only until 00:00 UTC"
+    },
+    {
+      "name": "a count from an earlier day is not shown",
+      "kept": { "off": "limit_reached", "scans_today": 300, "daily_limit": 300, "resets_at": "2026-12-04T00:00:00Z" },
+      "now": "2026-12-04T00:00:00Z",
+      "line": "AI checks today: none yet"
+    },
+    {
+      "name": "a paid member has no limit",
+      "kept": { "off": null, "unlimited": true, "resets_at": "2026-12-04T00:00:00Z" },
+      "now": "2026-12-03T22:00:00Z",
+      "line": "AI checks today: no limit (paid member)"
+    },
+    {
+      "name": "a paid member's answer from an earlier day is not shown",
+      "kept": { "off": null, "unlimited": true, "resets_at": "2026-12-04T00:00:00Z" },
+      "now": "2026-12-04T00:00:00Z",
+      "line": "AI checks today: none yet"
+    },
+    {
+      "name": "nothing kept",
+      "kept": null,
+      "now": "2026-12-03T09:30:00Z",
+      "line": "AI checks today: none yet"
+    }
+  ]
+}

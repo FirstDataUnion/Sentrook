@@ -30,10 +30,12 @@ from . import (
     consent,
     conversation,
     folders,
+    free_limit,
     grants,
     history,
     hold,
     host_turns,
+    login,
     notice_retry,
     owner,
     owner_hint,
@@ -46,6 +48,7 @@ from . import (
     session_allow,
     setup,
     setup_report,
+    setup_window,
     skill_review,
     skill_turn,
     snooze,
@@ -53,6 +56,7 @@ from . import (
     trust,
     trust_hints,
 )
+from . import intent as _intent
 from .auth import CREDENTIAL_VARS, resolve_oidc_credentials
 from .auth import missing_credentials as auth_missing_credentials
 from .commands import OWNER_CHAT
@@ -66,15 +70,21 @@ from .decision import (
     tiers_of,
     unattended_view,
 )
+from .feedback import Feedback
+from .feedback_host import feedback_for
 from .intent import (
+    approval_notifier_registered,
     asks_for_children,
+    child_asks_in_parent_chat,
     children_auto_approved,
     conversation_sender_of,
     hermes_config,
     host_yolo,
+    in_gateway,
     is_unattended,
     owner_attends,
     resolve_platform,
+    sender_of,
     session_facts,
 )
 from .planir import (
@@ -136,6 +146,7 @@ SETTINGS_KEYS = (
 _ctx: Any = None
 _store: Store | None = None
 _traffic: TrafficLog | None = None
+_feedback: Feedback | None = None
 #: The plugin's own agent tools that `ctx.register_tool` took (the setup report and the setup proposal), by name,
 #: with the handler each was registered with.
 _own_tools: dict[str, Callable[..., str]] = {}
@@ -169,14 +180,37 @@ def _load() -> tuple[PluginConfig, dict[str, str]]:
 
 
 def _state(cfg: PluginConfig) -> tuple[Store, TrafficLog]:
-    global _store, _traffic
+    global _store, _traffic, _feedback
     if _store is None or _store.dir != cfg.state_dir:
         _store = Store(cfg.state_dir)
+    # Feedback mode's counter follows the config in force (its endpoints and state folder); the traffic log shows it
+    # every record, also with the log itself off.
+    env = dict(os.environ)
+    _feedback = feedback_for(cfg, _settings, env, hermes_home(env), hermes_config)
     if _traffic is None or _traffic.path != cfg.traffic_log_path:
         _traffic = TrafficLog(
-            cfg.traffic_log_path, cfg.traffic_log_max_bytes, cfg.traffic_log_enabled
+            cfg.traffic_log_path,
+            cfg.traffic_log_max_bytes,
+            cfg.traffic_log_enabled,
+            on_record=_count,
         )
     return _store, _traffic
+
+
+def _count(record: dict[str, Any], now: datetime) -> None:
+    if _feedback is not None:
+        _feedback.observe(record, now)
+
+
+def _feedback_upload() -> None:
+    """Starts the daily upload on its own thread when one is due; a scan never waits for it."""
+    if _feedback is not None:
+        _feedback.maybe_upload()
+
+
+def _feedback_error(exc: BaseException) -> None:
+    if _feedback is not None:
+        _feedback.note_error(type(exc).__name__)
 
 
 def _sid(kw: dict[str, Any]) -> str:
@@ -299,6 +333,10 @@ def session_surface() -> str:
     return value if isinstance(value, str) else ""
 
 
+# Whether a call runs for a session's turn in a gateway is read through the same public API (`intent.in_gateway`).
+_intent.read_session_surface = lambda: session_surface()
+
+
 def owner_command(
     verb: str,
     fn: Callable[[str, dict[str, Any]], str],
@@ -351,7 +389,10 @@ def owner_command(
         # The chat the check judged, for a command that stores it (`notify here`); taken off `who` before `who`
         # is recorded anywhere (`commands.dispatch`).
         who[OWNER_CHAT] = {k: str(facts.get(k) or "") for k in ("chat_id", "chat_type")}
-        return fn(raw_args, who)
+        reply = fn(raw_args, who)
+        # A notice target set or the setup list applied may complete setup: the setup window then ends.
+        _check_setup_done(cfg, env, datetime.now(UTC))
+        return reply
 
     return handler
 
@@ -459,6 +500,13 @@ def on_pre_llm_call(**kw: Any) -> None:
                 elif skill is not None and content is not None:
                     _buffer_host_text(cfg, store, s, content, "other")
                 store.save_session(sid, s, cfg.history_limit * 2)
+            if not background and not (isinstance(parent_id, str) and parent_id.strip()):
+                # The conversation this chat now runs, for the retry note of a call held in it (`hold.answer`). A
+                # sub-agent's turn carries its parent's session key, so it never counts.
+                try:
+                    store.note_session_key(str(session_facts().get("key") or ""), sid)
+                except Exception as exc:  # noqa: BLE001 - a retry note then goes as if the chat had not moved on
+                    logger.warning("pre_llm_call could not note the session key: %s", exc)
             if _capturing(cfg, store) and not background:
                 facts = session_facts()
                 platform = resolve_platform(kw.get("platform"), facts, env)
@@ -486,8 +534,107 @@ def on_pre_llm_call(**kw: Any) -> None:
                             turn_id,
                         ),
                     )
+        if not background and host is None and not kw.get("parent_session_id"):
+            _note_owner_turn(cfg, env, kw)
     except Exception as exc:  # noqa: BLE001
         logger.warning("pre_llm_call failed: %s", exc)
+        _feedback_error(exc)
+
+
+# ---- the setup window's start and end lines (`setup_window`), added to the agent's reply to the owner ----------
+
+#: The owner's latest turn per session while a line may be due: session id -> (their direct chat, platform, when).
+_owner_turns: dict[str, tuple[bool, str, datetime]] = {}
+#: When the owner's turn last checked whether setup is complete: at most every `_SETUP_CHECK`.
+_setup_checked_at: datetime | None = None
+_SETUP_CHECK = timedelta(seconds=30)
+
+
+def _note_owner_turn(cfg: PluginConfig, env: dict[str, str], kw: dict[str, Any]) -> None:
+    """On the owner's own message: end the setup window if setup is now complete, and keep the turn while a line may
+    be due, or while a new install's window may still start inside this turn, so the agent's reply to it carries the
+    line (`on_transform_llm_output`). Anyone else's turn reads nothing of the window."""
+    global _setup_checked_at
+    try:
+        facts = session_facts()
+        platform = resolve_platform(kw.get("platform"), facts, env)
+        sender = sender_of(platform, facts, kw.get("sender_id"), env)
+        if sender["relation"] != "owner":
+            return
+        now = datetime.now(UTC)
+        data = _state(cfg)[0].load_snooze()
+        if setup_window.until(data, now) is not None and (
+            _setup_checked_at is None or now - _setup_checked_at >= _SETUP_CHECK
+        ):
+            _setup_checked_at = now
+            _check_setup_done(cfg, env, now)
+            data = _state(cfg)[0].load_snooze()
+        m = setup_window.load(cfg.state_dir)
+        may_start = (m is None or m.get("waiting") == "observe") and setup_window.enabled(env)
+        if not may_start and not setup_window.due(m, data, now):
+            return
+        _owner_turns[_sid(kw)] = ("group_chat" not in sender["basis"], platform, now)
+        while len(_owner_turns) > 50:
+            _owner_turns.pop(next(iter(_owner_turns)))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("sentrook setup window turn not noted: %s", exc)
+
+
+def on_transform_llm_output(
+    response_text: Any = "", platform: Any = None, session_id: Any = None, **kw: Any
+) -> str | None:
+    """The agent's reply to the owner's turn, with the setup window's start or end line when one is due."""
+    try:
+        sid = str(session_id or kw.get("task_id") or "default")
+        turn = _owner_turns.pop(sid, None)
+        if turn is None or not isinstance(response_text, str) or not response_text:
+            return None
+        direct, plat, at = turn
+        now = datetime.now(UTC)
+        if now - at > setup_window.TURN:
+            return None
+        cfg, _env = _load()
+        m = setup_window.load(cfg.state_dir)
+        data = _state(cfg)[0].load_snooze()
+        if not setup_window.due(m, data, now):
+            return None
+        route = next((r for r in _approval_routes(cfg) or [] if r.get("app") == plat), None)
+        line = setup_window.line_for(
+            m,
+            data,
+            now,
+            direct,
+            commands.CMD,
+            route=route,
+            notice_missing=not _notice_target(cfg)[0],
+        )
+        if line is None:
+            return None
+        setup_window.mark_shown(cfg.state_dir, line[0])
+        return setup_window.with_line(response_text, line[1])
+    except Exception as exc:  # noqa: BLE001 - the reply goes as it is
+        logger.warning("sentrook setup window line failed: %s", exc)
+        return None
+
+
+def _check_setup_done(
+    cfg: PluginConfig, env: dict[str, str], now: datetime, state: dict[str, Any] | None = None
+) -> None:
+    """End the setup window once setup is complete (`setup_window.complete`): checked when the report runs, after an
+    owner command, and on the owner's own turn while the window is on."""
+    try:
+        if setup_window.until(_state(cfg)[0].load_snooze(), now) is None:
+            return
+        known = state if state is not None else _report_state(cfg, env, now)
+        attended = owner_settings.attended_of(cfg)
+        done = setup_window.complete(
+            known, no_approver=lambda app: setup_report.nobody_approves(app, attended)
+        )
+        if done and setup_window.end(cfg.state_dir, now):
+            logger.info("sentrook setup is complete: setup mode ended")
+            known["setup_window"] = None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("sentrook setup window check failed: %s", exc)
 
 
 def _cron_job_prompt(home: Path) -> str | None:
@@ -609,6 +756,7 @@ def on_post_api_request(**kw: Any) -> None:
             )
     except Exception as exc:  # noqa: BLE001
         logger.warning("post_api_request failed: %s", exc)
+        _feedback_error(exc)
 
 
 # ---- the scan ----------------------------------------------------------------------------------------
@@ -632,6 +780,7 @@ def on_pre_tool_call(tool_name: str = "", args: Any = None, **kw: Any) -> dict[s
             )
     except Exception as exc:  # noqa: BLE001
         logger.warning("pre_tool_call failed: %s", exc)
+        _feedback_error(exc)
         detail = str(exc).replace("\n", " ").strip()[:160]
         return {
             "action": "block",
@@ -670,13 +819,16 @@ def _scan_one(
         kw=kw,
         cfg=cfg,
         redactor=redactor,
+        salt=store.salt(),
         sid=sid,
         sess=sess,
         turn=turn,
         facts=facts,
         env=env,
         host_cfg=host_cfg,
-        grants=grants.effective(cfg, store.load_grants(), datetime.now(UTC), session_ref(sid)),
+        grants=grants.effective(
+            cfg, store.load_grants(), datetime.now(UTC), session_ref(sid, store.salt())
+        ),
         self_edit=self_edit,
         # The background review's calls serve the owner's last request, not a turn of their own.
         request_turn=last_request if skill_review.in_background_review() else None,
@@ -719,7 +871,8 @@ def _scan_one(
         and not children_auto_approved(host_cfg, env)
         else None
     )
-    in_parent_chat = parent_chat is not None and not is_unattended(
+    # It asks there only while Hermes can show its prompt in that chat (`child_asks_in_parent_chat`).
+    in_parent_chat = parent_chat is not None and child_asks_in_parent_chat(
         parent_chat, env, attended_platforms=attendance["attended_platforms"]
     )
     sender = (planir.get("trigger") or {}).get("sender") or {}
@@ -780,6 +933,14 @@ def _scan_one(
             timeout_ms=cfg.timeout_ms,
         )
 
+    # The parent's turn may have ended while the scan ran: a sub-agent asks in its parent's chat only while Hermes can
+    # still show the prompt there. Otherwise Hermes would deny it with nobody asked, so the call is held instead. (A
+    # turn that ends between this check and Hermes's own is left to Hermes's answer, which falls back to a hold.)
+    if in_parent_chat and in_gateway() and not approval_notifier_registered():
+        in_parent_chat = False
+        unattended = True
+        sess["children"] = {"ask": False, "platform": built["platform"]}
+
     entry: dict[str, Any] = {
         "step": built["step"],
         "turn": planir["session"]["turn"],
@@ -800,6 +961,7 @@ def _scan_one(
     directive: dict[str, Any] | None = None
     verdict: str | None = None
     snoozed = False
+    setup_snoozed = False  # the setup window, not a snooze the owner set, let the review through
     relaxed = False
     strong = False  # a relaxed block with a strong signal: a warning, and nothing answers it but this prompt
     let_through = False
@@ -819,6 +981,17 @@ def _scan_one(
     )
     if isinstance(result, ScanOk):
         resp = result.response
+        # A new install's first successful scan starts the setup window, once (`setup_window`).
+        try:
+            if setup_window.enabled(env) and setup_window.begin(
+                cfg.state_dir,
+                datetime.now(UTC),
+                observe=cfg.mode == "observe",
+                traffic_log=cfg.traffic_log_path,
+            ):
+                logger.info("sentrook setup mode on for an hour")
+        except Exception as exc:  # noqa: BLE001 - the scan stands without it
+            logger.warning("sentrook setup window not started: %s", exc)
         # A run nobody can answer lowers a block to a review only for a retry of a review nobody answered or code
         # that reaches no network sink: that call is held for the owner. The attended-owner ceiling is dropped there
         # (`decision.unattended_view`).
@@ -971,6 +1144,7 @@ def _scan_one(
                     source=source,
                     match=match,
                     acted=_acted(sess) or _run_acted(store, built),
+                    session_key=_retry_key(built),
                 )
                 if rerun is not None and held.get("id"):
                     _note_rerun(cfg, rerun["id"], held=str(held["id"]))
@@ -993,12 +1167,24 @@ def _scan_one(
                 }
         elif (
             not relaxed
+            and snooze.own_turn(planir)
             and snooze.applies(resp, cfg.block_at)
-            and snooze.active(
-                store.load_snooze(), planir["session"]["session_ref"], datetime.now(UTC)
+            and (snoozes := store.load_snooze()) is not None
+            and (
+                snooze.active(snoozes, planir["session"]["session_ref"], at := datetime.now(UTC))
+                # the setup window (`setup_window`): not on a platform whose senders anyone can claim to be, not for a
+                # change to Sentrook itself, and never for an action the owner was already asked about with the
+                # strong warning
+                or (
+                    setup_snoozed := setup_window.until(snoozes, at) is not None
+                    and str(built["platform"] or "").strip().lower()
+                    not in snooze.SPOOFABLE_PLATFORMS
+                    and not snooze.tampering(resp)
+                    and not snooze.asked_before(sess, resp)
+                )
             )
         ):
-            # The owner snoozed reviews for this session: scanned and logged, not asked.
+            # The owner snoozed reviews for this session, or the setup window is on: scanned and logged, not asked.
             entry["decision"] = "allowed"
             snoozed = True
         elif (
@@ -1153,6 +1339,13 @@ def _scan_one(
                     notice = _scan_failure_notice(cfg, built, result)
         entry["decision"] = "blocked_on_error" if directive else "allowed_on_error"
 
+    # The scanner's free daily limit: the day's count is kept for the status, and the owner is told once a day when
+    # scans run without the AI model because of it. The call's outcome never depends on it.
+    if result.ok:
+        told = _free_limit_notice(cfg, result.response)
+        if told is not None and notice is None:
+            notice = told
+
     sess["history"].append(entry)
     store.save_session(sid, sess, cfg.history_limit * 2)
 
@@ -1166,7 +1359,13 @@ def _scan_one(
             "mode": cfg.mode,
             "verdict": verdict,
             "decision": entry["decision"],
+            # Whether a review of this call would be asked (someone there to answer) or held, and the surface the
+            # plugin read the session as (`intent.is_unattended`): what the compatibility check's attendance rows
+            # assert, and what explains a hold.
+            "attended": not unattended,
+            "surface": built["platform"],
             **({"snoozed": True} if snoozed else {}),
+            **({"snooze_scope": "setup"} if snoozed and setup_snoozed else {}),
             **({"lenient": True} if let_through else {}),
             **({"relaxed": True} if relaxed else {}),
             **({"relaxed_strong": True} if strong else {}),
@@ -1188,6 +1387,7 @@ def _scan_one(
             else {"kind": result.kind, "status": result.status, "detail": result.detail},
         }
     )
+    _feedback_upload()
     if isinstance(result, ScanOk):
         logger.info(
             "scan step=%s tool=%s risk=%s enforced=%s status=%s verdict=%s decision=%s%s%s ms=%s",
@@ -1240,6 +1440,11 @@ def _own_tool(tool_name: str) -> bool:
     return getattr(entry, "handler", None) is handler
 
 
+def _session_ref_here(sid: str) -> str:
+    """The session's `session_ref` under this install's salt, for a handler with no store at hand."""
+    return session_ref(sid, _state(_load()[0])[0].salt())
+
+
 def _unchecked_key(sid: str, args: Any) -> str:
     return sid + "\n" + json.dumps(proposals.check(args), sort_keys=True, default=str)
 
@@ -1256,7 +1461,7 @@ def _tool_refused(
         traffic.write(
             {
                 "kind": _TOOL_RECORD[tool],
-                "session_ref": session_ref(sid),
+                "session_ref": _session_ref_here(sid),
                 "outcome": "refused",
                 "reason": reason,
                 **({"items": _items_asked(args)} if tool == proposals.TOOL else {}),
@@ -1286,6 +1491,7 @@ def _own_tool_gate(kw: dict[str, Any]) -> dict[str, Any] | None:
                 kw=kw,
                 cfg=cfg,
                 redactor=Redactor("standard", store.salt()),
+                salt=store.salt(),
                 sid=sid,
                 sess=sess,
                 turn=turn,
@@ -1362,7 +1568,7 @@ def report_handler(
         traffic.write(
             {
                 "kind": "setup_report",
-                "session_ref": session_ref(sid),
+                "session_ref": _session_ref_here(sid),
                 "outcome": "answered",
                 "days": days,
             }
@@ -1377,7 +1583,7 @@ def report_handler(
 def propose_handler(
     args: Any = None, task_id: Any = None, session_id: Any = None, **_kw: Any
 ) -> str:
-    """The setup proposal tool's handler: stores the items the owner's setup screen will list (`proposals.propose`)
+    """The setup proposal tool's handler: stores the items the owner's setup list will list (`proposals.propose`)
     for a call `pre_tool_call` allowed (`_own_tool_gate`'s marker, the same session and checked items), and refuses
     anything else. It writes the proposals file and nothing else: no grant, binding or setting."""
     sid = str(session_id or task_id or "default")
@@ -1390,7 +1596,7 @@ def propose_handler(
             return setup_report.REFUSAL
         checked = proposals.check(args)
         unchecked = _proposal_unchecked.pop(_unchecked_key(sid, args), True)
-        ref = session_ref(sid)
+        ref = _session_ref_here(sid)
         text, logged = proposals.propose(
             cfg.state_dir, checked, ref, datetime.now(UTC), commands.CMD, unchecked=unchecked
         )
@@ -1403,6 +1609,19 @@ def propose_handler(
 
 
 def _report_text(cfg: PluginConfig, env: dict[str, str], days: int, now: datetime) -> str:
+    state = _report_state(cfg, env, now)
+    _check_setup_done(cfg, env, now, state)
+    data = grants.load(cfg.state_dir)
+    force = setup.in_force(cfg, data, now)
+    log = cfg.traffic_log_path if cfg.traffic_log_enabled else None
+    ev = setup.read_evidence(log, cfg.review_at, now, timedelta(days=days))
+    return setup_report.render(
+        state, force, ev, now, days, capped=log is not None and setup_report.log_capped(log)
+    )
+
+
+def _report_state(cfg: PluginConfig, env: dict[str, str], now: datetime) -> dict[str, Any]:
+    """The host's settings as the setup report reads them."""
     notify = owner_settings.notify_of(cfg)
     target, why = _notice_target(cfg)
     if not target:
@@ -1437,14 +1656,9 @@ def _report_text(cfg: PluginConfig, env: dict[str, str], days: int, now: datetim
         "setup_last_apply": setup.last_apply(cfg.state_dir),
         "setup_screen": setup.screen_waiting(cfg.state_dir, now),
         "approval_routes": _approval_routes(cfg),
+        "setup_window": setup_window.status_text(_state(cfg)[0].load_snooze(), now),
     }
-    data = grants.load(cfg.state_dir)
-    force = setup.in_force(cfg, data, now)
-    log = cfg.traffic_log_path if cfg.traffic_log_enabled else None
-    ev = setup.read_evidence(log, cfg.review_at, now, timedelta(days=days))
-    return setup_report.render(
-        state, force, ev, now, days, capped=log is not None and setup_report.log_capped(log)
-    )
+    return state
 
 
 def _approval_routes(cfg: PluginConfig) -> list[dict[str, Any]] | None:
@@ -1716,6 +1930,7 @@ def on_session_end(**kw: Any) -> None:
         _end_lines(cfg, passes.job_ref(job_id), key, now, job_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("on_session_end failed: %s", exc)
+        _feedback_error(exc)
 
 
 def _end_lines(
@@ -2228,6 +2443,37 @@ def _scan_failure_notice(
     return {"status": "queued", "target": hold.target_label(target)}
 
 
+def _free_limit_notice(cfg: PluginConfig, resp: dict[str, Any]) -> dict[str, Any] | None:
+    """Keeps the day's count of checks with the AI model from a response that carries one, and tells the owner, once
+    per UTC day, when a scan ran without the model because the free daily limit is used up (`free_limit`). Returns
+    what the scan record says about the notice, or None when there is nothing to say. Never raises."""
+    usage = free_limit.usage_of(resp)
+    if usage is None:
+        return None
+    target, why = _notice_target(cfg)
+    try:
+        tell = free_limit.keep(cfg.state_dir, resp, can_tell=bool(target))
+    except LockTimeout:
+        return None
+    except Exception as exc:  # noqa: BLE001 - the call's outcome stands, the count is just not kept
+        logger.warning("sentrook could not keep the free-limit count: %s", exc)
+        return None
+    if usage.get("unlimited") or usage["off"] != free_limit.LIMIT_REACHED:
+        return None
+    if not target:
+        return {"status": "unsent", "target": None, "reason": why}
+    if not tell:
+        return None
+    # Not delivered: the next scan over the limit announces it instead.
+    _deliver(
+        cfg,
+        target,
+        free_limit.notice_text(usage),
+        on_fail=lambda: free_limit.release(cfg.state_dir, usage["resets_at"]),
+    )
+    return {"status": "queued", "target": hold.target_label(target)}
+
+
 def _consent_notice(cfg: PluginConfig, client_id: str) -> dict[str, Any]:
     """Tells the owner, once for these credentials, that the identity service refuses them because consent was
     withdrawn. Kept in the state folder, so a restart does not send it again; `hermes sentrook login` resets it.
@@ -2244,10 +2490,19 @@ def _consent_notice(cfg: PluginConfig, client_id: str) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - not announced, the call's outcome stands
         logger.warning("sentrook could not read or write the consent notice: %s", exc)
         return {"status": "unsent", "target": None, "reason": "notice file not written"}
-    text = consent.withdrawn_text(by_hand=skill_review.host_isolated())
+    text = consent.withdrawn_text(login.sign_in_route())
     # Not delivered: the next refused scan announces it instead.
     _deliver(cfg, target, text, on_fail=lambda: consent.release(cfg.state_dir, client_id))
     return {"status": "queued", "target": hold.target_label(target)}
+
+
+def _retry_key(built: dict[str, Any]) -> str:
+    """The Hermes session key of the session a call is held in, where `allow` posts its retry note (`hold.answer`):
+    for a call its own agent made, never a sub-agent's (its context carries its parent's session) or Hermes's
+    background review's. "" outside a Hermes session."""
+    if built.get("subagent") or built.get("loop_save") or built.get("background_run"):
+        return ""
+    return str(session_facts().get("key") or "")
 
 
 def _hold(
@@ -2261,12 +2516,14 @@ def _hold(
     source: dict[str, str] | None = None,
     match: dict[str, Any] | None = None,
     acted: bool = False,
+    session_key: str = "",
 ) -> dict[str, Any]:
     """Stores the hold and sends the owner's notice; returns what the scan record says about it. The
     call is held whatever happens here: a hold that cannot be stored only cannot be answered. A repeat of
     a waiting hold of the same job and action is counted on it, and no notice is sent. `acted`: the run had
     already sent or written something (then `allow` waits for the next run, and `allow now` is offered).
-    `source`: where a run that is not a cron job came from (`_source_of`); the hold's answers are bound to it."""
+    `source`: where a run that is not a cron job came from (`_source_of`); the hold's answers are bound to it.
+    `session_key`: where `allow` posts its retry note on a hold with no job or source (`_retry_key`)."""
     now = datetime.now(UTC)
     planir = built["planir"]
     target, why, via = _notice_route(cfg, job_id)
@@ -2332,6 +2589,7 @@ def _hold(
             run_key=run_key,
             acts=passes.acts(built.get("tool_kind"), resp),
             group_out=group,
+            session_key=session_key,
         )
         if hid is None:
             notice = {"status": "unsent", "target": None, "reason": "holds file unreadable"}
@@ -2493,7 +2751,7 @@ def on_post_approval_response(**kw: Any) -> None:
         remembered = (
             _remember(cfg, traffic, review, answer_key)
             if approved and choice in _ALWAYS and not review.get("on_error")
-            else _remember(cfg, traffic, review, answer_key, session=session_ref(sid))
+            else _remember(cfg, traffic, review, answer_key, session=session_ref(sid, store.salt()))
             if approved and choice in _SESSION and not review.get("on_error")
             else None
         )
@@ -2567,6 +2825,7 @@ def on_post_approval_response(**kw: Any) -> None:
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("post_approval_response failed: %s", exc)
+        _feedback_error(exc)
 
 
 #: Hermes tools that read one file whole or in part: a read `folders.attest` may vouch for.
@@ -2623,7 +2882,9 @@ def _trusted_folder(
     path, shown = read
     live = [
         (g["_id"], g["pattern"])
-        for g in grants.effective(cfg, store.load_grants(), datetime.now(UTC), session_ref(sid))
+        for g in grants.effective(
+            cfg, store.load_grants(), datetime.now(UTC), session_ref(sid, store.salt())
+        )
         if g.get("kind") == "folder" and isinstance(g.get("_id"), str)
     ]
     if not live:
@@ -2760,6 +3021,7 @@ def on_post_tool_call(tool_name: str = "", args: Any = None, result: Any = "", *
             store.save_session(sid, s, cfg.history_limit * 2)
     except Exception as exc:  # noqa: BLE001
         logger.warning("post_tool_call failed: %s", exc)
+        _feedback_error(exc)
 
 
 #: What Hermes did with a change its own gate stages -> (the history decision, the resolution, the notice).
@@ -2835,6 +3097,10 @@ def register(ctx: Any) -> None:
     ctx.register_hook("post_tool_call", on_post_tool_call)
     ctx.register_hook("post_approval_response", on_post_approval_response)
     try:
+        ctx.register_hook("transform_llm_output", on_transform_llm_output)
+    except Exception as exc:  # noqa: BLE001 - an older Hermes: the setup window's lines are not shown
+        logger.info("sentrook transform_llm_output not registered: %s", exc)
+    try:
         ctx.register_hook("on_session_end", on_session_end)
     except Exception as exc:  # noqa: BLE001 - an older Hermes: the job's next scan tells the owner instead
         logger.info("sentrook on_session_end not registered: %s", exc)
@@ -2852,6 +3118,8 @@ def register(ctx: Any) -> None:
     ep = cfg.endpoints
     try:
         _capturing(cfg, _state(cfg)[0])
+        # Local retention: old session, turn and conversation files and entries, expired grants (`Store.prune`).
+        _state(cfg)[0].prune(force=True)
     except Exception as exc:  # noqa: BLE001
         logger.warning("sentrook state not readable at startup: %s", exc)
 

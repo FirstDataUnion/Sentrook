@@ -9,6 +9,10 @@ user-invocable: false
 Sentrook is the security plugin installed in {{host}}. Use this to explain it to your owner in plain words. To help
 the owner set it up, read the {{setup_skill}} skill instead.
 
+The full documentation is at https://firstdataunion.org/sentrook/docs/ (for {{host}}, start at {{docs_url}}):
+every command and setting, and how Sentrook decides, in full. Point the owner there for more than this covers, and
+read it yourself when this skill does not answer a question.
+
 ## What it does
 
 Before each of your tool calls runs, the plugin sends it to the hosted Sentrook scan service with the request that led
@@ -50,8 +54,9 @@ observe mode Sentrook only scores and records, and never asks or blocks.
 - **A background-save notice.** {{background_saves}}
 - **A scan failure.** When the scan service cannot answer, the owner is asked whether to run the call unscanned where
   someone is there to answer; on an unattended run the call is blocked and the owner gets one notice. This is a
-  service problem, not a security block. If the owner withdrew consent on the FIDU portal, Sentrook cannot scan until
-  they run `{{cli login}}` again; they get one notice about it. Do not run that command yourself.
+  service problem, not a security block. If Sentrook is not signed in, or the owner withdrew consent on the FIDU
+  portal, Sentrook cannot scan until the owner sends `{{cmd login}}` to you in a direct message (or runs
+  `{{cli login}}` on the machine); after a withdrawal they get one notice about it. Do not run either yourself.
 
 Grants and channel bindings tell Sentrook what is routine (a host the agent always sends to, a folder it works in, the
 channel a daily report goes to). The owner sets them, with `{{cmd setup}} apply`, `{{cmd grant}}` and `{{cmd bind}}`,
@@ -98,8 +103,8 @@ the owner's: ask the owner to type it ({{owner_commands_where_short}}).
 
 Point the owner to `{{cmd history}}` to find the scan and `{{cmd why}} <id>` to see the call itself (secrets
 masked), the score, the reasons, the hosts and files Sentrook found, and the grant that would let calls like it through. If the owner thinks Sentrook got it
-wrong, `{{cmd report}} <id>` prints a report to send to the Sentrook team: `--github` opens a public issue with it
-filled in, and `--save` writes the full record to a private file to email (the command gives the address).
+wrong, `{{cmd report}} <id>` shows the check with personal details stripped on their machine, exactly as it would be
+sent to the Sentrook team, and the command that sends it. Only the owner sends it: never run `{{cmd report}} send`.
 
 ## Working well with Sentrook
 

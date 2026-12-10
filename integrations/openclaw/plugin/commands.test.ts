@@ -1,12 +1,24 @@
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 
 import { agentRules } from "./agentSkills.ts";
-import { helpText, runSentrookCommand, SHORT_STATUS_NOTE, SUBCOMMANDS } from "./commands.ts";
+import {
+  COMMANDS_PAGE,
+  HELP,
+  helpText,
+  NOT_RECOGNISED,
+  OWNER_SUBCOMMANDS,
+  parseInvocation,
+  runSentrookCommand,
+  SHORT_STATUS_NOTE,
+  SUBCOMMANDS,
+} from "./commands.ts";
 import plugin from "./index.ts";
+import { refusal } from "./owner.ts";
 import { PLUGIN_VERSION } from "./planir.ts";
 
 const ID = "client-id-value-7f3a";
@@ -93,7 +105,7 @@ test("status names a missing credential by variable, never by value", async () =
   });
   assert.match(
     text,
-    /^credentials: no \(SENTROOK_SCAN_CLIENT_SECRET not set; run openclaw sentrook login on the gateway machine\)$/m,
+    /^credentials: no \(SENTROOK_SCAN_CLIENT_SECRET not set; send \/sentrook login to the agent in a direct message, or run openclaw sentrook login on the gateway machine\)$/m,
   );
   assert.ok(!text.includes(ID));
 });
@@ -127,14 +139,34 @@ test("a subcommand gets the rest of the input", async () => {
   assert.deepEqual(seen, ["a b", ""]);
 });
 
-test("help, no input and unknown input all return the help text", async () => {
+test("help and no input return the help text; an unknown word is not recognised", async () => {
   const ctx = { pluginConfig: {}, env: { OPENCLAW_STATE_DIR: stateDir() } };
   const help = helpText();
   for (const name of Object.keys(SUBCOMMANDS)) assert.match(help, new RegExp(`/sentrook ${name}\\b`));
-  for (const input of [undefined, "", "   ", "help", "HELP", "nonsense", "constructor", "__proto__", "status-ish"]) {
+  for (const input of [undefined, "", "   ", "help", "HELP", "-help"]) {
     assert.equal(await runSentrookCommand(input, ctx), help, `input ${JSON.stringify(input)}`);
   }
+  for (const input of ["nonsense", "constructor", "__proto__", "status-ish", "-nonsense here", "_", "-"]) {
+    assert.equal(await runSentrookCommand(input, ctx), NOT_RECOGNISED, `input ${JSON.stringify(input)}`);
+  }
+  assert.equal(NOT_RECOGNISED, "Command not recognised. Please try /sentrook help for a list of commands.");
   assert.notEqual(await runSentrookCommand("  Status  extra", ctx), help);
+});
+
+test("Telegram's glued form reaches the verb: /sentrook-notify arrives as /sentrook with -notify", () => {
+  // Telegram ends a command at its first `-`; its menu offers `_`. Both reach the verb, with what followed.
+  assert.deepEqual(parseInvocation("-notify here"), { verb: "notify", rest: "here" });
+  assert.deepEqual(parseInvocation("_trust_chat add telegram:123 --confirm"), { verb: "trust-chat", rest: "add telegram:123 --confirm" });
+  assert.deepEqual(parseInvocation("  Trust-User   list "), { verb: "trust-user", rest: "list" });
+  assert.deepEqual(parseInvocation(undefined), { verb: "", rest: "" });
+  assert.deepEqual(parseInvocation("-"), { verb: "-", rest: "" });
+});
+
+test("an owner verb that reaches the open dispatcher is refused, never run", async () => {
+  const ctx = { pluginConfig: {}, env: { OPENCLAW_STATE_DIR: stateDir() } };
+  assert.equal(await runSentrookCommand("-notify here", ctx), refusal("notify"));
+  assert.equal(await runSentrookCommand("history 5", ctx), refusal("history"));
+  assert.equal(await runSentrookCommand("WHY", ctx), refusal("why"));
 });
 
 /** Registers the plugin with fake host registrars and returns the slash handler and CLI actions. */
@@ -187,42 +219,20 @@ async function captureLog(fn: () => Promise<void> | void): Promise<string> {
   return lines.join("\n");
 }
 
-test("the plugin registers /sentrook as an argument-taking command with no scopes, carrying the agent rules as prompt guidance", async () => {
+test("the plugin registers one /sentrook command, owner only, carrying the agent rules as prompt guidance", async () => {
   const { commands } = await registered({});
-  // The others are the owner-only history, grants and snooze commands.
   assert.deepEqual(
     commands.map((c) => c.name),
-    [
-      "sentrook",
-      "sentrook-history",
-      "sentrook-why",
-      "sentrook-report",
-      "sentrook-grants",
-      "sentrook-grant",
-      "sentrook-revoke",
-      "sentrook-bind",
-      "sentrook-snooze",
-      "sentrook-allow",
-      "sentrook-deny",
-      "sentrook-dismiss",
-      "sentrook-approve",
-      "sentrook-passes",
-      "sentrook-notify",
-      "sentrook-me",
-      "sentrook-trust-chat",
-      "sentrook-trust-user",
-      "sentrook-setup",
-    ],
+    ["sentrook"],
   );
   const def = commands[0];
   assert.equal(def.acceptsArgs, true);
   assert.equal(typeof def.description, "string");
-  assert.equal(def.requiredScopes, undefined);
-  // The agent's always-loaded rules, one guidance line each; the owner commands carry none.
+  assert.deepEqual(def.requiredScopes, ["operator.admin"]);
+  // The agent's always-loaded rules, one guidance line each.
   assert.deepEqual(def.agentPromptGuidance, agentRules());
-  assert.ok(def.agentPromptGuidance.some((line: string) => line.includes("`/sentrook-grant`")));
-  assert.ok(commands.slice(1).every((c) => c.agentPromptGuidance === undefined));
-  assert.deepEqual(await def.handler({ args: "nonsense" }), { text: helpText() });
+  assert.ok(def.agentPromptGuidance.some((line: string) => line.includes("`/sentrook grant`")));
+  assert.deepEqual(await def.handler({ args: "nonsense" }), { text: NOT_RECOGNISED });
   assert.deepEqual(await def.handler({}), { text: helpText() });
 });
 
@@ -404,4 +414,17 @@ test("status in the owner's own direct message is the full text, as on the comma
 test("status on the command line is the full text", async () => {
   withHeldCall();
   assertFull(await runSentrookCommand("status", { pluginConfig: {}, env: { OPENCLAW_STATE_DIR: stateDir() } }));
+});
+
+test("the help list is the one both plugins share, and names every command", () => {
+  const shared = JSON.parse(readFileSync(path.join(import.meta.dirname, "..", "..", "fixtures", "help", "help.json"), "utf8"));
+  assert.deepEqual(JSON.parse(JSON.stringify(HELP)), shared.groups);
+  assert.equal(shared.host_only.openclaw, undefined);
+  const listed = new Set(HELP.flatMap(([, lines]) => lines.map(([usage]) => usage.split(" ")[0]!)));
+  for (const verb of [...Object.keys(SUBCOMMANDS), ...Object.keys(OWNER_SUBCOMMANDS)]) {
+    if (verb !== "approve") assert.ok(listed.has(verb), `help lists ${verb}`);
+  }
+  const help = helpText();
+  assert.match(help, /^ {2}\/sentrook setup apply <code> +Accept everything on the list, using its code\./m);
+  assert.ok(help.endsWith(`Every option: ${COMMANDS_PAGE}`));
 });

@@ -5,6 +5,7 @@
  * the policy for unattended runs. Every outcome but a plain allow sends the owner a notice where held-call notices go.
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -21,6 +22,7 @@ import * as hold from "./hold.ts";
 import plugin from "./index.ts";
 import * as scanFailure from "./scanFailureNotice.ts";
 import { runVerify } from "./verify.ts";
+import { verbCommand } from "./ownerVerb.testutil.ts";
 
 /** A notice's text with the call block (header and fenced lines) taken out, for checks of the rest of its words. */
 function withoutCall(text: string): string {
@@ -271,7 +273,7 @@ const DRAFT_KEPT = {
 };
 const DRAFT_REFUSED = { error: "Too many drafts are waiting for review.", result: { details: { status: "error" } } };
 
-const history = () => formatHistory(recentScans(path.join(stateDir, "traffic.jsonl"), 50), "/sentrook-why");
+const history = () => formatHistory(recentScans(path.join(stateDir, "traffic.jsonl"), 50), "/sentrook why");
 
 const WHERE = {
   review: /^Run: Skill Workshop background review, session s_[0-9a-f]+$/m,
@@ -338,7 +340,7 @@ for (const run of Object.keys(RUNS) as (keyof typeof RUNS)[]) {
 
     test(`${run} × ${cell}: ${want.decision}, never a prompt, notice ${want.notice ? "sent" : "none"}`, async () => {
       const r = registered();
-      await r.command("sentrook-notify", "here");
+      await r.command("sentrook", "notify here");
       setVerdict(cell);
       const { out, rec, planir } = await r.save(run);
       assertResult(cell, want.decision, out);
@@ -364,7 +366,7 @@ for (const run of Object.keys(RUNS) as (keyof typeof RUNS)[]) {
         assert.equal(rec.notice, undefined);
       }
       assert.equal(r.holds().length, 0, "background saves are never in the holds file");
-      if (r.sent.length) assert.ok(!r.sent[0].text.includes("/sentrook-approve"), "nothing to approve");
+      if (r.sent.length) assert.ok(!r.sent[0].text.includes("/sentrook approve"), "nothing to approve");
     });
 
     if (cell !== "allow") {
@@ -377,9 +379,9 @@ for (const run of Object.keys(RUNS) as (keyof typeof RUNS)[]) {
         assert.equal(r.sent.length, 0);
         assert.deepEqual(noticeOf(r, rec, want.decision), { status: "unsent", target: null, reason: hold.NOTIFY_UNSET });
         const status = await runSentrookCommand("status", { pluginConfig: {}, env: process.env });
-        assert.match(status, /^background-save notices: cannot be delivered: no notify target is set; run \/sentrook-notify here/m);
+        assert.match(status, /^background-save notices: cannot be delivered: no notify target is set; run \/sentrook notify here/m);
         const check = (await runVerify({}, { env: process.env, fetchImpl: offline })).find((c) => c.name === "background-save notices");
-        assert.match(check!.detail, /^cannot be delivered: no notify target is set; run \/sentrook-notify here/);
+        assert.match(check!.detail, /^cannot be delivered: no notify target is set; run \/sentrook notify here/);
       });
     }
   }
@@ -391,7 +393,7 @@ const offline = (async () => {
 
 test("status and verify name the notice target once it is set", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   const status = await runSentrookCommand("status", { pluginConfig: {}, env: process.env });
   assert.match(status, /^background-save notices: by a direct message on telegram$/m);
   const check = (await runVerify({}, { env: process.env, fetchImpl: offline })).find((c) => c.name === "background-save notices");
@@ -434,7 +436,7 @@ for (const [name, call] of [
 ] as const) {
   test(`${name} in the review cannot be drafted: held, never asked`, async () => {
     const r = registered();
-    await r.command("sentrook-notify", "here");
+    await r.command("sentrook", "notify here");
     setVerdict("strict");
     const { out, rec } = await r.save("review", call as any);
     assert.deepEqual(out, { block: true, blockReason: bg.HELD_TEXT });
@@ -521,7 +523,7 @@ test("must stay strict: a block-level score the scanner caps at review (a retry 
 
 test("one notice of each kind per run in the quiet period; another run is announced", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   setVerdict("lenient");
   await r.save("flush");
   const second = await r.save("flush");
@@ -563,7 +565,7 @@ test("a notice that cannot be delivered reopens its quiet period", async () => {
       },
     },
   } as any);
-  await commands["sentrook-notify"].handler({ ...DM, args: "here" });
+  await verbCommand(commands, "notify").handler({ ...DM, args: "here" });
   const fire = async (hook: string, event: any, ctx: any) => {
     for (const h of on[hook] ?? []) await h(event, ctx);
   };
@@ -618,7 +620,7 @@ test("scan errors follow onScanError for unattended runs: allow runs the save, d
   ] as const) {
     rmSync(path.join(stateDir, "scan-failure-notices.json"), { force: true });
     const r = registered({ pluginConfig: { onScanError: policy } });
-    await r.command("sentrook-notify", "here");
+    await r.command("sentrook", "notify here");
     setVerdict("error");
     const { out, rec } = await r.save("review");
     assert.equal(out?.requireApproval, undefined, policy);
@@ -630,7 +632,7 @@ test("scan errors follow onScanError for unattended runs: allow runs the save, d
 
 test("observe mode changes nothing: no draft, no hold, no notice", async () => {
   const r = registered({ pluginConfig: { mode: "observe" } });
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   for (const cell of ["lenient", "strict", "block"] as Cell[]) {
     setVerdict(cell);
     const { out, rec } = await r.save("review");
@@ -643,7 +645,7 @@ test("observe mode changes nothing: no draft, no hold, no notice", async () => {
 
 test("observe mode on a scan failure: the save runs, nothing is announced", async () => {
   const r = registered({ pluginConfig: { mode: "observe" } });
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   setVerdict("error");
   const { out, rec } = await r.save("flush");
   assert.equal(out, undefined);
@@ -654,7 +656,7 @@ test("observe mode on a scan failure: the save runs, nothing is announced", asyn
 test("a snooze never lets a background save through, even when it is sent as the owner's message", async () => {
   // skillReview review sends the review run as the run's own (owner) message.
   const r = registered({ pluginConfig: { skillReview: "review" } });
-  await r.command("sentrook-snooze", "1h --all");
+  await r.command("sentrook", "snooze 1h --all");
   setVerdict("strict");
   const ctx: Record<string, any> = { ...RUNS.review.ctx, trigger: "user" };
   await r.fire("before_prompt_build", { runId: ctx.runId, prompt: RUNS.review.prompt, messages: TRANSCRIPT }, ctx);
@@ -668,11 +670,11 @@ test("a snooze never lets a background save through, even when it is sent as the
 
 test("with the traffic log off, notices carry no why id", async () => {
   const r = registered({ pluginConfig: { trafficLog: { enabled: false } } });
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   setVerdict("block");
   await r.save("flush");
   assert.equal(r.sent.length, 1);
-  assert.ok(!r.sent[0].text.includes("/sentrook-why"));
+  assert.ok(!r.sent[0].text.includes("/sentrook why"));
 });
 
 // ---- the fix round: what is let through, what is drafted, what is held ----------------------------------------
@@ -707,7 +709,7 @@ test("a write_file with no file_path cannot be drafted: held", async () => {
 
 test("a second block in the same run is quiet; a block in another run is announced", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   setVerdict("block");
   const first = await r.save("review");
   const second = await r.save("review");
@@ -720,7 +722,7 @@ test("a second block in the same run is quiet; a block in another run is announc
 
 test("a held save is announced once per run; a block-level retry after a draft is held and always announced", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   setVerdict("strict");
   const patch = { toolName: "skill_workshop", params: { action: "patch", name: "deploy-staging", old_text: "a", new_text: "b" } };
   await r.save("review", patch);
@@ -749,7 +751,7 @@ test("a held save is announced once per run; a block-level retry after a draft i
 
 test("must hold, announced once: repeated block-level retries in one run send one notice; another run gets its own", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   reply = { ...VERDICTS.block, ceiling: "review", reasons: [{ code: "cap.unanswered_retry" }, { code: "selfmod.plugin" }] };
   const outs = [];
   for (let i = 0; i < 5; i++) outs.push(await r.save("flush"));
@@ -767,7 +769,7 @@ test("must hold, announced once: repeated block-level retries in one run send on
 
 test("a draft is announced only once OpenClaw reports it kept", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   setVerdict("strict");
   const { out, rec } = await r.save("review", SAVES.review, null);
   assert.equal(out.params.action, "draft");
@@ -788,7 +790,7 @@ for (const [name, report] of [
 ] as const) {
   test(`a draft OpenClaw does not keep (${name}) is recorded as not saved and announced as lost`, async () => {
     const r = registered();
-    await r.command("sentrook-notify", "here");
+    await r.command("sentrook", "notify here");
     setVerdict("strict");
     const { rec } = await r.save("review", SAVES.review, report as any);
     assert.equal(r.sent.length, 1);
@@ -810,7 +812,7 @@ for (const [name, report] of [
 
 test("background holds stay out of the holds file, so they never push out holds that can be approved", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   setVerdict("strict");
   // an ordinary cron job's review: an approvable hold
   const ctx = { sessionKey: "agent:main:cron:job-9", sessionId: "J9", agentId: "main", runId: "r-j9", trigger: "cron" };
@@ -855,7 +857,7 @@ test("must hold: a background run's other call in the review band is never asked
       const label = `${run} ${JSON.stringify(pluginConfig)}`;
       rmSync(path.join(stateDir, "scan-failure-notices.json"), { force: true });
       const r = registered({ pluginConfig });
-      await r.command("sentrook-notify", "here");
+      await r.command("sentrook", "notify here");
       otherReview();
       for (const nth of [1, 2]) {
         const { out, rec } = await r.save(run, OTHER);
@@ -874,7 +876,7 @@ test("must hold: a background run's other call in the review band is never asked
       assert.match(text, WHERE[run], label);
       assert.match(text, /^Tool: exec: /m, label);
       assert.match(text, /^Held because /m, label);
-      assert.match(text, /^To look at it: \/sentrook-why [0-9a-f]{8}; /m, label);
+      assert.match(text, /^To look at it: \/sentrook why [0-9a-f]{8}; /m, label);
       assert.match(text, /^More held calls in this (run|job) are not announced for 6 hours\.$/m, label);
       // not an approvable hold: approving could not bring the run back
       assert.deepEqual(r.holds(), [], label);
@@ -884,7 +886,7 @@ test("must hold: a background run's other call in the review band is never asked
 
 test("must hold: a held call and a held save of one run each send their own notice", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   otherReview();
   await r.save("flush", OTHER);
   setVerdict("strict");
@@ -896,7 +898,7 @@ test("must hold: a held call and a held save of one run each send their own noti
 
 test("must hold: a held call's notice carries what the model wrote only inside the marked call block", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   otherReview();
   await r.save("review", { toolName: "exec", params: { command: `echo ${BODY_MARKER}` } });
   assert.equal(r.sent.length, 1);
@@ -906,7 +908,7 @@ test("must hold: a held call's notice carries what the model wrote only inside t
 
 test("must hold: with hideToolCalls a notice carries nothing the model wrote", async () => {
   const r = registered({ pluginConfig: { hideToolCalls: true } });
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   otherReview();
   await r.save("review", { toolName: "exec", params: { command: `echo ${BODY_MARKER}` } });
   assert.equal(r.sent.length, 1);
@@ -916,7 +918,7 @@ test("must hold: with hideToolCalls a notice carries nothing the model wrote", a
 
 test("must show: a held save's notice shows what it would save after the Save line, marked as data", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   setVerdict("strict");
   const params = { action: "patch", name: "deploy-staging", old_text: "a", new_text: `b ${BODY_MARKER}` };
   await r.save("review", { toolName: "skill_workshop", params });
@@ -943,7 +945,7 @@ test("must hold: a scan error on a background run's other call follows the unatt
   ] as const) {
     rmSync(path.join(stateDir, "scan-failure-notices.json"), { force: true });
     const r = registered({ pluginConfig: { onScanError: policy } });
-    await r.command("sentrook-notify", "here");
+    await r.command("sentrook", "notify here");
     setVerdict("error");
     const { out, rec } = await r.save("review", OTHER);
     assert.equal(out?.requireApproval, undefined, policy);
@@ -956,7 +958,7 @@ test("must hold: a scan error on a background run's other call follows the unatt
 test("must stay as before: a background run's other call that is allowed runs, and one that is blocked is blocked", async () => {
   for (const run of Object.keys(RUNS) as (keyof typeof RUNS)[]) {
     const r = registered();
-    await r.command("sentrook-notify", "here");
+    await r.command("sentrook", "notify here");
     reply = { ...VERDICTS.allow, self_edit: undefined };
     assert.equal((await r.save(run, OTHER)).out, undefined, run);
     reply = { ...VERDICTS.block, self_edit: undefined };
@@ -971,7 +973,7 @@ test("must stay as before: a background run's other call that is allowed runs, a
 
 test("must stay as before: observe mode never holds a background run's other call", async () => {
   const r = registered({ pluginConfig: { mode: "observe" } });
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   otherReview();
   const { out, rec } = await r.save("review", OTHER);
   assert.equal(out, undefined);
@@ -1016,7 +1018,7 @@ test("notice texts: fixed words, the run, the call as a card shows it, and the w
       "Run: memory flush before compaction, session s_0123abcd",
       "Save memory note: Saves the skill deploy-staging (write)",
       "Blocked because it changes the agent's own setup, such as its configuration, memory, plugins, skills or scheduled jobs.",
-      "For the reasons: /sentrook-why 3f9c2a1b",
+      "For the reasons: /sentrook why 3f9c2a1b",
       "More blocked saves in this run are not announced for 6 hours.",
     ].join("\n"),
   );
@@ -1052,7 +1054,7 @@ const UNREAD_ACTIONS = [
 for (const params of UNREAD_ACTIONS) {
   test(`must hold: a lenient skill_workshop ${params.action} (no content the scan read) is held, not let through`, async () => {
     const r = registered();
-    await r.command("sentrook-notify", "here");
+    await r.command("sentrook", "notify here");
     setVerdict("lenient");
     const { out, rec } = await r.save("review", { toolName: "skill_workshop", params });
     assert.deepEqual(out, { block: true, blockReason: bg.HELD_TEXT });
@@ -1094,7 +1096,7 @@ for (const [run, call] of READ_SAVES) {
 
 test("must allow as a draft: the model's own skill_workshop draft in the review band runs as a draft, announced once kept", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   setVerdict("strict");
   const call = { toolName: "skill_workshop", params: { action: "draft", name: "deploy-staging", content: SKILL } };
   const { out, rec } = await r.save("review", call);
@@ -1130,7 +1132,7 @@ const CREATED_LIVE = {
 
 test("a create OpenClaw ran live instead of the draft is recorded as saved live and announced as such, not as not saved", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   setVerdict("strict");
   const { out, rec } = await r.save("review", SAVES.review, null);
   assert.equal(out.params.action, "draft");
@@ -1223,7 +1225,7 @@ const REASON = /^Held by Sentrook \(scan [0-9a-f]{8}\) for your review: the skil
 test("must draft: a reviewed background patch of SKILL.md matching once becomes a draft of the live skill with the patch applied", async () => {
   const home = agentHome();
   const r = registered({ agent: home.agent });
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   setVerdict("strict");
   const { out, rec } = await r.save("review", patchCall(), null);
   assert.deepEqual(Object.keys(out), ["params"]);
@@ -1232,7 +1234,7 @@ test("must draft: a reviewed background patch of SKILL.md matching once becomes 
   assert.equal(out.params.name, "deploy-staging");
   assert.equal(out.params.content, PATCHED);
   assert.match(out.params.reason, REASON);
-  assert.ok(out.params.reason.includes(`(scan ${rec.request_id.slice(0, 8)})`), "the id /sentrook-why takes");
+  assert.ok(out.params.reason.includes(`(scan ${rec.request_id.slice(0, 8)})`), "the id /sentrook why takes");
   assert.ok(out.params.reason.length <= 200, "a bounded reason");
   assert.ok(!out.params.reason.includes("tightened"), "nothing the saving model wrote in the reason");
   assert.equal(rec.decision, "drafted");
@@ -1301,7 +1303,7 @@ for (const [name, setup, params, reason] of [
   test(`must hold: a patch with ${name}`, async () => {
     const home = agentHome(setup === "missing" ? null : (setup ?? LIVE));
     const r = registered({ agent: home.agent });
-    await r.command("sentrook-notify", "here");
+    await r.command("sentrook", "notify here");
     setVerdict("strict");
     const { out, rec } = await r.save("review", patchCall(params as any));
     assert.deepEqual(out, HELD);
@@ -1382,7 +1384,7 @@ for (const [name, agent, ctxPatch] of [
   test(`must hold: a patch with ${name}`, async () => {
     const home = agentHome();
     const r = registered({ agent: agent === "home" ? home.agent : (agent as any) });
-    await r.command("sentrook-notify", "here");
+    await r.command("sentrook", "notify here");
     setVerdict("strict");
     const ctx: Record<string, any> = { ...RUNS.review.ctx, ...ctxPatch };
     await r.fire("before_prompt_build", { runId: ctx.runId, prompt: RUNS.review.prompt, messages: TRANSCRIPT }, ctx);
@@ -1479,7 +1481,7 @@ test("must draft as a create does: a review the scanner enforces (a rule floor) 
 test("must hold: a block-level retry after a patch draft stays held and is announced", async () => {
   const home = agentHome();
   const r = registered({ agent: home.agent });
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   setVerdict("strict");
   assert.equal((await r.save("review", patchCall())).rec.decision, "drafted");
   reply = { ...VERDICTS.block, ceiling: "review", reasons: [{ code: "cap.unanswered_retry" }], self_edit: { adds: ["command"], lenient: false } };
@@ -1504,7 +1506,7 @@ for (const version of ["2026.11.4", "2026.11.5-beta.1", null]) {
 test("a patch draft OpenClaw ignored (the patch went live) is recorded and announced as saved live", async () => {
   const home = agentHome();
   const r = registered({ agent: home.agent });
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   setVerdict("strict");
   const { rec } = await r.save("review", patchCall(), null);
   const { ctx } = RUNS.review;
@@ -1533,7 +1535,7 @@ test("a patch draft OpenClaw ignored (the patch went live) is recorded and annou
 test("a patch draft OpenClaw did not keep is recorded and announced as not made", async () => {
   const home = agentHome();
   const r = registered({ agent: home.agent });
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   setVerdict("strict");
   await r.save("review", patchCall(), DRAFT_REFUSED);
   assert.equal(r.records("resolution")[0].resolution, "draft_failed");
@@ -1545,7 +1547,7 @@ test("a patch draft OpenClaw did not keep is recorded and announced as not made"
 test("a patch draft has its own quiet key: the staleness note is not silenced by a new skill's draft notice", async () => {
   const home = agentHome();
   const r = registered({ agent: home.agent });
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   setVerdict("strict");
   await r.save("review");
   await r.save("review", patchCall());
@@ -1558,7 +1560,7 @@ test("a patch draft has its own quiet key: the staleness note is not silenced by
 test("must announce: a second draft of the same skill in one run is announced, with how many drafts of it the run made", async () => {
   const home = agentHome();
   const r = registered({ agent: home.agent });
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   setVerdict("strict");
   const first = await r.save("review", patchCall());
   const second = await r.save("review", patchCall({ old_text: "1. Run make deploy-staging.", new_text: "1. Run it." }));
@@ -1575,7 +1577,7 @@ test("must announce: a second draft of the same skill in one run is announced, w
 test("flood control: at most five patch-draft notices per run, the fifth says further ones are not announced", async () => {
   const home = agentHome();
   const r = registered({ agent: home.agent });
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   setVerdict("strict");
   const recs = [];
   for (let i = 0; i < 7; i++) recs.push((await r.save("review", patchCall())).rec);

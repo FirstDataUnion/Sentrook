@@ -1,6 +1,6 @@
 /**
- * The owner's setup screen: `/sentrook-setup` lists what would stop Sentrook asking about routine work, and
- * `/sentrook-setup apply <code>` sets it.
+ * The owner's setup list: `/sentrook setup` lists what would stop Sentrook asking about routine work, and
+ * `/sentrook setup apply <code>` sets it.
  *
  * The screen is a numbered list of items, each a grant or a channel binding, from three places:
  * - **Your config.** Each cron job's delivery target (a room, not a person) that is not bound yet, as a channel
@@ -48,6 +48,7 @@ import * as folders from "./folders.ts";
 import * as grants from "./grants.ts";
 import { actionOf, recordsBackward, reviewOf } from "./history.ts";
 import * as hold from "./hold.ts";
+import { chatCommand } from "./owner.ts";
 import { bindingProblem, callPlatform, relevantGrants, serverIdentity } from "./planir.ts";
 import { type GrantsFile, type ProposalsFile, readTime, Store, withFileLock } from "./store.ts";
 import { trimEndChars } from "./text.ts";
@@ -1059,7 +1060,14 @@ export interface Sources {
 }
 
 /** Builds the screen, keeps its items with a new code (`setup.json`), and returns its text. */
-export function showScreen(cfg: PluginConfig, now: Date, cmd: Cmd, src: Sources, beforeWrite: () => void): string {
+export function showScreen(
+  cfg: PluginConfig,
+  now: Date,
+  cmd: Cmd,
+  src: Sources,
+  beforeWrite: () => void,
+  record: RecordFn = () => {},
+): string {
   const data = grants.load(cfg.stateDir);
   if (data === null) return `The grants file ${path.join(cfg.stateDir, "grants.json")} could not be read; fix or remove it first.`;
   const ev = readEvidence(cfg.trafficLog.enabled ? cfg.trafficLog.path : null, cfg.reviewAt, now);
@@ -1090,11 +1098,14 @@ export function showScreen(cfg: PluginConfig, now: Date, cmd: Cmd, src: Sources,
       ...(last ? { last_apply: last } : {}),
     });
   });
+  // Counts only, for feedback mode's setup funnel: items Sentrook suggested, and items the agent proposed.
+  const agent = items.filter((i) => i.proposals.length > 0).length;
+  record({ kind: "setup", op: "open", items_sentrook: items.length - agent, items_agent: agent });
   return render(items, [...before, ...notes], ev, code, cmd);
 }
 
 /**
- * When the owner last set items from the setup screen (`apply` with the screen's code), from `setup.json`; null when
+ * When the owner last set items from the setup list (`apply` with the screen's code), from `setup.json`; null when
  * never, or when the file cannot be read. This is how the agent knows setup was done in another chat.
  */
 export function appliedAt(stateDir: string): Date | null {
@@ -1140,7 +1151,7 @@ export function lastApply(stateDir: string): LastApply | null {
 }
 
 /**
- * Whether a setup screen is waiting to be applied: its number of items and until when its code works (`open_until`),
+ * Whether a setup list is waiting to be applied: its number of items and until when its code works (`open_until`),
  * or no items and null once its code was used or has expired, or when none was shown.
  */
 export function screenWaiting(stateDir: string, now: Date): { items: number; open_until: string | null } {
@@ -1216,7 +1227,7 @@ export function parseApply(rest: string, cmd: Cmd): ApplyArgs | string {
     }
   }
   if (until && minutes !== null) return "Use --expires or --until-revoked, not both.";
-  if (code === null) return `apply needs the code from the setup screen: ${openText(cmd)}`;
+  if (code === null) return `apply needs the code from the setup list: ${openText(cmd)}`;
   return { code, numbers, minutes, untilRevoked: until };
 }
 
@@ -1268,18 +1279,18 @@ export function apply(
 ): string {
   const parsed = parseApply(rest, cmd);
   if (typeof parsed === "string") return parsed;
-  const refused = `That is not the code on the setup screen, or it has expired: ${openText(cmd)}`;
+  const refused = `That is not the code on the setup list, or it has expired: ${openText(cmd)}`;
   const state = cfg.stateDir;
   const store = new Store(state);
   const lock = <T>(file: string, fn: () => T) => withFileLock(path.join(state, file), fn);
   const result = lock("setup.json", () =>
     lock("grants.json", () =>
-      lock("proposals.json", (): { reply: string; changes: Entry[]; trusts: Entry[]; chosen: number[]; closed: string[] } | string => {
+      lock("proposals.json", (): Applied | string => {
         const kept = store.loadSetup();
         if (!codeOk(kept, parsed.code, now)) return refused;
         const shown: unknown[] = Array.isArray(kept.items) ? kept.items : [];
         for (const n of parsed.numbers) {
-          if (n < 1 || n > shown.length) return `There is no item ${n} on the setup screen: ${openText(cmd)}`;
+          if (n < 1 || n > shown.length) return `There is no item ${n} on the setup list: ${openText(cmd)}`;
         }
         const data = store.loadGrants();
         if (data === null) return `The grants file ${path.join(state, "grants.json")} could not be read; fix or remove it first.`;
@@ -1306,7 +1317,7 @@ export function apply(
           const gone = item.proposals.filter((p) => !live.has(p));
           const tags = item.tags.filter((t) => !gone.includes(t));
           if (gone.length && !tags.length) {
-            lines.push(`${n}. Not set: proposal ${gone[0]} was discarded or has expired since the screen was shown.`);
+            lines.push(`${n}. Not set: proposal ${gone[0]} was discarded or has expired since the list was shown.`);
             notSet += 1;
             continue;
           }
@@ -1337,7 +1348,7 @@ export function apply(
           applied_at: iso(now),
           last_apply: { at: iso(now), set, already, not_set: notSet },
         });
-        return { reply: lines.join("\n"), changes, trusts, chosen, closed: closed ?? [] };
+        return { reply: lines.join("\n"), changes, trusts, chosen, closed: closed ?? [], already, notSet };
       }),
     ),
   );
@@ -1346,7 +1357,38 @@ export function apply(
   for (const change of result.trusts) record({ ...change, by });
   record({ kind: "setup", op: "apply", items: result.chosen, closed: result.closed, by });
   const end = `Remove a grant with ${cmd("revoke")} <id> and a channel with ${cmd("bind")} remove <channel>; ${cmd("grants")} lists what is in force.`;
-  return ["Set from the setup screen:", result.reply, end].join("\n");
+  const headline = applyHeadline(result.changes.length + result.trusts.length, result.already, result.notSet);
+  return [headline, result.reply, end].join("\n");
+}
+
+/** What one apply did, for its reply and the audit records. */
+interface Applied {
+  reply: string;
+  changes: Entry[];
+  trusts: Entry[];
+  chosen: number[];
+  closed: string[];
+  already: number;
+  notSet: number;
+}
+
+const items = (n: number) => `${n} item${plural(n)}`;
+
+/**
+ * The first line of the reply to `apply`, saying plainly whether it worked: how many items it set, how many were
+ * already set and how many it could not set (each item's own line follows).
+ */
+export function applyHeadline(set: number, already: number, notSet: number): string {
+  const was = already ? ` (${already} ${already === 1 ? "was" : "were"} already set)` : "";
+  if (set && !notSet) {
+    return `✅ Done: Sentrook set ${items(set)} from your setup list${was} and will stop asking you about the work they cover.`;
+  }
+  if (set) {
+    const of = items(set + already + notSet);
+    return `⚠️ Partly done: Sentrook set ${set} of ${of} from your setup list${was}; ${notSet} could not be set, see below.`;
+  }
+  if (!notSet) return `✅ Nothing to change: ${already === 1 ? "the item you chose was" : "every item you chose was"} already set.`;
+  return `❌ Nothing was set from your setup list${was}: see below for why.`;
 }
 
 function applyOne(
@@ -1417,7 +1459,7 @@ function applyTrust(
 ): [string, Entry | null] {
   const kind = item.kind === "trusted_chat" ? "chat" : "user";
   const rest = `add ${item.pattern}${item.owner_only ? " --owner-only" : ""} --confirm`;
-  const { reply, change } = trust.run(cfg, kind, rest, by, { hostVersion }, {}, now, (sub) => `/sentrook-${sub}`, beforeWrite);
+  const { reply, change } = trust.run(cfg, kind, rest, by, { hostVersion }, {}, now, chatCommand, beforeWrite);
   if (change === null) return [`${n}. Not set: ${reply}`, null];
   return [`${n}. ${reply}`, { ...change, kind: "settings", source: tags }];
 }
@@ -1536,7 +1578,7 @@ export function run(
   const space = trimmed.search(/\s/);
   const verb = (space < 0 ? trimmed : trimmed.slice(0, space)).toLowerCase();
   const more = space < 0 ? "" : trimmed.slice(space + 1);
-  if (!verb) return showScreen(cfg, now, cmd, src, beforeWrite);
+  if (!verb) return showScreen(cfg, now, cmd, src, beforeWrite, record);
   if (verb === "apply") return apply(cfg, more, by, now, cmd, record, beforeWrite, src.hostVersion);
   if (verb === "discard") return discard(cfg, more, by, now, cmd, record, beforeWrite);
   return usage(cmd);

@@ -49,7 +49,7 @@
       "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data.\nRan without some checks, so protection was weaker for this call.\nDetails: /sentrook why 3f9c2a1b",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 62/100",
-        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nRan without some checks, so protection was weaker for this call.\nDetails: /sentrook-why 3f9c2a1b"
+        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nRan without some checks, so protection was weaker for this call.\nDetails: /sentrook why 3f9c2a1b"
       }
     },
     {
@@ -147,7 +147,7 @@
       "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nDetails: /sentrook why 3f9c2a1b",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 62/100",
-        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nDetails: /sentrook-why 3f9c2a1b"
+        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nDetails: /sentrook why 3f9c2a1b"
       }
     },
     {
@@ -195,7 +195,7 @@
       "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nDetails: /sentrook why 3f9c2a1b",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 62/100",
-        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nDetails: /sentrook-why 3f9c2a1b"
+        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nDetails: /sentrook why 3f9c2a1b"
       }
     },
     {
@@ -244,7 +244,7 @@
       "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/projects/c…final-v7.md to a-very-long-…example.net.\nBecause a-very-long-…example.net is new to Sentrook as a place to send data.\nRan without some checks, so protection was weaker for this call.\nDetails: /sentrook why 3f9c2a1b",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 62/100",
-        "description": "Sends ~/projects/clients/northwind/q…026/q3/board-pack-final-v7.md to a-very-long-destination-name-for-a-paste-service.example.net.\nBecause a-very-long-destination-name-for-a-paste-service.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nRan without some checks, so protection was weaker for this call.\nDetails: /sentrook-why 3f9c2a1b"
+        "description": "Sends ~/projects/clients/northwind/q…026/q3/board-pack-final-v7.md to a-very-long-destination-name-for-a-paste-service.example.net.\nBecause a-very-long-destination-name-for-a-paste-service.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nRan without some checks, so protection was weaker for this call.\nDetails: /sentrook why 3f9c2a1b"
       }
     },
     {
@@ -300,7 +300,7 @@
       "hermes": "🪶 Sentrook security check · risk 62/100\n…\nTo trust paste.example.net for 30 days, see Details.\n\"Session\" also covers the same parties at a similar risk.\n\"Always\" also covers this too\nRan without some checks, so protection was weaker for this call.\nDetails: /sentrook why 3f9c2a1b",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 62/100",
-        "description": "Sends ~/projects/clients/northwind/q…026/q3/board-pack-final-v7.md to a-very-long-destination-name-for-a-paste-service.example.net.\nBecause a-very-long-destination-name-for-a-paste-service.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo allow this for 30 days: /sentrook-grant destination paste.example.net --persistent --expires 30d\nRan without some checks, so protection was weaker for this call.\nDetails: /sentrook-why 3f9c2a1b"
+        "description": "Sends ~/projects/clients/northwind/q…026/q3/board-pack-final-v7.md to a-very-long-destination-name-for-a-paste-service.example.net.\nBecause a-very-long-destination-name-for-a-paste-service.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo allow this for 30 days: /sentrook grant destination paste.example.net --persistent --expires 30d\nRan without some checks, so protection was weaker for this call.\nDetails: /sentrook why 3f9c2a1b"
       }
     }
   ],

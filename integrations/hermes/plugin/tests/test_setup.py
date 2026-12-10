@@ -1,4 +1,4 @@
-"""The owner's setup screen (`/sentrook setup`): items from config, reviews the owner approved and the agent's
+"""The owner's setup list (`/sentrook setup`): items from config, reviews the owner approved and the agent's
 proposals, described in the plugin's words; `apply` sets them only with the screen's code.
 
 The rules, the screen and what applying does are shared with the OpenClaw plugin's tests (`integrations/fixtures/setup`).
@@ -253,7 +253,7 @@ def test_after_an_apply_the_report_counts_what_the_apply_reply_lists(scene, case
     scene["run"]("")
     for step in case["steps"]:
         reply = scene["run"](step["args"], minutes=step.get("minutes_later", 0))
-        if reply.startswith("Set from the setup screen:"):
+        if reply.startswith(("✅ ", "⚠️ ", "❌ ")):
             applied = reply
     last = setup.last_apply(scene["state"])
     assert last == (
@@ -362,8 +362,16 @@ def test_apply_writes_each_change_and_the_apply_to_the_traffic_log(scene):
     scene["run"]("")
     scene["run"]("apply 4821 1,3")
     kinds = [(r["kind"], r.get("op")) for r in scene["records"]]
-    assert kinds == [("grants", "bind_add"), ("grants", "grant"), ("setup", "apply")]
-    assert all(r["by"] == WHO for r in scene["records"])
+    assert kinds == [
+        ("setup", "open"),
+        ("grants", "bind_add"),
+        ("grants", "grant"),
+        ("setup", "apply"),
+    ]
+    # Opening the screen is recorded as counts only, for feedback mode's setup funnel.
+    opened = scene["records"][0]
+    assert set(opened) == {"kind", "op", "items_sentrook", "items_agent"}
+    assert all(r["by"] == WHO for r in scene["records"][1:])
     assert scene["records"][-1]["items"] == [1, 3]
 
 
@@ -373,7 +381,7 @@ def test_setup_counts_as_done_once_the_owner_applies_and_stays_done_when_shown_a
     assert setup.status_line(None, CMD) == "not done yet (nothing applied from /sentrook setup)"
     scene["run"]("")
     assert setup.applied_at(state) is None, "showing the screen is not setting anything"
-    assert scene["run"]("apply 0000").startswith("That is not the code on the setup screen")
+    assert scene["run"]("apply 0000").startswith("That is not the code on the setup list")
     assert setup.applied_at(state) is None, "a refused apply sets nothing"
     scene["run"]("apply 4821 1")
     assert setup.applied_at(state) == NOW
@@ -439,7 +447,7 @@ def test_nothing_to_set_up(tmp_path):
     assert Store(cfg.state_dir).load_setup()["code"] is None
     assert setup.run(
         cfg, "apply 0000", WHO, NOW, CMD, lambda r: None, home=tmp_path, host_cfg={}
-    ).startswith("That is not the code on the setup screen")
+    ).startswith("That is not the code on the setup list")
 
 
 def test_each_screen_has_a_new_code(scene, tmp_path):
@@ -488,4 +496,28 @@ def test_setup_is_an_owner_command_on_chat_and_command_line(scene, monkeypatch):
     assert (
         reply.splitlines()[1]
         == "1. Channel binding added: `discord:#daily-brief` (until you remove it)."
+    )
+
+
+def test_the_apply_replys_first_line_says_plainly_whether_it_worked():
+    assert setup.apply_headline(3, 0, 0) == (
+        "✅ Done: Sentrook set 3 items from your setup list and will stop asking you about the work they cover."
+    )
+    assert setup.apply_headline(1, 1, 0) == (
+        "✅ Done: Sentrook set 1 item from your setup list (1 was already set) and will stop asking you about the "
+        "work they cover."
+    )
+    assert setup.apply_headline(2, 1, 2) == (
+        "⚠️ Partly done: Sentrook set 2 of 5 items from your setup list (1 was already set); 2 could not be set, "
+        "see below."
+    )
+    assert (
+        setup.apply_headline(0, 1, 0) == "✅ Nothing to change: the item you chose was already set."
+    )
+    assert (
+        setup.apply_headline(0, 3, 0)
+        == "✅ Nothing to change: every item you chose was already set."
+    )
+    assert setup.apply_headline(0, 2, 1) == (
+        "❌ Nothing was set from your setup list (2 were already set): see below for why."
     )

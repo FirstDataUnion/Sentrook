@@ -6,7 +6,7 @@ settings, into that plugin's folder (`HOSTS[host]["dir"]`): the two skills as `s
 plugins' tests render them again and compare, so a template edit without a render fails CI.
 
 A template holds plain text and placeholders, nothing else:
-- `{{cmd VERB}}`: the chat command as the owner types it on the host (`/sentrook grant`, `/sentrook-grant`);
+- `{{cmd VERB}}`: the chat command as the owner types it on the host (`/sentrook grant`, `/sentrook grant`);
 - `{{cli VERB}}`: its command-line form (`hermes sentrook grant`);
 - `{{NAME}}`: the host's value for NAME (`values`), which may itself hold `{{cmd ...}}` and `{{cli ...}}`;
 - `{{commands}}`: the host's commands, one line each, and `{{change_commands}}`: the ones that change what Sentrook
@@ -44,6 +44,13 @@ SUMMARIES: dict[str, tuple[str, str]] = {
         "or channel, gets all of that; anyone else gets the version, the mode and whether the scanner is set up",
     ),
     "help": ("", "lists the commands"),
+    "login": (
+        "[cancel]",
+        "signs Sentrook in from the owner's own direct message to you: the reply gives the owner a link and a code "
+        "to approve on any device, and Sentrook tells them in that chat once it is connected, naming the FIDU account "
+        "that approved it; no restart is needed; `cancel` stops a sign-in that is waiting. It refuses in a group or "
+        "channel room, since whoever approves the link chooses the account",
+    ),
     "history": (
         "[n]",
         "the last n scans (default 10, at most 50): time, session, tool, risk, what Sentrook did, the review",
@@ -54,10 +61,9 @@ SUMMARIES: dict[str, tuple[str, str]] = {
         "through; with a held call's id, also the hold, the answers it offers and the grant Sentrook suggests",
     ),
     "report": (
-        "[request_id|last] [--full|--github|--save]",
-        "a report of a scan that looks wrong, to send to the Sentrook team: `--full` adds the exact request (send "
-        "it privately), `--github` opens a public issue with the summary filled in, `--save` writes the report and "
-        "the full record to a file to email",
+        "[request_id|last] [--drop <field>] | send <code>",
+        "sends the Sentrook team a scan it got wrong: shows the check with personal details stripped on this machine, "
+        "exactly as it would be sent; `--drop` removes more; `send <code>` sends it, with the owner's consent",
     ),
     "grants": ("", "every grant in force, from config (read-only) and set by command"),
     "grant": (
@@ -73,7 +79,7 @@ SUMMARIES: dict[str, tuple[str, str]] = {
     ),
     "snooze": (
         "[duration|off|status] [--all]",
-        "lets review prompts through without asking in this session (`--all`: every session) for a while, default "
+        "lets review prompts on the owner's own messages through without asking in this session (`--all`: every session) for a while, default "
         "1h, at most 24h; in beta, a block in the owner's own chat asks instead, with a warning, except a change to "
         "Sentrook itself; never reviews Sentrook enforces or unattended runs; `off` ends it",
     ),
@@ -129,6 +135,13 @@ SUMMARIES: dict[str, tuple[str, str]] = {
         "grants Sentrook suggested on reviews the owner approved), each described by Sentrook; the owner sets them "
         "with `apply` and the code the list ends with",
     ),
+    "feedback": (
+        "[show|on|off|forget]",
+        "feedback mode: once a day the plugin sends usage counts (which checks fired and how the owner answered, "
+        "never requests, arguments, messages, names or file content); `show` prints the next upload exactly as it "
+        "will be sent; `off` stops counting and sending; `forget` deletes the local counts and what the server holds "
+        "for this install",
+    ),
 }
 
 HOSTS: dict[str, dict] = {
@@ -139,6 +152,7 @@ HOSTS: dict[str, dict] = {
         "commands": (
             "status",
             "help",
+            "login",
             "history",
             "why",
             "report",
@@ -158,6 +172,7 @@ HOSTS: dict[str, dict] = {
             "trust-user",
             "me",
             "setup",
+            "feedback",
         ),
         #: Where a command's arguments or summary differ from the shared `SUMMARIES` on this host.
         "summaries": {
@@ -179,6 +194,7 @@ HOSTS: dict[str, dict] = {
         #: The commands that change what Sentrook allows or where it reports, each a verb and any subcommand after it:
         #: the agent never runs them.
         "change": (
+            "login",
             "grant",
             "revoke",
             "bind",
@@ -198,9 +214,16 @@ HOSTS: dict[str, dict] = {
             "me add",
             "me remove",
             "setup apply",
+            "feedback on",
+            "feedback off",
+            "feedback forget",
+            "report send",
         ),
         "values": {
+            "owner_check": "",
+            "owner_rule": "",
             "host": "Hermes",
+            "docs_url": "https://firstdataunion.org/sentrook/docs/hermes/quick-start/",
             "approvers_setting": "`approvals.approvers` in Hermes's `config.yaml`",
             "trusted_roles": (
                 "Hermes does not tell plugins which roles a member has, so a role cannot be trusted: trust the chat, "
@@ -271,8 +294,8 @@ HOSTS: dict[str, dict] = {
                 "or server channel, also say: their own messages there count as theirs when they are listed in "
                 "Hermes's allowed users, other members' messages and the channel history do not (unless the owner "
                 'trusts the chat or the person: see "Group chats"), and reviews there ask in the channel, where '
-                "anyone the bot lets in can answer, so a snooze and remembered grants only work in a direct message "
-                "or the terminal"
+                "anyone the bot lets in can answer, so remembered grants only work in a direct message or the terminal, "
+                "and a snooze covers only the owner's own messages there, never other members'"
             ),
             "approval_route": (
                 "Hermes shows its approval buttons in the chat itself on Telegram, Discord, Slack and most other chat "
@@ -305,9 +328,18 @@ HOSTS: dict[str, dict] = {
     "openclaw": {
         "dir": "integrations/openclaw/plugin",
         "cli": "openclaw sentrook",
+        "summaries": {
+            "status": (
+                "",
+                "plugin version, mode and thresholds, scan host, whether credentials are set, how many grants and "
+                "bindings, snooze, held calls and where notices go. Only the owner can run `/sentrook` at all; in a "
+                "group or channel it shows the version, the mode and whether the scanner is set up",
+            ),
+        },
         "commands": (
             "status",
             "help",
+            "login",
             "history",
             "why",
             "report",
@@ -326,10 +358,12 @@ HOSTS: dict[str, dict] = {
             "trust-user",
             "me",
             "setup",
+            "feedback",
         ),
         "open": ("status", "help"),
-        "owner_spelling": "/sentrook-{}",
+        "owner_spelling": "/sentrook {}",
         "change": (
+            "login",
             "grant",
             "revoke",
             "bind",
@@ -347,9 +381,31 @@ HOSTS: dict[str, dict] = {
             "me add",
             "me remove",
             "setup apply",
+            "feedback on",
+            "feedback off",
+            "feedback forget",
+            "report send",
         ),
         "values": {
+            "owner_check": (
+                "\n\n   **The owner first.** If the `chat owner` line warns that OpenClaw does not know who its owner is "
+                "in a chat app, tell the owner before any other step: until it is set, OpenClaw refuses every Sentrook "
+                'command in that app ("This command requires gateway scope: operator.admin"), so `{{cmd notify}} '
+                "here` and `{{cmd setup}} apply` cannot work there. Give them the two commands the line names, to run "
+                "in a terminal on this machine, and carry on in the Control UI or the terminal meanwhile."
+            ),
+            #: A rule line of its own, after the last shared one.
+            "owner_rule": (
+                '\nIf the owner says Sentrook\'s commands answer "This command requires gateway scope: operator.admin", '
+                "OpenClaw does not know they are its owner in that chat app, so it refuses every Sentrook command "
+                "there; `{{cli status}}` and `{{cli verify}}` say so on a `chat owner` line. Give the owner, to run in "
+                "a terminal on this machine, `openclaw config get commands.ownerAllowFrom`, then `openclaw config set "
+                "commands.ownerAllowFrom '[\"<app>:<their user id>\"]'`, keeping any entries it already has; until "
+                "then they can run Sentrook's commands in the Control UI or as `{{cli_prefix}} <command>` on this "
+                "machine."
+            ),
             "host": "OpenClaw",
+            "docs_url": "https://firstdataunion.org/sentrook/docs/openclaw/quick-start/",
             "approvers_setting": "`channels.<app>.execApprovals.approvers` in `openclaw.json`",
             "trusted_roles": (
                 "A chat role can be trusted too, with Sentrook's `trustedRoles` setting, which only the owner edits."
@@ -436,7 +492,13 @@ HOSTS: dict[str, dict] = {
             "local_places": "the Control UI (`openclaw dashboard`) or the terminal (`openclaw tui`) on the machine",
             "chat_app_reason": (
                 "until step 4 shows that approval cards reach this chat app, a step Sentrook asks about here is "
-                "refused, which could leave you both stuck; once they do, cards work here as anywhere"
+                "refused, which could leave you both stuck; once they do, cards work here as anywhere. If the owner "
+                "works with you from a server channel or group, also say: OpenClaw counts their messages there as "
+                "theirs only when `commands.ownerAllowFrom` names their account on that app, which OpenClaw fills when "
+                "they approve their first pairing in a direct message; until then setup mode and a snooze do not cover "
+                "their messages there, so they send you one direct message and approve the pairing, or set it in a "
+                "terminal on this machine with `openclaw config set commands.ownerAllowFrom "
+                "'[\"<app>:<their user id>\"]'` (read it first with `openclaw config get commands.ownerAllowFrom`)"
             ),
             "approval_route": (
                 "OpenClaw shows Sentrook's approval cards in Discord, Telegram, WhatsApp and Signal only once that app "

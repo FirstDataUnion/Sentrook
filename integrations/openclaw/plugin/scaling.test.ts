@@ -2,6 +2,7 @@
  * The scaling check in `scaling.testutil.ts`. Its decisions are tested with a scripted timer, so they do not depend on
  * the machine; one test at the end runs real work, with the threshold far from both readings.
  */
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";

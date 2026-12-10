@@ -31,6 +31,9 @@ SIGNED_IN_TEXT: tuple[str, ...] = (
     "Sentrook is a beta and does not guarantee protection.",
     "Policy and terms: {links}.",
     "To stop, run {stop} or close your FIDU account.",
+    "Usage statistics are on; {feedback} off turns them off.",
+    "{feedback} show shows what is waiting to be sent, and {feedback} forget deletes it on the machine and on our "
+    "server.",
 )
 TERMS_LINE = "Terms version {version} accepted."
 TERMS_LINE_DATED = "Terms version {version} accepted {date}."
@@ -49,9 +52,14 @@ COMMANDS = {
     "stop": "hermes plugins disable sentrook && hermes gateway restart",
     "reconnect": "hermes sentrook login",
     "observe": "hermes config set plugins.entries.sentrook.settings.mode observe && hermes gateway restart",
+    "feedback": "/sentrook feedback",
     # Under `plugins.isolation: host` Hermes has no `hermes sentrook` command line.
     "reconnect_by_hand": "Sentrook consent withdrawn: scans stopped. Set new credentials in Hermes (see the install "
     "guide) to connect again, or switch to observe mode, or uninstall. Observe mode: {observe}",
+    # The same where Hermes's `.env` writer can be reached from the plugin host.
+    "reconnect_in_chat": "Sentrook consent withdrawn: scans stopped. Send /sentrook login to the bot in a direct "
+    "message (or set new credentials in Hermes, see the install guide) to connect again, or switch to observe mode, "
+    "or uninstall. Observe mode: {observe}",
 }
 
 FILE = "consent-notice.json"
@@ -83,12 +91,19 @@ def signed_in_lines(terms: tuple[str, str | None] | None) -> list[str]:
                     else TERMS_LINE.format(version=version)
                 )
             continue
-        out.append(line.replace("{links}", links).replace("{stop}", COMMANDS["stop"]))
+        out.append(
+            line.replace("{links}", links)
+            .replace("{stop}", COMMANDS["stop"])
+            .replace("{feedback}", COMMANDS["feedback"])
+        )
     return out
 
 
-def withdrawn_text(by_hand: bool = False) -> str:
-    text = COMMANDS["reconnect_by_hand"] if by_hand else WITHDRAWN_NOTICE
+def withdrawn_text(route: str = "login") -> str:
+    """The withdrawn notice for the sign-in route (`login.sign_in_route`)."""
+    text = {"by_hand": COMMANDS["reconnect_by_hand"], "chat": COMMANDS["reconnect_in_chat"]}.get(
+        route, WITHDRAWN_NOTICE
+    )
     return text.replace("{reconnect}", COMMANDS["reconnect"]).replace(
         "{observe}", COMMANDS["observe"]
     )

@@ -1,6 +1,6 @@
 /**
- * Answers to a held call each do something: `/sentrook-allow` lets the job's next run make the call once,
- * `/sentrook-allow <id> always` lets the job make it for 30 days, `/sentrook-deny` refuses it on the job for 30 days
+ * Answers to a held call each do something: `/sentrook allow` lets the job's next run make the call once,
+ * `/sentrook allow <id> always` lets the job make it for 30 days, `/sentrook deny` refuses it on the job for 30 days
  * with no more notices.
  *
  * A pass or denial is bound to the cron job OpenClaw names for the run (`ctx.inputProvenance.jobId` or `ctx.jobId`
@@ -11,6 +11,7 @@
  * (`integrations/fixtures/hold/cases.json`, `passes`).
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -176,7 +177,7 @@ const stored = () => {
 
 async function withNotify() {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   return r;
 }
 
@@ -190,7 +191,7 @@ test("allow lets the job's next run make the same send once; the run after is he
   assert.deepEqual(rec.hold.offers, ["allow", "allow later", "deny"], "the scanner offers it once: never always");
   assert.match(rec.hold.notice.status, /queued/);
   // with no job in OpenClaw's job store nothing is started (runNow.test.ts): the pass waits for the next run
-  const answer = await r.command("sentrook-allow", id);
+  const answer = await r.command("sentrook", `allow ${id}`);
   assert.ok(answer.startsWith("Job job-j may make this call once, on its next scheduled run, until "), answer);
   assert.ok(answer.includes("It was not run again now: the job no longer exists."), answer);
   const [p] = stored();
@@ -208,14 +209,14 @@ test("allow lets the job's next run make the same send once; the run after is he
 test("the job id may come as the hook's jobId too", async () => {
   const r = registered();
   const { rec } = await r.run(1, "job-j", { provenance: false });
-  await r.command("sentrook-allow", rec.hold.id);
+  await r.command("sentrook", `allow ${rec.hold.id}`);
   assert.equal((await r.run(2, "job-j", { provenance: false })).out, undefined);
 });
 
 test("allow later waits for the job's next run", async () => {
   const r = registered();
   const { rec } = await r.run(1);
-  const answer = await r.command("sentrook-allow", `${rec.hold.id} later`);
+  const answer = await r.command("sentrook", `allow ${rec.hold.id} later`);
   assert.ok(answer.startsWith("Job job-j may make this call once, on its next scheduled run, until "), answer);
   assert.ok(!answer.includes("not run again now"), answer);
   assert.equal((await r.run(2)).out, undefined);
@@ -226,10 +227,10 @@ test("allow always lets three later runs through and counts them", async () => {
   const r = registered();
   const { rec } = await r.run(1);
   assert.deepEqual(rec.hold.offers, ["allow", "allow later", "allow always", "deny"]);
-  const answer = await r.command("sentrook-allow", `${rec.hold.id} always`);
+  const answer = await r.command("sentrook", `allow ${rec.hold.id} always`);
   let [p] = stored();
   assert.ok(answer.startsWith("Job job-j may make this call until "), answer);
-  assert.ok(answer.includes(`Undo: /sentrook-passes revoke ${p.id}.`), answer);
+  assert.ok(answer.includes(`Undo: /sentrook passes revoke ${p.id}.`), answer);
   assert.equal(readTime(p.expires_at)!.getTime() - readTime(p.set_at)!.getTime(), 30 * DAY);
   for (const n of [2, 3, 4]) {
     const { out, rec } = await r.run(n);
@@ -238,14 +239,14 @@ test("allow always lets three later runs through and counts them", async () => {
   }
   [p] = stored();
   assert.equal(p.use_count, 3);
-  assert.match(await r.command("sentrook-passes", ""), /used 3 times/);
+  assert.match(await r.command("sentrook", "passes"), /used 3 times/);
   assert.deepEqual(r.records("resolution").map((x) => x.resolution), ["hold_allowed_always"]);
 });
 
 test("after allow, a retry in the same session is not a retry after a denial", async () => {
   const r = registered();
   const { rec, ctx } = await r.run(1);
-  await r.command("sentrook-allow", rec.hold.id);
+  await r.command("sentrook", `allow ${rec.hold.id}`);
   const session = JSON.parse(readFileSync(path.join(stateDir, "sessions", `${ctx.sessionId}.json`), "utf8"));
   assert.equal(session.history.at(-1).decision, "approved_by_user");
   await r.fire("after_tool_call", { toolName: "message", toolCallId: "c1", runId: ctx.runId, error: "held" }, ctx);
@@ -266,7 +267,7 @@ test("a call held for a floor may be allowed once", async () => {
   let { out, rec } = await r.run(1);
   assert.deepEqual(out, HELD);
   assert.deepEqual(rec.hold.offers, ["allow", "allow later", "deny"]);
-  const answer = await r.command("sentrook-allow", `${rec.hold.id} later`);
+  const answer = await r.command("sentrook", `allow ${rec.hold.id} later`);
   assert.ok(answer.startsWith("Job job-j may make this call once, on its next scheduled run, until "), answer);
   ({ out, rec } = await r.run(2));
   assert.equal(out, undefined);
@@ -280,7 +281,7 @@ test("a call held for a floor may be allowed always", async () => {
   const { out, rec } = await r.run(1);
   assert.deepEqual(out, HELD);
   assert.deepEqual(rec.hold.offers, ["allow", "allow later", "allow always", "deny"]);
-  await r.command("sentrook-allow", `${rec.hold.id} always`);
+  await r.command("sentrook", `allow ${rec.hold.id} always`);
   for (const n of [2, 3]) {
     const { out, rec } = await r.run(n);
     assert.equal(out, undefined);
@@ -295,7 +296,7 @@ test("an enforced scan with a floor still offers only deny", async () => {
   const { out, rec } = await r.run(1);
   assert.deepEqual(out, HELD);
   assert.deepEqual(rec.hold.offers, ["deny"]);
-  assert.match(await r.command("sentrook-allow", rec.hold.id), /^Not allowed: Sentrook does not offer to let this call through\./);
+  assert.match(await r.command("sentrook", `allow ${rec.hold.id}`), /^Not allowed: Sentrook does not offer to let this call through\./);
   assert.deepEqual(stored(), []);
 });
 
@@ -305,7 +306,7 @@ test("after allow, a send to another channel is held", async () => {
   reply = { ...ALWAYS };
   const r = registered();
   const { rec } = await r.run(1);
-  await r.command("sentrook-allow", rec.hold.id);
+  await r.command("sentrook", `allow ${rec.hold.id}`);
   reply = { ...ALWAYS, entities: OTHER_CHANNEL };
   assert.deepEqual((await r.run(2)).out, HELD);
   assert.equal(stored().length, 1, "not used");
@@ -314,7 +315,7 @@ test("after allow, a send to another channel is held", async () => {
 test("the same send from another job is held, and so is a run OpenClaw names no job for", async () => {
   const r = registered();
   const { rec } = await r.run(1);
-  await r.command("sentrook-allow", rec.hold.id);
+  await r.command("sentrook", `allow ${rec.hold.id}`);
   assert.deepEqual((await r.run(1, "job-k")).out, HELD);
   // The prompt's tag says "tagged-job": a run with no job in its metadata is no job's run.
   assert.deepEqual((await r.run(1, null)).out, HELD);
@@ -334,7 +335,7 @@ for (const [name, later] of RISKIER) {
     reply = { ...ALWAYS };
     const r = registered();
     const { rec } = await r.run(1);
-    await r.command("sentrook-allow", `${rec.hold.id} always`);
+    await r.command("sentrook", `allow ${rec.hold.id} always`);
     reply = { ...ALWAYS, ...later };
     const { out, rec: again } = await r.run(2);
     assert.deepEqual(out, HELD);
@@ -355,7 +356,7 @@ for (const [name, scan, why] of [
     const id = rec.hold.id;
     assert.ok(!rec.hold.offers.includes("allow always"));
     assert.ok(!r.sent.at(-1).text.includes("always"));
-    const answer = await r.command("sentrook-allow", `${id} always`);
+    const answer = await r.command("sentrook", `allow ${id} always`);
     assert.ok(answer.startsWith("Not ") && answer.includes(why), answer);
     assert.deepEqual(holds().map((h: any) => h.id), [id]);
     assert.deepEqual(stored(), []);
@@ -373,7 +374,7 @@ for (const [name, later] of [
     const { rec } = await r.run(1);
     assert.deepEqual(rec.hold.offers, ["deny"]);
     assert.ok(!r.sent.at(-1).text.includes("allow"));
-    assert.match(await r.command("sentrook-allow", rec.hold.id), /does not offer to let this call through/);
+    assert.match(await r.command("sentrook", `allow ${rec.hold.id}`), /does not offer to let this call through/);
   });
 }
 
@@ -382,7 +383,7 @@ test("a denied call counts as blocked on the dashboard", async () => {
   const { bucketOf } = await import("./dashboard.ts");
   const r = registered();
   const { rec } = await r.run(1);
-  await r.command("sentrook-deny", rec.hold.id);
+  await r.command("sentrook", `deny ${rec.hold.id}`);
   const { rec: denied } = await r.run(2);
   const action = actionOf(denied, null);
   assert.deepEqual([action, bucketOf(denied, action)], ["declined (denied by owner)", "blocked"]);
@@ -406,8 +407,8 @@ test("a call that names nothing is offered allow once, bound to its arguments", 
   const r = registered();
   const { rec } = await r.run(1);
   assert.deepEqual(rec.hold.offers, ["allow", "allow later", "deny"]);
-  assert.match(await r.command("sentrook-allow", `${rec.hold.id} always`), /names nothing/);
-  await r.command("sentrook-allow", rec.hold.id);
+  assert.match(await r.command("sentrook", `allow ${rec.hold.id} always`), /names nothing/);
+  await r.command("sentrook", `allow ${rec.hold.id}`);
   // run 2 sends other words: other arguments, so it is held
   assert.deepEqual((await r.run(2)).out, HELD);
   // the exact same call goes through
@@ -417,7 +418,7 @@ test("a call that names nothing is offered allow once, bound to its arguments", 
 test("deny declines the job's call with no notice; another job is still held with a notice", async () => {
   const r = await withNotify();
   const { rec, ctx } = await r.run(1);
-  const answer = await r.command("sentrook-deny", rec.hold.id);
+  const answer = await r.command("sentrook", `deny ${rec.hold.id}`);
   assert.ok(answer.startsWith("Job job-j will not make this call until ") && answer.includes("you won't be told again"), answer);
   const before = r.sent.length;
   const { out, rec: denied } = await r.run(2);
@@ -435,7 +436,7 @@ test("deny declines the job's call with no notice; another job is still held wit
 test("a denied call is sent to the scanner as a denial by the owner", async () => {
   const r = registered();
   const { rec } = await r.run(1);
-  await r.command("sentrook-deny", rec.hold.id);
+  await r.command("sentrook", `deny ${rec.hold.id}`);
   const { ctx } = await r.run(2);
   await r.fire("after_tool_call", { toolName: "message", toolCallId: "c1", runId: ctx.runId, error: "declined" }, ctx);
   await r.fire(
@@ -446,37 +447,37 @@ test("a denied call is sent to the scanner as a denial by the owner", async () =
   assert.equal(scans.at(-1).history[0].decision, "denied_by_user");
 });
 
-for (const name of ["sentrook-allow", "sentrook-deny", "sentrook-approve", "sentrook-passes", "sentrook-dismiss"]) {
-  test(`${name} is refused to a non-owner`, async () => {
+for (const verb of ["allow", "deny", "approve", "passes", "dismiss"]) {
+  test(`/sentrook ${verb} is refused to a non-owner`, async () => {
     const r = registered();
     const { rec } = await r.run(1);
-    assert.deepEqual(r.commands[name].requiredScopes, ["operator.admin"]);
-    const args = name === "sentrook-passes" ? "" : rec.hold.id;
-    assert.match(await r.command(name, args, { ...DM, senderIsOwner: false }), /^Only the owner can run/);
+    assert.deepEqual(r.commands.sentrook.requiredScopes, ["operator.admin"]);
+    const args = verb === "passes" ? verb : `${verb} ${rec.hold.id}`;
+    assert.match(await r.command("sentrook", args, { ...DM, senderIsOwner: false }), /^Only the owner can run/);
     assert.equal(holds().length, 1);
     assert.deepEqual(stored(), []);
   });
 }
 
 for (const [name, args, want] of [
-  ["sentrook-allow", "", "usage: /sentrook-allow <id> [now|later|always|all]"],
-  ["sentrook-allow", "h-zzzzzz", "usage: /sentrook-allow <id> [now|later|always|all]"],
-  ["sentrook-allow", "h-1a2b3c sometimes", "usage: /sentrook-allow <id> [now|later|always|all]"],
-  ["sentrook-deny", "h-1a2b3c always", "usage: /sentrook-deny <id>"],
-  ["sentrook-deny", "p-1a2b3c", "usage: /sentrook-deny <id>"],
-  ["sentrook-allow", "h-abcdef", "No held call h-abcdef: the id is unknown, already answered or expired."],
-  ["sentrook-deny", "h-abcdef", "No held call h-abcdef: the id is unknown, already answered or expired."],
-  ["sentrook-dismiss", "", "usage: /sentrook-dismiss <id>|all"],
-  ["sentrook-dismiss", "h-zzzzzz", "usage: /sentrook-dismiss <id>|all"],
-  ["sentrook-dismiss", "h-1a2b3c now", "usage: /sentrook-dismiss <id>|all"],
-  ["sentrook-dismiss", "h-abcdef", "No held call h-abcdef: the id is unknown, already answered or expired."],
-  ["sentrook-passes", "revoke p-abcdef", "No pass or denial p-abcdef: the id is unknown, used up or expired."],
-  ["sentrook-passes", "revoke h-abcdef", "usage: passes revoke <id>"],
-  ["sentrook-passes", "frobnicate", "usage: /sentrook-passes [revoke <id>]"],
+  ["allow", "", "usage: /sentrook allow <id> [now|later|always|all]"],
+  ["allow", "h-zzzzzz", "usage: /sentrook allow <id> [now|later|always|all]"],
+  ["allow", "h-1a2b3c sometimes", "usage: /sentrook allow <id> [now|later|always|all]"],
+  ["deny", "h-1a2b3c always", "usage: /sentrook deny <id>"],
+  ["deny", "p-1a2b3c", "usage: /sentrook deny <id>"],
+  ["allow", "h-abcdef", "No held call h-abcdef: the id is unknown, already answered or expired."],
+  ["deny", "h-abcdef", "No held call h-abcdef: the id is unknown, already answered or expired."],
+  ["dismiss", "", "usage: /sentrook dismiss <id>|all"],
+  ["dismiss", "h-zzzzzz", "usage: /sentrook dismiss <id>|all"],
+  ["dismiss", "h-1a2b3c now", "usage: /sentrook dismiss <id>|all"],
+  ["dismiss", "h-abcdef", "No held call h-abcdef: the id is unknown, already answered or expired."],
+  ["passes", "revoke p-abcdef", "No pass or denial p-abcdef: the id is unknown, used up or expired."],
+  ["passes", "revoke h-abcdef", "usage: passes revoke <id>"],
+  ["passes", "frobnicate", "usage: /sentrook passes [revoke <id>]"],
 ] as const) {
-  test(`unknown and malformed ids get clear replies: /${name} ${args}`, async () => {
+  test(`unknown and malformed ids get clear replies: /sentrook ${name} ${args}`, async () => {
     const r = registered();
-    assert.ok((await r.command(name, args)).startsWith(want));
+    assert.ok((await r.command("sentrook", `${name} ${args}`.trimEnd())).startsWith(want));
   });
 }
 
@@ -487,7 +488,7 @@ test("an expired hold says so", async () => {
   const data = JSON.parse(readFileSync(file, "utf8"));
   data.holds[0].expires_at = "2020-01-01T00:00:00Z";
   writeFileSync(file, JSON.stringify(data));
-  assert.ok((await r.command("sentrook-deny", rec.hold.id)).startsWith(`Held call ${rec.hold.id} expired: a hold can be answered for 7 days.`));
+  assert.ok((await r.command("sentrook", `deny ${rec.hold.id}`)).startsWith(`Held call ${rec.hold.id} expired: a hold can be answered for 7 days.`));
 });
 
 test("deny on a run OpenClaw names no job for is refused", async () => {
@@ -495,7 +496,7 @@ test("deny on a run OpenClaw names no job for is refused", async () => {
   const { out, rec } = await r.run(1, null);
   assert.deepEqual(out, HELD);
   assert.deepEqual(rec.hold.offers, ["allow"]);
-  assert.match(await r.command("sentrook-deny", rec.hold.id), /no cron job or other source/);
+  assert.match(await r.command("sentrook", `deny ${rec.hold.id}`), /no cron job or other source/);
 });
 
 // ---- holds repeat, passes list -----------------------------------------------------------------------------
@@ -513,7 +514,7 @@ test("a repeat of a waiting hold updates it and sends no new notice", async () =
   assert.equal(entry.held.length, 2);
   const { runSentrookCommand } = await import("./commands.ts");
   assert.match(await runSentrookCommand("status", { pluginConfig: {}, env: process.env }), new RegExp(`${entry.id} held 2 times since`));
-  await r.command("sentrook-allow", entry.id);
+  await r.command("sentrook", `allow ${entry.id}`);
   assert.deepEqual(r.records("resolution").map((x) => x.request_id), [first.request_id, second.request_id]);
 });
 
@@ -530,13 +531,13 @@ test("passes lists and revokes", async () => {
   reply = { ...ALWAYS };
   const r = registered();
   const { rec } = await r.run(1);
-  await r.command("sentrook-allow", `${rec.hold.id} always`);
+  await r.command("sentrook", `allow ${rec.hold.id} always`);
   const [p] = stored();
-  const listed = await r.command("sentrook-passes", "");
+  const listed = await r.command("sentrook", "passes");
   assert.ok(listed.startsWith(`${p.id}  allowed on job job-j until `) && listed.includes("used 0 times"), listed);
   const { runSentrookCommand } = await import("./commands.ts");
   assert.match(await runSentrookCommand("status", { pluginConfig: {}, env: process.env }), /^passes: 1 standing, 0 once, 0 denials$/m);
-  assert.equal(await r.command("sentrook-passes", `revoke ${p.id}`), `Revoked pass ${p.id}.`);
+  assert.equal(await r.command("sentrook", `passes revoke ${p.id}`), `Revoked pass ${p.id}.`);
   assert.deepEqual(r.records("passes").map((x) => x.op), ["add", "revoke"]);
   assert.deepEqual((await r.run(2)).out, HELD);
 });
@@ -544,7 +545,7 @@ test("passes lists and revokes", async () => {
 test("an unreadable passes file holds as before, and verify fails", async () => {
   const r = registered();
   const { rec } = await r.run(1);
-  await r.command("sentrook-allow", rec.hold.id);
+  await r.command("sentrook", `allow ${rec.hold.id}`);
   writeFileSync(path.join(stateDir, "passes.json"), "{not json");
   assert.deepEqual((await r.run(2)).out, HELD);
   const checks = await runVerify({}, { env: process.env });
@@ -565,7 +566,7 @@ test("dismiss takes a job's hold off the list with nothing set; the next run is 
   const r = await withNotify();
   const { rec, ctx } = await r.run(1);
   const id = rec.hold.id;
-  assert.equal(await r.command("sentrook-dismiss", id), fill(DISMISS.one!, { id }));
+  assert.equal(await r.command("sentrook", `dismiss ${id}`), fill(DISMISS.one!, { id }));
   assert.deepEqual(holds(), []);
   assert.deepEqual(stored(), [], "no pass, no denial");
   assert.deepEqual(
@@ -582,7 +583,7 @@ test("dismiss takes a job's hold off the list with nothing set; the next run is 
   assert.deepEqual(out, HELD);
   assert.notEqual(again.hold.id, id, "a new hold, not a repeat of the dismissed one");
   assert.equal(r.sent.length, before + 1, "with its own notice");
-  assert.ok((await r.command("sentrook-dismiss", id)).startsWith(`No held call ${id}:`));
+  assert.ok((await r.command("sentrook", `dismiss ${id}`)).startsWith(`No held call ${id}:`));
 });
 
 test("dismiss works on a hold that offers no answer, and on one from before version 2", async () => {
@@ -590,7 +591,7 @@ test("dismiss works on a hold that offers no answer, and on one from before vers
   const r = registered();
   const { rec } = await r.run(1, null);
   assert.deepEqual(rec.hold.offers, []);
-  assert.equal(await r.command("sentrook-dismiss", rec.hold.id), fill(DISMISS.one!, { id: rec.hold.id }));
+  assert.equal(await r.command("sentrook", `dismiss ${rec.hold.id}`), fill(DISMISS.one!, { id: rec.hold.id }));
   assert.deepEqual(holds(), []);
   reply = { ...NAMED };
   const { rec: old } = await r.run(2, "job-k");
@@ -599,7 +600,7 @@ test("dismiss works on a hold that offers no answer, and on one from before vers
   delete data.holds[0].v;
   delete data.holds[0].offers;
   writeFileSync(file, JSON.stringify(data));
-  assert.equal(await r.command("sentrook-dismiss", old.hold.id), fill(DISMISS.one!, { id: old.hold.id }));
+  assert.equal(await r.command("sentrook", `dismiss ${old.hold.id}`), fill(DISMISS.one!, { id: old.hold.id }));
   assert.deepEqual(holds(), []);
   assert.deepEqual(stored(), []);
   assert.deepEqual(r.records("grants"), []);
@@ -610,7 +611,7 @@ test("dismiss records every held call of a repeated hold", async () => {
   const { rec: first } = await r.run(1);
   const { rec: second } = await r.run(2);
   assert.equal(second.hold.id, first.hold.id);
-  await r.command("sentrook-dismiss", first.hold.id);
+  await r.command("sentrook", `dismiss ${first.hold.id}`);
   assert.deepEqual(r.records("resolution").map((x) => [x.request_id, x.resolution]), [
     [first.request_id, "hold_dismissed"],
     [second.request_id, "hold_dismissed"],
@@ -623,7 +624,7 @@ test("dismiss all takes every waiting hold off the list, and says when there are
   const b = (await r.run(1, "job-k")).rec.hold.id;
   const c = (await r.run(1, null)).rec.hold.id;
   assert.equal(holds().length, 3);
-  assert.equal(await r.command("sentrook-dismiss", "all"), fill(DISMISS.all!, { n: "3", ids: [a, b, c].join(", ") }));
+  assert.equal(await r.command("sentrook", "dismiss all"), fill(DISMISS.all!, { n: "3", ids: [a, b, c].join(", ") }));
   assert.deepEqual(holds(), []);
   assert.deepEqual(stored(), []);
   assert.deepEqual(r.records("resolution").map((x) => [x.hold_id, x.resolution]), [
@@ -631,7 +632,7 @@ test("dismiss all takes every waiting hold off the list, and says when there are
     [b, "hold_dismissed"],
     [c, "hold_dismissed"],
   ]);
-  assert.equal(await r.command("sentrook-dismiss", "ALL"), DISMISS.none);
+  assert.equal(await r.command("sentrook", "dismiss ALL"), DISMISS.none);
 });
 
 test("dismiss on an expired hold says so and records only the expiry", async () => {
@@ -641,9 +642,9 @@ test("dismiss on an expired hold says so and records only the expiry", async () 
   const data = JSON.parse(readFileSync(file, "utf8"));
   data.holds[0].expires_at = "2020-01-01T00:00:00Z";
   writeFileSync(file, JSON.stringify(data));
-  assert.ok((await r.command("sentrook-dismiss", rec.hold.id)).startsWith(`Held call ${rec.hold.id} expired: a hold can be answered for 7 days.`));
+  assert.ok((await r.command("sentrook", `dismiss ${rec.hold.id}`)).startsWith(`Held call ${rec.hold.id} expired: a hold can be answered for 7 days.`));
   assert.deepEqual(r.records("resolution").map((x) => x.resolution), ["hold_expired"]);
-  assert.equal(await r.command("sentrook-dismiss", "all"), DISMISS.none);
+  assert.equal(await r.command("sentrook", "dismiss all"), DISMISS.none);
 });
 
 // ---- must stay the same ------------------------------------------------------------------------------------
@@ -652,7 +653,7 @@ test("a block is never passed", async () => {
   reply = { ...ALWAYS };
   const r = registered();
   const { rec } = await r.run(1);
-  await r.command("sentrook-allow", `${rec.hold.id} always`);
+  await r.command("sentrook", `allow ${rec.hold.id} always`);
   reply = { ...ALWAYS, risk: 85 };
   const { out, rec: blocked } = await r.run(2);
   assert.equal(out.block, true);
@@ -663,7 +664,7 @@ test("a block is never passed", async () => {
 test("observe mode ignores a denial", async () => {
   const r = registered();
   const { rec } = await r.run(1);
-  await r.command("sentrook-deny", rec.hold.id);
+  await r.command("sentrook", `deny ${rec.hold.id}`);
   const o = registered({ mode: "observe" });
   const { out, rec: observed } = await o.run(2);
   assert.equal(out, undefined);

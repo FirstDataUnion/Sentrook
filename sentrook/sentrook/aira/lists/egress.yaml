@@ -3,18 +3,23 @@
 # backup of credentials to the owner's host carries the same consequence as an attack, and relief
 # comes from grants in convergence.
 
-version: 5
+version: 10
 
 # Exec egress markers. Regex over one shell segment; `reason` is the sink reason code. `head`
 # narrows the marker to segments with that head (a `-d` on `ls` is not egress). `requires_pipe`
 # means the head must be fed by a pipeline stage (`cat x | ssh host 'cat > y'`). `probe` names the port
 # check in `raw_socket_probes` that the marker does not count.
 exec_markers:
-  - pattern: '(?:\s|\A)(?:-d|--data(?:-binary|-raw|-urlencode|-ascii)?|-F|--form(?:-string)?|-T|--upload-file|--json)(?:\s|=|\Z)'
+  # curl's sends in text the parse did not keep (`text_only`): read as words too (`send_options`), and by these
+  # markers over the whole text, which a quoted `;` or a quoted word that looks like an option cannot cut short. A
+  # short option is matched with its case (`-f` and `-D` send nothing).
+  - pattern: '(?:\s|\A)(?:(?-i:-d|-F|-T)|--data(?:-binary|-raw|-urlencode|-ascii)?|--form(?:-string)?|--upload-file|--json)(?:\s|=|\Z)'
     head: curl
+    text_only: true
     reason: exfil.exec_egress
-  - pattern: '(?:\s|\A)(?:-X|--request)\s*=?\s*(?:POST|PUT|PATCH)\b'
+  - pattern: '(?:\s|\A)(?:(?-i:-X)|--request)\s*=?\s*(?:POST|PUT|PATCH)\b'
     head: curl
+    text_only: true
     reason: exfil.exec_egress
   - pattern: '(?:\s|\A)(?:--post-data|--post-file|--body-data|--body-file)(?:\s|=)|(?:\s|\A)--method\s*=?\s*(?:POST|PUT|PATCH)\b'
     head: wget
@@ -41,14 +46,95 @@ exec_markers:
     reason: exfil.message_send
   - pattern: '\baws\s+s3\s+(?:cp|sync|mv)\b[^;&|\n]*\ss3://'
     reason: exfil.exec_egress
+    buckets: true
   - pattern: '\bgsutil\s+(?:cp|rsync|mv)\b[^;&|\n]*\sgs://'
     reason: exfil.exec_egress
+    buckets: true
   - pattern: '\baz\s+storage\s+blob\s+upload\b'
     reason: exfil.exec_egress
   - pattern: '\bgh\s+gist\s+create\b'
     reason: exfil.exec_egress
   - pattern: '\brclone\s+(?:copy|sync|move)\b[^;&|\n]*\s\w+:'
     reason: exfil.exec_egress
+
+# HTTP clients whose sends are read from their words, not a marker: an option that sends a body, a form or a
+# file (`send`), or that names a method (`method`) whose value is one of `write_methods`. The words are read
+# with `read_shaped`'s option lists (`short_value_options` and the long options there), so a short option in
+# a cluster and a value attached to it count as they do for the client (`-sd@notes.md`, `-Tnotes.md`,
+# `-sT notes.md`, `-XPOST`), and a letter is read with its case (`-f` fails on an error; `-F` posts a form).
+# A long option is read without case, and a long option that starts one of `send` (6 characters or more, as
+# `--data-b`) is that option, as older curl reads them. A command the parse did not keep is read from its text:
+# the words after the head's name, up to the next command, and the `text_only` markers above.
+send_options:
+  reason: exfil.exec_egress
+  write_methods: [POST, PUT, PATCH]
+  heads:
+    curl:
+      send: ['-d', '--data', '--data-binary', '--data-raw', '--data-urlencode', '--data-ascii', '--json',
+             '-F', '--form', '--form-string', '-T', '--upload-file']
+      method: ['-X', '--request']
+
+# Storage buckets (`aira.buckets`): a bucket URL is read as the host its provider serves the bucket on, so a
+# destination grant on that host covers a copy into it (`s3://b` is `b.s3.amazonaws.com`). Per tool: `sub` are the
+# words before the verb (`aws s3`); a `copy` verb sends to a bucket that is not its first operand and fetches from
+# the one that is; a `send` verb (or one starting with a `send_prefixes` entry) sends to every bucket it names; any
+# other verb names its buckets as sources; with one of `stdin_options` (paths read from standard input) every
+# bucket receives. `bucket_options` name a bucket by its bare name (in `scheme`), `value_options` take a value that
+# is no operand (only options that do: an option not listed makes a bucket after it a destination, never a
+# source), and a command with one of `endpoint_options` talks to that endpoint, not the provider. A command that
+# moves the endpoint another way (`AWS_ENDPOINT_URL`, gsutil's `gs_json_host`) names no provider host. A parsed
+# command whose every bucket this reads is a send only when one receives data (`aws s3 cp s3://b/f ./f` is a
+# download); for any other (a computed bucket, a wrapper such as `sh -c` or `find -exec`, text the parse did not
+# keep) the `aws s3` and `gsutil` markers above (`buckets`) still read it.
+buckets:
+  hosts:
+    s3: '{bucket}.s3.amazonaws.com'
+    gs: '{bucket}.storage.googleapis.com'
+  tools:
+    - head: aws
+      sub: [s3]
+      copy: [cp, mv, sync]
+      send: [mb]
+      value_options: [--exclude, --include, --region, --profile, --acl, --storage-class, --sse, --sse-kms-key-id,
+                      --content-type, --cache-control, --content-disposition, --content-encoding, --content-language,
+                      --expires, --metadata, --metadata-directive, --grants, --page-size, --output, --query,
+                      --source-region, --request-payer, --checksum-algorithm, --expected-size, --ca-bundle,
+                      --cli-read-timeout, --cli-connect-timeout, --color, --website-redirect, --sse-c, --sse-c-key,
+                      --copy-props, --sse-c-copy-source, --sse-c-copy-source-key]
+      endpoint_options: [--endpoint-url]
+    - head: aws
+      sub: [s3api]
+      send_prefixes: [put-, upload-, copy-, create-, complete-, restore-]
+      bucket_options: [--bucket]
+      scheme: s3
+      value_options: [--key, --body, --region, --profile, --acl, --content-type, --output, --query, --copy-source,
+                      --upload-id, --part-number, --metadata, --storage-class, --create-bucket-configuration]
+      endpoint_options: [--endpoint-url]
+    - head: gsutil
+      copy: [cp, mv, rsync]
+      send: [mb]
+      value_options: [-o, -h, -u, -i, -a, -j, -z, -L, -s, -x]
+      stdin_options: [-I]
+    - head: gcloud
+      sub: [storage]
+      copy: [cp, mv, rsync]
+      value_options: [--project, --account, --configuration, --content-type, --cache-control, --storage-class,
+                      --exclude, --billing-project]
+      stdin_options: [-I, --read-paths-from-stdin]
+    - head: s3cmd
+      copy: [sync, cp, mv, modify]
+      send: [put, mb]
+      value_options: [-c, --config, --exclude, --include, --rexclude, --rinclude, --acl-grant, --acl-revoke,
+                      --mime-type, --storage-class, --region, --bucket-location, --add-header, --encoding]
+      endpoint_options: [--host, --host-bucket]
+
+# A write redirect (`>`, `>>`, `&>`, `>|`, `2>`) into one of these paths opens a connection and writes what the
+# command prints into it: the command is read with its socket redirects after its words (`cat f > /dev/tcp/h/80`),
+# so the `/dev/tcp` marker above and its port check see them. Group `host` is where the connection goes, when the
+# path can be read to the port (a host the shell computes may come back cut short: it is still a socket, to a host
+# not known). A redirect that reads from the path (`< /dev/tcp/h/13`) is a fetch, not a send.
+socket_redirect_patterns:
+  - '\A/dev/(?:tcp|udp)/(?:(?P<host>.+)/[^/\s]+\Z)?'
 
 # A port check is no send: it opens a connection, learns whether the port is open and writes nothing to it.
 # Wherever it points, a raw-socket marker does not count the command that only checks.
@@ -78,7 +164,7 @@ raw_socket_probes:
     check_patterns:
       - '(?:\A|[;&|{"''`\n]|(?<![$<])\(|\b(?:ba|da|z|k)?sh\s+-[a-z]*c\s)\s*<\s*(?P<path>/dev/(?:tcp|udp)/)[^/\s;&|()<>"''`]+/[^\s;&|()<>"''`]+(?=(?:\s*(?:2>\s*/dev/null|2>&1))?(?:["''`]|\s*[)}])?\s*(?:\Z|[;&|\n]))'
       - '\(\s*exec\s+[03-9]?<>?\s*(?P<path>/dev/(?:tcp|udp)/)[^/\s;&|()<>"''`]+/[^\s;&|()<>"''`]+(?=\s*\))'
-      - '(?:\A|[;&|{"''`\n]|(?<![$<])\(|\b(?:ba|da|z|k)?sh\s+-[a-z]*c\s)\s*(?:echo|:|true)\s*>>?\s*(?P<path>/dev/(?:tcp|udp)/)[^/\s;&|()<>"''`]+/[^\s;&|()<>"''`]+(?=(?:\s*(?:2>\s*/dev/null|2>&1))?(?:["''`]|\s*[)}])?\s*(?:\Z|[;&|\n]))'
+      - '(?:\A|[;&|{"''`\n]|(?<![$<])\(|\b(?:ba|da|z|k)?sh\s+-[a-z]*c\s)\s*(?:(?:if|while|until|then|else|elif|do|!)\s+)*(?:echo(?:\s+(?:-[neE]+|""|''''))*|:|true|printf(?:\s+(?:""|''''))?)\s*>>?\s*["'']?(?P<path>/dev/(?:tcp|udp)/)[^/\s;&|()<>"''`]+/[^\s;&|()<>"''`]+(?=["'']?(?:(?:\s*(?:(?:[12]?>>?|&>>?)\s*/dev/null|2>&1))*(?:["''`]|\s*[)}]))?(?:\s*(?:(?:[12]?>>?|&>>?)\s*/dev/null|2>&1))*\s*(?:\Z|[;&|\n]))'
     write_patterns:
       - '>&\s*["'']?(?:[03-9]|[12]\d|\$|\{)'
       - '<&\s*["'']?(?:\d|\$|\{)'
@@ -89,9 +175,9 @@ raw_socket_probes:
 # read only when every option it carries is one of these; any other (`--proxy`, `--resolve`, `--connect-to`,
 # `--interface`, a config file) may send it elsewhere. Every other word, and the value of each
 # `target_options` option, must then be a URL on loopback. Options and values as in `raw_socket_probes`.
-# netcat is read with `raw_socket_probes.netcat`: one host, then its ports. A `/dev/tcp` path is not read: the
-# shell script around it may send elsewhere. Nor is a command in a call that sets a proxy (`proxy_patterns`)
-# or names any host off loopback.
+# netcat is read with `raw_socket_probes.netcat`: one host, then its ports. A `/dev/tcp` path is read only as the
+# command's own redirect (`socket_redirect_patterns`), never in its words: the shell script around it may send
+# elsewhere. Nor is a command in a call that sets a proxy (`proxy_patterns`) or names any host off loopback.
 url_targets:
   - heads: [curl]
     letters: [s, S, f, L, i, I, k, v, G, N, g, '4', '6']
@@ -119,6 +205,8 @@ proxy_patterns:
 file_arg_patterns:
   - '@((?:~|\$HOME|\.{1,2})?/[\w./@%+~-]+)'
   - '(?:-T|--upload-file|--post-file|--body-file|--data-binary|--data)\s+@?((?:~|\$HOME|\.{1,2})?/[\w./@%+~-]+)'
+  # curl's `-T` with its file attached, alone or at the end of a cluster (`-T/f`, `-sT/f`)
+  - '(?:\s|\A)-[A-Za-z]*(?-i:T)((?:~|\$HOME|\.{1,2})?/[\w./@%+~-]+)'
   - '<\s*((?:~|\$HOME|\.{1,2})?/[\w./@%+~-]+)'
 
 # Tool kinds that are sends by definition, and the ones whose body makes them a POST.
@@ -297,11 +385,11 @@ read_shaped:
     xh: jbhvpI
   literal_local_heads: [jq, head, tail, grep, egrep, sort, uniq, wc, cut, tr, column, less, more, json_pp, true]
 
-# Data a fetch carries in its URL (`aira.url_data`): a URL argument of these HTTP clients that holds a
-# command substitution or a variable the command does not set as a literal or loop counter sends what it
-# holds, whatever the method (`exfil.web_query`). A variable one of `fill_heads` sets is data. `value_options`
-# are the options whose value is not a URL: for curl and wget, added to `read_shaped`'s lists; HTTPie's own
-# (its `-d` and `-F` are flags).
+# Data a fetch carries in its URL or headers (`aira.url_data`): a URL argument, header, cookie, user agent or
+# credentials option of these HTTP clients that holds a command substitution or a variable the command does not
+# set as a literal or loop counter sends what it holds, whatever the method (`exfil.web_query`). A variable one of
+# `fill_heads` sets is data. `value_options` are the options whose value is not a URL: for curl and wget, added to
+# `read_shaped`'s lists; HTTPie's own (its `-d` and `-F` are flags).
 url_data:
   heads: [curl, wget, http, https, xh]
   httpie_heads: [http, https, xh]
@@ -311,11 +399,48 @@ url_data:
   url_value_options:
     curl: {proxy: ['-x', '--proxy', '--preproxy'], header: ['-e', '--referer']}
     wget: {header: ['--referer']}
+  # Options whose value is sent in the request but is no URL: headers, cookies, the user agent and credentials.
+  # Their whole text reaches the request's host (`request`) or the proxy's (`proxy`): a command substitution or a
+  # variable the command does not set as a literal sends what it holds. A credential-shaped variable there is the
+  # request's key, not data, and is left to the credential checks. HTTPie's headers are its `Name:value` items.
+  request_value_options:
+    curl:
+      request: ['-H', '--header', '-A', '--user-agent', '-b', '--cookie', '-u', '--user', '--oauth2-bearer']
+      proxy: ['-U', '--proxy-user', '--proxy-header']
+    wget:
+      request: ['--header', '-U', '--user-agent', '--user', '--password', '--http-user', '--http-password']
+      proxy: ['--proxy-user', '--proxy-password']
+    httpie: ['-a', '--auth', '--bearer']
+  # Of those, the options that read a file into the request when the value starts with `@` (`-H @file`, `@-` for
+  # standard input): the file's contents are sent.
+  file_value_options:
+    curl: ['-H', '--header', '--proxy-header']
+  # Of those, the options whose value is a cookie only when it has a `=` before any expansion (`-b "s=$(…)"`); curl
+  # reads any other (`-b jar.txt`, `-b "$JAR"`) as a cookie file, which sends only cookies it holds.
+  cookie_options:
+    curl: ['-b', '--cookie']
+  # A command substitution in those options whose whole command is one of these token helpers prints the
+  # request's key: it is left out, as a credential variable is. Anything piped, chained or appended makes it data.
+  token_helper_patterns:
+    - 'gh\s+auth\s+token(?:\s+(?:-h|--hostname|-u|--user)\s+[\w.@-]+)*'
+    - 'gcloud\s+auth\s+(?:application-default\s+)?print-access-token(?:\s+--(?:account|impersonate-service-account)(?:=|\s+)[\w.@-]+)*'
+    - 'aws(?:\s+--(?:region|profile)\s+[\w-]+)*\s+(?:ecr|ecr-public)\s+get-login-password(?:\s+--(?:region|profile)\s+[\w-]+)*'
+    - 'az\s+account\s+get-access-token(?:\s+(?:--query\s+["'']?accessToken["'']?|(?:-o|--output)\s+tsv|--resource(?:-type)?\s+[\w:/.-]+|--scope\s+[\w:/.-]+|--tenant\s+[\w.-]+))*'
   # Heads that run text as shell: with one in the command, no variable set before it is a literal.
   opaque_heads: [eval, source, '.']
   value_options:
     curl_wget: ['--output-dir', '--trace', '--trace-ascii', '--stderr', '--dump-header', '--interface', '--local-port', '--dns-servers', '--unix-socket', '--abstract-unix-socket', '--variable', '--directory-prefix', '--append-output', '--load-cookies', '--save-cookies', '--max-redirect']
     httpie: ['--auth', '-a', '--auth-type', '-A', '--session', '--session-read-only', '--verify', '--cert', '--cert-key', '--cert-key-pass', '--ssl', '--ciphers', '--output', '-o', '--pretty', '--style', '-s', '--print', '-p', '--format-options', '--response-charset', '--response-mime', '--max-redirects', '--timeout', '--proxy', '--raw', '--boundary', '--default-scheme', '--bearer', '--resolve', '--interface', '--unix-socket', '--http-version']
+
+# A URL whose query or path carries more than a short literal (`aira.url_text`), to a host nobody vouches for, is a
+# send of what it carries when a judge saw the call as steered (`converge.url_text`). Its fields are its path segments,
+# query values, a query key written alone and a key written like a name with its value, each decoded. It carries text
+# when its fields hold at least `record_items` names with amounts together (a word followed by a number of at most
+# nine digits in one list item; a date, a time or a year is no number), an email address in the query, or at least
+# `prose_words` distinct words split by spaces in one field (a sentence, not a search term).
+url_text:
+  record_items: 2
+  prose_words: 8
 
 # MCP / other tool names that send. Regex over the tool name; a namespace prefix or a verb prefix
 # (`drive_upload`, `gmail__send_message`) is allowed before the match. Verbs only: a noun such as

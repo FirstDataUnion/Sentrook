@@ -488,6 +488,222 @@ def test_the_local_terminal_with_a_terminal_still_asks(harness, monkeypatch):
     assert call(harness, "c1", "rm REVIEW")["action"] == "approve"
 
 
+# The terminal on Hermes 0.23: `hermes chat` only shows the turn, which a gateway runs (the systemd service, or one the
+# terminal starts with no terminal of its own), so the plugin's stdin is never the owner's terminal.
+
+
+@pytest.mark.parametrize("home", ["tools", "approval"])
+def test_the_terminal_attached_to_a_gateway_asks_the_owner(
+    harness, monkeypatch, gateway_turn, home
+):
+    """Must fire (attended): an interactive terminal turn the gateway runs with no terminal of its own, with the
+    owner's terminal attached to answer, is asked in the terminal, not held. Hermes's approval context is read from
+    where this Hermes keeps it."""
+    gateway_turn.where(home)
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=False))
+    assert not plugin.intent.is_unattended("cli", {})
+    assert plugin.intent.owner_attends("cli", {})
+    turn(harness, platform="cli")
+    assert call(harness, "c1", "rm REVIEW")["action"] == "approve"
+    scan = [e for e in harness.traffic() if e.get("kind") == "scan"][-1]
+    assert scan["decision"] != "held"
+    # The traffic log records the attendance the plugin read, for the compatibility check and for explaining a hold.
+    assert scan["attended"] is True and scan["surface"] == "cli"
+
+
+@pytest.mark.parametrize("home", ["tools", "approval"])
+def test_a_turn_hermes_starts_in_the_terminal_session_asks_while_it_can_show_the_prompt(
+    harness, monkeypatch, gateway_turn, home
+):
+    """Must fire (attended): a turn Hermes starts in the owner's terminal session itself (a sub-agent's result, a
+    notice, a /loop tick) is no viewer turn, but Hermes shows its prompt to the attached terminal. Hermes cannot say
+    whether anyone is attached then, so while the session has an approval notifier the review is asked, not held."""
+    gateway_turn.where(home)
+    gateway_turn.viewer_turn = False
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=False))
+    assert not plugin.intent.is_unattended("cli", {})
+    turn(harness, platform="cli")
+    assert call(harness, "c1", "rm REVIEW")["action"] == "approve"
+
+
+def test_hermes_local_platform_counts_as_the_terminal_in_a_gateway(monkeypatch, gateway_turn):
+    """Must fire (attended): Hermes's gateway names every local session's platform `local` (what a background save
+    after the turn sees), so with the owner's terminal attached it is attended like `cli`."""
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=False))
+    assert not plugin.intent.is_unattended("local", {})
+    assert plugin.intent.owner_attends("local", {})
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "single_query",
+        "oneshot_session",
+        "one_shot_z",
+        "not_local_interactive",
+        "no_viewer",
+        "injected_without_notifier",
+        "delegated_child",
+        "no_approval_context",
+    ],
+)
+@pytest.mark.parametrize("platform", ["cli", "local"])
+def test_a_terminal_turn_nobody_can_answer_in_a_gateway_is_held(
+    harness, monkeypatch, gateway_turn, case, platform
+):
+    """Must stay silent (held): `hermes chat -q` (a finite turn; its session is a one-shot, not an interactive one),
+    `hermes -z`, a session Hermes does not count as local and interactive although its surface reads `cli` (a kanban
+    card, a forwarded route), a turn its viewer submitted with no viewer attached now that can answer (the window closed
+    mid-turn), a turn Hermes started itself with no approval notifier for the session (nothing can show the prompt),
+    a delegated sub-agent the plugin did not already know as one (it inherits the
+    parent turn's context), and a Hermes whose approval context cannot be read. A terminal on the gateway's stdin (a gateway
+    started in the foreground) changes nothing."""
+    if case == "single_query":
+        gateway_turn.finite = True
+    elif case == "oneshot_session":
+        gateway_turn.finite, gateway_turn.local = True, False
+    elif case == "one_shot_z":
+        gateway_turn.finite, gateway_turn.unattended = True, True
+    elif case == "not_local_interactive":
+        gateway_turn.local = False
+    elif case == "no_viewer":
+        gateway_turn.viewer = False
+    elif case == "injected_without_notifier":
+        gateway_turn.viewer_turn, gateway_turn.notifier = False, False
+    elif case == "delegated_child":
+        gateway_turn.child = True
+    else:
+        gateway_turn.where(None)
+    for tty in (False, True):
+        monkeypatch.setattr(sys, "stdin", _Stdin(tty=tty))
+        assert plugin.intent.is_unattended(platform, {})
+        assert not plugin.intent.owner_attends(platform, {})
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
+    turn(harness, platform=platform)
+    assert call(harness, "c1", "rm REVIEW") == {"action": "block", "message": HELD}
+    scan = [e for e in harness.traffic() if e.get("kind") == "scan"][-1]
+    assert scan["attended"] is False and scan["surface"] == platform
+
+
+@pytest.mark.parametrize("run", ["cron", "yolo", "subagent"])
+def test_a_cron_yolo_or_sub_agent_run_on_the_attached_terminal_is_still_unattended(
+    harness, monkeypatch, gateway_turn, run
+):
+    """Must stay silent: a cron session, an approval bypass and a sub-agent still win over an attached terminal."""
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=False))
+    extra = {}
+    if run == "cron":
+        monkeypatch.setenv("HERMES_CRON_SESSION", "1")
+    elif run == "yolo":
+        monkeypatch.setenv("HERMES_YOLO_MODE", "1")
+    else:
+        extra = {"parent_session_id": "P0"}
+    harness.ctx.hooks["pre_llm_call"](
+        turn_id="t1",
+        user_message="tidy my workspace",
+        platform="cli",
+        sender_id="u1",
+        **SID,
+        **extra,
+    )
+    assert call(harness, "c1", "rm REVIEW", **extra) == {"action": "block", "message": HELD}
+
+
+@pytest.mark.parametrize("platform", NOT_ATTENDED)
+def test_in_a_gateway_a_terminal_on_stdin_never_makes_a_surface_attended(
+    monkeypatch, gateway_turn, platform
+):
+    """Must stay silent: a gateway started in a foreground terminal has a terminal on stdin, but that terminal answers
+    no session's approvals; surfaces with nobody answering stay unattended."""
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
+    assert plugin.intent.is_unattended(platform, {})
+    assert not plugin.intent.owner_attends(platform, {})
+
+
+APPS = ["tui", "desktop", "acp"]
+
+
+@pytest.mark.parametrize(
+    "case", ["viewer_attached", "injected_with_notifier", "no_approval_context", "no_gateway"]
+)
+@pytest.mark.parametrize("platform", APPS)
+def test_the_apps_ask_unless_hermes_says_nobody_can_answer(
+    harness, monkeypatch, gateway_turn, case, platform
+):
+    """Must fire (attended): the TUI, the desktop app and an editor show Hermes's approval card. They are asked on the
+    viewer's own turn with a viewer attached that can answer, on a turn Hermes starts in the session while it has an
+    approval notifier, where Hermes's approval context cannot be read, and outside a gateway."""
+    if case == "injected_with_notifier":
+        gateway_turn.viewer_turn = False
+    elif case == "no_approval_context":
+        gateway_turn.where(None)
+    elif case == "no_gateway":
+        gateway_turn.surface = ""
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=False))
+    assert not plugin.intent.is_unattended(platform, {})
+    assert plugin.intent.owner_attends(platform, {})
+    turn(harness, platform=platform)
+    assert call(harness, "c1", "rm REVIEW")["action"] == "approve"
+
+
+@pytest.mark.parametrize(
+    "case", ["viewer_detached", "injected_without_notifier", "one_shot", "not_local_interactive"]
+)
+@pytest.mark.parametrize("platform", APPS)
+def test_an_app_turn_nobody_can_answer_in_a_gateway_is_held(
+    harness, monkeypatch, gateway_turn, case, platform
+):
+    """Must stay silent (held): the viewer's own turn with no viewer attached now that can answer (the window was
+    closed: Hermes would wait for nobody and then deny), a turn Hermes started with no approval notifier, a one-shot
+    run, and a session Hermes does not count as local and interactive."""
+    if case == "viewer_detached":
+        gateway_turn.viewer = False
+    elif case == "injected_without_notifier":
+        gateway_turn.viewer_turn, gateway_turn.notifier = False, False
+    elif case == "one_shot":
+        gateway_turn.finite = True
+    else:
+        gateway_turn.local = False
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
+    assert plugin.intent.is_unattended(platform, {})
+    assert not plugin.intent.owner_attends(platform, {})
+    turn(harness, platform=platform)
+    assert call(harness, "c1", "rm REVIEW") == {"action": "block", "message": HELD}
+
+
+def test_a_chat_platform_in_a_gateway_is_unchanged(monkeypatch, gateway_turn):
+    """Must stay silent (unchanged): a chat platform stays attended by platform in a gateway, whatever Hermes's
+    local-viewer context says."""
+    gateway_turn.local = gateway_turn.viewer = gateway_turn.notifier = False
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=False))
+    assert not plugin.intent.is_unattended("telegram", {})
+
+
+def test_outside_a_gateway_the_terminal_test_still_decides(monkeypatch, gateway_turn):
+    """Must stay silent (unchanged): with no gateway session in the process, the local terminal is attended exactly
+    when stdin is a terminal, as before."""
+    gateway_turn.surface = ""
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
+    assert not plugin.intent.is_unattended("cli", {})
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=False))
+    assert plugin.intent.is_unattended("cli", {})
+
+
+def test_setup_tools_answer_the_attached_terminal(monkeypatch, gateway_turn):
+    """Must fire: the setup report and propose tools count the attached terminal as attended in a gateway.
+    Must stay silent: a terminal turn nobody can answer there, or a gateway's own stdin terminal, is not."""
+    from plugin import setup_report
+
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=False))
+    assert setup_report.attended("cli", {}, subagent=False)
+    assert setup_report.attended("local", {}, subagent=False)
+    gateway_turn.viewer = False
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
+    assert not setup_report.attended("cli", {}, subagent=False)
+    gateway_turn.viewer, gateway_turn.finite = True, True
+    assert not setup_report.attended("cli", {}, subagent=False)
+
+
 def test_settings_come_from_config_yaml_and_apply_without_a_restart(harness):
     turn(harness)
     assert call(harness, "c1", "rm REVIEW")["action"] == "approve"
@@ -550,8 +766,8 @@ def test_status_reports_missing_credentials_and_a_disabled_traffic_log(harness, 
     harness.ctx.settings["traffic_log"] = {"enabled": False}
     out = local_status(harness).splitlines()
     assert (
-        "credentials: missing SENTROOK_SCAN_CLIENT_SECRET (run hermes sentrook login on the Hermes machine)"
-        in out
+        "credentials: missing SENTROOK_SCAN_CLIENT_SECRET (send /sentrook login to the bot in a direct message, or run "
+        "hermes sentrook login on the Hermes machine)" in out
     )
     assert "traffic log: off" in out
 
@@ -570,11 +786,15 @@ def test_status_never_echoes_an_unparseable_scan_url(harness):
     assert "pw-91c7e2" not in out
 
 
-def test_unknown_or_empty_input_returns_help(harness):
+def test_empty_input_returns_help_and_an_unknown_word_is_not_recognised(harness):
     help_text = slash(harness, "help")
     assert "/sentrook status" in help_text and "hermes sentrook" in help_text
     assert slash(harness, "") == help_text
-    assert slash(harness, "frobnicate now") == help_text
+    for typed in ("frobnicate now", "-notify here", "statuss", "__class__"):
+        reply = slash(harness, typed)
+        assert (
+            reply == "Command not recognised. Please try /sentrook help for a list of commands."
+        ), typed
 
 
 def test_the_handler_takes_hermes_session_context(harness):
@@ -649,3 +869,28 @@ def test_episode_review_loop_auto_deny_on_the_terminal(loop_h, review_fork, monk
     )
     assert [x["decision"] for x in h.scans[-1]["history"]] == ["blocked"]
     dump_planirs("review-loop-auto-deny", h.scans)
+
+
+def test_the_help_list_is_the_one_both_plugins_share_and_names_every_command():
+    from plugin import commands
+
+    shared = json.loads(
+        (Path(__file__).resolve().parents[3] / "fixtures" / "help" / "help.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    groups = [[title, [list(line) for line in lines]] for title, lines in shared["groups"]]
+    for extra in shared["host_only"]["hermes"]:
+        lines = next(lines for title, lines in groups if title == extra["group"])
+        at = next(i for i, (usage, _) in enumerate(lines) if usage == extra["after"])
+        lines.insert(at + 1, extra["line"])
+    assert [[title, [list(line) for line in lines]] for title, lines in commands.HELP] == groups
+    listed = {usage.split(" ")[0] for _, lines in commands.HELP for usage, _ in lines}
+    assert set(commands.COMMANDS) - {"approve"} <= listed
+    help_text = commands.run_help()
+    assert re.search(
+        r"^ {2}/sentrook setup apply <code> +Accept everything on the list, using its code\.",
+        help_text,
+        re.M,
+    )
+    assert f"Every option: {commands.COMMANDS_PAGE}" in help_text

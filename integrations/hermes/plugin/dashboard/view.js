@@ -80,6 +80,7 @@
 
   var FLAG_HINTS = {
     snoozed: ["snoozed", "A snooze was on, so this review was allowed without asking."],
+    setup_mode: ["setup mode", "A new install's first hour: this review of your own message was allowed without asking."],
     relaxed: ["snooze asked instead", "A snooze turned a block into a question."],
     skill_review: ["background save", "A save to skills or memory made by the host's own background review."],
     self_edit: ["self-edit", "The agent changed its own skills, memory or config."],
@@ -226,7 +227,6 @@
     ".srk-pager{display:flex;gap:8px;justify-content:center;margin:12px 0}",
     // Wrong-scan report.
     ".srk-report{border:1px solid var(--srk-accent);border-radius:var(--srk-radius);background:var(--srk-card);padding:2px 14px 10px;margin:0 0 16px}",
-    ".srk-report textarea{display:block;width:100%;box-sizing:border-box;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:inherit;background:var(--srk-soft);border:1px solid var(--srk-border);border-radius:6px;padding:8px;resize:vertical}",
     ".srk-report-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}",
     "a.srk-btn{text-decoration:none;display:inline-block}",
     ".srk-empty{color:var(--srk-muted);padding:24px;text-align:center;border:1px dashed var(--srk-border);border-radius:var(--srk-radius)}",
@@ -345,9 +345,9 @@
     });
   }
 
-  /** The plugin's command for `verb` on this host (`/sentrook-grant` or `/sentrook grant`). */
+  /** The plugin's command for `verb` on this host (`/sentrook grant` on both hosts). */
   function cmdOf(model) {
-    var prefix = (model.commands && model.commands.prefix) || "/sentrook-";
+    var prefix = (model.commands && model.commands.prefix) || "/sentrook ";
     return function (verb) {
       return prefix + verb;
     };
@@ -611,7 +611,6 @@
       var cmds = [];
       var setting = model.commands && model.commands.call_setting;
       if (setting) cmds.push(command(setting, "Shows them again; reload this page once the setting is in effect."));
-      cmds.push(command(cmd("report") + " " + scan.id.slice(0, 8) + " --save", "Or, while they are hidden: saves this scan's full record to a file only you can read."));
       body.push(el("div", { class: "srk-cmds" }, cmds));
     }
     return el("details", { class: "srk-call" }, [el("summary", { text: "Show the call" })].concat(body));
@@ -681,7 +680,7 @@
           class: "srk-btn",
           type: "button",
           text: "Report this scan…",
-          title: "Sentrook got this one wrong? Get a report to send us: in chat, as a public GitHub issue, or privately by email.",
+          title: "Sentrook got this one wrong? Get the command that sends it to us, stripped of personal details.",
           onclick: function (e) {
             if (e && e.stopPropagation) e.stopPropagation();
             var p = paramsOf(model);
@@ -1121,35 +1120,7 @@
     return p;
   }
 
-  /** Copies `get()` to the clipboard; where the frame does not allow that, selects `field` for the viewer to copy. */
-  function copyButton(label, get, field) {
-    var btn = el("button", {
-      class: "srk-btn",
-      type: "button",
-      text: label,
-      onclick: function () {
-        var manual = function () {
-          try {
-            field.focus();
-            field.select();
-            btn.textContent = "Selected: press Ctrl+C (⌘C)";
-          } catch (e) {
-            btn.textContent = "Copy blocked here: select the text and copy it";
-          }
-        };
-        try {
-          navigator.clipboard.writeText(get()).then(function () {
-            btn.textContent = "Copied";
-          }, manual);
-        } catch (e) {
-          manual();
-        }
-      },
-    });
-    return btn;
-  }
-
-  /** The report for the scan the viewer chose: a summary to copy or file as a public issue, and the full record to send privately. */
+  /** The report for the scan the viewer chose: only the owner's command that shows the stripped check and sends it. */
   function reportPanel(model, go) {
     var r = model.report;
     if (!r) return null;
@@ -1164,39 +1135,11 @@
         el("div", { class: "srk-report-actions" }, [close]),
       ]);
     }
-    var summary = el("textarea", { readonly: "readonly", rows: "14", spellcheck: "false", "aria-label": "Report summary", text: r.summary });
-    var fullCmds = r.full_commands || [];
-    var fit = { trimmed: " Some entity lines were cut to fit the link.", blank: " The summary is too long for a link: copy it and paste it into the form." }[r.github_fit] || "";
     return el("div", { class: "srk-report", id: "srk-report" }, [
       el("h2", { text: "Report scan " + sid }),
-      el("p", { text: "If Sentrook got this scan wrong, send us this report. Where you paste it, fill in its last two lines: what you expected, and what you were doing." }),
-      summary,
-      el("div", { class: "srk-report-actions" }, [
-        copyButton("Copy report", function () {
-          return r.summary;
-        }, summary),
-        el("a", { class: "srk-btn srk-btn-primary", href: r.github, target: "_blank", rel: "noopener noreferrer", text: "Report on GitHub (public)" }),
-        copyButton("Copy GitHub link", function () {
-          return r.github;
-        }, null),
-        close,
-      ]),
-      el("p", { class: "srk-cmd-note", text: "Colleagues: paste the report into Discord or chat. GitHub: the issue opens with this summary filled in and anyone can read it, so read it first and remove anything private." + fit }),
-      el("details", { class: "srk-howto" }, [
-        el("summary", {}, [el("span", { class: "srk-howto-title", text: "Send full details privately" })]),
-        el("div", { class: "srk-howto-body" }, [
-          el("p", { class: "srk-warn", text: r.full_warning }),
-          el("p", { text: "This page does not show the full record. Get it with your owner command, in a direct chat with the agent or on the machine:" }),
-          el("div", { class: "srk-cmds" }, [
-            fullCmds[0] ? command(fullCmds[0], "Writes the report and the full record to a file only you can read: attach it to the email.") : null,
-            fullCmds[1] ? command(fullCmds[1], "Prints them in the chat instead, to copy into a private message to a colleague.") : null,
-          ]),
-          el("div", { class: "srk-report-actions" }, [
-            el("a", { class: "srk-btn", href: r.mailto, text: "Email " + r.email }),
-          ]),
-          el("p", { class: "srk-cmd-note", text: "Use the subject \u201c" + r.subject + "\u201d. If the button does not open your mail app, write to " + r.email + "." }),
-        ]),
-      ]),
+      el("p", { text: "If Sentrook got this scan wrong, send it to us with this command, in a direct chat with the agent or on the machine. It shows the check with personal details stripped on your machine, exactly as it would be sent, and sends it only when you confirm." }),
+      el("div", { class: "srk-cmds" }, [command(r.command, "Shows the check to send. This page never holds it.")]),
+      el("div", { class: "srk-report-actions" }, [close]),
     ]);
   }
 

@@ -1,6 +1,6 @@
 /**
  * One notice per cron run: the run's first hold sends the notice, later holds of other actions in the same run join its
- * group, and the run's end (`agent_end`) sends one line listing them. `/sentrook-allow <lead> all` answers the lead and
+ * group, and the run's end (`agent_end`) sends one line listing them. `/sentrook allow <lead> all` answers the lead and
  * every call a line listed, in one started run; a call that itself sends or writes is left for its own answer. The
  * texts are shared with the Hermes plugin (`integrations/fixtures/hold/cases.json`, `run_group`).
  *
@@ -8,6 +8,7 @@
  */
 
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -252,7 +253,7 @@ async function groupCall(r: ReturnType<typeof registered>, n: number, tool: stri
 async function threeHolds(r?: ReturnType<typeof registered>, n = 1) {
   if (!r) {
     r = registered();
-    await r.command("sentrook-notify", "here");
+    await r.command("sentrook", "notify here");
   }
   const ids: string[] = [];
   for (const [i, tool] of ["exec", "web_fetch", "message"].entries()) {
@@ -309,8 +310,8 @@ test("a run that holds three calls sends one notice and one end line", async () 
   assert.ok(line.includes(`- ${second}: web_fetch: `), line);
   assert.ok(line.includes(`- ${third}: message: `), line);
   assert.equal(line.split(GROUP.own_answer!).length - 1, 1);
-  assert.ok(line.includes(passes.fill(GROUP.all!, { allow: "/sentrook-allow", lead })), line);
-  assert.ok(line.includes(passes.fill(GROUP.each!, { allow: "/sentrook-allow", deny: "/sentrook-deny", why: "/sentrook-why" })), line);
+  assert.ok(line.includes(passes.fill(GROUP.all!, { allow: "/sentrook allow", lead })), line);
+  assert.ok(line.includes(passes.fill(GROUP.each!, { allow: "/sentrook allow", deny: "/sentrook deny", why: "/sentrook why" })), line);
   const [rec] = r.records("run_group");
   assert.deepEqual([rec.op, rec.lead, rec.listed, rec.job_ref], ["end_line", lead, [second, third], passes.jobRef("job-j")]);
   assert.equal(rec.notice.status, "queued");
@@ -322,7 +323,7 @@ test("allow all after the end line lets the listed calls through in one started 
   const { r, ids } = await threeHolds();
   const [lead, second, third] = ids as [string, string, string];
   await r.end(1);
-  const reply_ = await r.command("sentrook-allow", `${lead} all`);
+  const reply_ = await r.command("sentrook", `allow ${lead} all`);
   assert.deepEqual(cliCalls(), ["cron run job-j --json"], "one run is started");
   assert.ok(reply_.includes(` ${passes.fill(GROUP.covered!, { ids: second })}`), reply_);
   assert.ok(reply_.includes(` ${passes.fill(GROUP.left!, { ids: third })}`), reply_);
@@ -352,7 +353,7 @@ test("allow all after the end line lets the listed calls through in one started 
 test("allow all before the end line covers only the first call", async () => {
   const { r, ids } = await threeHolds();
   const [lead, second] = ids as [string, string, string];
-  const reply_ = await r.command("sentrook-allow", `${lead} all`);
+  const reply_ = await r.command("sentrook", `allow ${lead} all`);
   assert.ok(reply_.endsWith(` ${passes.fill(GROUP.none_listed!, { lead })}`), reply_);
   receipt("cron-request.started-1");
   let got = await groupCall(r, 2, "exec", "c0");
@@ -377,8 +378,8 @@ test("a group member cannot answer for the group", async () => {
   const { r, ids } = await threeHolds();
   const [lead, second] = ids as [string, string, string];
   await r.end(1);
-  const reply_ = await r.command("sentrook-allow", `${second} all`);
-  assert.equal(reply_, passes.fill(GROUP.not_lead!, { id: second, lead, allow: "/sentrook-allow" }));
+  const reply_ = await r.command("sentrook", `allow ${second} all`);
+  assert.equal(reply_, passes.fill(GROUP.not_lead!, { id: second, lead, allow: "/sentrook allow" }));
   assert.deepEqual(cliCalls(), []);
   assert.equal(holds().length, 3, "nothing answered");
 });
@@ -394,7 +395,7 @@ test("the next run gets its own notice", async () => {
 
 test("two jobs keep separate groups", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   await groupCall(r, 1, "exec", "c0");
   await groupCall(r, 1, "exec", "c0", "job-k");
   assert.equal(notices(r).length, 2);
@@ -428,7 +429,7 @@ test("a repeat in a new run clears the hold's end line, so that run's other hold
 
 test("a sub-agent of the run joins the run's group", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   const first = await groupCall(r, 1, "exec", "c0");
   const { out, rec } = await childCall(r, 1);
   assert.deepEqual(out, HELD);
@@ -441,12 +442,12 @@ test("a sub-agent of the run joins the run's group", async () => {
 test("calls of a lead answered before the end line are still listed, with no all", async () => {
   const { r, ids } = await threeHolds();
   const [lead, second, third] = ids as [string, string, string];
-  await r.command("sentrook-deny", lead);
+  await r.command("sentrook", `deny ${lead}`);
   await r.end(1);
   const line = notices(r).at(-1)!;
   assert.equal(line.split("\n")[0], passes.fill(GROUP.head!, { job: "job-j", n: "2", lead }));
   assert.ok(line.includes(`- ${second}: `) && line.includes(`- ${third}: `), line);
-  assert.ok(!line.includes(passes.fill(GROUP.all!, { allow: "/sentrook-allow", lead })), "nothing leads them now");
+  assert.ok(!line.includes(passes.fill(GROUP.all!, { allow: "/sentrook allow", lead })), "nothing leads them now");
   assert.ok(holds().every((h: any) => h.listed), "listed on each hold");
   await r.end(1);
   assert.equal(notices(r).at(-1), line, "listed once");
@@ -456,7 +457,7 @@ test("passes from all serve only the started run", async () => {
   const { r, ids } = await threeHolds();
   const [lead, second] = ids as [string, string, string];
   await r.end(1);
-  await r.command("sentrook-allow", `${lead} all`);
+  await r.command("sentrook", `allow ${lead} all`);
   const byHold = Object.fromEntries(stored().map((p: any) => [p.hold_id, p]));
   assert.equal(byHold[second].run_with, byHold[lead].id);
   // the started run makes only the lead's call and ends: the listed call's pass ends with it
@@ -470,7 +471,7 @@ test("passes from all serve only the started run", async () => {
 
 test("all waits for the next run when a listed call came after the run acted", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   const lead = (await groupCall(r, 1, "exec", "c0")).rec.hold.id;
   // the run sends something that is allowed, then holds another call
   reply = { risk: 10, enforced: null, tool_description: { category: "sends_data_off_host" } };
@@ -479,7 +480,7 @@ test("all waits for the next run when a listed call came after the run acted", a
   const { out } = await groupCall(r, 1, "web_fetch", "c1");
   assert.deepEqual(out, HELD);
   await r.end(1);
-  const answer = await r.command("sentrook-allow", `${lead} all`);
+  const answer = await r.command("sentrook", `allow ${lead} all`);
   assert.deepEqual(cliCalls(), [], "a listed call came after the run sent something: nothing is started now");
   assert.ok(answer.includes("next"), answer);
   // the passes wait for the job's next run, with the lead's
@@ -488,7 +489,7 @@ test("all waits for the next run when a listed call came after the run acted", a
 
 test("a late call of an earlier run does not close the current run's group", async () => {
   const r = registered();
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   const t1 = Date.now() - 60_000;
   startAt(1, t1);
   startAt(2, t1 + 30_000);
@@ -594,7 +595,7 @@ for (const [name, host] of [
 
 test("with a notify target set nothing changes", async () => {
   const r = registered({}, ONE_OWNER);
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   const { rec } = await r.call(1);
   assert.deepEqual(r.sent.map((x) => [x.channel, x.to]), [["telegram", "100200300"]]);
   assert.ok(!String(r.sent[0].text).includes("No notice target is set"));
@@ -617,7 +618,7 @@ test("status and verify warn when calls are held and no target is set", async ()
 test("no warning without held calls, or with a target set", async () => {
   assert.equal(hold.unsetWarning(stateDir, null, new Date()), "");
   const r = registered({}, ONE_OWNER);
-  await r.command("sentrook-notify", "here");
+  await r.command("sentrook", "notify here");
   await r.call(1);
   const target = new Store(stateDir).loadNotify();
   assert.ok(target);

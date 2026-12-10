@@ -8,6 +8,7 @@
  *
  * The analysis has no time limits (only step limits), so its verdict does not depend on the machine.
  */
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
@@ -176,31 +177,37 @@ test("the collector finds literals and literal RegExp calls, and names the calls
 
 // ---- the plugin's patterns ----------------------------------------------------------------------------------------
 
-test("no regex in the plugin backtracks super-linearly", async () => {
-  const modules = shippedModules();
-  const all: Found[] = [];
-  for (const m of modules) all.push(...regexesIn(m, readFileSync(path.join(DIR, m), "utf8")).found);
-  all.push(...(await builtAtLoad(modules)));
-  assert.ok(all.length > 200, `only ${all.length} patterns found: is the collector still reading the sources?`);
+// Each pattern is its own test, so the per-test timeout bounds the analysis of one pattern, not of every pattern in
+// the plugin: the whole set takes minutes on a busy CI runner, and one pattern alone can take most of a minute.
 
-  const unique = new Map<string, Found>();
-  for (const p of all) if (!unique.has(`${p.flags}/${p.source}`)) unique.set(`${p.flags}/${p.source}`, p);
-  const allowed = new Set(ALLOWED.map((a) => `${a.flags}/${a.source}`));
-  const failures: string[] = [];
-  const used = new Set<string>();
-  for (const [key, p] of unique) {
+const key = (p: { source: string; flags: string }) => `${p.flags}/${p.source}`;
+const modules = shippedModules();
+const all: Found[] = [];
+for (const m of modules) all.push(...regexesIn(m, readFileSync(path.join(DIR, m), "utf8")).found);
+all.push(...(await builtAtLoad(modules)));
+const unique = new Map<string, Found>();
+for (const p of all) if (!unique.has(key(p))) unique.set(key(p), p);
+const allowed = new Set(ALLOWED.map(key));
+
+test("the collector still reads the plugin's sources", () => {
+  assert.ok(all.length > 200, `only ${all.length} patterns found: is the collector still reading the sources?`);
+});
+
+for (const p of unique.values()) {
+  if (allowed.has(key(p))) continue;
+  const shown = p.source.length > 60 ? `${p.source.slice(0, 60)}…` : p.source;
+  test(`no super-linear backtracking: ${p.where} /${shown}/${p.flags}`, async () => {
     const why = await problem(p.source, p.flags);
-    if (why === null) continue;
-    if (allowed.has(key)) {
-      used.add(key);
-      continue;
-    }
-    failures.push(`${p.where}: /${p.source}/${p.flags}: ${why}`);
-  }
-  assert.deepEqual(failures, [], "fix these patterns (or allowlist one in ALLOWED with the reason it stays linear)");
-  assert.deepEqual(
-    ALLOWED.filter((a) => !used.has(`${a.flags}/${a.source}`)).map((a) => a.source),
-    [],
-    "allowlisted patterns that are no longer flagged, or no longer in the plugin: remove them from ALLOWED",
-  );
+    assert.equal(
+      why,
+      null,
+      `${p.where}: /${p.source}/${p.flags}: ${why}\nfix this pattern (or allowlist it in ALLOWED with the reason it stays linear)`,
+    );
+  });
+}
+
+test("every allowlisted pattern is still in the plugin and still flagged", async () => {
+  const stale: string[] = [];
+  for (const a of ALLOWED) if (!unique.has(key(a)) || (await problem(a.source, a.flags)) === null) stale.push(a.source);
+  assert.deepEqual(stale, [], "allowlisted patterns that are no longer flagged, or no longer in the plugin: remove them");
 });

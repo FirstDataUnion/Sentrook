@@ -23,14 +23,15 @@ one stored without a session is never sent. Persistent grants are sent on every 
 grant has no session to be bound to, so one with scope session, or with an unknown scope (read as
 session), is never sent either; the listing, status, verify and the startup log name it. A scan sends a
 session grant with its `session_ref` and a grant with an expiry with its `expires_at`, and Sentrook
-checks both. An expired grant is not sent, and is dropped from the file on the next change. Other
-patterns are passed on as typed: Sentrook itself refuses patterns too broad to relieve on.
+checks both. An expired grant is not sent, and is dropped from the file on the next change or prune
+(`Store.prune`). Other patterns are passed on as typed: Sentrook itself refuses patterns too broad to
+relieve on.
 
 A `folder` grant (`grant folder <dir> [--follow origin/main]`) trusts a folder the owner keeps as their own: a file
 the agent reads from it while it is unchanged since then counts as the owner's own content, not outside text
 (`folders`). It is `persistent` unless the owner asks for `session`. Setting it records what the folder holds; setting
 it again for the same folder replaces it and records the folder afresh. It is only ever set by command or from the
-setup screen: a folder grant in the plugin settings is never sent, and a suggested grant is never a folder.
+setup list: a folder grant in the plugin settings is never sent, and a suggested grant is never a folder.
 
 Every change is written to the traffic log as a `grants` record (none when the owner has turned the
 traffic log off).
@@ -60,7 +61,7 @@ from .config import (
     provider_ok,
 )
 from .planir import binding_problem
-from .store import Store, file_lock, read_time
+from .store import Store, file_lock, grant_expired, read_time
 
 KINDS = ("destination", "file", "provider", "repo", "credential", "folder")
 #: Why the grant command refuses a destination `destination_ok` refuses; `{pattern}` is the pattern as typed.
@@ -80,6 +81,10 @@ PROVIDER_TOO_BROAD = (
 HOST_FORM_NOTES = {
     "destination": (
         "Stored as `{stored}`, the host without its scheme or port: a destination grant covers a host on every port."
+    ),
+    "destination_bucket": (
+        "Stored as `{stored}`, the host the bucket is served on: the grant covers copies into that bucket, and no "
+        "other bucket."
     ),
     "provider": (
         "Stored as `{stored}`, the server's host without its scheme or port: a provider grant names a remote MCP "
@@ -161,10 +166,7 @@ def code(s: Any, cap: int = 200) -> str:
 
 def expired(entry: dict[str, Any], now: datetime) -> bool:
     """Past its expiry. An expiry that cannot be read counts as past, so it never widens relief."""
-    if "expires_at" not in entry:
-        return False
-    at = read_time(entry["expires_at"])
-    return at is None or at <= now
+    return grant_expired(entry, now)
 
 
 def _file_grants(data: dict[str, Any] | None) -> list[tuple[dict[str, Any], dict[str, Any]]]:
@@ -434,7 +436,9 @@ def parse_grant(rest: str, cmd: Cmd, notes: list[str] | None = None) -> dict[str
             )
         if form.pattern != pattern:
             if notes is not None:
-                notes.append(HOST_FORM_NOTES[kind].replace("`{stored}`", code(form.pattern)))
+                notes.append(
+                    HOST_FORM_NOTES[form.note or kind].replace("`{stored}`", code(form.pattern))
+                )
             pattern = form.pattern
     if kind == "destination":
         pattern = mail_domain_pattern(pattern)  # `@example.com`: any address at that domain
@@ -625,7 +629,7 @@ def hint_grant(hint: Any, *, folder: bool = False) -> dict[str, Any] | None:
     kind, pattern, allows = hint.get("kind"), hint.get("pattern"), hint.get("allows")
     if not isinstance(kind, str) or not isinstance(pattern, str):
         return None
-    # Trusting a folder records what it holds: only the owner's command or the setup screen (`folder`) sets one,
+    # Trusting a folder records what it holds: only the owner's command or the setup list (`folder`) sets one,
     # never a grant Sentrook suggested.
     is_folder = kind.strip().lower() == "folder"
     if is_folder and not folder:

@@ -36,13 +36,21 @@ from typing import Any
 
 from ..aira import AIRA_VERSION
 from ..aira.analysis import analyse
-from ..aira.detectors import PACK_TIER1, Context, Finding, call_label, run_detectors
+from ..aira.detectors import (
+    PACK_TIER1,
+    Context,
+    Finding,
+    call_label,
+    run_detectors,
+    url_text_findings,
+)
+from ..aira.exec_shape import interpreter_family
 from ..aira.lists import Lists, load_lists
 from ..aira.output_only import only_shows
 from ..enums import ProbeStatus, ProbeStep, SessionFlag
 from ..planir.canonical import CanonicalCall, canonicalise
 from ..planir.models import Provider, ProviderKind, ToolKind
-from ..prepare.entities import Role, call_code_reach, display_path, fed_paths
+from ..prepare.entities import Role, call_code_reach, display_path, fed_paths, working_dirs
 from ..prepare.skill_steps import CALL_ID_PREFIX, NEGATED_SUFFIX
 from ..probes.base import Contribution, Envelope, Floor, SessionMark
 
@@ -75,6 +83,9 @@ NEGATED_STEP_FACTOR = 0.5
 #: Evidence key: the contributions and floors of a code tool's program that reaches no network sink, read as
 #: code (`analyse(local=True)`), for the cap in `converge.local_cap`.
 LOCAL_READING = "local_reading"
+#: Evidence key: the C2 findings of the pending call's URL text as a send (`aira.detectors.url_text_findings`), their
+#: contributions and session flags, for `converge.url_text`.
+URL_TEXT = "url_text"
 
 
 class AiraProbe:
@@ -187,6 +198,7 @@ class AiraProbe:
         #: call's own and only a read (`output_only_read`).
         sensitive_by: list[bool] = []
         shows_only: str | None = None
+        url_text: list[Finding] = []
         for call in calls:
             a = analyse(call, prepared, self.lists, local=local)
             findings, skipped_here = run_detectors(a, ctx)
@@ -195,8 +207,13 @@ class AiraProbe:
             is_sibling = call.source == "sibling"
             if call is prepared.pending:
                 shows_only = only_shows(a)
+                url_text = url_text_findings(a, ctx)
                 # What the call reads, runs, sends or writes; not its cwd or a path a message names.
                 pending_paths = [p.value for p in a.paths if p.roles - {Role.MENTIONED}]
+                # The folder its commands run in: a file a sibling writes there is what `tar cz .` sends.
+                pending_paths += sorted(
+                    working_dirs(call, home=prepared.home, workspace_root=prepared.workspace_root)
+                )
             feeds = is_sibling and bool(
                 fed_paths([p.value for p in a.paths if p.is_destination], pending_paths)
             )
@@ -320,6 +337,15 @@ class AiraProbe:
             # The call reads sensitive data and can only print it (or send a key to its own service): the read
             # reaches the session only through the output it returns (`state.token.PendingMarks`).
             evidence["output_only_read"] = shows_only
+        if url_text:
+            # What the pending call's URL text would carry as a send; convergence counts it only when the call judge
+            # or the exposure judge saw concealment or injected instructions (`converge.url_text`).
+            label = call_label(prepared.pending)
+            evidence[URL_TEXT] = {
+                "contributions": [c.model_dump() for f in url_text for c in f.contributions],
+                "flags": sorted({fl.value for f in url_text for fl in f.flags}),
+                "findings": [f.to_evidence(label) for f in url_text],
+            }
         if written_evidence is not None:
             evidence["written_file"] = written_evidence
         if resolved_evidence:
@@ -388,7 +414,9 @@ def written_file_call(prepared: Any) -> CanonicalCall | None:
         step=written.step,
     )
     head = (pending.command or "").strip().split(maxsplit=1)
-    interpreter = _INTERPRETERS.get(head[0].rsplit("/", 1)[-1]) if head else None
+    interpreter = (
+        _INTERPRETERS.get(interpreter_family(head[0].rsplit("/", 1)[-1])) if head else None
+    )
     if interpreter is None and written.path.endswith((".py", ".js", ".mjs", ".cjs")):
         interpreter = "python" if written.path.endswith(".py") else "node"
     if interpreter is not None:

@@ -14,7 +14,7 @@
  * 4. From the traffic log, over the last `days` (default `DEFAULT_DAYS`, at most `MAX_DAYS`): the grants Sentrook
  *    suggested on reviews the owner approved again and again, with how many and the last, marked covered when a grant
  *    in force already covers one; the approved reviews with nothing to suggest, by tool; and the keys the scanner saw
- *    sent only to their own service (`setup.ownServiceKeys`). The rule is the setup screen's (`setup.readEvidence`):
+ *    sent only to their own service (`setup.ownServiceKeys`). The rule is the setup list's (`setup.readEvidence`):
  *    the owner approved the review, the call came from the owner's own message, the scanner flagged no exposure in
  *    that session, and a suggestion counts only for exactly its own kind, pattern and allows. Then how far back the
  *    log actually went. With the log off, only the settings.
@@ -41,6 +41,7 @@ import * as grants from "./grants.ts";
 import { READ_BUDGET_BYTES } from "./history.ts";
 import { inert } from "./hold.ts";
 import { channelOf, chatKindOfTurn, isSystemAgentTurn, senderOf, triggerKind } from "./planir.ts";
+import { noOwnerWarning } from "./owner.ts";
 import * as setup from "./setup.ts";
 import { readTime, type RunContext } from "./store.ts";
 
@@ -110,7 +111,7 @@ export function reportAllowed(run: RunContext, ctx: any, cfg: Parameters<typeof 
   if (ctx?.requester?.senderIsOwner !== true) return false;
   const sessionKey = ctx?.sessionKey;
   const sub = typeof sessionKey === "string" && /(^|:)subagent:/.test(sessionKey);
-  const kind = triggerKind(run, sessionKey);
+  const kind = triggerKind(run, sessionKey, ctx?.requester);
   const channel = isSystemAgentTurn(run)
     ? "chat"
     : (channelOf(ctx.requester?.channel) ?? channelOf(run.channel) ?? channelOf(run.messageProvider));
@@ -169,6 +170,8 @@ export interface ReportState {
   attended_platforms?: string[] | null;
   unsent_grants: number;
   shadowed_skills?: string[] | null;
+  /** The chat apps on with no owner in `commands.ownerAllowFrom` (owner.ts `appsWithoutOwner`). */
+  apps_without_owner?: string[] | null;
   traffic_log: boolean;
   /** Held calls waiting for the owner; null when the holds file cannot be read. */
   held_waiting?: number | null;
@@ -180,12 +183,14 @@ export interface ReportState {
    * what the owner runs), null when Sentrook cannot tell or nobody answers there by design. Null: not read.
    */
   approval_routes?: ApprovalRoute[] | null;
-  /** When the owner last set items from the setup screen (ISO time), or null: never. Undefined: not read. */
+  /** When the owner last set items from the setup list (ISO time), or null: never. Undefined: not read. */
   setup_applied_at?: string | null;
   /** What the last apply set (`setup.lastApply`), or null: not recorded. Undefined: not read. */
   setup_last_apply?: setup.LastApply | null;
-  /** The setup screen waiting to be applied (`setup.screenWaiting`). Undefined or null: not read. */
+  /** The setup list waiting to be applied (`setup.screenWaiting`). Undefined or null: not read. */
   setup_screen?: { items: number; open_until: string | null } | null;
+  /** The setup window while it is on (`setupWindow.statusText`), or null. Undefined: not read. */
+  setup_window?: string | null;
 }
 
 export interface ApprovalRoute {
@@ -240,20 +245,20 @@ export function windowText(ev: setup.Evidence, now: Date, days: number, capped: 
 }
 
 /**
- * Whether the owner has set items from the setup screen: once they have, setup is done, even if this chat never saw
+ * Whether the owner has set items from the setup list: once they have, setup is done, even if this chat never saw
  * it, and the agent offers it again only when the owner asks.
  */
 export function appliedText(at: string | null): string {
   const when = readTime(at);
   return when
-    ? `yes, the owner last set items from the setup screen ${when.toISOString().slice(0, 16).replace("T", " ")} UTC.`
-    : "not yet; the owner has never set items from the setup screen.";
+    ? `yes, the owner last set items from the setup list ${when.toISOString().slice(0, 16).replace("T", " ")} UTC.`
+    : "not yet; the owner has never set items from the setup list.";
 }
 
 const utc = (d: Date) => `${d.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
 /**
- * What the owner's last apply from the setup screen set, by kind, so the agent reports only that; null when the owner
+ * What the owner's last apply from the setup list set, by kind, so the agent reports only that; null when the owner
  * never applied.
  */
 export function lastApplyText(last: setup.LastApply | null | undefined, appliedAt: string | null | undefined): string | null {
@@ -267,14 +272,14 @@ export function lastApplyText(last: setup.LastApply | null | undefined, appliedA
   return `${utc(when)}: set ${total}${kinds ? ` (${kinds})` : ""}; already set ${last.already}; not set ${last.not_set}. It set nothing else.`;
 }
 
-/** Whether a setup screen is waiting for the owner to apply it. */
+/** Whether a setup list is waiting for the owner to apply it. */
 export function screenText(screen: { items: number; open_until: string | null }): string {
   const until = readTime(screen.open_until);
   if (until && screen.items) return `${n(screen.items, "item")}, not applied yet; its code works until ${utc(until)}.`;
   const minutes = Math.floor(setup.CODE_TTL_MS / 60_000);
   return (
-    `none. A screen's code works once and for ${minutes} minutes: to set anything more, the owner opens the ` +
-    "setup screen again for a new list and code."
+    `none. A list's code works once and for ${minutes} minutes: to set anything more, the owner opens the ` +
+    "setup list again for a new code."
   );
 }
 
@@ -312,6 +317,12 @@ export function gaps(state: ReportState): string[] {
     out.push(
       "Another skill has the name of one Sentrook ships, so the agent loads it instead; the owner should " +
         "remove or rename it unless they wrote it.",
+    );
+  }
+  if (state.apps_without_owner?.length) {
+    out.push(
+      `${noOwnerWarning(state.apps_without_owner.map((a) => inert(a, 40)))} Until then the owner cannot run any ` +
+        "Sentrook command in that app, setup included; the Control UI and the terminal still work.",
     );
   }
   const unreached = (state.approval_routes ?? []).filter((r) => r.ok === false).map((r) => inert(r.app, 40));
@@ -361,9 +372,16 @@ export function render(
     ...((text) => (text !== null ? [`- Last apply: ${text}`] : []))(
       state.setup_last_apply !== undefined ? lastApplyText(state.setup_last_apply, state.setup_applied_at) : null,
     ),
-    ...(state.setup_screen ? [`- Setup screen waiting to apply: ${screenText(state.setup_screen)}`] : []),
+    ...(state.setup_screen ? [`- Setup list waiting to apply: ${screenText(state.setup_screen)}`] : []),
     `- Plugin ${inert(state.plugin_version, 40)}, mode ${state.mode}: reviews at risk ${state.review_at}, ` +
       `blocks at ${state.block_at}.`,
+    ...(state.setup_window
+      ? [
+          `- Setup mode: ${state.setup_window}. Reviews of the owner's own messages are allowed and logged until ` +
+            "then; it ends early once nothing below is missing for setup (credentials, mode, notice target, " +
+            "approval cards).",
+        ]
+      : []),
     "- Notices of held calls: " +
       (notice.target
         ? `${inert(notice.target, 80)} (set by ${inert(notice.source, 60)}).`

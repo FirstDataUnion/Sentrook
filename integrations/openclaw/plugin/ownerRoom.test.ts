@@ -4,6 +4,7 @@
  * there (and in a chat it cannot tell from a room).
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,6 +13,7 @@ import { test } from "node:test";
 
 import { OWNER_SUBCOMMANDS } from "./commands.ts";
 import { refusal, roomRefusal } from "./owner.ts";
+import { verbCommand } from "./ownerVerb.testutil.ts";
 
 const VERBS = Object.keys(OWNER_SUBCOMMANDS);
 
@@ -22,6 +24,11 @@ async function registered(config: unknown) {
   mkdirSync(path.join(oc, "sentrook"), { recursive: true });
   const saved = process.env.OPENCLAW_STATE_DIR;
   process.env.OPENCLAW_STATE_DIR = oc;
+  // `/sentrook login` in a DM asks the identity service: never the real one in a test.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    throw new TypeError("no network in tests");
+  }) as typeof fetch;
   const commands: Record<string, any> = {};
   plugin.register({
     pluginConfig: {},
@@ -34,6 +41,7 @@ async function registered(config: unknown) {
     },
   } as any);
   const restore = () => {
+    globalThis.fetch = realFetch;
     if (saved === undefined) delete process.env.OPENCLAW_STATE_DIR;
     else process.env.OPENCLAW_STATE_DIR = saved;
   };
@@ -68,7 +76,7 @@ test("every owner command is registered with the owner check", async () => {
   const h = await registered({});
   try {
     for (const verb of VERBS) {
-      const def = h.commands[OWNER_SUBCOMMANDS[verb]!.command];
+      const def = verbCommand(h.commands, verb);
       assert.ok(def, verb);
       assert.deepEqual(def.requiredScopes, ["operator.admin"], verb);
     }
@@ -93,7 +101,7 @@ test("every owner command refuses the owner in a group or channel room and audit
       { channel: "webchat", senderId: "", sessionKey: "agent:main:discord:channel:123456", gatewayClientScopes: ADMIN },
     ];
     for (const verb of VERBS) {
-      const def = h.commands[OWNER_SUBCOMMANDS[verb]!.command];
+      const def = verbCommand(h.commands, verb);
       for (const room of rooms) {
         for (const args of ["", "last", "here", "apply 1234 1"]) {
           const reply = String((await def.handler(owner({ ...room, args }))).text);
@@ -124,7 +132,7 @@ test("with rooms routed into the main session, every owner command refuses the m
       { channel: "slack", senderId: "U1", to: "slack:C123" },
     ];
     for (const verb of VERBS) {
-      const def = h.commands[OWNER_SUBCOMMANDS[verb]!.command];
+      const def = verbCommand(h.commands, verb);
       for (const chat of chats) {
         assert.equal(String((await def.handler(owner(chat))).text), roomRefusal(verb), `${verb} ${JSON.stringify(chat)}`);
       }
@@ -138,7 +146,7 @@ test("with rooms routed into the main session, every owner command refuses the m
 test("a route binding that sends rooms into the main session refuses the main key too", async () => {
   const h = await registered({ bindings: [{ match: { channel: "discord" }, session: { groupScope: "main" } }] });
   try {
-    const def = h.commands["sentrook-history"];
+    const def = verbCommand(h.commands, "history");
     assert.equal(String((await def.handler(owner({ sessionKey: "agent:main:main" }))).text), roomRefusal("history"));
   } finally {
     h.restore();
@@ -148,7 +156,7 @@ test("a route binding that sends rooms into the main session refuses the main ke
 test("a non-owner in a room gets the owner refusal, not the room one", async () => {
   const h = await registered({});
   try {
-    const def = h.commands["sentrook-grants"];
+    const def = verbCommand(h.commands, "grants");
     const reply = String(
       (await def.handler(owner({ sessionKey: "agent:main:discord:channel:1", senderIsOwner: false, assertOwnerCurrent: undefined }))).text,
     );
@@ -184,7 +192,7 @@ test("owner commands still run from the owner's DM, the Control UI and an admin 
       { channel: undefined, senderId: undefined, gatewayClientScopes: ADMIN },
     ];
     for (const verb of VERBS) {
-      const def = h.commands[OWNER_SUBCOMMANDS[verb]!.command];
+      const def = verbCommand(h.commands, verb);
       for (const place of places) {
         const reply = String((await def.handler(owner(place))).text);
         assert.notEqual(reply, roomRefusal(verb), `${verb} ${JSON.stringify(place)}`);
@@ -214,7 +222,7 @@ test("with rooms routed into the main session, the Control UI on the main key is
         { channel: "webchat", senderId: "", gatewayClientScopes: ADMIN },
       ];
       for (const verb of VERBS) {
-        const def = h.commands[OWNER_SUBCOMMANDS[verb]!.command];
+        const def = verbCommand(h.commands, verb);
         for (const place of shared) {
           assert.equal(String((await def.handler(owner(place))).text), roomRefusal(verb), `${verb} ${JSON.stringify(place)}`);
         }
@@ -235,7 +243,8 @@ test("with rooms routed into the main session, the Control UI on the main key is
 
 test("the command line has no chat and runs every owner command", async () => {
   const oc = mkdtempSync(path.join(tmpdir(), "sentrook-owner-room-cli-"));
-  for (const verb of VERBS) {
+  // `/sentrook login` is chat only: the command line has its own `openclaw sentrook login`.
+  for (const verb of VERBS.filter((v) => !OWNER_SUBCOMMANDS[v]!.chatOnly)) {
     const reply = await OWNER_SUBCOMMANDS[verb]!.run(
       {
         pluginConfig: {},
@@ -253,7 +262,7 @@ test("the command line has no chat and runs every owner command", async () => {
 
 test("the room refusal names the owner's DM, the Control UI and the command line", () => {
   const text = roomRefusal("history");
-  assert.match(text, /^\/sentrook-history only runs in your own direct message with the agent, the Control UI \(in a session no room shares\)/);
+  assert.match(text, /^\/sentrook history only runs in your own direct message with the agent, the Control UI \(in a session no room shares\)/);
   assert.match(text, /openclaw sentrook history on the machine/);
   assert.match(text, /group or server channel \(private ones too\)/);
   assert.ok(text.length < 360, `${text.length} characters`);

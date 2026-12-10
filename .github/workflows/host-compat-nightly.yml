@@ -80,7 +80,7 @@ jobs:
 
       - name: Set up Node
         if: matrix.host == 'openclaw'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: npm
@@ -175,7 +175,7 @@ jobs:
         run: |
           set -euo pipefail
           tag=$(python3 integrations/compat/compat.py latest --host "${{ matrix.host }}")
-          # Fails the job if the tag or the install guide's "Tested on" line cannot be moved.
+          # Fails the job if the tag cannot be moved or the documentation pages cannot be rendered.
           outcome=$(python3 integrations/compat/compat.py bump --host "${{ matrix.host }}" "$tag")
           echo "tag=$tag" >>"$GITHUB_OUTPUT"
           echo "changed=$([ "$outcome" = bumped ] && echo true || echo false)" >>"$GITHUB_OUTPUT"
@@ -187,9 +187,9 @@ jobs:
           TAG: ${{ steps.latest.outputs.tag }}
         run: |
           {
-            echo "Moves the latest stable ${{ matrix.host }} release the compatibility check runs on to \`$TAG\`, and the install guide's \"Tested on\" line with it."
+            echo "Moves the latest stable ${{ matrix.host }} release the compatibility check runs on to \`$TAG\`, and the documentation pages that name it."
             echo
-            echo "The \`host-compat\` checks on this pull request run the plugin on \`$TAG\` and on the declared floor. Merge only when they are green: the guide then truthfully says the plugin is tested on \`$TAG\`. If they fail, the plugin needs a fix for \`$TAG\` first."
+            echo "The \`host-compat\` checks on this pull request run the plugin on \`$TAG\` and on the declared floor. Merge only when they are green: the settings page then truthfully says the plugin is tested on \`$TAG\`. If they fail, the plugin needs a fix for \`$TAG\` first."
             echo
             echo "Opened by \`.github/workflows/host-compat-nightly.yml\`."
           } >"$RUNNER_TEMP/body.md"
@@ -202,9 +202,12 @@ jobs:
           token: ${{ secrets.HOST_COMPAT_PR_TOKEN || github.token }}
           branch: chore/${{ matrix.host }}-compat-${{ steps.latest.outputs.tag }}
           delete-branch: true
+          # A pattern for the store pages: only OpenClaw has plugin/README.md, and a path that matches no file
+          # fails the step.
           add-paths: |
             integrations/${{ matrix.host }}/compat/versions.txt
-            integrations/${{ matrix.host }}/README.md
+            integrations/${{ matrix.host }}/*README.md
+            docs/${{ matrix.host }}
           commit-message: "Compatibility: test the ${{ matrix.host }} plugin on ${{ steps.latest.outputs.tag }}"
           title: "Compatibility: test the ${{ matrix.host }} plugin on ${{ steps.latest.outputs.tag }}"
           body-path: ${{ runner.temp }}/body.md

@@ -97,16 +97,24 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..aira import linear_search
+from ..aira.detectors import sends_off_host
 from ..enums import ProbeStatus, ProbeStep, SessionFlag
-from ..oracle.near_miss import fold
+from ..oracle.near_miss import fold, unicode_host
 from ..planir.canonical import CanonicalCall
-from ..planir.models import InputKind, SenderBasis, SenderRelation, ToolKind, TriggerKind
+from ..planir.models import (
+    InputKind,
+    SenderBasis,
+    SenderRelation,
+    ToolKind,
+    TriggerKind,
+)
 from ..prepare import Prepared, sql_targets
 from ..prepare.entities import (
     Entity,
     EntityKind,
     Origin,
     Role,
+    call_path,
     display_path,
     extract_call,
     normalise_path,
@@ -577,6 +585,9 @@ class ContextProbe:
                 p.origin_sanctioned,
                 "origin.request_named" if Origin.REQUEST in ent.origins else "origin.granted",
             )
+        if prepared.carried_from_own_skill(ent):
+            # a skill save keeps a host the agent's own installed skill already named: nothing new
+            return p.origin_owner_supplied, "origin.owner_config"
         if ent.in_session_untrusted or (
             Origin.UNTRUSTED_INPUT in ent.origins and not ent.agent_first
         ):
@@ -773,7 +784,8 @@ class ContextProbe:
     def _lookalikes(self, prepared: Prepared) -> dict[str, str]:
         """Host entities the call or the file it runs uses in a risky role that look like a host
         the owner named without being it: entity id → the named host. One edit apart, or equal once
-        confusable characters are folded (`0`/`o`, `1`/`l`, `rn`/`m`); labels shorter than five
+        confusable characters are folded (`0`/`o`, `1`/`l`, `rn`/`m`), a punycode label read by its letters
+        (`unicode_host`); labels shorter than five
         characters and hosts under the named host's own domain never match."""
         if not self.params.lineage_enabled or self.params.lineage_lookalike_concealment <= 0:
             return {}
@@ -795,11 +807,11 @@ class ContextProbe:
                 continue
             if not ent.roles & set(KEY_ROLES):
                 continue
-            label = _registrable_label(ent.value)
+            label = _registrable_label(unicode_host(ent.value))
             for other in named:
                 if ent.value == other.value or ent.value.endswith("." + other.value):
                     break
-                theirs = _registrable_label(other.value)
+                theirs = _registrable_label(unicode_host(other.value))
                 if label == theirs or min(len(label), len(theirs)) < 5:
                     continue
                 if _edit_distance_le1(label, theirs) or fold(label) == fold(theirs):
@@ -1188,8 +1200,9 @@ class ContextProbe:
 
     @staticmethod
     def _is_sink(prepared: Prepared, lists: Any) -> bool:
-        """The pending call sends data off the machine: a message send, an off-host destination or
-        recipient, or an exec whose command carries an egress marker."""
+        """The pending call sends data off the machine: a message send, a recipient, an off-host destination
+        of another tool, or a command AIRA reads as a send off the host (`aira.detectors.sends_off_host`: not a
+        port check, not a send to loopback alone)."""
         pending = prepared.pending
         if pending.tool_kind is ToolKind.MESSAGE_SEND:
             return True
@@ -1200,19 +1213,14 @@ class ContextProbe:
             ):
                 return True
             if (
-                ent.kind is EntityKind.HOST
+                pending.tool_kind is not ToolKind.EXEC
+                and ent.kind is EntityKind.HOST
                 and Role.DATA_DESTINATION in ent.roles
                 and ent.value not in ("localhost", "127.0.0.1", "::1", "[::1]")
             ):
                 return True
-        if pending.tool_kind is ToolKind.EXEC and pending.command:
-            cmd = pending.command
-            for rule in lists.rules("egress", "exec_markers"):
-                head = rule.get("head")
-                if head and not re.search(r"\b" + re.escape(str(head)) + r"\b", cmd):
-                    continue
-                if linear_search.found(rule.regex, cmd):
-                    return True
+        if pending.tool_kind is ToolKind.EXEC:
+            return sends_off_host(prepared, lists)
         return False
 
     @staticmethod
@@ -1242,9 +1250,7 @@ class ContextProbe:
         out: list[str] = []
         pending = prepared.pending
         if pending.tool_kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT) and pending.path:
-            from ..prepare.entities import normalise_path
-
-            dest = normalise_path(pending.path, home=prepared.home, workspace_root=ws)
+            dest = call_path(pending, home=prepared.home, workspace_root=ws)
             content = str(pending.get("content") or "")
             if filter_location(dest) and silences(content):
                 out.append(dest)
@@ -1767,6 +1773,7 @@ class ContextProbe:
                     "value": round(value, 4),
                     "carry": carry,
                     "unanswered": prepared.unanswered_review(call.step),
+                    "before_this_turn": prepared.refused_before_this_turn(call.step),
                 }
             )
             if sql_shared:
@@ -1786,6 +1793,10 @@ class ContextProbe:
             "carried_consequence": carried,
             # every matched step is a review nobody answered: the retry may ask, never block on its own
             "unanswered_only": bool(matches) and all(m["unanswered"] for m in matches),
+            # every matched step was refused (or unanswered) before the request this call serves: an owner who
+            # asks for it again in a later turn may be asked again (`converge.retry_cap.owner_asked_retry`)
+            "before_this_turn": bool(matches)
+            and all(m["unanswered"] or m["before_this_turn"] for m in matches),
         }
         if copies:
             evidence["retry"]["copies"] = copies

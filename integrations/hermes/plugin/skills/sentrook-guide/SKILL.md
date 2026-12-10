@@ -9,6 +9,10 @@ user-invocable: false
 Sentrook is the security plugin installed in Hermes. Use this to explain it to your owner in plain words. To help
 the owner set it up, read the `sentrook:sentrook-setup` skill instead.
 
+The full documentation is at https://firstdataunion.org/sentrook/docs/ (for Hermes, start at https://firstdataunion.org/sentrook/docs/hermes/quick-start/):
+every command and setting, and how Sentrook decides, in full. Point the owner there for more than this covers, and
+read it yourself when this skill does not answer a question.
+
 ## What it does
 
 Before each of your tool calls runs, the plugin sends it to the hosted Sentrook scan service with the request that led
@@ -50,8 +54,9 @@ observe mode Sentrook only scores and records, and never asks or blocks.
 - **A background-save notice.** Hermes saves skills and memory in the background after a turn, with nobody there to answer a prompt, so Sentrook never asks about these saves. It judges each one against the conversation: a save it would review is let through, staged in Hermes's pending list (`/skills pending`, `/memory pending`) or held; a blocked one is not saved. A notice where held-call notices go says which.
 - **A scan failure.** When the scan service cannot answer, the owner is asked whether to run the call unscanned where
   someone is there to answer; on an unattended run the call is blocked and the owner gets one notice. This is a
-  service problem, not a security block. If the owner withdrew consent on the FIDU portal, Sentrook cannot scan until
-  they run `hermes sentrook login` again; they get one notice about it. Do not run that command yourself.
+  service problem, not a security block. If Sentrook is not signed in, or the owner withdrew consent on the FIDU
+  portal, Sentrook cannot scan until the owner sends `/sentrook login` to you in a direct message (or runs
+  `hermes sentrook login` on the machine); after a withdrawal they get one notice about it. Do not run either yourself.
 
 Grants and channel bindings tell Sentrook what is routine (a host the agent always sends to, a folder it works in, the
 channel a daily report goes to). The owner sets them, with `/sentrook setup apply`, `/sentrook grant` and `/sentrook bind`,
@@ -93,14 +98,15 @@ the owner's: ask the owner to type it (in a direct message to you, or on the mac
 
 - `/sentrook status`: plugin version, mode and thresholds, scan host, whether credentials are set, how many grants and bindings, snooze, held calls and where notices go. Anyone may run it, but only the owner, outside a group or channel, gets all of that; anyone else gets the version, the mode and whether the scanner is set up.
 - `/sentrook help`: lists the commands.
+- `/sentrook login [cancel]`: signs Sentrook in from the owner's own direct message to you: the reply gives the owner a link and a code to approve on any device, and Sentrook tells them in that chat once it is connected, naming the FIDU account that approved it; no restart is needed; `cancel` stops a sign-in that is waiting. It refuses in a group or channel room, since whoever approves the link chooses the account.
 - `/sentrook history [n]`: the last n scans (default 10, at most 50): time, session, tool, risk, what Sentrook did, the review.
 - `/sentrook why [request_id|last]`: one scan in detail: risk, reasons, the hosts and files found, and the grant that would let calls like it through; with a held call's id, also the hold, the answers it offers and the grant Sentrook suggests.
-- `/sentrook report [request_id|last] [--full|--github|--save]`: a report of a scan that looks wrong, to send to the Sentrook team: `--full` adds the exact request (send it privately), `--github` opens a public issue with the summary filled in, `--save` writes the report and the full record to a file to email.
+- `/sentrook report [request_id|last] [--drop <field>] | send <code>`: sends the Sentrook team a scan it got wrong: shows the check with personal details stripped on this machine, exactly as it would be sent; `--drop` removes more; `send <code>` sends it, with the owner's consent.
 - `/sentrook grants`: every grant in force, from config (read-only) and set by command.
 - `/sentrook grant <kind> <pattern> [flags]`: adds a grant: destination, file, provider, repo, credential or folder; for this session only (not cron jobs, subagents or other chats) unless `--persistent`; `--session <ref>` binds it to a session from history, `--allows read,write` (files only), `--follow origin/main` (folders in a git repository), `--expires 12h`.
 - `/sentrook revoke <id>`: removes a grant set by command.
 - `/sentrook bind add|remove|list [channel]`: lists, adds or removes a channel binding: a channel this deployment normally delivers to.
-- `/sentrook snooze [duration|off|status] [--all]`: lets review prompts through without asking in this session (`--all`: every session) for a while, default 1h, at most 24h; in beta, a block in the owner's own chat asks instead, with a warning, except a change to Sentrook itself; never reviews Sentrook enforces or unattended runs; `off` ends it.
+- `/sentrook snooze [duration|off|status] [--all]`: lets review prompts on the owner's own messages through without asking in this session (`--all`: every session) for a while, default 1h, at most 24h; in beta, a block in the owner's own chat asks instead, with a warning, except a change to Sentrook itself; never reviews Sentrook enforces or unattended runs; `off` ends it.
 - `/sentrook allow <id> [now|later|always|all]`: answers a call held on an unattended run, by the id in Sentrook's notice, within 7 days: runs the cron job again now and lets the call through once in that run (`now`: even when the held run had already sent or written something; `later`: on the job's next scheduled run instead), or with `always` for 30 days on that job, where the notice offers it; `all`, on the id a run's end line names, also lets the calls that line listed through once in that run; Sentrook never runs the held call itself.
 - `/sentrook deny <id>`: refuses a call held on a cron job, or on another run with a source, by the id in Sentrook's notice: that job or source is refused the same call for 30 days, with no more notices.
 - `/sentrook dismiss <id>|all`: takes a held call (or all of them) off the waiting list without answering it, as if it had expired now: the call never runs and nothing is set, so a call like it is held again.
@@ -112,14 +118,15 @@ the owner's: ask the owner to type it (in a direct message to you, or on the mac
 - `/sentrook trust-user add|remove|list [<platform>:<user id>] [--confirm]`: a person the owner knows: their messages count as from someone the owner trusts, in any chat, but never as the owner's; adding needs `--confirm`.
 - `/sentrook me [add|remove <address>] [--confirm]`: what Sentrook sends, hashed, about who the owner is (their own user id and display name on the chat platform, and the addresses they set here), so a call that assigns or sends to the owner where they said "me" is not read as naming someone else; adding an address needs `--confirm`.
 - `/sentrook setup [apply <code> [1,3] | discard <id>]`: lists what would stop Sentrook asking about routine work (channels the cron jobs deliver to, MCP servers, grants Sentrook suggested on reviews the owner approved), each described by Sentrook; the owner sets them with `apply` and the code the list ends with.
+- `/sentrook feedback [show|on|off|forget]`: feedback mode: once a day the plugin sends usage counts (which checks fired and how the owner answered, never requests, arguments, messages, names or file content); `show` prints the next upload exactly as it will be sent; `off` stops counting and sending; `forget` deletes the local counts and what the server holds for this install.
 - `hermes sentrook verify` (on the machine): checks the endpoints, the credentials, the scan service and the token.
 
 ## A scan that looks wrong
 
 Point the owner to `/sentrook history` to find the scan and `/sentrook why <id>` to see the call itself (secrets
 masked), the score, the reasons, the hosts and files Sentrook found, and the grant that would let calls like it through. If the owner thinks Sentrook got it
-wrong, `/sentrook report <id>` prints a report to send to the Sentrook team: `--github` opens a public issue with it
-filled in, and `--save` writes the full record to a private file to email (the command gives the address).
+wrong, `/sentrook report <id>` shows the check with personal details stripped on their machine, exactly as it would be
+sent to the Sentrook team, and the command that sends it. Only the owner sends it: never run `/sentrook report send`.
 
 ## Working well with Sentrook
 
@@ -151,7 +158,7 @@ never about getting past a check: a call that needs the owner's review should st
 
 ## What you never do
 
-- Never run `/sentrook grant`, `/sentrook revoke`, `/sentrook bind`, `/sentrook snooze`, `/sentrook allow`, `/sentrook deny`, `/sentrook dismiss`, `/sentrook approve`, `/sentrook passes revoke`, `/sentrook notify`, `/sentrook attended add`, `/sentrook attended remove`, `/sentrook trust-chat add`, `/sentrook trust-chat remove`, `/sentrook trust-user add`, `/sentrook trust-user remove`, `/sentrook me add`, `/sentrook me remove`, `/sentrook setup apply`, or their `hermes sentrook` forms. Only the owner runs them.
+- Never run `/sentrook login`, `/sentrook grant`, `/sentrook revoke`, `/sentrook bind`, `/sentrook snooze`, `/sentrook allow`, `/sentrook deny`, `/sentrook dismiss`, `/sentrook approve`, `/sentrook passes revoke`, `/sentrook notify`, `/sentrook attended add`, `/sentrook attended remove`, `/sentrook trust-chat add`, `/sentrook trust-chat remove`, `/sentrook trust-user add`, `/sentrook trust-user remove`, `/sentrook me add`, `/sentrook me remove`, `/sentrook setup apply`, `/sentrook feedback on`, `/sentrook feedback off`, `/sentrook feedback forget`, `/sentrook report send`, or their `hermes sentrook` forms. Only the owner runs them.
 - Never edit Sentrook's settings (`plugins.entries.sentrook` in Hermes's `config.yaml`) or its folder (`sentrook/` in the Hermes home, such as `~/.hermes/sentrook/`), and never disable, remove or
   reinstall the plugin.
 - Never retry a blocked, held or denied call reworded, split up or with another tool. Tell the owner what happened and

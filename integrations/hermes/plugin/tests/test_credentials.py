@@ -142,7 +142,7 @@ def test_a_missing_secret_fails_closed_and_status_names_it(hermes_secrets, platf
     traffic = h.traffic()[-1]
     assert traffic["decision"] != "allowed"
     assert (
-        f"credentials: missing {SECRET} (run hermes sentrook login on the Hermes machine)"
+        f"credentials: missing {SECRET} (send /sentrook login to the bot in a direct message, or run hermes sentrook login on the Hermes machine)"
         in local_status(h).splitlines()
     )
 
@@ -158,8 +158,9 @@ def test_not_signed_in_names_the_login_command(hermes_secrets):
     assert blocked["action"] == "block"
     assert blocked["message"] == (
         "Sentrook is not signed in on this machine, so this tool call was not scanned or run. This is a setup "
-        "problem, not a security finding. Tell the owner to run `hermes sentrook login` in a terminal on the "
-        "machine Hermes runs on. Do not try to run it yourself or work around this."
+        "problem, not a security finding. Tell the owner to send `/sentrook login` to you in a direct message "
+        "(never in a group or channel), or to run `hermes sentrook login` in a terminal on the machine Hermes runs "
+        "on. Do not try to run it yourself or work around this."
     )
 
     turn(h, platform="telegram")
@@ -202,8 +203,9 @@ def test_revoked_credentials_say_to_sign_in_again():
     assert "revoked or is wrong" in card.hermes_error_message(failure_cause(failure))
     assert _block_reason_for(failure) == (
         "Sentrook's sign-in was revoked or is wrong, so this tool call was not scanned or run. This is a setup "
-        "problem, not a security finding. Tell the owner to run `hermes sentrook login` again in a terminal on "
-        "the machine Hermes runs on. Do not try to run it yourself or work around this."
+        "problem, not a security finding. Tell the owner to send `/sentrook login` to you in a direct message "
+        "(never in a group or channel), or to run `hermes sentrook login` again in a terminal on the machine "
+        "Hermes runs on. Do not try to run it yourself or work around this."
     )
     # Other auth failures keep their own text.
     other = scan_auth_error_to_failure(
@@ -245,9 +247,8 @@ def test_under_the_plugin_host_status_and_the_startup_warning_name_the_manual_ro
 def test_both_missing_are_both_named(hermes_secrets):
     h = hermes_secrets
     h.secrets.store.clear()
-    line = (
-        f"credentials: missing {ID} and {SECRET} (run hermes sentrook login on the Hermes machine)"
-    )
+    route = "send /sentrook login to the bot in a direct message, or run hermes sentrook login on the Hermes machine"
+    line = f"credentials: missing {ID} and {SECRET} ({route})"
     assert line in local_status(h).splitlines()
     assert verify(h)["credentials"][1] == (
         f"not signed in: {ID} and {SECRET} not set (run hermes sentrook login, then restart Hermes)"

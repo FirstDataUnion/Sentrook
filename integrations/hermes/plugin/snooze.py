@@ -7,6 +7,8 @@ A snooze never allows:
 - a block, or a block it turned into a review;
 - a review the scanner enforces (`enforced` is review or block);
 - an unattended run, where a review stays a block;
+- anyone else's turn, in a direct chat or a group room (someone the owner trusts included), or a turn whose
+  sender Hermes does not name: only the owner's own message is snoozed (`own_turn`);
 - a scan error, or observe mode.
 
 Hermes's own background skill and memory saves (`skill_review`) never ask. One whose review would otherwise be
@@ -69,25 +71,30 @@ _DURATION = re.compile(r"([0-9]{1,5})([mh])")
 BLOCKS_ASK = True
 RULE = (
     (
-        "A snoozed review is allowed and logged. In beta, a block in a chat you attend asks you instead, "
+        "A snoozed review of your own message is allowed and logged; anyone else's still asks. In beta, a block in a chat you attend asks you instead, "
         "with a warning; a change to Sentrook itself stays blocked, and enforced reviews and unattended "
         "runs are never snoozed."
     )
     if BLOCKS_ASK
     else (
-        "A snoozed review is allowed and logged. A block with no clear attack signal asks you instead; "
+        "A snoozed review of your own message is allowed and logged; anyone else's still asks. A block with no clear attack signal asks you instead; "
         "other blocks, enforced reviews and unattended runs are never snoozed."
     )
+)
+#: What the setup window (`setup_window`) does, in status.
+SETUP_RULE = (
+    "A review of your own message is allowed and logged; blocks, enforced reviews, anyone else's messages and "
+    "unattended runs are as without it. It ends when setup is complete, or with snooze off."
 )
 #: The tail of the reply to a snooze that was set.
 SET_RULE = (
     (
-        "In beta, blocks in a chat you attend ask you instead, with a warning; changes to Sentrook "
+        "Only your own messages are snoozed. In beta, blocks in a chat you attend ask you instead, with a warning; changes to Sentrook "
         "itself stay blocked, and enforced reviews and unattended runs are not snoozed."
     )
     if BLOCKS_ASK
     else (
-        "Blocks with no clear attack signal ask you instead; other blocks, enforced reviews and "
+        "Only your own messages are snoozed. Blocks with no clear attack signal ask you instead; other blocks, enforced reviews and "
         "unattended runs are not snoozed."
     )
 )
@@ -136,7 +143,7 @@ def _live(e: Any, now: datetime) -> datetime | None:
     if e.get("scope") == "session":
         if not isinstance(e.get("session_ref"), str) or not e["session_ref"]:
             return None
-    elif e.get("scope") != "all":
+    elif e.get("scope") not in ("all", "setup"):
         return None
     at = read_time(e.get("expires_at"))
     return at if at is not None and now < at <= now + MAX else None
@@ -147,12 +154,14 @@ def _entries(data: dict[str, Any] | None, now: datetime) -> list[tuple[dict[str,
 
 
 def _applies_to(e: dict[str, Any], ref: str | None) -> bool:
-    return e["scope"] == "all" or (ref is not None and e.get("session_ref") == ref)
+    """The setup window's entry (`setup_window`) applies everywhere, so any `off` ends it too."""
+    return e["scope"] in ("all", "setup") or (ref is not None and e.get("session_ref") == ref)
 
 
 def active(data: dict[str, Any] | None, ref: str, now: datetime) -> bool:
-    """Whether a snooze covers the session `ref` now."""
-    return any(_applies_to(e, ref) for e, _ in _entries(data, now))
+    """Whether a snooze the owner set covers the session `ref` now. The setup window is not counted: it only relaxes a
+    review on the owner's own turn (`setup_window.until`), never a block."""
+    return any(e["scope"] != "setup" and _applies_to(e, ref) for e, _ in _entries(data, now))
 
 
 def covering(data: dict[str, Any] | None, ref: str, now: datetime) -> str:
@@ -161,7 +170,7 @@ def covering(data: dict[str, Any] | None, ref: str, now: datetime) -> str:
         sorted(
             f"{e['scope']}:{e.get('session_ref') or ''}:{e.get('expires_at')}"
             for e, _ in _entries(data, now)
-            if _applies_to(e, ref)
+            if e["scope"] != "setup" and _applies_to(e, ref)
         )
     )
 
@@ -172,6 +181,15 @@ def applies(resp: dict[str, Any], block_at: float) -> bool:
     if resp.get("enforced") in ("review", "block"):
         return False
     return float(resp.get("risk") or 0) < block_at
+
+
+def own_turn(planir: dict[str, Any]) -> bool:
+    """The turn is the owner's own: a snooze relaxes a review only then, in a direct chat or a group room. Anyone
+    else's turn (someone the owner trusts included), and a turn whose sender the host does not name, asks as without
+    a snooze: the owner snoozed their own prompts, not everyone's."""
+    trigger = planir.get("trigger") if isinstance(planir, dict) else None
+    sender = trigger.get("sender") if isinstance(trigger, dict) else None
+    return isinstance(sender, dict) and sender.get("relation") == "owner"
 
 
 def relaxes(resp: dict[str, Any], verdict: str) -> bool:
@@ -297,6 +315,11 @@ def format_status(data: dict[str, Any] | None, ref: str | None, now: datetime) -
         )
     if not here and not every:
         lines.append("Snooze: off")
+    setup = max((at for e, at in live if e["scope"] == "setup"), default=None)
+    if setup:
+        lines.append(
+            f"Setup mode: on until {_show(setup)} ({_left(setup - now)} left). {SETUP_RULE}"
+        )
     others = len({e["session_ref"] for e, _ in live if e["scope"] == "session"} - {ref})
     if others:
         lines.append(f"{'Other sessions' if ref else 'Sessions'} snoozed: {others}")
@@ -313,6 +336,9 @@ def status_line(data: dict[str, Any] | None, now: datetime) -> str:
     every = max((at for e, at in live if e["scope"] == "all"), default=None)
     if every:
         parts.append(f"every session until {_show(every)}")
+    setup = max((at for e, at in live if e["scope"] == "setup"), default=None)
+    if setup:
+        parts.append(f"setup mode until {_show(setup)}")
     n = len({e["session_ref"] for e, _ in live if e["scope"] == "session"})
     if n:
         parts.append(f"{n} session{'' if n == 1 else 's'}")
@@ -391,6 +417,17 @@ def run(
     return reply, record
 
 
+def _off_reply(ended: list[dict[str, Any]]) -> str:
+    """The reply to `off`: the snoozes it ended, and setup mode when it ended the setup window."""
+    n = sum(1 for e in ended if e["scope"] != "setup")
+    if not n:
+        return "Setup mode off: actions that need your approval ask you again."
+    setup = len(ended) > n
+    return (
+        f"Snooze off: ended {n} snooze{'' if n == 1 else 's'}{' and setup mode' if setup else ''}."
+    )
+
+
 def _change(
     store: Store,
     state_dir: Path,
@@ -414,11 +451,12 @@ def _change(
             return "No snooze was on.", None
         data["snoozes"] = [e for e in kept if not any(e is x for x in ended)]
         store.save_snooze(data)
-        n = len(ended)
-        return f"Snooze off: ended {n} snooze{'' if n == 1 else 's'}.", {
-            "op": "off",
-            "entries": ended,
-        }
+        if any(e["scope"] == "setup" for e in ended):
+            # the setup window ended because the owner said so: no end line later
+            from . import setup_window  # it imports this module
+
+            setup_window.mark_off(state_dir, now)
+        return _off_reply(ended), {"op": "off", "entries": ended}
     e: dict[str, Any] = {"scope": "all" if parsed["all"] else "session"}
     if not parsed["all"]:
         e["session_ref"] = ref

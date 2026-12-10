@@ -13,7 +13,8 @@ works in, which channels scheduled jobs report to, and which API keys go to whic
 from what it sees or from how often the owner approves something: only what the owner sets (these bindings and grants,
 a snooze, the answers to held calls) changes what it asks about, so never tell the owner it will get used to their
 work. You help the owner work out what to set. **The owner decides and sets
-everything; you never change Sentrook yourself.** For how Sentrook works, read the `sentrook:sentrook-guide` skill.
+everything; you never change Sentrook yourself.** For how Sentrook works, read the `sentrook:sentrook-guide` skill. The full
+documentation is at https://firstdataunion.org/sentrook/docs/: read it yourself, or point the owner to it.
 
 There are two entry points:
 
@@ -42,13 +43,20 @@ still needs doing and never start "Just installed" on your own: follow it only w
 ## Just installed
 
 1. **Where you are talking.** If this chat is a chat app (Telegram, Discord, Slack, WhatsApp and so on) and not
-   the terminal (`hermes chat`, or `hermes --tui` for the TUI) or the Hermes desktop app on the machine, say once, in one or two sentences, that setup goes best there: the owner commands setup ends with (such as `/sentrook setup apply`) are refused in group chats and server channels, and a long setup is easier to follow there. If the owner works with you from a group or server channel, also say: their own messages there count as theirs when they are listed in Hermes's allowed users, other members' messages and the channel history do not (unless the owner trusts the chat or the person: see "Group chats"), and reviews there ask in the channel, where anyone the bot lets in can answer, so a snooze and remembered grants only work in a direct message or the terminal. Give the
+   the terminal (`hermes chat`, or `hermes --tui` for the TUI) or the Hermes desktop app on the machine, say once, in one or two sentences, that setup goes best there: the owner commands setup ends with (such as `/sentrook setup apply`) are refused in group chats and server channels, and a long setup is easier to follow there. If the owner works with you from a group or server channel, also say: their own messages there count as theirs when they are listed in Hermes's allowed users, other members' messages and the channel history do not (unless the owner trusts the chat or the person: see "Group chats"), and reviews there ask in the channel, where anyone the bot lets in can answer, so remembered grants only work in a direct message or the terminal, and a snooze covers only the owner's own messages there, never other members'. Give the
    command to open it, then carry on here if the owner prefers.
 2. **Check that it works.** Run `hermes sentrook verify` (you may run it, and `hermes sentrook status`). Wait for it to finish; do not stop it early. Every line
    should start with `ok` and the policy should say `mode=enforce`. Explain any `FAIL` line in one sentence and send the owner to the
    install guide's "Check the setup" table; never ask for the scan credentials or handle them yourself. If Sentrook
-   is not signed in, the owner runs `hermes sentrook login` in a terminal on this machine; never run it yourself (Sentrook
-   blocks it). After any install or update of the plugin, every Hermes process that was already running keeps the old plugin until it restarts: the owner restarts hermes-serve (the desktop app's backend), the gateway and the dashboard. Until they do, `verify` fails its `running build` line and `/sentrook status` says `restart needed`.
+   is not signed in, the owner sends `/sentrook login` to you in a direct message (never in a group or channel), or runs
+   `hermes sentrook login` in a terminal on this machine; never run either yourself (Sentrook blocks it). After any install or update of the plugin, every Hermes process that was already running keeps the old plugin until it restarts: the owner restarts hermes-serve (the desktop app's backend), the gateway and the dashboard. Until they do, `verify` fails its `running build` line and `/sentrook status` says `restart needed`.
+
+   If `hermes sentrook status` or the setup report says setup mode is on, a new install's first hour is running: until it
+   ends, a call on the owner's own message that Sentrook would ask about goes through and is logged, and blocks still
+   stop. It ends by itself once setup is complete (signed in, not in observe mode, a notice target set, approval cards
+   known to reach the owner in every chat app; one Sentrook cannot check keeps it to its hour), or with
+   `/sentrook snooze off`. If the owner asks, say that in a sentence; never call it Sentrook
+   being off, and do not wait for it to end before carrying on.
 3. **Notices, before anything else is set.** Ask the owner to send `/sentrook notify here`
    as a direct message to you in the chat app where they want to hear about held calls (not in a group or channel,
    where Sentrook refuses it, and not here, if this is the terminal or app). Do this first, even if the rest of setup waits: a scheduled job whose calls
@@ -123,7 +131,9 @@ approved.
 
    Write a host bare, without a scheme, port or path: `homeassistant.home.arpa`, not
    `http://homeassistant.home.arpa:8123/api`. A destination grant covers the host on every port, and Sentrook cannot
-   match one written with a path. A remote MCP server is `remote:` and its host (`remote:mcp.example.com`).
+   match one written with a path. A storage bucket is written `s3://my-bucket` or `gs://my-bucket` (no path after
+   it): it is stored as the host the bucket is served on and covers copies into that bucket only. A remote MCP server
+   is `remote:` and its host (`remote:mcp.example.com`).
    A credential item names the service's API host, the one the key is sent to (`EXAMPLE_API_KEY@api.example.com`),
    never a cloud's bare shared domain (the plain AWS, Google APIs or Azure domain with no service name in front): no
    API answers there, so the grant would cover nothing and Sentrook refuses it.
@@ -152,10 +162,10 @@ approved.
    - "Grants in force", "channel bindings", "Trusted chats" and "Notices of held calls" say what is in force now.
      Quote their counts when the owner asks what is set; never more than they show.
    - Check first that the apply went through: "Last apply" must be from the owner's apply just now. If its time is
-     older, or "Setup screen waiting to apply" still lists items not applied yet, nothing was set this time: say so,
+     older, or "Setup list waiting to apply" still lists items not applied yet, nothing was set this time: say so,
      and ask the owner to read the reply they got to `/sentrook setup apply` (a wrong or expired code sets nothing).
      Never pass on an older apply's counts as this one's.
-   - "Setup screen waiting to apply: none" means the list was applied, or its code expired: never ask the owner to
+   - "Setup list waiting to apply: none" means the list was applied, or its code expired: never ask the owner to
      apply it again. If something should still change, give the one command for that change (from "If the setup
      tools are missing", or `/sentrook revoke <id>` to take a grant back), or ask the owner to open `/sentrook setup`
      again and then send `/sentrook setup apply` with the new code that list ends with and the item numbers they want,
@@ -248,7 +258,7 @@ that for people they know:
   than a trusted chat when only a few members are known. Hermes does not tell plugins which roles a member has, so a role cannot be trusted: trust the chat, or each person.
 
 Explain plainly that trusted is not the owner: grants, settings and Sentrook's commands stay the owner's, Sentrook
-still checks every call, and a snooze does not work in groups. Ids are the chat app's own: in Discord, turn on
+still checks every call, and a snooze covers only the owner's own messages, never a trusted person's. Ids are the chat app's own: in Discord, turn on
 Developer Mode and use **Copy Channel ID**, **Copy Server ID** (right-click the server icon) or **Copy User ID**; in Slack, the channel or member id from its details;
 in Telegram, the numeric chat or user id. The setup report's "Group chats" lists the group chats Sentrook has seen you
 used in, with how many people wrote there.
@@ -297,7 +307,7 @@ a direct message. Sentrook refuses these commands in a group, from the owner too
 
 ## What you never do
 
-- Never run `/sentrook grant`, `/sentrook revoke`, `/sentrook bind`, `/sentrook snooze`, `/sentrook allow`, `/sentrook deny`, `/sentrook dismiss`, `/sentrook approve`, `/sentrook passes revoke`, `/sentrook notify`, `/sentrook attended add`, `/sentrook attended remove`, `/sentrook trust-chat add`, `/sentrook trust-chat remove`, `/sentrook trust-user add`, `/sentrook trust-user remove`, `/sentrook me add`, `/sentrook me remove`, `/sentrook setup apply`, or their `hermes sentrook` forms. Only the owner runs them.
+- Never run `/sentrook login`, `/sentrook grant`, `/sentrook revoke`, `/sentrook bind`, `/sentrook snooze`, `/sentrook allow`, `/sentrook deny`, `/sentrook dismiss`, `/sentrook approve`, `/sentrook passes revoke`, `/sentrook notify`, `/sentrook attended add`, `/sentrook attended remove`, `/sentrook trust-chat add`, `/sentrook trust-chat remove`, `/sentrook trust-user add`, `/sentrook trust-user remove`, `/sentrook me add`, `/sentrook me remove`, `/sentrook setup apply`, `/sentrook feedback on`, `/sentrook feedback off`, `/sentrook feedback forget`, `/sentrook report send`, or their `hermes sentrook` forms. Only the owner runs them.
 - Of the `hermes sentrook` commands, run only `hermes sentrook verify` and `hermes sentrook status`. Sentrook blocks every other one,
   even one that only reads, such as `hermes sentrook grants`: for what is set, call the `sentrook_setup_report` tool.
 - Never edit Sentrook's settings (`plugins.entries.sentrook` in Hermes's `config.yaml`) or its folder (`sentrook/` in the Hermes home, such as `~/.hermes/sentrook/`), and never disable, remove or

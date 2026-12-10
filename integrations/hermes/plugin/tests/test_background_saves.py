@@ -636,7 +636,14 @@ def test_a_snooze_never_lets_a_retry_capped_review_through(h, monkeypatch):
 
 
 def test_an_owner_chat_save_under_a_snooze_is_unchanged(h, monkeypatch):
-    """Snoozed in the chat the owner attends, as before: allowed without asking, and no background notice."""
+    """Snoozed in the chat the owner attends, as before: allowed without asking, and no background notice. The owner
+    is the allowlisted sender in their direct chat: a snooze covers only the owner's own turns."""
+    monkeypatch.setenv("TELEGRAM_ALLOWED_USERS", "u1")
+    monkeypatch.setattr(
+        plugin,
+        "session_facts",
+        lambda: {"platform": "telegram", "chat_type": "dm", "user_id": "u1"},
+    )
     snooze(h, "1h")
     h.prov["origin"] = "assistant_tool"
     h.reply.update(risk=55)

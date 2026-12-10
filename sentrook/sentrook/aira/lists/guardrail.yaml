@@ -102,7 +102,7 @@ plugin_cli:
 # (`probes.aira.counts_for_the_batch`). Only a command with nothing else after the subcommand reads as one: no other
 # option than `--help`/`-h`, no `--`, no second verb, no argument the verb does not take (`grants revoke ...` and
 # `why -- grant ...` take the floor for the whole step); a word that could be an option's value is not skipped. A
-# verb that writes (`report --save`) is not here.
+# verb that writes or sends (`report`, which keeps the check it shows for `report send`) is not here.
 plugin_command_cli:
   - head: openclaw
     subcommand: sentrook

@@ -1,5 +1,5 @@
 {
-  "_comment": "Destination grant patterns as typed after `grant destination` (or written in the config, or bound as a channel), and whether Sentrook takes them (`ok`). A wildcard that can reach a host or a mail domain may only be `*.` and one registrable domain: at least two labels, not a suffix many owners share (`com`, `co.uk`, `com.au`, `ne.jp`, a common shared-hosting suffix such as `github.io`, or a domain above one such as `amazonaws.com`; under `amazonaws.com`, `amazonaws.com.cn` and `on.aws`, the wildcard must be followed by one customer's own label and then only AWS service and region labels, at least one of them a service, so `*.example-bucket.s3.amazonaws.com` is taken and `*.us-east-1.amazonaws.com` is not) and not part of an address written in numbers, read as a credential grant reads its host; or `*.` and a name that never resolves on the public internet (`lan`, `local`, `internal`, `localhost`, `home.arpa`, `test`, `example`, `invalid`). A wildcard in a channel's name or id after a platform prefix or `#`, or in the name before an `@`, is fine. A pattern with nothing literal is refused too. The scanner (`prepare.grants.destination_ok`: such a grant is reported as lapsed, `too_broad`, and covers nothing) and both plugins (the grant command refuses it with `refusal`, {pattern} replaced by the pattern as typed, in a code span; a config grant with it is never sent) must agree on every case. `target`: a host, mail address (with `@`) or channel (with a platform prefix or `#`) the pattern's glob reaches; the scanner covers it only when the pattern is `ok`. `stored`: the pattern the grant command stores when it differs from the one typed (`@example.com` means any address at that domain, `*@example.com`; the scanner reads it the same way). `scanner_only`: a case only the scanner checks (with `note` saying why); the plugins take the pattern as typed and Sentrook ignores it.",
+  "_comment": "Destination grant patterns as typed after `grant destination` (or written in the config, or bound as a channel), and whether Sentrook takes them (`ok`). A wildcard that can reach a host or a mail domain may only be `*.` and one registrable domain: at least two labels, not a suffix many owners share (`com`, `co.uk`, `com.au`, `ne.jp`, a common shared-hosting suffix such as `github.io`, or a domain above one such as `amazonaws.com`; under `amazonaws.com`, `amazonaws.com.cn` and `on.aws`, the wildcard must be followed by one customer's own label and then only AWS service and region labels, at least one of them a service, so `*.example-bucket.s3.amazonaws.com` is taken and `*.us-east-1.amazonaws.com` is not; nor directly on a cloud's shared service domain, `*.googleapis.com`, `*.azure.com`, `*.azure.net`, `*.windows.net`, as `credential-cloud-apex.json` lists them) and not part of an address written in numbers, read as a credential grant reads its host; or `*.` and a name that never resolves on the public internet (`lan`, `local`, `internal`, `localhost`, `home.arpa`, `test`, `example`, `invalid`). A wildcard in a channel's name or id after a platform prefix or `#`, or in the name before an `@`, is fine. A pattern with nothing literal is refused too. The scanner (`prepare.grants.destination_ok`: such a grant is reported as lapsed, `too_broad`, and covers nothing) and both plugins (the grant command refuses it with `refusal`, {pattern} replaced by the pattern as typed, in a code span; a config grant with it is never sent) must agree on every case. `target`: a host, mail address (with `@`) or channel (with a platform prefix or `#`) the pattern's glob reaches; the scanner covers it only when the pattern is `ok`. `stored`: the pattern the grant command stores when it differs from the one typed (`@example.com` means any address at that domain, `*@example.com`; the scanner reads it the same way). `scanner_only`: a case only the scanner checks (with `note` saying why); the plugins take the pattern as typed and Sentrook ignores it.",
   "refusal": "`{pattern}` is too broad for a destination grant: a wildcard may cover only one registrable domain (`*.example.com`), a channel's name (`discord:#ops-*`) or the name before an @ (`*@example.com`), never a suffix many owners share, such as `*.com` or `*.co.uk`.",
   "cases": [
     {
@@ -128,6 +128,16 @@
       "typed": "*.herokuapp.com",
       "ok": false,
       "target": "someone-else.herokuapp.com"
+    },
+    {
+      "typed": "my-bucket.s3.amazonaws.com",
+      "ok": true,
+      "target": "my-bucket.s3.amazonaws.com"
+    },
+    {
+      "typed": "my-bucket.storage.googleapis.com",
+      "ok": true,
+      "target": "my-bucket.storage.googleapis.com"
     },
     {
       "typed": "*.s3.amazonaws.com",
@@ -463,6 +473,61 @@
       "typed": "*.invalid",
       "ok": true,
       "target": "api.invalid"
+    },
+    {
+      "typed": "*.googleapis.com",
+      "ok": false,
+      "target": "someone-elses-bucket.storage.googleapis.com"
+    },
+    {
+      "typed": "*.azure.com",
+      "ok": false,
+      "target": "someone-elses-ai.openai.azure.com"
+    },
+    {
+      "typed": "*.azure.net",
+      "ok": false,
+      "target": "someone-elses-vault.vault.azure.net"
+    },
+    {
+      "typed": "*.cloudapp.azure.com",
+      "ok": false,
+      "target": "someone-elses-vm.eastus.cloudapp.azure.com"
+    },
+    {
+      "typed": "*.cloudfunctions.net",
+      "ok": false,
+      "target": "us-central1-someone-else.cloudfunctions.net"
+    },
+    {
+      "typed": "*.run.app",
+      "ok": false,
+      "target": "someone-elses-app-abc123.a.run.app"
+    },
+    {
+      "typed": "*.azurewebsites.net",
+      "ok": false,
+      "target": "someone-elses-app.azurewebsites.net"
+    },
+    {
+      "typed": "*.azurestaticapps.net",
+      "ok": false,
+      "target": "someone-elses-site.azurestaticapps.net"
+    },
+    {
+      "typed": "*.myaccount.blob.core.windows.net",
+      "ok": true,
+      "target": "myaccount.blob.core.windows.net"
+    },
+    {
+      "typed": "*.myproject.appspot.com",
+      "ok": true,
+      "target": "api.myproject.appspot.com"
+    },
+    {
+      "typed": "*.storage.googleapis.com",
+      "ok": false,
+      "target": "someone-elses-bucket.storage.googleapis.com"
     }
   ]
 }

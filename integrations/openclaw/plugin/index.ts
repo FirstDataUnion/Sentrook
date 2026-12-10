@@ -20,7 +20,7 @@ import {
 import { resolveApprovalTiming, type IntentKind } from "./approvalPolicy.ts";
 import { approvalRoutes } from "./approvalRoutes.ts";
 import * as bg from "./backgroundSave.ts";
-import { CMD, OWNER_SUBCOMMANDS, runSentrookCommand } from "./commands.ts";
+import { CMD, OWNER_SUBCOMMANDS, parseInvocation, runSentrookCommand } from "./commands.ts";
 import {
   configProblemsNotice,
   configProblemsSummary,
@@ -44,7 +44,10 @@ import * as scheduledSave from "./scheduledSave.ts";
 import { reviewCard } from "./card.ts";
 import { blockReason, decide, describe as describeCall, severity, tiersOf, unattendedView, type Verdict } from "./decision.ts";
 import {
+  approvalRefused,
   buildPlanir,
+  chatKindOfTurn,
+  groupChatOfKey,
   heartbeatEventsOf,
   hostLabels,
   PLUGIN_VERSION,
@@ -59,18 +62,31 @@ import {
 import { capHeadTail, createRedactor } from "./redact.ts";
 import { postScan, type ScanOk } from "./scanClient.ts";
 import { invalidEndpointEffect, type ScanFailure, scanErrorToHookResult } from "./scanErrorPolicy.ts";
+import * as freeLimit from "./freeLimit.ts";
 import * as scanFailure from "./scanFailureNotice.ts";
 import * as consent from "./consent.ts";
-import { fullStatusFor, ownerCommand, type OwnerContext, senderRef } from "./owner.ts";
+import {
+  appsWithoutOwner,
+  chatCommand,
+  fullStatusFor,
+  noOwnerWarning,
+  OWNER_SCOPES,
+  ownerCommand,
+  type OwnerContext,
+  senderRef,
+} from "./owner.ts";
 import * as selfEdit from "./selfEdit.ts";
 import * as setup from "./setup.ts";
 import * as proposals from "./proposals.ts";
 import * as setupReport from "./setupReport.ts";
+import * as setupWindow from "./setupWindow.ts";
 import * as snooze from "./snooze.ts";
 import { type HistoryEntry, type JobRunLink, type RunContext, type Session, Store } from "./store.ts";
+import { feedbackFor } from "./feedbackHost.ts";
 import { TrafficLog } from "./traffic.ts";
 import * as ownerHint from "./ownerHint.ts";
 import * as trust from "./trust.ts";
+import { rememberDotenvCredentials } from "./login.ts";
 
 type Json = Record<string, unknown>;
 type Resolution = "allow-once" | "allow-always" | "deny" | "timeout" | "cancelled";
@@ -94,6 +110,8 @@ interface OpenClawPluginApi {
     channel?: { outbound?: hold.Outbound };
     /** 2026.11.5: the agent's own directory, which holds its Workshop skills. */
     agent?: { resolveAgentDir?: (cfg: unknown, agentId: string) => unknown };
+    /** Session events and wakes, for allow's retry note (`hold.postNote`); what it offers differs by version. */
+    system?: unknown;
   };
   on: (hook: string, handler: (event: any, ctx: any) => unknown, opts?: { priority?: number }) => void;
   registerCli?: (registrar: (ctx: { program: any }) => void | Promise<void>, opts?: Json) => void;
@@ -157,6 +175,11 @@ const isUnscanned = (event: any) =>
 const NOT_RUN = new Set(["blocked", "denied_by_user", "review_timed_out", "blocked_on_error", "held", "draft_failed"]);
 
 const LOG = "[sentrook]";
+
+/** How a held call's notice names a run OpenClaw shows no approval prompt in (`approvalRefused`). */
+const REFUSED_RUN = "run OpenClaw cannot ask in";
+/** How it names a run where OpenClaw cancelled the prompt the plugin asked for. */
+const CANCELLED_RUN = "run whose prompt OpenClaw cancelled";
 
 /** Must match `contracts.agentToolResultMiddleware` in openclaw.plugin.json. */
 export const MIDDLEWARE_RUNTIMES = ["openclaw"];
@@ -245,15 +268,27 @@ function commandSessionOf(ctx: any): string | undefined {
 const plugin = {
   id: "sentrook",
   name: "Sentrook",
-  description: "Scans agent tool calls with Sentrook and allows, asks for approval, or blocks them.",
+  description:
+    "A second opinion before your agent acts: checks each tool call against what you asked for, then allows it, asks you, or blocks it.",
 
   register(api: OpenClawPluginApi) {
     const mode = api.registrationMode ?? "full";
+    // OpenClaw has just loaded its `.env` into the environment: a credential the gateway holds from it later is no
+    // reason to refuse a chat sign-in, only a restart away from the file's newer one.
+    rememberDotenvCredentials(process.env);
     // The runtime is a proxy that throws outside full registration, so read its version only when needed.
     const runtimeVersion = (): string | undefined => {
       try {
         const v = api.runtime?.version;
         return typeof v === "string" && v ? v : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    /** OpenClaw's session-event and wake methods (`hold.postNote`); undefined where the runtime has none. */
+    const runtimeSystem = (): unknown => {
+      try {
+        return api.runtime?.system;
       } catch {
         return undefined;
       }
@@ -284,30 +319,43 @@ const plugin = {
       api.registerCli(
         async ({ program }) => {
           const { registerSentrookCli } = await import("./cli.ts");
-          registerSentrookCli(program, () => api.pluginConfig ?? {}, hostConfig);
+          registerSentrookCli(program, () => api.pluginConfig ?? {}, hostConfig, runtimeVersion);
         },
         { descriptors: [{ name: "sentrook", description: "Sentrook plugin helpers (verify, status)", hasSubcommands: true }] },
       );
       if (mode === "cli-metadata") return;
     }
 
-    // `/sentrook <subcommand>` in chat; the host answers it without a model request. Its prompt guidance carries the
-    // agent rules, so the agent has them whether or not it opens one of the plugin's skills.
+    // `/sentrook <subcommand>` in chat; the host answers it without a model request. It requires the owner scope, the
+    // only way OpenClaw tells a third-party plugin's command who the owner is, so only the owner runs any of it (see
+    // owner.ts). `status` and `help` run here; every other verb runs through the owner check, room refusal and audit
+    // of `ownerVerbs`, which the owner commands below fill. Its prompt guidance carries the agent rules, so the agent
+    // has them whether or not it opens one of the plugin's skills.
+    const ownerVerbs = new Map<string, (ctx: any) => Promise<{ text?: string }>>();
     try {
       const rules = agentRules();
       if (!rules.length) api.logger.warn(`${LOG} agent rules missing from the plugin folder; the agent is not given them`);
+      const noOwner = mode === "full" ? appsWithoutOwner(hostConfig()) : [];
+      if (noOwner.length) api.logger.warn(`${LOG} ${noOwnerWarning(noOwner)}`);
       api.registerCommand?.({
         name: "sentrook",
-        description: "Sentrook plugin status and help",
+        description: "Sentrook: status, held calls, scans, grants and setup (owner only)",
         acceptsArgs: true,
+        requiredScopes: [...OWNER_SCOPES],
         ...(rules.length ? { agentPromptGuidance: rules } : {}),
-        handler: async (ctx) => ({
-          text: await runSentrookCommand(ctx?.args, {
-            pluginConfig: api.pluginConfig ?? {},
-            env: process.env,
-            statusView: fullStatusFor(ctx ?? {}, hostConfig()) ? "full" : "short",
-          }),
-        }),
+        handler: async (ctx) => {
+          const { verb, rest } = parseInvocation(ctx?.args);
+          const owned = ownerVerbs.get(verb);
+          if (owned) return await owned({ ...(ctx ?? {}), args: rest });
+          return {
+            text: await runSentrookCommand(ctx?.args, {
+              pluginConfig: api.pluginConfig ?? {},
+              env: process.env,
+              hostConfig: hostConfig(),
+              statusView: fullStatusFor(ctx ?? {}, hostConfig()) ? "full" : "short",
+            }),
+          };
+        },
       });
     } catch (err) {
       api.logger.warn(`${LOG} /sentrook command unavailable: ${String(err)}`);
@@ -323,7 +371,8 @@ const plugin = {
       const issuer = bootCfg.endpoints.issuer;
       if (issuer.ok && !resolveOidcCredentials(api.pluginConfig ?? {}, bootEnv, issuer.url)) {
         api.logger.warn(
-          `${LOG} not signed in; every tool call is stopped until you run openclaw sentrook login on this machine`,
+          `${LOG} not signed in; every tool call is stopped until the owner sends /sentrook login to the agent in a ` +
+            "direct message or runs openclaw sentrook login on this machine",
         );
       }
     }
@@ -335,8 +384,22 @@ const plugin = {
     const ocDir = openclawDir(process.env);
     const hostVersion = runtimeVersion();
     const store = new Store(boot.stateDir);
-    const traffic = new TrafficLog(boot.trafficLog.path, boot.trafficLog.maxBytes, boot.trafficLog.enabled, (m) =>
-      api.logger.warn(`${LOG} ${m}`),
+    // Feedback mode's daily usage counts (feedback.ts): every traffic-log record is counted, kept or not.
+    const feedbackNow = () => {
+      const { cfg, env } = loadConfig();
+      return feedbackFor(cfg, api.pluginConfig ?? {}, env, () => ({ hostConfig: hostConfig(), openclawDir: ocDir, hostVersion }), (m) =>
+        api.logger.warn(`${LOG} ${m}`),
+      );
+    };
+    const traffic = new TrafficLog(
+      boot.trafficLog.path,
+      boot.trafficLog.maxBytes,
+      boot.trafficLog.enabled,
+      (m) => api.logger.warn(`${LOG} ${m}`),
+      undefined,
+      (record, now) => {
+        if (mode === "full") feedbackNow().observe(record, now);
+      },
     );
     // The read-only dashboard: a Gateway route behind gateway auth, shown as a Control UI tab.
     if (api.registerHttpRoute) {
@@ -355,18 +418,25 @@ const plugin = {
         api.logger.warn(`${LOG} dashboard unavailable: ${String(err)}`);
       }
     }
-    // `/sentrook-history`, `/sentrook-why`, the grants commands and the rest: owner only, never in a group or channel
+    /** After an owner command (a notice target set, the setup list applied): end the setup window if setup is done. */
+    const withSetupCheck = async (reply: string | Promise<string>): Promise<string> => {
+      const text = await reply;
+      safely("setup window", () => checkSetupDone(new Date()));
+      return text;
+    };
+    // `/sentrook history`, `/sentrook why`, the grants commands and the rest: owner only, never in a group or channel
     // room, audited in the traffic log.
     for (const [verb, sub] of Object.entries(OWNER_SUBCOMMANDS)) {
       try {
-        api.registerCommand?.({
-          ...ownerCommand<OwnerContext & { args?: string; sessionId?: string; sessionKey?: string }>(
+        ownerVerbs.set(
+          verb,
+          ownerCommand<OwnerContext & { args?: string; sessionId?: string; sessionKey?: string }>(
             {
-              name: sub.command,
+              name: "sentrook",
               verb,
               description: sub.description,
               handler: async (ctx, gate) => ({
-                text: await sub.run(
+                text: await withSetupCheck(sub.run(
                   {
                     pluginConfig: api.pluginConfig ?? {},
                     env: process.env,
@@ -380,9 +450,11 @@ const plugin = {
                       record: (record) => traffic.write(record),
                     },
                     session: commandSessionOf(ctx),
+                    postNote: (target, text) => hold.postNote(runtimeSystem(), target, text),
                     hostConfig: hostConfig(),
                     hostVersion,
                     openclawDir: ocDir,
+                    send: (target, text) => sendLine(target, text, `${chatCommand(verb)} reply`),
                     chat: {
                       channel: ctx.channel,
                       senderId: ctx.senderId,
@@ -394,16 +466,15 @@ const plugin = {
                     },
                   },
                   (ctx.args ?? "").trim(),
-                ),
+                )),
               }),
             },
             { traffic, salt: () => store.salt() },
             hostConfig,
-          ),
-          acceptsArgs: true,
-        });
+          ).handler,
+        );
       } catch (err) {
-        api.logger.warn(`${LOG} /${sub.command} command unavailable: ${String(err)}`);
+        api.logger.warn(`${LOG} ${chatCommand(verb)} unavailable: ${String(err)}`);
       }
     }
     // ---- the plugin's own agent tools, for the owner's own direct chat: the read-only setup report (setupReport.ts)
@@ -434,12 +505,12 @@ const plugin = {
       [proposals.TOOL, "setup_proposal"],
     ]);
     const ownRecord = (tool: string, sid: string, outcome: string, extra: Json) =>
-      traffic.write({ kind: OWN_RECORD.get(tool)!, session_ref: sessionRef(sid), outcome, ...extra });
+      traffic.write({ kind: OWN_RECORD.get(tool)!, session_ref: sessionRef(sid, store.salt()), outcome, ...extra });
     const itemsAsked = (params: unknown): Json => {
       const items = params && typeof params === "object" ? (params as any).items : undefined;
       return { items: Array.isArray(items) ? items.length : 0 };
     };
-    const reportText = (days: number, now: Date): string => {
+    const reportState = (now: Date): { cfg: PluginConfig; state: setupReport.ReportState } => {
       const { cfg, env } = loadConfig();
       const target = store.loadNotify();
       let shadowed: string[] = [];
@@ -460,11 +531,18 @@ const plugin = {
           resolveSecretString(pc.clientSecret, env, CLIENT_SECRET_VAR) ? null : CLIENT_SECRET_VAR,
         ].filter((v): v is string => v !== null),
         notice: target
-          ? { target: hold.targetText(target), source: "/sentrook-notify here" }
+          ? { target: hold.targetText(target), source: "/sentrook notify here" }
           : { target: null, why: hold.NOTIFY_UNSET },
         attended_platforms: null,
         unsent_grants: Object.keys(cfg.unsentGrants ?? {}).length,
         shadowed_skills: [...new Set(shadowed)],
+        apps_without_owner: (() => {
+          try {
+            return appsWithoutOwner(hostConfig());
+          } catch {
+            return null;
+          }
+        })(),
         traffic_log: cfg.trafficLog.enabled,
         held_waiting: hold.waiting(cfg.stateDir, now),
         setup_applied_at: setup.appliedAt(cfg.stateDir)?.toISOString() ?? null,
@@ -481,7 +559,27 @@ const plugin = {
             return null;
           }
         })(),
+        setup_window: setupWindow.statusText(store.loadSnooze(), now),
       };
+      return { cfg, state };
+    };
+    /**
+     * End the setup window once setup is complete (setupWindow.ts): checked when the report runs, after an owner
+     * command, and on the owner's own turn while the window is on.
+     */
+    const checkSetupDone = (now: Date, known?: { cfg: PluginConfig; state: setupReport.ReportState }): void => {
+      const stateDir = (known?.cfg ?? loadConfig().cfg).stateDir;
+      if (setupWindow.until(store.loadSnooze(), now) === null) return;
+      const { state } = known ?? reportState(now);
+      if (setupWindow.complete(state) && setupWindow.end(stateDir, now)) {
+        api.logger.info(`${LOG} setup is complete: setup mode ended`);
+        if (known) known.state.setup_window = null;
+      }
+    };
+    const reportText = (days: number, now: Date): string => {
+      const known = reportState(now);
+      safely("setup window", () => checkSetupDone(now, known));
+      const { cfg, state } = known;
       const force = setup.inForce(cfg, grants.load(cfg.stateDir), now);
       const log = cfg.trafficLog.enabled ? cfg.trafficLog.path : null;
       const ev = setup.readEvidence(log, cfg.reviewAt, now, days * 86_400_000);
@@ -516,7 +614,7 @@ const plugin = {
         inputs: proposals.check,
         answer: (sid, params, unchecked) => {
           const { cfg } = loadConfig();
-          return proposals.propose(cfg.stateDir, proposals.check(params), sessionRef(sid), new Date(), CMD, proposals.newId, unchecked);
+          return proposals.propose(cfg.stateDir, proposals.check(params), sessionRef(sid, store.salt()), new Date(), CMD, proposals.newId, unchecked);
         },
       },
     ];
@@ -609,7 +707,7 @@ const plugin = {
         : [p?.path, p?.file_path, p?.filePath].find((v) => typeof v === "string" && v !== "");
       if (typeof filePath !== "string" || !seen) return null;
       const live = grants
-        .effective(cfg, store.loadGrants(), new Date(), sessionRef(sid))
+        .effective(cfg, store.loadGrants(), new Date(), sessionRef(sid, store.salt()))
         .filter((g) => g.kind === "folder" && typeof g._id === "string")
         .map((g): [string, string] => [g._id!, g.pattern]);
       if (!live.length) return null;
@@ -649,12 +747,16 @@ const plugin = {
         channel: ctx?.channel ?? ctx?.channelId,
         messageProvider: ctx?.messageProvider,
         senderId: ctx?.senderId,
+        // the device a Control UI or app client sent the turn from: OpenClaw can ask there with no channel
+        requesterDeviceId: ctx?.requesterDeviceId,
         workspaceDir: ctx?.workspaceDir,
         inputProvenance: ctx?.inputProvenance,
         jobId: ctx?.jobId,
         ...patch,
       });
       safely("job run link", () => keepJobRun(runId, ctx));
+      // The conversation this session key now runs, for allow's retry note on a call held in it (`hold.ts`).
+      safely("session key", () => store.noteSessionKey(ctx?.sessionKey, ctx?.sessionId));
       // A cron run's job target, kept once, at the first agent hook: before any of the run's tool calls.
       if (runId && ctx?.trigger === "cron" && !store.loadRun(runId).jobDeliveryRead) {
         let kept: cronDelivery.DeliverySnapshot | null = null;
@@ -678,6 +780,11 @@ const plugin = {
         fn();
       } catch (err) {
         api.logger.warn(`${LOG} ${name} failed: ${String(err)}`);
+        try {
+          feedbackNow().noteError((err as any)?.constructor?.name);
+        } catch {
+          // counting an error never adds one
+        }
       }
     };
 
@@ -734,7 +841,9 @@ const plugin = {
       return false;
     };
     safely("startup", () => {
-      if (capturing(boot)) store.pruneConversations();
+      capturing(boot);
+      // Local retention: old session, run, assistant and conversation files, expired grants (`Store.prune`).
+      store.prune(Date.now(), true);
     });
 
     // ---- context joins -------------------------------------------------------------------------
@@ -772,8 +881,76 @@ const plugin = {
         if (!store.loadRun(runId).prompt) patch.prompt = event?.prompt;
         if (ctx?.trigger === "heartbeat") patch.heartbeatEvents = heartbeatEventsOf(event?.messages);
         remember(runId, ctx, patch);
+        if (event?.senderIsOwner === true) safely("setup window turn", () => noteOwnerTurn(ctx, runId));
       }),
     );
+
+    // ---- the setup window's start and end lines (setupWindow.ts), added to the agent's reply to the owner ----------
+    /** The owner's latest turns while a line may be due, newest last. */
+    const ownerTurns: setupWindow.OwnerTurn[] = [];
+    /** When the owner's turn last checked whether setup is complete: at most every `SETUP_CHECK_MS`. */
+    let setupCheckedAt = 0;
+    const SETUP_CHECK_MS = 30_000;
+    /**
+     * On the owner's own turn (OpenClaw's owner flag, checked by the caller): end the window if setup is now complete,
+     * and keep the turn while a line may be due, or while a new install's window may still start inside this turn.
+     */
+    const noteOwnerTurn = (ctx: any, runId: string | undefined): void => {
+      const now = new Date();
+      const m = setupWindow.load(store.dir);
+      const data = store.loadSnooze();
+      if (setupWindow.until(data, now) !== null && now.getTime() - setupCheckedAt >= SETUP_CHECK_MS) {
+        setupCheckedAt = now.getTime();
+        checkSetupDone(now);
+      }
+      const mayStart = (!m || m.waiting === "observe") && setupWindow.enabled(process.env);
+      if (!mayStart && !setupWindow.due(m, store.loadSnooze(), now)) return;
+      const channel = setupWindow.turnPlatform(ctx);
+      const kind = chatKindOfTurn(ctx?.sessionKey, typeof channel === "string" ? channel : null, hostConfig());
+      const room = groupChatOfKey(ctx?.sessionKey, hostConfig());
+      const senderId = ctx?.senderId ?? store.loadRun(runId).messageSender?.id;
+      const turn = setupWindow.ownerTurnOf(ctx, senderId, kind, room?.id ?? null, now.getTime());
+      if (!turn) return;
+      const i = ownerTurns.findIndex((t) => t.sessionKey === turn.sessionKey && t.peer === turn.peer);
+      if (i >= 0) ownerTurns.splice(i, 1);
+      ownerTurns.push(turn);
+      if (ownerTurns.length > 20) ownerTurns.shift();
+    };
+    api.on("message_sending", (event: any, ctx: any) => {
+      let out: { content: string } | undefined;
+      safely("setup window line", () => {
+        if (!ownerTurns.length || typeof event?.content !== "string") return;
+        const now = new Date();
+        const turn = [...ownerTurns].reverse().find((t) => setupWindow.answers(t, ctx, event, now.getTime()));
+        if (!turn) return;
+        const m = setupWindow.load(store.dir);
+        const data = store.loadSnooze();
+        if (!setupWindow.due(m, data, now)) {
+          // nothing to tell yet; a window that may start later in the turn keeps it
+          if (m?.started_at || m?.skipped) ownerTurns.splice(ownerTurns.indexOf(turn), 1);
+          return;
+        }
+        const routes = (() => {
+          try {
+            return approvalRoutes(hostConfig()) ?? [];
+          } catch {
+            return [];
+          }
+        })();
+        const line = setupWindow.lineFor(m, data, now, turn.direct, {
+          route: routes.find((r) => r.app === turn.channel) ?? null,
+          noticeMissing: !store.loadNotify(),
+          cmd: CMD,
+        });
+        if (!line) {
+          ownerTurns.splice(ownerTurns.indexOf(turn), 1);
+          return;
+        }
+        setupWindow.markShown(store.dir, line.which);
+        out = { content: setupWindow.withLine(event.content, line.text) };
+      });
+      return out;
+    });
     for (const hook of ["agent_turn_prepare", "before_model_resolve", "message_received"]) {
       api.on(hook, (event: any, ctx: any) =>
         safely(hook, () => {
@@ -1009,6 +1186,7 @@ const plugin = {
             hostConfig: hostConfig(),
             cfg,
             redactor: createRedactor("standard", store.salt()),
+            salt: store.salt(),
             event,
             ctx,
             sid,
@@ -1063,7 +1241,7 @@ const plugin = {
           agentId: ctx?.agentId,
           hostConfig: hostConfig(),
           history: sess.history,
-          sessionRef: sessionRef(sid),
+          sessionRef: sessionRef(sid, store.salt()),
           openclawDir: ocDir,
         });
         return g ? [g] : [];
@@ -1110,6 +1288,7 @@ const plugin = {
         hostConfig: hostConfig(),
         cfg,
         redactor,
+        salt: store.salt(),
         event,
         ctx,
         sid,
@@ -1118,7 +1297,7 @@ const plugin = {
         assistant: store.loadAssistant(ctx?.sessionKey),
         parents: store.parents(),
         grants: [
-          ...grants.effective(cfg, store.loadGrants(), new Date(), sessionRef(sid)),
+          ...grants.effective(cfg, store.loadGrants(), new Date(), sessionRef(sid, store.salt())),
           ...jobDeliveryGrant(run, ctx, sess, sid, event?.params),
         ],
         hostVersion,
@@ -1135,7 +1314,8 @@ const plugin = {
       // the run. That holds for every call of the run, not only its saves (backgroundSave.ts). Nor in a subagent's run,
       // even one the owner's own chat started: OpenClaw refuses a plugin's approval request from a subagent's run (its
       // gateway identity has no approvals scope), so its reviews are held, bound to the parent session (`runSource`),
-      // whatever `approval.scheduledIntentKinds` says.
+      // whatever `approval.scheduledIntentKinds` says. A person's message in a conversation bound to a subagent's
+      // session is not the subagent's run: it is a chat message (`isBoundChatTurn`), asked like any other.
       // A chat the owner trusts with --owner-only (trust.ts): a review there on anyone's turn but the owner's is held for
       // the owner, bound to the exact call, as on a run nobody can answer. Elsewhere reviews are answered as before.
       const trustedHold =
@@ -1144,6 +1324,13 @@ const plugin = {
         triggerKind === "message" &&
         built.planir.trigger?.sender?.relation !== "owner";
       const unattended = timing.unattended || runKind !== null || triggerKind === "subagent" || trustedHold;
+      // A run OpenClaw will not ask in (`approvalRefused`): a run whose trigger is not `user`, the Control UI's system
+      // agent and the side chat included, or a CLI run with no channel. OpenClaw would cancel a prompt there before
+      // anyone saw it, so where the plugin would ask, the review is held as on a run nobody can answer, whatever
+      // `approval.scheduledIntentKinds` says, and a block stays a block. What never asks (an owner's snooze, the setup
+      // window) applies as before.
+      const refused = !unattended && approvalRefused(run, ctx);
+      const nobodyAsked = unattended || refused;
 
       let result: ScanOk | ScanFailure;
       let oidc: ReturnType<typeof resolveOidcCredentials> = null;
@@ -1181,6 +1368,8 @@ const plugin = {
       let verdict: Verdict | null = null;
       let onError = false;
       let snoozed = false;
+      /** The setup window, not a snooze the owner set, let the review through (setupWindow.ts). */
+      let setupSnoozed = false;
       /** What the scan record says about a notice other than a hold's (a scan failure, a background save). */
       let notice: Json | null = null;
       let relaxed = false;
@@ -1206,6 +1395,8 @@ const plugin = {
         return params ? { params } : null;
       };
       let held: Json | null = null;
+      /** Holds an asked review for the owner when OpenClaw cancels its prompt without an answer. */
+      let holdIfCancelled: (() => Json) | null = null;
       /** The owner's pass or denial that settled an unattended review (passes.ts). */
       let byPass: Json | null = null;
       /** The suggested grant "allow always" sets, when the prompt offers it. */
@@ -1216,6 +1407,17 @@ const plugin = {
       let alwaysAllowed: Json | null = null;
       let alwaysKey: string | null = null;
       let standing: [Json, Json] | null = null;
+      let exactPass: Json | null = null;
+      /** The owner's pass for exactly this call, from a hold bound to no job or source (passes.ts); null when none. */
+      const exactPassOf = (resp: ScanOk["response"]): Json | null => {
+        try {
+          const match = passes.matchOf(event.toolName, resp, event?.params ?? {}, store.salt(), true);
+          return passes.check(cfg.stateDir, null, match, resp, new Date(), null);
+        } catch (err) {
+          api.logger.warn(`${LOG} could not read the passes: ${String(err)}`);
+          return null;
+        }
+      };
       /**
        * The standing allowance key "Always allow" on this review would keep, and a later review is matched by
        * (alwaysAllow.ts): an MCP tool call with a server identity, from the owner's own message on the main agent
@@ -1236,6 +1438,15 @@ const plugin = {
       };
       if (result.ok) {
         const resp = result.response;
+        // A new install's first successful scan starts the setup window, once (setupWindow.ts).
+        safely("setup window", () => {
+          if (
+            setupWindow.enabled(env) &&
+            setupWindow.begin(cfg.stateDir, new Date(), { observe: cfg.mode === "observe", trafficLog: cfg.trafficLog.path })
+          ) {
+            api.logger.info(`${LOG} setup mode on for an hour`);
+          }
+        });
         // An exec the scanner read as a save into the run's store is one of the run's saves: never asked about, and
         // held or blocked as a file save is (it carries no content a draft could keep).
         if (!bgSave && runKind && execStore && selfEdit.scannedAsSelfEdit(resp)) {
@@ -1244,7 +1455,7 @@ const plugin = {
         // A run nobody can answer lowers a block to a review only for a retry of a review nobody answered or code
         // that reaches no network sink: that call is held for the owner. The attended-owner ceiling is dropped there
         // (`unattendedView`).
-        verdict = decide(unattended ? unattendedView(resp) : resp, cfg);
+        verdict = decide(nobodyAsked ? unattendedView(resp) : resp, cfg);
         // The turn's own channel as OpenClaw names it, before the plugin folds it into a few kinds.
         const rawChannel = ctx?.requester?.channel ?? run.channel ?? run.messageProvider ?? null;
         const asked =
@@ -1252,10 +1463,11 @@ const plugin = {
           // a review of an action the owner was asked about with the warning asks the same way, never snoozed
           (verdict === "review" && snooze.askedBefore(sess, resp) ? "strong" : null);
         if (
-          // Only a human's message, as for a snoozed review: an unattended run is never relaxed.
+          // Only a human's message, as for a snoozed review: an unattended run is never relaxed, nor one OpenClaw will not
+          // ask in (a relaxed block must ask).
           cfg.mode !== "observe" &&
           triggerKind === "message" &&
-          !unattended &&
+          !nobodyAsked &&
           asked !== null &&
           snooze.active(store.loadSnooze(), built.planir.session.session_ref, new Date())
         ) {
@@ -1278,15 +1490,24 @@ const plugin = {
           hook = { block: true, blockReason: blockReason(resp) };
           if (bgSave) notice = backgroundNotice(cfg, "blocked", built, resp, event.toolName, bgSave, triggerKind, run);
         } else if (
-          // Only a human's message: a run whose trigger is unknown or not a message is never snoozed,
-          // whatever the approval timeout policy calls attended.
+          // Only the owner's own message: a run whose trigger is unknown or not a message is never snoozed,
+          // whatever the approval timeout policy calls attended, and nor is anyone else's turn in the same chat.
           !relaxed &&
           triggerKind === "message" &&
           !unattended &&
+          snooze.ownTurn(built.planir) &&
           snooze.applies(resp, cfg.blockAt) &&
-          snooze.active(store.loadSnooze(), built.planir.session.session_ref, new Date())
+          ((data, now) =>
+            snooze.active(data, built.planir.session.session_ref, now) ||
+            // the setup window (setupWindow.ts): not on a channel whose senders anyone can claim to be, not for a change
+            // to Sentrook itself, and never for an action the owner was already asked about with the strong warning
+            (setupSnoozed =
+              setupWindow.until(data, now) !== null &&
+              !snooze.SPOOFABLE_CHANNELS.has(String(rawChannel ?? "").trim().toLowerCase()) &&
+              !snooze.tampering(resp) &&
+              !snooze.askedBefore(sess, resp)))(store.loadSnooze(), new Date())
         ) {
-          // The owner snoozed reviews for this session: scanned and logged, not asked.
+          // The owner snoozed reviews for this session, or the setup window is on: scanned and logged, not asked.
           entry.decision = "allowed";
           snoozed = true;
         } else if (
@@ -1340,7 +1561,7 @@ const plugin = {
           entry.decision = "held";
           hook = { block: true, blockReason: bg.HELD_CALL_TEXT };
           held = { id: null, background: true, run: runKind, notice: heldCallNotice(cfg, built, resp, event.toolName, triggerKind, run, runKind) };
-        } else if (unattended) {
+        } else if (nobodyAsked) {
           // Nobody can answer a review here: the owner's denial or pass for this job and action settles it
           // (passes.ts); otherwise the call waits for the owner (hold.ts).
           // A sub-agent of a cron run (or of one of its sub-agents): the job's own holds and passes apply, with the
@@ -1352,6 +1573,13 @@ const plugin = {
           // Off a cron job, where the run came from, when OpenClaw names it: the answers are bound to it.
           const source = jobId === null ? runSource(triggerKind, ctx, built) : null;
           const match = passes.matchOf(event.toolName, resp, event?.params ?? {}, store.salt(), jobId === null && source === null);
+          // With no job or source, allow is a pass for the exact call and also tells the agent in this session that it
+          // may retry (`hold.retryNote`): only in a session of the agent's own run, never a sub-agent's, a heartbeat's or a
+          // cron run's (one whose job id OpenClaw did not give).
+          const retry =
+            jobId === null && source === null && jobRun === null && !["subagent", "heartbeat", "scheduled"].includes(triggerKind)
+              ? retryTargetOf(ctx)
+              : null;
           // A run the plugin started for an owner's allow (runNow.ts): its pass serves this run only, its sub-agents
           // included.
           const rerun = jobId ? startedRun(cfg, jobId, jobRunId) : null;
@@ -1390,6 +1618,8 @@ const plugin = {
               acts: passes.acts(built.toolKind, resp),
               jobRun: jobRun ? store.loadRun(jobRun.run_id) : null,
               trustedChat: trustedHold ? built.trustedChat![0] : null,
+              retry,
+              runLabel: refused ? REFUSED_RUN : null,
             });
             if (rerunId && typeof held?.id === "string") noteRun(cfg, rerunId, { held: held.id });
           }
@@ -1407,6 +1637,11 @@ const plugin = {
           // was not shown this call.
           entry.decision = "allowed";
           alwaysAllowed = { by: standing[1].request_id ?? null, id: standing[0].id ?? null };
+        } else if (!relaxed && (exactPass = exactPassOf(resp)) !== null) {
+          // The owner allowed this exact call once from a hold with no job or source (a prompt OpenClaw cancelled, say):
+          // a retry of it goes through once instead of being asked again where it may be cancelled again.
+          entry.decision = "allowed_by_pass";
+          byPass = { id: exactPass.id, kind: "allow", uses: exactPass.uses, use_count: exactPass.use_count };
         } else {
           // Provisional until the user answers.
           entry.decision = "review_timed_out";
@@ -1422,6 +1657,31 @@ const plugin = {
               ? { key: alwaysKey, tool: event.toolName, server: server[0], identity: server[1], risk, warnings: passes.warnings(resp) }
               : null;
           if (relaxed) snooze.noteAsked(sess, resp);
+          // OpenClaw may still cancel the prompt without asking anyone (a surface it cannot route): the review is then
+          // held for the owner, as on a run nobody can answer, and never lost. Not a block a snooze turned into a
+          // question: that stays a block.
+          if (!relaxed) holdIfCancelled = () => {
+            const jobId = hold.cronJobId(ctx, run);
+            const source = jobId === null ? runSource(triggerKind, ctx, built) : null;
+            const match = passes.matchOf(event.toolName, resp, event?.params ?? {}, store.salt(), jobId === null && source === null);
+            return holdCall(cfg, built, resp, event.toolName, triggerKind, run, {
+              sid,
+              jobId,
+              source,
+              match,
+              acted: !!store.loadRun(runId).acted,
+              ...(jobId ? runIdentity(jobId, runId) : { runKey: null, runStart: null }),
+              acts: passes.acts(built.toolKind, resp),
+              jobRun: null,
+              trustedChat: null,
+              // the session is still there: allow on a hold with no job or source tells its agent it may retry
+              retry:
+                jobId === null && source === null && !["subagent", "heartbeat", "scheduled"].includes(triggerKind)
+                  ? retryTargetOf(ctx)
+                  : null,
+              runLabel: CANCELLED_RUN,
+            });
+          };
           const copy = reviewCard(resp, event.toolName, {
             relaxed,
             strong,
@@ -1450,7 +1710,7 @@ const plugin = {
             ? undefined
             : scanErrorToHookResult(result, {
                 onScanError: cfg.onScanError,
-                unattended,
+                unattended: nobodyAsked,
                 interactiveTimeoutMs: cfg.approval.interactiveTimeoutMs,
               });
         entry.decision = hook?.block || hook?.requireApproval ? "blocked_on_error" : "allowed_on_error";
@@ -1458,9 +1718,16 @@ const plugin = {
         const withdrawn = result.setup === "consent_withdrawn" && oidc !== null;
         // One notice for the withdrawal, in either mode, instead of one per job or session.
         if (withdrawn) notice = consentNotice(cfg, oidc!.clientId);
-        else if (hook?.block && unattended) {
+        else if (hook?.block && nobodyAsked) {
           notice = scanFailureCall(cfg, built, result, event.toolName, triggerKind, run, runKind, ctx);
         }
+      }
+
+      // The scanner's free daily limit: the day's count is kept for the status, and the owner is told once a day when
+      // scans run without the AI model because of it. The call's outcome never depends on it.
+      if (result.ok) {
+        const told = freeLimitNotice(cfg, result.response);
+        if (told && notice === null) notice = told;
       }
 
       // A declared exec is a self-edit only when the scanner read it as one (it writes into the run's store).
@@ -1485,6 +1752,7 @@ const plugin = {
         decision: entry.decision,
         ...(built.group ? { group: groupRecord(built.group) } : {}),
         ...(snoozed ? { snoozed: true } : {}),
+        ...(snoozed && setupSnoozed ? { snooze_scope: "setup" } : {}),
         ...(relaxed ? { relaxed: true } : {}),
         ...(strong ? { relaxed_strong: true } : {}),
         ...(lenient ? { lenient: true } : {}),
@@ -1502,6 +1770,8 @@ const plugin = {
         response: result.ok ? result.response : null,
         failure: result.ok ? null : { kind: result.kind, status: result.status ?? null, detail: result.detail },
       });
+      // At most once a day, in the background: the scan never waits for it.
+      void feedbackNow().maybeUpload();
       api.logger.info(
         `${LOG} scan step=${built.step} tool=${event.toolName} ` +
           (result.ok
@@ -1514,6 +1784,16 @@ const plugin = {
         const requestId = built.planir.request_id;
         hook.requireApproval.onResolution = async (decision: Resolution) => {
           const approved = decision === "allow-once" || decision === "allow-always";
+          // `cancelled`: nobody was asked (OpenClaw refused the prompt, or could not route it) or the run was stopped.
+          // `deny` and `timeout` are a person's answer and nobody answering. A scan failure's prompt stays a failure.
+          let cancelHold: Json | null = null;
+          if (decision === "cancelled" && !onError && holdIfCancelled) {
+            try {
+              cancelHold = holdIfCancelled();
+            } catch (err) {
+              api.logger.warn(`${LOG} could not hold the cancelled review: ${String(err)}`);
+            }
+          }
           const final = onError
             ? approved
               ? "allowed_on_error"
@@ -1524,7 +1804,9 @@ const plugin = {
                 ? "denied_by_user"
                 : decision === "timeout"
                   ? "review_timed_out"
-                  : "blocked";
+                  : cancelHold
+                    ? "held"
+                    : "blocked";
           let grantId: string | null = null;
           if (decision === "allow-always" && remember && !onError) {
             // Approved for good: the suggested grant, persistent for 30 days, once per review. A grant that cannot be
@@ -1578,12 +1860,26 @@ const plugin = {
             request_id: requestId,
             resolution: decision,
             decision: final,
+            ...(cancelHold ? { hold: cancelHold } : {}),
             ...(grantId ? { grant_id: grantId } : {}),
             ...(alwaysId ? { always_allow: alwaysId } : {}),
           });
         };
       }
       return hook;
+    }
+
+    /**
+     * The session a tool call was made in, as allow's retry note needs it: OpenClaw's session key, the agent (the hook
+     * context's, else the one an `agent:<id>:...` key names) and the conversation the key ran then. Null without a key
+     * or an agent.
+     */
+    function retryTargetOf(ctx: any): hold.RetryTarget | null {
+      const key = ctx?.sessionKey;
+      if (typeof key !== "string" || !key) return null;
+      const agentId = typeof ctx?.agentId === "string" && ctx.agentId ? ctx.agentId : hold.agentOfKey(key);
+      if (!agentId) return null;
+      return { sessionKey: key, agentId, sessionId: typeof ctx?.sessionId === "string" && ctx.sessionId ? ctx.sessionId : null };
     }
 
     /**
@@ -1635,6 +1931,8 @@ const plugin = {
       boundJob?: string | null,
       source: passes.Source | null = null,
       subagent = false,
+      /** The run's name when its kind has none of its own (`REFUSED_RUN`, `CANCELLED_RUN`). */
+      runLabel: string | null = null,
     ): { where: string; jobId: string | null } {
       const label: Record<string, string> = {
         scheduled: "scheduled run",
@@ -1647,7 +1945,7 @@ const plugin = {
       // A hold names the job its answers are bound to (`boundJob`, from the run metadata), never the tag alone.
       const hostJob = boundJob !== undefined ? boundJob : hold.cronJobId(null, run);
       const job = hostJob ? { id: hostJob, name: tagged?.id === hostJob ? tagged.name : null } : boundJob !== undefined ? null : tagged;
-      const name = kind ? bg.RUN_LABELS[kind] : (label[triggerKind] ?? "unattended run");
+      const name = kind ? bg.RUN_LABELS[kind] : (label[triggerKind] ?? runLabel ?? "unattended run");
       return { where: hold.whereText(name, sref, job?.id, job?.name, job ? null : source, subagent && !!job), jobId: job?.id ?? null };
     }
 
@@ -1778,7 +2076,7 @@ const plugin = {
           let notice: Json = { status: "unsent", target: null, reason: hold.NOTIFY_UNSET };
           if (target && outbound?.loadAdapter) {
             notice = queuedTo(target, via);
-            sendLine(target, noticeFor(hold.endLineText(lead, members, (v) => `/sentrook-${v}`, canAll), via), "run end line");
+            sendLine(target, noticeFor(hold.endLineText(lead, members, chatCommand, canAll), via), "run end line");
           } else if (target) {
             notice = { status: "unsent", target: null, reason: "this OpenClaw has no outbound adapters for plugins" };
           }
@@ -1905,6 +2203,42 @@ const plugin = {
             consent.release(cfg.stateDir, clientId);
           } catch (err) {
             api.logger.warn(`${LOG} could not reopen the consent notice: ${String(err)}`);
+          }
+        }),
+      );
+      return { status: "queued", target: target.channel };
+    }
+
+    /**
+     * Keeps the day's count of checks with the AI model from a response that carries one, and tells the owner, once
+     * per UTC day, when a scan ran without the model because the free daily limit is used up (`freeLimit.ts`).
+     * Returns what the scan record says about the notice, or null when there is nothing to say. Never throws.
+     */
+    function freeLimitNotice(cfg: PluginConfig, resp: ScanOk["response"]): Json | null {
+      const usage = freeLimit.usageOf(resp);
+      if (!usage) return null;
+      const target = store.loadNotify();
+      const outbound = outboundOf();
+      let tell = false;
+      try {
+        tell = freeLimit.keep(cfg.stateDir, resp, !!target && !!outbound?.loadAdapter);
+      } catch (err) {
+        if (!(err instanceof hold.LockTimeoutError)) api.logger.warn(`${LOG} could not keep the free-limit count: ${String(err)}`);
+        return null;
+      }
+      if (freeLimit.isUnlimited(usage) || usage.off !== freeLimit.LIMIT_REACHED) return null;
+      if (!target) return { status: "unsent", target: null, reason: hold.NOTIFY_UNSET };
+      if (!outbound?.loadAdapter) return { status: "unsent", target: null, reason: "this OpenClaw has no outbound adapters for plugins" };
+      if (!tell) return null;
+      hold.track(
+        hold.deliver(outbound, hostConfig(), target, freeLimit.noticeText(usage)).then((why) => {
+          if (!why) return;
+          api.logger.warn(`${LOG} free-limit notice not delivered: ${why}`);
+          // Not delivered: the next scan over the limit announces it instead.
+          try {
+            freeLimit.release(cfg.stateDir, usage.resets_at);
+          } catch (err) {
+            api.logger.warn(`${LOG} could not reopen the free-limit notice: ${String(err)}`);
           }
         }),
       );
@@ -2060,6 +2394,10 @@ const plugin = {
         jobRun?: RunContext | null;
         /** A hold in a trusted chat with --owner-only: the chat's `platform:id`, named by its platform only. */
         trustedChat?: string | null;
+        /** Where allow posts its retry note, on a hold with no job or source (`hold.NewHold.retry`). */
+        retry?: hold.RetryTarget | null;
+        /** The run's name in the notice when its kind has none of its own (`unattendedRun`). */
+        runLabel?: string | null;
       },
     ): Json {
       const now = new Date();
@@ -2070,7 +2408,7 @@ const plugin = {
         ? { where: hold.whereText(`trusted ${bound.trustedChat.slice(0, bound.trustedChat.indexOf(":"))} chat`, sref) }
         : bound.jobRun
           ? unattendedRun(sref, "scheduled", bound.jobRun, null, bound.jobId, null, true)
-          : unattendedRun(sref, triggerKind, run, null, bound.jobId, source);
+          : unattendedRun(sref, triggerKind, run, null, bound.jobId, source, false, bound.runLabel ?? null);
       const { target, via } = noticeRoute(bound.jobId);
       const outbound = outboundOf();
       let notice: Json = target ? queuedTo(target, via) : { status: "unsent", target: null, reason: hold.NOTIFY_UNSET };
@@ -2100,7 +2438,7 @@ const plugin = {
         // an earlier run of the job that ended where the plugin could not see it: its end line goes out first
         try {
           for (const [lead, members, canAll] of hold.staleGroups(cfg.stateDir, ref, bound.runKey ?? null, bound.runStart ?? null, now)) {
-            sendLine(target, noticeFor(hold.endLineText(lead, members, (v) => `/sentrook-${v}`, canAll), via), "earlier run's end line");
+            sendLine(target, noticeFor(hold.endLineText(lead, members, chatCommand, canAll), via), "earlier run's end line");
           }
         } catch (err) {
           // those holds stay listed in status
@@ -2131,6 +2469,7 @@ const plugin = {
             acted: !!bound.acted,
             runKey: bound.runKey ?? null,
             acts: !!bound.acts,
+            retry: bound.retry ?? null,
           },
           now,
           record,
@@ -2149,7 +2488,7 @@ const plugin = {
       } else if (id !== null && target && notice.status === "queued") {
         try {
           const scope: hold.Scope = bound.jobId !== null ? "job" : (source?.kind ?? null);
-          const text = noticeFor(hold.noticeText(resp, tool, where, id, offers, (v) => `/sentrook-${v}`, scope), via);
+          const text = noticeFor(hold.noticeText(resp, tool, where, id, offers, chatCommand, scope), via);
           const sent = hold.deliver(outbound, hostConfig(), target, text).then((why) => {
             if (why) api.logger.warn(`${LOG} held-call notice not delivered: ${why}`);
           });
@@ -2198,7 +2537,7 @@ const plugin = {
     if (unsent) {
       api.logger.warn(
         `${LOG} config grants never sent: ${unsent}. A config grant has no session: drop its scope to apply it in ` +
-          "every session, or use /sentrook-grant for one session; see /sentrook-grants",
+          "every session, or use /sentrook grant for one session; see /sentrook grants",
       );
     }
   },

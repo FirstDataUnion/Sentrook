@@ -7,6 +7,7 @@
  * lines are shared with the Hermes plugin (`integrations/fixtures/scheduled-save`).
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -128,7 +129,7 @@ async function registered() {
     await hold.waitForNotices();
     return { out, rec: records("scan").at(-1) };
   };
-  await command("sentrook-notify", "here");
+  await command("sentrook", "notify here");
   return { sent, save, command };
 }
 
@@ -202,7 +203,7 @@ test("the owner's denial for the job still refuses a lenient save", async () => 
   reply = { ...LENIENT, scheduled_save: { adds: [], lenient: false } };
   const first = await r.save(1);
   assert.deepEqual(first.out, HELD);
-  await r.command("sentrook-deny", first.rec.hold.id);
+  await r.command("sentrook", `deny ${first.rec.hold.id}`);
   reply = { ...LENIENT };
   const { out, rec } = await r.save(2);
   assert.deepEqual(out, { block: true, blockReason: HOLD.declined_text });

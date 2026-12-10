@@ -36,10 +36,14 @@ from typing import Any
 
 from . import (
     always_allow,
+    auth,
     build,
+    chat_login,
+    free_limit,
     grants,
     history,
     hold,
+    login,
     owner_hint,
     owner_settings,
     passes,
@@ -53,9 +57,11 @@ from . import (
 )
 from .auth import missing_credentials
 from .config import HIDE_SETTING, PluginConfig, hermes_home, resolve_config
+from .feedback_host import feedback_for
 from .intent import hermes_config
 from .owner import refusal
 from .planir import PLUGIN_VERSION, session_ref
+from .store import Store
 from .traffic import TrafficLog
 
 logger = logging.getLogger("sentrook")
@@ -92,14 +98,69 @@ class Subcommand:
     chat: bool = False
     #: `run` also gets whether the full text may be shown in the chat the command came from (`full`; true on the CLI).
     viewer: bool = False
+    #: `run` also gets a way to post a message into a Hermes session (`inject`: `hold.Inject`, None where this process
+    #: has none, as on the CLI).
+    inject: bool = False
 
 
-def _sign_in_route(env: dict[str, str]) -> str:
-    """How to sign in: the login command, or under `plugins.isolation: host` (no `hermes sentrook` command line)
-    the manual route."""
-    if skill_review.host_isolated(env):
+def _sign_in_route(env: dict[str, str] | None) -> str:
+    """How to sign in: `/sentrook login` in a direct message or the login command, or under `plugins.isolation: host`
+    (no `hermes sentrook` command line) `/sentrook login` where Hermes's writer can be reached, and the manual route."""
+    route = login.sign_in_route(env)
+    if route == "chat":
+        return "send /sentrook login to the bot in a direct message, or set them in Hermes by hand, see the install guide"
+    if route == "by_hand":
         return "set them in Hermes by hand, see the install guide"
-    return "run hermes sentrook login on the Hermes machine"
+    return "send /sentrook login to the bot in a direct message, or run hermes sentrook login on the Hermes machine"
+
+
+def _credentials_line(missing: list[str], env: dict[str, str] | None, state_dir: Path) -> str:
+    """Whether Sentrook is signed in, and with which FIDU account when the sign-in named one."""
+    if missing:
+        return f"missing {' and '.join(missing)} ({_sign_in_route(env)})"
+    # Named only for the credentials in use: not ones set by hand since, or stored but not loaded yet.
+    account = login.load_account(state_dir, auth.get_secret(auth.CLIENT_ID_VAR))
+    if account is None:
+        return "present"
+    return f"present, FIDU account {account['account']} (signed in {account['signed_in_at'][:10]})"
+
+
+#: The sign-in's network, clock and host name for `/sentrook login`; a test replaces it.
+LOGIN_DEPS: Callable[[], login.LoginDeps] = login.LoginDeps
+
+
+def run_login(
+    rest: str,
+    settings: dict[str, Any],
+    env: dict[str, str] | None = None,
+    who: Who | None = None,
+    chat: dict[str, str] | None = None,
+    send: SendNotice | None = None,
+) -> str:
+    """`/sentrook login [cancel]` (`chat_login`): the link goes in the reply; once it is approved, a message to the
+    owner's direct message, where the command came from one (none on the machine itself)."""
+    if who is None:
+        return refusal("login")
+    cfg = resolve_config(settings, env)
+    target = chat_login.dm_target(chat, who)
+    tell = None
+    if target and send is not None:
+        state_dir = cfg.state_dir
+
+        def tell(text: str) -> None:
+            send(target, text, state_dir=state_dir)
+
+    log = _log(cfg)
+    return chat_login.chat_login(
+        rest,
+        chat_login.ChatLoginRun(
+            settings=settings,
+            env=env,
+            deps=LOGIN_DEPS(),
+            tell=tell,
+            record=lambda record: log.write({**record, "by": who}),
+        ),
+    )
 
 
 #: Where the owner sees what the short status leaves out.
@@ -154,10 +215,8 @@ def run_status(
             f"review at: {cfg.review_at:g}, block at: {cfg.block_at:g}",
             f"on scan error: {cfg.on_scan_error}",
             f"scan host: {scan or f'invalid ({ep.scan.reason})'}",
-            "credentials: "
-            + (
-                f"missing {' and '.join(missing)} ({_sign_in_route(env)})" if missing else "present"
-            ),
+            "credentials: " + _credentials_line(missing, env, cfg.state_dir),
+            *filter(None, [chat_login.status_line(cfg.state_dir, datetime.now(UTC))]),
             "traffic log: " + (f"on, {cfg.traffic_log_path}" if cfg.traffic_log_enabled else "off"),
             f"grants: {grant_count}",
             *trust_hints.status_lines(
@@ -170,6 +229,7 @@ def run_status(
             f"channel bindings: {binding_count}",
             f"setup: {setup.status_line(setup.applied_at(cfg.state_dir), CMD)}",
             f"snooze: {snooze.status_line(snooze.load(cfg.state_dir), datetime.now(UTC))}",
+            free_limit.status_line(free_limit.load(cfg.state_dir), datetime.now(UTC)),
             # Plain sentences, the same wherever shown: "Notices: ..." and "Attended platforms: ...".
             owner_settings.notify_line(notify, CMD),
             *((failed,) if (failed := owner_settings.failed_line(cfg)) else ()),
@@ -187,6 +247,7 @@ def run_status(
                 else ()
             ),
             "background-save notices: " + skill_review.notice_line(notify),
+            _feedback_line(settings, env),
         )
     )
 
@@ -238,27 +299,47 @@ def run_why(
 
 
 REPORT_USAGE = (
-    "usage: /sentrook report [request_id|last] [--full|--github|--save], with an id (or its start) "
-    "from /sentrook history"
+    "usage: /sentrook report [request_id|last] [--drop <field>]..., with an id (or its start) from "
+    "/sentrook history; then /sentrook report send <code> to send it"
 )
 
 
 def run_report(
     rest: str, settings: dict[str, Any], env: dict[str, str] | None = None, who: Who | None = None
 ) -> str:
+    env = dict(os.environ) if env is None else env
     cfg = resolve_config(settings, env)
-    if not cfg.traffic_log_enabled:
-        return history.LOG_OFF
     args = report.parse_args(rest)
-    match = history.parse_ref(args[0]) if args is not None else None
-    if args is None or match is None:
+    if args is None:
+        return REPORT_USAGE
+    if who is None:
+        return refusal("report")
+    fb = feedback_for(cfg, lambda: settings, env, hermes_home(env), hermes_config)
+    if args.verb == "send":
+        return report.send(args.code, CMD, fb)
+    if not cfg.traffic_log_enabled:
+        return history.LOG_OFF + " Turn it on to send a check: only logged scans can be sent."
+    match = history.parse_ref(args.ref)
+    if match is None:
         return REPORT_USAGE
     found = report.find(cfg.traffic_log_path, match)
     if found is None:
-        if args[0].lower() in ("", "last"):
+        if args.ref.lower() in ("", "last"):
             return history.NO_SCANS
-        return f"No scan {args[0]} in the recent traffic log."
-    return report.reply(found, args[1], CMD, cfg.state_dir)
+        return f"No scan {args.ref} in the recent traffic log."
+    return report.screen(found, args.drops, CMD, fb)
+
+
+def _log(cfg: PluginConfig) -> TrafficLog:
+    """The traffic log, showing each record to feedback mode's counter. Counts only: uploads go with scans."""
+    env = dict(os.environ)
+    counter = feedback_for(cfg, dict, env, hermes_home(env), hermes_config)
+    return TrafficLog(
+        cfg.traffic_log_path,
+        cfg.traffic_log_max_bytes,
+        cfg.traffic_log_enabled,
+        on_record=counter.observe,
+    )
 
 
 def _changed(
@@ -267,9 +348,7 @@ def _changed(
     """The reply, after writing the change (if any) to the traffic log."""
     reply, record = result
     if record is not None:
-        TrafficLog(cfg.traffic_log_path, cfg.traffic_log_max_bytes, cfg.traffic_log_enabled).write(
-            {"kind": kind, **record, "by": who}
-        )
+        _log(cfg).write({"kind": kind, **record, "by": who})
     return reply
 
 
@@ -281,7 +360,7 @@ def run_grants(
     session_id: str = "",
 ) -> str:
     cfg = resolve_config(settings, env)
-    ref = session_ref(session_id) if session_id else None
+    ref = session_ref(session_id, Store(cfg.state_dir).salt()) if session_id else None
     now = datetime.now(UTC)
     listing = grants.format_grants(
         cfg, grants.load(cfg.state_dir), now, CMD, ref, state_dir=cfg.state_dir
@@ -300,7 +379,7 @@ def run_grant(
     cfg = resolve_config(settings, env)
     if who is None:
         return refusal("grant")
-    ref = session_ref(session_id) if session_id else None
+    ref = session_ref(session_id, Store(cfg.state_dir).salt()) if session_id else None
     now = datetime.now(UTC)
     return _changed(cfg, grants.add_grant(cfg.state_dir, rest, ref, who, now, CMD), who)
 
@@ -340,7 +419,7 @@ def run_snooze(
     cfg = resolve_config(settings, env)
     if who is None:
         return refusal("snooze")
-    ref = session_ref(session_id) if session_id else None
+    ref = session_ref(session_id, Store(cfg.state_dir).salt()) if session_id else None
     now = datetime.now(UTC)
     return _changed(cfg, snooze.run(cfg.state_dir, rest, ref, who, now, CMD), who, "snooze")
 
@@ -351,11 +430,12 @@ def _answer(verb: str) -> Callable[..., str]:
         settings: dict[str, Any],
         env: dict[str, str] | None = None,
         who: Who | None = None,
+        inject: hold.Inject | None = None,
     ) -> str:
         cfg = resolve_config(settings, env)
         if who is None:
             return refusal(verb)
-        log = TrafficLog(cfg.traffic_log_path, cfg.traffic_log_max_bytes, cfg.traffic_log_enabled)
+        log = _log(cfg)
         # `allow` on a cron job's hold starts the job again now, unless a guard applies (`run_now`).
         starter = run_now.Adapter(
             run_now.home(dict(env) if env is not None else dict(os.environ)),
@@ -364,7 +444,15 @@ def _answer(verb: str) -> Callable[..., str]:
             now=lambda: datetime.now(UTC),
         )
         return hold.answer(
-            cfg.state_dir, verb, rest, who, datetime.now(UTC), CMD, log.write, run_now=starter
+            cfg.state_dir,
+            verb,
+            rest,
+            who,
+            datetime.now(UTC),
+            CMD,
+            log.write,
+            run_now=starter,
+            inject=inject,
         )
 
     return run
@@ -381,7 +469,7 @@ def run_dismiss(
     cfg = resolve_config(settings, env)
     if who is None:
         return refusal("dismiss")
-    log = TrafficLog(cfg.traffic_log_path, cfg.traffic_log_max_bytes, cfg.traffic_log_enabled)
+    log = _log(cfg)
     return hold.dismiss(cfg.state_dir, rest, who, datetime.now(UTC), CMD, log.write)
 
 
@@ -492,7 +580,7 @@ def run_setup(
     cfg = resolve_config(settings, env)
     if who is None:
         return refusal("setup")
-    log = TrafficLog(cfg.traffic_log_path, cfg.traffic_log_max_bytes, cfg.traffic_log_enabled)
+    log = _log(cfg)
     return setup.run(
         cfg,
         rest,
@@ -505,27 +593,150 @@ def run_setup(
     )
 
 
+FEEDBACK_USAGE = f"usage: {CMD('feedback')} [show|on|off|forget]"
+
+
+def run_feedback(
+    rest: str, settings: dict[str, Any], env: dict[str, str] | None = None, who: Who | None = None
+) -> str:
+    """Feedback mode: `show` prints the next upload exactly as it will be sent; `off` stops counting and uploads;
+    `on` undoes it; `forget` empties the outbox and asks the server to delete what it holds for this install."""
+    verb = rest.strip().lower() or "show"
+    if verb not in ("show", "on", "off", "forget"):
+        return FEEDBACK_USAGE
+    if who is None:
+        return refusal("feedback")
+    env = dict(os.environ) if env is None else env
+    fb = feedback_for(
+        resolve_config(settings, env), lambda: settings, env, hermes_home(env), hermes_config
+    )
+    if verb == "show":
+        return fb.show()
+    if verb == "forget":
+        return fb.forget()
+    return fb.set_off(verb == "off")
+
+
+def _feedback_line(settings: dict[str, Any], env: dict[str, str] | None) -> str:
+    env = dict(os.environ) if env is None else env
+    fb = feedback_for(
+        resolve_config(settings, env), lambda: settings, env, hermes_home(env), hermes_config
+    )
+    if fb.is_off():
+        return "feedback mode: off"
+    return f"feedback mode: on (daily usage counts; {CMD('feedback show')})"
+
+
+#: Where every option of every command is described.
+COMMANDS_PAGE = "https://firstdataunion.org/sentrook/docs/hermes/commands/"
+
+#: The help list, in groups: each line is what to type after `/sentrook` and, in plain words, what it does. It names
+#: the common forms only; `COMMANDS_PAGE` has every option. Every command but `approve` (an old name for `allow`) is
+#: listed. The OpenClaw plugin's list is the same but for `attended` (integrations/fixtures/help/help.json).
+HELP: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    (
+        "Getting set up",
+        (
+            ("status", "Is Sentrook signed in and working?"),
+            ("login", "Sign in with your FIDU account."),
+            ("notify here", "Send Sentrook's notices to this chat."),
+            (
+                "attended add <platform>",
+                "A platform where you answer Hermes's approval prompts yourself.",
+            ),
+            (
+                "setup",
+                "Show your setup list: routine work Sentrook can stop asking you about, and a code to accept it.",
+            ),
+            (
+                "setup apply <code>",
+                "Accept everything on the list, using its code. Add item numbers (1,3) to accept only those.",
+            ),
+        ),
+    ),
+    (
+        "Calls held while nobody was watching",
+        (
+            ("allow <id>", "Let the held call run. The id is in Sentrook's notice."),
+            ("deny <id>", "Refuse it: that job is refused the same call for 30 days."),
+            ("dismiss <id>", "Take it off the list without answering (all: every held call)."),
+            ("passes", "What your answers have allowed or refused."),
+        ),
+    ),
+    (
+        "What Sentrook did",
+        (
+            ("history", "The last 10 checks (add a number for more)."),
+            (
+                "why <id>",
+                "Why Sentrook allowed, asked about or blocked one call (last: the latest).",
+            ),
+            (
+                "report <id>",
+                "Send us a check Sentrook got wrong. It shows exactly what would be sent first.",
+            ),
+        ),
+    ),
+    (
+        "Allowing routine work yourself",
+        (
+            ("grants", "What Sentrook lets through without asking, with each one's id."),
+            (
+                "grant <kind> <pattern>",
+                "Let a website, file, tool provider or repo through in this chat (--persistent: everywhere).",
+            ),
+            ("revoke <id>", "Remove a grant."),
+            ("bind add <channel>", "A chat channel your jobs normally post to."),
+            (
+                "snooze",
+                "For an hour, let through calls that would ask you first in this chat (off: end it).",
+            ),
+        ),
+    ),
+    (
+        "People and chats you know",
+        (
+            ("trust-chat add <chat>", "A group chat whose members you all know."),
+            ("trust-user add <person>", "A person you know."),
+            (
+                "me add <address>",
+                "An address of yours, such as your email, so a call sending to it is sending to you.",
+            ),
+        ),
+    ),
+    (
+        "Other",
+        (
+            ("feedback", "The usage counts Sentrook sends, and how to see or stop them."),
+            ("help", "This list."),
+        ),
+    ),
+)
+
+
 def run_help(
     rest: str = "",
     settings: dict[str, Any] | None = None,
     env: dict[str, str] | None = None,
     who: Who | None = None,
 ) -> str:
-    usage = {name: f"{name} {c.args}".rstrip() for name, c in COMMANDS.items()}
-    width = max(map(len, usage.values()))
-    lines = [
-        f"/sentrook {usage[name].ljust(width)}  {c.summary}"
-        + (" (owner only)" if c.owner_only else "")
-        for name, c in COMMANDS.items()
+    width = max(len(CMD(usage)) for _, lines in HELP for usage, _ in lines)
+    out = [
+        "Sentrook commands. Only the owner can run them, except status and help: in your own direct message to the",
+        "bot, or as hermes sentrook <command> on the machine.",
     ]
-    lines.append(
-        "Where /sentrook goes to the model (API server, --oneshot): hermes sentrook <command>"
-    )
+    for title, lines in HELP:
+        out += ["", title, *(f"  {CMD(usage).ljust(width)}  {text}" for usage, text in lines)]
+    out += [
+        "",
+        f"Every option: {COMMANDS_PAGE}",
+        "Where /sentrook goes to the model (API server, --oneshot): hermes sentrook <command>",
+    ]
     if settings is not None:
         cfg = resolve_config(settings, env)
-        lines.append(owner_settings.notify_line(owner_settings.notify_of(cfg), CMD))
-        lines.append(owner_settings.attended_line(cfg))
-    return "\n".join(lines)
+        out.append(owner_settings.notify_line(owner_settings.notify_of(cfg), CMD))
+        out.append(owner_settings.attended_line(cfg))
+    return "\n".join(out)
 
 
 COMMANDS: dict[str, Subcommand] = {
@@ -534,6 +745,16 @@ COMMANDS: dict[str, Subcommand] = {
         "thresholds, scan host, credentials present, traffic log, grants, snooze, held calls, skill review",
         run_status,
         viewer=True,
+    ),
+    "login": Subcommand(
+        "sign in with your FIDU account from your own direct message to the bot: the reply gives a link and a code "
+        "to approve on any device, and Sentrook says in that chat when it is connected, naming the account that "
+        "approved it; no restart is needed; cancel stops a sign-in that is waiting (on the machine: hermes sentrook "
+        "login)",
+        run_login,
+        args="[cancel]",
+        owner_only=True,
+        chat=True,
     ),
     "history": Subcommand(
         f"last n scans (default {history.HISTORY_DEFAULT}, at most {history.HISTORY_MAX}): "
@@ -550,11 +771,10 @@ COMMANDS: dict[str, Subcommand] = {
         owner_only=True,
     ),
     "report": Subcommand(
-        "a report of a scan that looks wrong, to send to Sentrook: --full adds the exact request (send "
-        "it privately), --github links a public issue with the summary filled in, --save writes "
-        "the report and full record to a file to email",
+        "send Sentrook a scan it got wrong: shows the check stripped of personal details, exactly as it "
+        "would be sent; --drop removes more; send <code> sends it",
         run_report,
-        args="[request_id|last] [--full|--github|--save]",
+        args="[request_id|last] [--drop <field>] | send <code>",
         owner_only=True,
         cli_rest=True,
     ),
@@ -603,11 +823,14 @@ COMMANDS: dict[str, Subcommand] = {
         "cron job again now, letting the call through once in that run (now: even when the held run had "
         "already sent or written something; later: on the job's next scheduled run instead), or with always "
         "for 30 days on that job, where the notice offers it; all, on the id a run's end line names, also lets "
-        "the calls that line listed through once in that run; Sentrook never runs the held call itself",
+        "the calls that line listed through once in that run; on a call held in a session with no job, lets "
+        "the same call through once and tells the agent there it may retry, where Hermes lets Sentrook post "
+        "into the session; Sentrook never runs the held call itself",
         run_allow,
         args="<id> [now|later|always|all]",
         owner_only=True,
         cli_rest=True,
+        inject=True,
     ),
     "deny": Subcommand(
         "refuse a call held on a cron job, by the id in Sentrook's notice: that job is refused the same "
@@ -631,6 +854,7 @@ COMMANDS: dict[str, Subcommand] = {
         args="<id>",
         owner_only=True,
         cli_rest=True,
+        inject=True,
     ),
     "passes": Subcommand(
         "passes and denials your answers to held calls set, with their use counts; revoke one by its id",
@@ -696,10 +920,23 @@ COMMANDS: dict[str, Subcommand] = {
         owner_only=True,
         cli_rest=True,
     ),
+    "feedback": Subcommand(
+        "feedback mode: daily usage counts (no requests, arguments, names or messages) sent once a day; show "
+        "prints the next upload exactly as it will be sent; off stops counting and sending; forget deletes the "
+        "local counts and what our server holds for this install",
+        run_feedback,
+        args="[show|on|off|forget]",
+        owner_only=True,
+        cli_rest=True,
+    ),
     "help": Subcommand(
         "this list, and where notices go and which platforms are attended", run_help
     ),
 }
+
+
+#: The reply to `/sentrook` followed by a word that names no command.
+NOT_RECOGNISED = "Command not recognised. Please try /sentrook help for a list of commands."
 
 
 def dispatch(
@@ -711,17 +948,20 @@ def dispatch(
     chat: dict[str, str] | None = None,
     send: SendNotice | None = None,
     full_status: Callable[[], bool] | None = None,
+    inject: hold.Inject | None = None,
 ) -> str:
-    """Run the named subcommand; empty or unknown input gets the help text. An owner-only
+    """Run the named subcommand; empty input gets the help text and an unknown word `NOT_RECOGNISED`. An owner-only
     subcommand runs through `gate`, and is refused without one. `session_id` is the session the
     command was sent from ("" for none); `chat` the chat (empty for none, as on the CLI); `send`
     sends a notice from this process; `full_status` says whether `status` may show its full text in this chat
-    (unset on the CLI, which shows it all)."""
+    (unset on the CLI, which shows it all); `inject` posts a message into a Hermes session (unset on the CLI)."""
     name, _, rest = (raw_args or "").strip().partition(" ")
     name = name.lower()
+    if not name:
+        return run_help(settings=settings, env=env)
     cmd = COMMANDS.get(name)
     if cmd is None:
-        return run_help(settings=settings, env=env)
+        return NOT_RECOGNISED
     if not cmd.owner_only:
         if cmd.viewer:
             return cmd.run(rest.strip(), settings, env, full=full_status() if full_status else True)
@@ -741,6 +981,8 @@ def dispatch(
                 "owner_chat_type": str(judged.get("chat_type") or ""),
             }
             more["send"] = send
+        if cmd.inject:
+            more["inject"] = inject
         return cmd.run(r.strip(), settings, env, who, **more)
 
     return gate(name, run)(rest)
@@ -792,6 +1034,7 @@ def register_slash(
                 chat=chat_of(context.get("source")),
                 send=functools.partial(hold.deliver, ctx),
                 full_status=full_here,
+                inject=functools.partial(hold.post_note, ctx),
             )
         except Exception as exc:  # noqa: BLE001 - a reply beats a stack trace in the chat
             logger.warning("/sentrook failed: %s", exc)

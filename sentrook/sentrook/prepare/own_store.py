@@ -28,8 +28,11 @@ and a memory note is the agent's own standing context, so every read of them sco
 session, though the host loads the same content into the prompt with no tool call. `own_store_read` names the new
 tool results that are such reads, for the exposure probe to leave out (`prepare`, step 8). They stay untrusted for
 everything else. A read counts only as a host tool that succeeded:
-- Hermes: `skill_view` and `skills_list` (installed skills, as for the self-edit mark). A `read_file` or a reading
-  command of an installed skill or memory file is left out too, under guards of its own (`own_store_files`).
+- Hermes: `skill_view` and `skills_list` (installed skills, as for the self-edit mark), unless the skill they read may
+  hold what content put there this session, by the guards a file read of a skill follows (`own_store_files`): a
+  `skill_view` of a skill in the tainted set, or one the session changed in a way that is not the agent's own, keeps
+  exposure, and `skills_list` keeps it when any skill was changed that way. A `read_file` or a reading command of an
+  installed skill or memory file is left out too, under those guards (`own_store_files`).
 - OpenClaw: `skill_workshop` `view` (and `read` on hosts before the proposal flow was retired), which read a skill
   the agent has; `list` and `inspect` can show proposals nobody approved and keep exposure.
 - OpenClaw: `plugin_skill:read` (`PLUGIN_SKILL_READ`), the name the Sentrook plugin reports a `read` under when the
@@ -93,14 +96,16 @@ _LITERAL = frozenset("$'\"`")
 def memory_path_spellings(
     platform: Any, tool: Any, args: dict[str, Any], *, home: str | None, workspace_root: str | None
 ) -> list[str]:
-    """Every spelling under which lineage may have recorded the memory file a call reads: the resolved path and the
-    argument as given (lineage keeps a bare relative path unresolved). Empty when the call reads no own memory file."""
+    """Every spelling under which lineage may have recorded the memory file a call reads: the resolved path, the
+    argument as given resolved as lineage resolves it, and a bare relative argument as written (how lineage recorded
+    one in a session state minted before bare paths were resolved). Empty when the call reads no own memory file."""
     path = own_memory_path(platform, tool, args, home=home, workspace_root=workspace_root)
     if path is None:
         return []
     raw = str(args.get("path") or args.get("file_path") or "").strip()
     given = normalise_path(raw, home=home, workspace_root=workspace_root)
-    return sorted({path, given})
+    as_written = normalise_path(raw, home=home, workspace_root=None)
+    return sorted({path, given, as_written})
 
 
 def own_memory_path(

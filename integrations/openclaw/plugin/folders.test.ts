@@ -6,6 +6,7 @@
  * The same cases as the Hermes plugin's `test_folders.py`, and the shared fixtures in `integrations/fixtures/folders`.
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -18,9 +19,11 @@ import { resolveConfig } from "./config.ts";
 import * as folders from "./folders.ts";
 import * as grants from "./grants.ts";
 import plugin, { readShown } from "./index.ts";
+import { chatCommand } from "./owner.ts";
 import { sessionRef, trustedInputs } from "./planir.ts";
 import * as proposals from "./proposals.ts";
 import * as setup from "./setup.ts";
+import { Store } from "./store.ts";
 import * as trustHints from "./trustHints.ts";
 
 const HAS_GIT = spawnSync("git", ["--version"]).status === 0;
@@ -29,7 +32,7 @@ const t = HAS_GIT ? test : test.skip;
 const NOW = new Date("2026-11-27T12:00:00Z");
 const ORDERS = "# Job: month-end close\n\nFollow these steps exactly.\n1. Fetch the ledger export.\n";
 const BY = { basis: ["local_terminal"], platform: "", sender_ref: null };
-const CMD = (s: string) => `/sentrook-${s}`;
+const CMD = chatCommand;
 const minutes = (n: number) => new Date(NOW.getTime() + n * 60_000);
 
 const GIT_ENV = {
@@ -430,6 +433,9 @@ test("a folder grant is sent only with a read it vouches for", () => {
 });
 
 const ENV_KEYS = ["HOME", "OPENCLAW_STATE_DIR", "SENTROOK_DEV_ENDPOINTS", "SENTROOK_SCAN_URL", "SENTROOK_OIDC_ISSUER", "SENTROOK_SCAN_CLIENT_ID", "SENTROOK_SCAN_CLIENT_SECRET"];
+
+/** A session's ref under the salt of the state directory the current test runs on. */
+const refHere = (sid: string) => sessionRef(sid, new Store(path.join(process.env.OPENCLAW_STATE_DIR!, "sentrook")).salt());
 const savedEnv: Record<string, string | undefined> = {};
 const realFetch = globalThis.fetch;
 beforeEach(() => {
@@ -529,7 +535,7 @@ t("a read of a trusted file is sent with trusted_by and the folder grant; anothe
   assert.deepEqual(byCall.get("c2")![1].grants.filter((g: any) => g.kind === "folder"), []);
   // a scan with no trusted read never carries the folder grant
   assert.deepEqual(h.scans[0].grants.filter((g: any) => g.kind === "folder"), []);
-  assert.equal(sent.session.session_ref, sessionRef("S1"));
+  assert.equal(sent.session.session_ref, refHere("S1"));
   // the scanner's own models check these too (SENTROOK_PLANIR_DUMP, as index.test.ts writes it)
   const dump = process.env.SENTROOK_PLANIR_DUMP;
   if (dump) {
@@ -669,7 +675,7 @@ t("a folder proposal is checked and named as it will be recorded", () => {
   );
 });
 
-test("a folder item on the setup screen warns and says what it does", () => {
+test("a folder item on the setup list warns and says what it does", () => {
   const repo = "/srv/owner/ledger-jobs";
   const item = setup.proposalItem({ kind: "folder", pattern: `${repo}/`, follow: "origin/main", reason: "x" })!;
   assert.equal(item.follow, "origin/main");
@@ -800,7 +806,7 @@ t("a file changed since the owner trusted it is not attested in the shell", asyn
 // ---- trust hints (the Hermes plugin reads the same fixture) ------------------------------------------------------
 
 const TRUST_HINTS = JSON.parse(readFileSync(path.join(FIXTURES, "trust-hints.json"), "utf8"));
-const GRANT = "/sentrook-grant";
+const GRANT = "/sentrook grant";
 
 for (const c of TRUST_HINTS.reads) {
   test(`shared instruction read: ${c.kind}: ${JSON.stringify(c.arg)}`, () => {
@@ -860,7 +866,7 @@ t("an instruction file read as outside content is named once per session", async
   const read: [string, any, unknown] = ["read", { path: agents }, execText(text)];
   await hintSession(w, openclawDir, "S1", [mixed, read], ["exposure.instructions"]);
   const today = new Date().toISOString().slice(0, 10);
-  const want = `instruction file read as outside content: ~/analytics/AGENTS.md (1 run, last ${today}); if ~/analytics is yours, trust it: /sentrook-grant folder ~/analytics`;
+  const want = `instruction file read as outside content: ~/analytics/AGENTS.md (1 run, last ${today}); if ~/analytics is yours, trust it: /sentrook grant folder ~/analytics`;
   assert.deepEqual(hints(), [want]);
   await hintSession(w, openclawDir, "S2", [read], ["exposure.instructions"]);
   assert.deepEqual(hints(), [want.replace("1 run", "2 runs")]);
@@ -944,12 +950,12 @@ test("why <hold id> ends with the trust hint for the held call's own session onl
   const now = new Date();
   const hint = (sref: string) => trustHints.sessionLine(w.state, sref, [], w.home, GRANT);
   trustHints.note(w.state, path.join(w.home, "blog", "AGENTS.md"), "s_other", now);
-  assert.ok(!hold.whyText(w.state, log, "h-abc123", (s) => `/sentrook-${s}`, true, hint).includes("outside content"));
+  assert.ok(!hold.whyText(w.state, log, "h-abc123", chatCommand, true, hint).includes("outside content"));
   trustHints.note(w.state, path.join(notes, "AGENTS.md"), "s_held", now);
-  const lines = hold.whyText(w.state, log, "h-abc123", (s) => `/sentrook-${s}`, true, hint).split("\n");
+  const lines = hold.whyText(w.state, log, "h-abc123", chatCommand, true, hint).split("\n");
   assert.equal(
     lines[lines.length - 1],
-    `instruction file read as outside content: ~/analytics/AGENTS.md (1 run, last ${now.toISOString().slice(0, 10)}); if ~/analytics is yours, trust it: /sentrook-grant folder ~/analytics`,
+    `instruction file read as outside content: ~/analytics/AGENTS.md (1 run, last ${now.toISOString().slice(0, 10)}); if ~/analytics is yours, trust it: /sentrook grant folder ~/analytics`,
   );
 });
 

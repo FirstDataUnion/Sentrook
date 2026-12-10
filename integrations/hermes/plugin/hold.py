@@ -31,7 +31,12 @@ process with no terminal. There the plugin holds the call:
   a subagent's parent session, a webhook's route, an API-server key's name): `allow` is a one-use pass for the
   next matching call from that source within 7 days, with nothing started, and `allow always` and `deny` are
   bound to the source. A run with no source has nothing to bind to: it offers `allow` only, bound to the call's
-  exact arguments. The notice lists only the answers the hold offers. A wider grant the scanner suggests is
+  exact arguments. Such a hold keeps the Hermes session key of the session it was held in (`session_key`, in this
+  file only); `allow` then also asks Hermes to post a short note into that session (`retry_note`), telling the agent
+  the owner allowed the call and it may retry it now, so the session does not wait for someone to say so. Hermes
+  takes the note only from a running Hermes (a slash command, not `hermes sentrook allow`), for a session that still
+  exists, and only when the owner set `plugins.entries.sentrook.allow_gateway_injection: true`; otherwise only the
+  pass is set and the reply says why the agent was not told. The notice lists only the answers the hold offers. A wider grant the scanner suggests is
   never set by an answer: `why` shows its command, for the owner to set by hand.
 - A later hold of the same job (or source) and action, at no higher risk and with no new warning, updates the waiting
   hold (its count and when it was last seen) and sends no new notice.
@@ -111,6 +116,7 @@ from typing import TYPE_CHECKING, Any
 from . import grants, notice_retry, passes
 from .config import HIDE_SETTING
 from .decision import BLOCK_CATEGORIES, block_category, describe
+from .intent import platform_allowed_users
 from .store import Store, file_lock, read_time
 
 if TYPE_CHECKING:
@@ -142,6 +148,9 @@ HELD_CHAT_TEXT = (
 
 #: (subcommand) -> the command as the owner types it, e.g. "/sentrook approve".
 Cmd = Callable[[str], str]
+#: (Hermes session key, text) -> whether Hermes took the text as a new message in that session
+#: (`PluginContext.inject_message`).
+Inject = Callable[[str, str], bool]
 #: Writes one record to the traffic log.
 Record = Callable[[dict[str, Any]], None]
 
@@ -378,6 +387,7 @@ def create(
     run_key: str | None = None,
     acts: bool = False,
     group_out: dict[str, Any] | None = None,
+    session_key: str = "",
 ) -> tuple[str | None, bool]:
     """Stores a new hold, or counts a repeat of a waiting one (`_repeat_of`); returns its id (None when the file
     cannot be read: the call is still held, but cannot be answered) and whether it was a repeat (no new notice).
@@ -387,7 +397,8 @@ def create(
     `source`: where a run that is not a cron job came from (`passes.source_of`); its answers are bound to it.
     `acts`: the held call itself sends or writes (`passes.acts`). A new hold of a cron run that already has a waiting
     lead whose end line has not gone out joins its group: `group_out["lead"]` is set to the lead's id, and the caller
-    sends no notice."""
+    sends no notice. `session_key`: the Hermes session key of the session the call was held in, kept only on a hold
+    with no job or source, whose `allow` posts the retry note there."""
     store = Store(state_dir)
     ref = passes.job_ref(job_id)
     source = source if ref is None and isinstance(source, dict) and source.get("ref") else None
@@ -454,6 +465,11 @@ def create(
                 "run_key": run_key,
                 "acts": acts,
                 **({"lead": lead["id"]} if lead is not None else {}),
+                **(
+                    {"session_key": session_key[:MAX_SESSION_KEY]}
+                    if session_key and ref is None and source is None
+                    else {}
+                ),
             }
         )
         data["holds"] = data["holds"][-MAX_HOLDS:]
@@ -732,6 +748,47 @@ RUN_NOW_REPLIES = {
         "{reason}. Undo: {passes} revoke {pass}."
     ),
 }
+#: The longest Hermes session key a hold keeps.
+MAX_SESSION_KEY = 512
+#: The note `allow` posts into the session a hold with no job or source was held in; the shared fixture's
+#: `retry.note`. {tool} and {what} are cleaned of chat markup like a notice's fields.
+RETRY_NOTE = (
+    "Sentrook: the owner allowed the {tool} call that was held earlier in this session{what}. You may make that "
+    "call again now, unchanged; it will go through once. If it is no longer needed, carry on without it."
+)
+#: The owner's reply to `allow` on a hold with no job or source, by what became of the retry note.
+RETRY_REPLIES = {
+    # no session key on the hold: held outside a Hermes session, or by an earlier version of the plugin
+    "none": (
+        "The next identical call from an unattended run may go through once, until {until}. Sentrook does not run "
+        "the held call itself. Undo: {passes} revoke {pass}."
+    ),
+    "posted": (
+        "The next identical call from an unattended run may go through once, until {until}. Sentrook asked Hermes "
+        "to tell the agent in the session the call was held in that it may retry the call now; Sentrook does not "
+        "run the held call itself. Undo: {passes} revoke {pass}."
+    ),
+    "refused": (
+        "The next identical call from an unattended run may go through once, until {until}. Hermes did not take "
+        "Sentrook's note for the session the call was held in, so the agent was not told: the session has ended or "
+        "could not be reached, or Hermes does not let Sentrook post into sessions (set "
+        "plugins.entries.sentrook.allow_gateway_injection: true in Hermes's config.yaml to allow it). If the session "
+        "is still open, tell the agent it may retry. Sentrook does not run the held call itself. Undo: {passes} "
+        "revoke {pass}."
+    ),
+    "moved": (
+        "The next identical call from an unattended run may go through once, until {until}. The chat the call was "
+        "held in has started a new conversation since, which never saw the call, so Sentrook posted no note there: "
+        "if you still want the call made, ask the agent for it. Sentrook does not run the held call itself. Undo: "
+        "{passes} revoke {pass}."
+    ),
+    "no_route": (
+        "The next identical call from an unattended run may go through once, until {until}. Sentrook can tell the agent "
+        "only when you answer inside Hermes ({allow} in a chat or the terminal), not from the command line, so the "
+        "agent was not told: if the session is still open, tell it that it may retry. Sentrook does not run the "
+        "held call itself. Undo: {passes} revoke {pass}."
+    ),
+}
 #: The owner's line when a run started for an answer ends; the shared fixture's `run_now.outcomes`.
 OUTCOMES = {
     "passed": "Sentrook: cron job {job} ran again, and the call you allowed went through once.",
@@ -964,10 +1021,13 @@ def answer(
     cmd: Cmd,
     record: Record,
     run_now: RunNow | None = None,
+    inject: Inject | None = None,
 ) -> str:
     """`allow <id> [now|later|always|all]`, `approve <id>` or `deny <id>`: sets the pass or denial the hold offers,
     removes the hold and records the answer; the reply says what was set and how to undo it. On a cron job's hold,
-    `allow` also starts the job again now through `run_now` unless a guard applies (see the module note)."""
+    `allow` also starts the job again now through `run_now` unless a guard applies (see the module note). On a hold
+    with no job or source that kept its session key, `allow` also posts the retry note there through `inject` (None
+    where this process cannot post into a session)."""
     parsed = _parse(verb, rest)
     if parsed is None:
         form = {
@@ -1127,9 +1187,13 @@ def answer(
             f"itself. {undo}"
         )
     if not found.get("job_ref"):
-        return (
-            f"The next identical call from an unattended run may go through once, until {shown}. Sentrook "
-            f"does not run the held call itself. {undo}"
+        outcome = (
+            _retry_note(state_dir, found, entry, inject, who, record)
+            if want == passes.ALLOW
+            else "none"
+        )
+        return RETRY_REPLIES[outcome].format(
+            until=shown, passes=cmd("passes"), allow=cmd("allow"), **{"pass": entry["id"]}
         )
     if start and run_now is not None:
         try:
@@ -1186,6 +1250,70 @@ def answer(
     return (
         RUN_NOW_REPLIES["fallback"].format(**fields, reason=RUN_NOW_REASONS[why_not]) + group_note
     )
+
+
+def retry_note_text(found: dict[str, Any]) -> str:
+    """The note `allow` posts into a held session (`RETRY_NOTE`), naming the held call by tool and description."""
+    what = inert(found.get("description") or "", 160)
+    return RETRY_NOTE.format(
+        tool=inert(found.get("tool") or "tool", 60), what=f" ({what})" if what else ""
+    )
+
+
+def _retry_note(
+    state_dir: Path,
+    found: dict[str, Any],
+    entry: dict[str, Any],
+    inject: Inject | None,
+    who: dict[str, Any],
+    record: Record,
+) -> str:
+    """Posts the retry note into the session an allowed hold with no job or source was held in, and records whether
+    it went: `posted`, `refused` (Hermes did not take it), `moved` (the chat has run another session since: Hermes
+    would post into that one, which never saw the call), `no_route` (this process cannot post into a session), or
+    `none` when the hold kept no session key (nothing is recorded then). The key itself is never recorded."""
+    key = found.get("session_key")
+    if not isinstance(key, str) or not key:
+        return "none"
+    held = [h.get("sid") for h in found.get("held") or [] if isinstance(h, dict) and h.get("sid")]
+    try:
+        now_runs = Store(state_dir).session_of_key(key)
+    except Exception as exc:  # noqa: BLE001 - not known: posted as if the chat had not moved on
+        logger.warning(
+            "sentrook could not read which session %s's chat runs: %s", found.get("id"), exc
+        )
+        now_runs = None
+    if now_runs is not None and held and now_runs not in held:
+        outcome = "moved"
+    elif inject is None:
+        outcome = "no_route"
+    else:
+        try:
+            outcome = "posted" if inject(key, retry_note_text(found)) is True else "refused"
+        except Exception as exc:  # noqa: BLE001 - the pass stands; the reply says the agent was not told
+            logger.warning(
+                "sentrook could not post the retry note for %s: %s", found.get("id"), exc
+            )
+            outcome = "refused"
+    record(
+        {
+            "kind": "retry_note",
+            "hold_id": found.get("id"),
+            "pass_id": entry["id"],
+            "outcome": outcome,
+            "by": who,
+        }
+    )
+    return outcome
+
+
+def post_note(ctx: Any, session_key: str, text: str) -> bool:
+    """Asks Hermes to post `text` as a new message in the session `session_key` (`PluginContext.inject_message`):
+    whether Hermes took it. False on a Hermes with no `inject_message`."""
+    fn = getattr(ctx, "inject_message", None)
+    if not callable(fn):
+        return False
+    return fn(text, session_key=session_key) is True
 
 
 def _unlisted_or_listed(data: dict[str, Any], lead: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1549,15 +1677,13 @@ def job_delivery_target(job: Any, homes: list[str]) -> str | None:
 def owner_dm_target(env: dict[str, str], connected: list[str]) -> str | None:
     """The owner's direct message, as `hermes send --to` takes it, when Hermes's allowlist names exactly one person
     on a connected platform where a user id is also their chat with the bot (`_DM_BY_USER_ID`); else None. Several
-    people on the list, a wildcard, or `GATEWAY_ALLOWED_USERS` (not tied to one platform) name no one owner."""
+    people on the list, a wildcard, or `GATEWAY_ALLOWED_USERS` (not tied to one platform) name no one owner. The list
+    is read as the owner check reads it (`intent.platform_allowed_users`): the turn's own profile when one gateway
+    serves several, under Hermes's name for the platform's variable; `env` when Hermes cannot say."""
     for platform, user_id in sorted(_DM_BY_USER_ID.items()):
         if platform not in connected:
             continue
-        ids = {
-            s.strip()
-            for s in env.get(f"{platform.upper()}_ALLOWED_USERS", "").split(",")
-            if s.strip()
-        }
+        ids = platform_allowed_users(platform, env)
         if len(ids) == 1 and user_id.fullmatch(only := next(iter(ids))):
             return f"{platform}:{only}"
     return None

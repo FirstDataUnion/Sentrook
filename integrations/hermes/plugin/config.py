@@ -23,12 +23,6 @@ DEFAULT_SCAN_URL = "https://sentrook.firstdataunion.org"
 DEFAULT_ROOKERY_URL = "https://rookery.firstdataunion.org"
 DEFAULT_OIDC_ISSUER = "https://identity.firstdataunion.org"
 TRUSTED_ENDPOINT_DOMAIN = "firstdataunion.org"
-#: Where owners send wrong-scan reports privately, and ask for support.
-SUPPORT_EMAIL = "sentrook@firstdataunion.org"
-#: The public issue form for a wrong scan (`.github/ISSUE_TEMPLATE/wrong_scan.yml`).
-WRONG_SCAN_ISSUE_URL = (
-    "https://github.com/FirstDataUnion/Sentrook/issues/new?template=wrong_scan.yml"
-)
 
 DEFAULT_REVIEW_AT = 45.0
 DEFAULT_BLOCK_AT = 80.0
@@ -53,9 +47,9 @@ SHARED_SECOND_LEVEL = frozenset(
     {"co", "com", "org", "net", "ac", "gov", "edu", "ne", "or", "go", "ed", "lg", "gr"}
 )
 #: Common shared-hosting and shared-registration suffixes, where anyone can get a name of their own
-#: (`someone.github.io`): a wildcard on one of these, or on a domain above one (`*.amazonaws.com`), covers strangers,
-#: and Sentrook refuses it. Not every such suffix: the most common ones. Sentrook's own list also has the tunnel
-#: services; the plugin leaves those to it.
+#: (`someone.github.io`, `someone.run.app`): a wildcard on one of these, or on a domain above one (`*.amazonaws.com`),
+#: covers strangers, and Sentrook refuses it. Not every such suffix: the most common ones. Sentrook's own list also has
+#: the tunnel services; the plugin leaves those to it (`integrations/fixtures/grants/shared-domains.json`).
 SHARED_HOSTING = frozenset(
     {
         "github.io",
@@ -68,9 +62,14 @@ SHARED_HOSTING = frozenset(
         "web.app",
         "firebaseapp.com",
         "appspot.com",
+        "cloudfunctions.net",
+        "run.app",
         "azurewebsites.net",
+        "azurestaticapps.net",
+        "cloudapp.azure.com",
         "cloudfront.net",
         "s3.amazonaws.com",
+        "storage.googleapis.com",
         "blob.core.windows.net",
         "onrender.com",
         "fly.dev",
@@ -92,7 +91,8 @@ SHARED_HOSTING = frozenset(
 AWS_DOMAINS = ("amazonaws.com", "amazonaws.com.cn", "on.aws")
 #: Domains a cloud shares among all its services, where no API answers at the domain itself: a credential grant
 #: matches its host exactly, so one on such a domain (`AWS_ACCESS_KEY_ID@amazonaws.com`) covers nothing, and the grant
-#: command refuses it (`cloud_apex`).
+#: command refuses it (`cloud_apex`). A wildcard directly on one (`*.googleapis.com`, `*.azure.com`) covers every
+#: service and every customer's endpoint on that cloud, and Sentrook refuses it too.
 CLOUD_APEXES = frozenset(
     {
         "amazonaws.com",
@@ -155,6 +155,8 @@ def credential_pattern_ok(pattern: str) -> bool:
         return False
     if any(s == base or s.endswith("." + base) for s in SHARED_HOSTING):
         return False
+    if base in CLOUD_APEXES:
+        return False  # every service and customer on that cloud: `*.googleapis.com`, `*.azure.com`
     # a region or service on AWS (`us-east-1.amazonaws.com`, `s3.eu-west-1.amazonaws.com`)
     return not _aws_wildcard_too_broad(base)
 
@@ -252,6 +254,25 @@ _HOST_PORT = re.compile(
 _AFTER_HOST = re.compile(r"[/?#]")
 
 
+#: Storage buckets, by URL scheme: the host the provider serves a bucket on (`{bucket}` its name). Sentrook reads a copy
+#: into `s3://b` as a send to `b.s3.amazonaws.com`, so a destination grant written as `s3://b` is stored as that host:
+#: it covers that bucket, and no other.
+BUCKET_HOSTS = {"s3": "{bucket}.s3.amazonaws.com", "gs": "{bucket}.storage.googleapis.com"}
+#: A bucket's name, as both providers allow it.
+_BUCKET_NAME = re.compile(r"[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?", re.IGNORECASE | re.ASCII)
+
+
+def bucket_of(pattern: str) -> str | None:
+    """The bucket a destination pattern names as its host (`b.s3.amazonaws.com` is `b`), or None."""
+    pat = pattern.strip().lower()
+    for form in BUCKET_HOSTS.values():
+        suffix = form.replace("{bucket}", "")
+        if pat.endswith(suffix):
+            bucket = pat[: -len(suffix)]
+            return bucket if _BUCKET_NAME.fullmatch(bucket) else None
+    return None
+
+
 class HostForm(NamedTuple):
     """A destination or provider pattern as Sentrook can match it (`host_form`)."""
 
@@ -262,6 +283,9 @@ class HostForm(NamedTuple):
     refusal: str = ""
     #: For a path refused, the pattern to write instead.
     write: str = ""
+    #: Which of `grants.HOST_FORM_NOTES` tells the owner what was stored: `destination_bucket` for a bucket, "" for the
+    #: kind's own.
+    note: str = ""
 
 
 def host_form(kind: str, pattern: str) -> HostForm:
@@ -270,8 +294,9 @@ def host_form(kind: str, pattern: str) -> HostForm:
     `homeassistant.home.arpa:8123` would cover nothing: it is stored as `homeassistant.home.arpa`, and
     `https://mcp.example.com` as a provider as `remote:mcp.example.com`. A scheme is dropped only for `WEB_SCHEMES`. A
     path or query after the host is refused, since the host alone covers more than was written; so is a destination URL
-    with another scheme (`s3://bucket`), and a URL whose host is not written out (a user name, a wildcard, an IPv6
-    address). A wildcard host, and without a scheme a name with no dot other
+    with another scheme (`ftp://host`), and a URL whose host is not written out (a user name, a wildcard, an IPv6
+    address). A bucket URL (`s3://bucket`, `gs://bucket`) is stored as the host the bucket is served on
+    (`BUCKET_HOSTS`). A wildcard host, and without a scheme a name with no dot other
     than `localhost` (`telegram:-100123`, a chat platform and an id), are kept as written, as is any other pattern."""
     pat = pattern.strip()
     if kind == "provider":
@@ -282,6 +307,8 @@ def host_form(kind: str, pattern: str) -> HostForm:
         rest = url.group(2)
     elif kind == "destination":
         url = _URL.fullmatch(pat)
+        if url and url.group(1).lower() in BUCKET_HOSTS:
+            return _bucket_form(pattern, url.group(1), url.group(2))
         if url and url.group(1).lower() not in WEB_SCHEMES:
             return HostForm(pattern, "destination_scheme")
         rest = url.group(2) if url else pat
@@ -301,6 +328,19 @@ def host_form(kind: str, pattern: str) -> HostForm:
     if tail not in ("", "/"):
         return HostForm(pattern, f"{kind}_path", stored)
     return HostForm(stored)
+
+
+def _bucket_form(pattern: str, scheme: str, rest: str) -> HostForm:
+    """A destination written as a bucket URL (`s3://b`, `gs://b`): stored as the host the provider serves the bucket
+    on. A key or prefix after the bucket is refused as a path, and a bucket not written out (a wildcard) as a
+    scheme."""
+    bucket, slash, key = rest.partition("/")
+    if not _BUCKET_NAME.fullmatch(bucket):
+        return HostForm(pattern, "destination_scheme")
+    host = BUCKET_HOSTS[scheme.lower()].replace("{bucket}", bucket.lower())
+    if key:
+        return HostForm(pattern, "destination_path", host)
+    return HostForm(host, note="destination_bucket")
 
 
 def destination_ok(pattern: str) -> bool:
@@ -595,7 +635,7 @@ def parse_config_grants(raw: Any) -> tuple[list[dict[str, Any]], dict[int, str]]
         if not parsed:
             continue
         too_broad = grant_too_broad(parsed[0]["kind"], parsed[0]["pattern"])
-        # trusting a folder records what it holds, which only the grant command and the setup screen do
+        # trusting a folder records what it holds, which only the grant command and the setup list do
         folder = parsed[0]["kind"] == "folder"
         if why := (
             TOO_BROAD if too_broad else FOLDER_BY_COMMAND if folder else _unsent(g.get("scope"))

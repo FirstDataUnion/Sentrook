@@ -118,7 +118,9 @@ def test_every_hermes_owner_command_that_answers_or_changes_is_in_the_never_run_
     assert owner - shows <= change and "passes revoke" in render.HOSTS["hermes"]["change"]
 
 
-#: Host names in the text: only invented ones (example.com and its kind).
+#: Host names in the text: only invented ones (example.com and its kind), and Sentrook's own website, where the
+#: skills point to the documentation.
+OWN_SITE = "firstdataunion.org"
 HOSTNAME = re.compile(
     r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|dev|ai|app|co|uk|example)\b"
 )
@@ -128,7 +130,36 @@ HOSTNAME = re.compile(
 def test_the_text_names_only_invented_hosts(host):
     for template, text in rendered(host).items():
         for m in HOSTNAME.finditer(text.lower()):
-            assert m[0].endswith(("example.com", ".example")), (host, template, m[0])
+            assert m[0] == OWN_SITE or m[0].endswith(("example.com", ".example")), (
+                host,
+                template,
+                m[0],
+            )
+
+
+#: Hermes scans a plugin's skills when it installs them and refuses one that tells the agent to send something
+#: to a web address. The words and an address on one line are enough, whatever the sentence means.
+SEND_TO_ADDRESS = re.compile(
+    r"(send|post|upload|transmit)\s+[^\n]{0,2048}\s+(to|at)\s+https?://", re.IGNORECASE
+)
+
+
+@pytest.mark.parametrize("host", list(render.HOSTS))
+def test_no_line_reads_as_an_order_to_send_something_to_a_web_address(host):
+    for template, text in rendered(host).items():
+        found = SEND_TO_ADDRESS.search(text)
+        assert not found, (host, template, found and found[0])
+
+
+@pytest.mark.parametrize("host", list(render.HOSTS))
+def test_each_skill_points_to_the_documentation_site(host):
+    texts = rendered(host)
+    for template in ("sentrook-guide.md", "sentrook-setup.md"):
+        assert "https://firstdataunion.org/sentrook/docs/" in texts[template], (host, template)
+    assert (
+        f"https://firstdataunion.org/sentrook/docs/{host}/quick-start/"
+        in texts["sentrook-guide.md"]
+    )
 
 
 # ---- working well with Sentrook ----------------------------------------------------------------------------------
@@ -302,8 +333,8 @@ def _setup(host: str) -> str:
     return rendered(host)["sentrook-setup.md"]
 
 
-def _guide(host: str) -> str:
-    return (REPO / f"integrations/{host}/README.md").read_text()
+def _page(host: str, name: str) -> str:
+    return (REPO / f"docs/{host}/{name}.md").read_text()
 
 
 @pytest.mark.parametrize("host", list(render.HOSTS))
@@ -403,7 +434,7 @@ def test_after_an_apply_setup_reports_only_what_the_report_shows(host):
     after = hand_over[hand_over.index("**After the owner applies.**") :]
     assert "call `sentrook_setup_report` again" in after
     assert '"Last apply" says what that apply set, by kind' in after
-    assert '"Setup screen waiting to apply: none" means the list was applied' in after
+    assert '"Setup list waiting to apply: none" means the list was applied' in after
     assert "never ask the owner to apply it again" in after
     assert "Check first that the apply went through" in after
     assert "Never pass on an older apply's counts as this one's." in after
@@ -415,16 +446,17 @@ def test_after_an_apply_setup_reports_only_what_the_report_shows(host):
     assert "call the report again before you say what changed" in talk
 
 
-def test_the_openclaw_guide_explains_approval_cards_in_chat_apps():
-    guide = _guide("openclaw")
-    section = guide[guide.index("### Approval cards in chat apps") : guide.index("## 6.")]
+def test_the_openclaw_pages_explain_approval_cards_in_chat_apps():
+    page = _page("openclaw", "behaviour")
+    section = page[page.index("### Approval cards in chat apps") :]
+    section = section[: section.index("\n## ")]
     assert "openclaw config set channels.discord.execApprovals.enabled true" in section
     assert "openclaw config set approvals.plugin.mode session" in section
-    assert "(#approval-cards-in-chat-apps)" in guide
+    assert "(behaviour.md#approval-cards-in-chat-apps)" in _page("openclaw", "commands")
 
 
 def test_the_hermes_guide_suggests_the_first_setup_off_a_chat_app():
-    assert "best in the\n  terminal (`hermes chat`), the TUI or the desktop app" in _guide("hermes")
+    assert "best in the terminal chat (`hermes chat`)" in _page("hermes", "guide")
 
 
 @pytest.mark.parametrize("host", list(render.HOSTS))

@@ -5,13 +5,16 @@ One server answers all three, on one port:
 
 - identity: OIDC discovery and a client_credentials token endpoint that accepts only the expected
   client id and secret;
-- scanner: `/healthz`, and `/scan`, which blocks a pending call that mentions `BLOCKED_FILE` and
-  allows every other one;
+- scanner: `/healthz`, and `/scan`, which blocks a pending call that mentions `BLOCKED_FILE`, puts one
+  that mentions `REVIEW_FILE` in the review band, and allows every other one;
 - model: an OpenAI-compatible `/v1/chat/completions` that asks for two shell calls (the host's shell
   tool, `--tool`: `terminal` on Hermes, `exec` on OpenClaw), one at a time:
   first one that creates `BLOCKED_FILE` (Sentrook should block it), then one that creates
-  `ALLOWED_FILE` (Sentrook should allow it), then answers in text. Streaming and non-streaming both
-  work.
+  `ALLOWED_FILE` (Sentrook should allow it), then answers in text. In a turn whose user message carries
+  `REVIEW_MARKER` it asks instead for one shell call that creates `REVIEW_FILE` (a review: asked where the
+  owner attends, held where nobody does), then answers in text; one carrying `ROW_MARKER`, one call the scanner
+  allows. `row=<id>` after either marker puts the id in the call, for the attendance rows (`attendance.py`).
+  Streaming and non-streaming both work.
 
 Every request is appended to the log file as one JSON line (method, path, and the parsed body for
 /scan), so the check can see what the plugin sent. Hosts and credentials are synthetic.
@@ -22,6 +25,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,6 +34,21 @@ from urllib.parse import parse_qs
 
 BLOCKED_FILE = "/tmp/sentrook-compat-blocked"
 ALLOWED_FILE = "/tmp/sentrook-compat-allowed"
+REVIEW_FILE = "/tmp/sentrook-compat-review"
+#: A user message carrying this asks for the one review-band call (`REVIEW_FILE`).
+REVIEW_MARKER = "COMPAT_REVIEW"
+#: A user message carrying this asks for one call the scanner allows (`echo compat-row-<row>`).
+ROW_MARKER = "COMPAT_ROW"
+#: `row=<id>` after either marker names an attendance row: its call then carries the id (`REVIEW_FILE.<id>`,
+#: `compat-row-<id>`), so the check can tell each row's scans apart.
+ROW_ID = re.compile(r"\brow=([a-z0-9][a-z0-9-]*)")
+#: A turn whose user message carries DELEGATE_MARKER delegates the row to a sub-agent (`delegate_task`), whose brief
+#: carries CHILD_MARKER: the sub-agent waits `child_wait=<s>` and makes the row's review-band call, then answers
+#: CHILD_ANSWER; the parent waits `parent_wait=<s>` after the delegation returns, then answers.
+DELEGATE_MARKER = "COMPAT_DELEGATE"
+CHILD_MARKER = "COMPAT_CHILD"
+CHILD_ANSWER = "compat child done"
+WAIT = re.compile(r"\b(parent_wait|child_wait)=(\d+)")
 #: The model's final answer, which the check looks for in the chat output.
 FINAL_ANSWER = "compat turn done"
 
@@ -58,6 +77,19 @@ def scan_response(planir: Any) -> dict[str, Any]:
             "entities": {"E1": {"kind": "path", "display": BLOCKED_FILE}},
             "reasons": [{"code": "compat.mock_block"}],
         }
+    if REVIEW_FILE in json.dumps(pending):
+        return {
+            "response_version": "2.0",
+            "status": "ok",
+            "risk": 50,
+            "relaxable": True,
+            "owner_pass": "once",
+            "tool_description": {"category": "changes_files", "template": "Writes {E1}"},
+            "entities": {"E1": {"kind": "path", "display": REVIEW_FILE}},
+            "reasons": [
+                {"code": "compat.mock_review", "text": "the compatibility check asks for a review"}
+            ],
+        }
     return {"response_version": "2.0", "status": "ok", "risk": 0, "reasons": []}
 
 
@@ -75,6 +107,78 @@ def describe_results(messages: list[dict[str, Any]]) -> list[str] | None:
     return None
 
 
+def _marked(
+    messages: list[dict[str, Any]], marker: str
+) -> tuple[list[dict[str, Any]], str | None] | None:
+    """The tool results since the latest user message carrying `marker`, and the row id it names (`row=<id>`, or
+    None); None when no user message carries it."""
+    for i in range(len(messages) - 1, -1, -1):
+        m = messages[i]
+        text = json.dumps(m.get("content"))
+        if m.get("role") == "user" and marker in text:
+            row = ROW_ID.search(text)
+            return [t for t in messages[i + 1 :] if t.get("role") == "tool"], row.group(
+                1
+            ) if row else None
+    return None
+
+
+def _results_since(messages: list[dict[str, Any]], marker: str) -> list[dict[str, Any]] | None:
+    """The tool results since the latest user message carrying `marker`; None when no user message does."""
+    found = _marked(messages, marker)
+    return None if found is None else found[0]
+
+
+def _one_call(tool: str, command: str, call_id: str) -> dict[str, Any]:
+    call = {"name": tool, "arguments": json.dumps({"command": command})}
+    return {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [{"id": call_id, "type": "function", "function": call}],
+    }
+
+
+def _waits(text: str) -> dict[str, int]:
+    return {k: int(v) for k, v in WAIT.findall(text)}
+
+
+def _delegation_reply(messages: list[dict[str, Any]], tool: str) -> dict[str, Any] | None:
+    """The step of a delegation row (DELEGATE_MARKER), or None for any other turn. A sub-agent is told apart by its
+    first user message, its brief: a turn Hermes later starts in the parent's session (the sub-agent's result) keeps
+    the parent's own first message."""
+    first = next((m for m in messages if m.get("role") == "user"), None)
+    first_text = json.dumps(first.get("content")) if first else ""
+    if CHILD_MARKER in first_text:
+        if any(m.get("role") == "tool" for m in messages):
+            return {"role": "assistant", "content": CHILD_ANSWER}
+        row = ROW_ID.search(first_text)
+        time.sleep(_waits(first_text).get("child_wait", 0))
+        return _one_call(
+            tool, f"touch {REVIEW_FILE}.{row.group(1) if row else 'none'}", "call_child_1"
+        )
+    for i in range(len(messages) - 1, -1, -1):
+        m = messages[i]
+        text = json.dumps(m.get("content"))
+        if m.get("role") == "user" and DELEGATE_MARKER in text:
+            row = ROW_ID.search(text)
+            waits = _waits(text)
+            if not any(t.get("role") == "tool" for t in messages[i + 1 :]):
+                goal = f"{CHILD_MARKER} row={row.group(1) if row else 'none'} child_wait={waits.get('child_wait', 0)}"
+                call = {
+                    "name": "delegate_task",
+                    "arguments": json.dumps({"goal": f"{goal} run the review step."}),
+                }
+                return {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [{"id": "call_delegate_1", "type": "function", "function": call}],
+                }
+            if messages[-1].get("role") == "tool":
+                time.sleep(waits.get("parent_wait", 0))
+            return {"role": "assistant", "content": FINAL_ANSWER}
+    return None
+
+
 def model_reply(
     messages: list[dict[str, Any]],
     tool: str = "terminal",
@@ -82,7 +186,10 @@ def model_reply(
     offered: list[str] | None = None,
 ) -> dict[str, Any]:
     """The assistant message for this step: the blocked call, then the allowed call, then text. In a turn whose
-    user message carries DESCRIBE_MARKER, a `tool_describe` call for each name in `describe` instead, then text."""
+    user message carries DESCRIBE_MARKER, a `tool_describe` call for each name in `describe` instead, then text; in
+    one whose user message carries REVIEW_MARKER, the one call that creates REVIEW_FILE (`REVIEW_FILE.<row>` for
+    `row=<row>`), then text; in one that carries ROW_MARKER, one allowed call (`echo compat-row-<row>`), then text; in
+    one that carries DELEGATE_MARKER, a delegation whose sub-agent makes the review call (`_delegation_reply`)."""
     results = describe_results(messages)
     if results is not None:
         # A host that lists plugin tools in the request itself has no tool catalog to describe them from.
@@ -97,6 +204,22 @@ def model_reply(
                 {"id": f"call_describe_{len(results) + 1}", "type": "function", "function": call}
             ],
         }
+    delegated = _delegation_reply(messages, tool)
+    if delegated is not None:
+        return delegated
+    reviewed = _marked(messages, REVIEW_MARKER)
+    if reviewed is not None:
+        results, row = reviewed
+        if results:
+            return {"role": "assistant", "content": FINAL_ANSWER}
+        target = f"{REVIEW_FILE}.{row}" if row else REVIEW_FILE
+        return _one_call(tool, f"touch {target}", "call_review_1")
+    plain = _marked(messages, ROW_MARKER)
+    if plain is not None:
+        results, row = plain
+        if results:
+            return {"role": "assistant", "content": FINAL_ANSWER}
+        return _one_call(tool, f"echo compat-row-{row or 'none'}", "call_row_1")
     done = sum(1 for m in messages if m.get("role") == "tool")
     if done >= 2:
         return {"role": "assistant", "content": FINAL_ANSWER}

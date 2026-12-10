@@ -1,4 +1,4 @@
-"""The owner's setup screen: `/sentrook setup` lists what would stop Sentrook asking about routine work, and
+"""The owner's setup list: `/sentrook setup` lists what would stop Sentrook asking about routine work, and
 `/sentrook setup apply <code>` sets it.
 
 The screen is a numbered list of items, each a grant or a channel binding, from three places:
@@ -1099,6 +1099,7 @@ def show(
     home: Path,
     host_cfg: dict[str, Any],
     code: Callable[[], str] = new_code,
+    record: Record | None = None,
 ) -> str:
     """Builds the screen, keeps its items with a new code (`setup.json`), and returns its text."""
     data = grants.load(cfg.state_dir)
@@ -1135,6 +1136,17 @@ def show(
                 "items": [{k: v for k, v in i.items() if k != "lines"} for i in items],
                 **({"applied_at": _iso(applied)} if applied else {}),
                 **({"last_apply": last} if (last := _last_apply(kept)) else {}),
+            }
+        )
+    if record is not None:
+        # Counts only, for feedback mode's setup funnel: items Sentrook suggested, and items the agent proposed.
+        agent = sum(1 for i in items if i["proposals"])
+        record(
+            {
+                "kind": "setup",
+                "op": "open",
+                "items_sentrook": len(items) - agent,
+                "items_agent": agent,
             }
         )
     return render(items, notes_before + notes, ev, shown, cmd)
@@ -1190,7 +1202,7 @@ def parse_apply(rest: str, cmd: Cmd) -> dict[str, Any] | str:
     if until and minutes is not None:
         return "Use --expires or --until-revoked, not both."
     if code is None:
-        return f"apply needs the code from the setup screen: {_open(cmd)}"
+        return f"apply needs the code from the setup list: {_open(cmd)}"
     return {"code": code, "numbers": numbers, "minutes": minutes, "until_revoked": until}
 
 
@@ -1244,7 +1256,7 @@ def _stored_item(raw: Any) -> dict[str, Any] | None:
 
 
 def applied_at(state_dir: Path) -> datetime | None:
-    """When the owner last set items from the setup screen (`apply` with the screen's code), from `setup.json`;
+    """When the owner last set items from the setup list (`apply` with the screen's code), from `setup.json`;
     None when never, or when the file cannot be read. This is how the agent knows setup was done in another chat."""
     return read_time(Store(state_dir).load_setup().get("applied_at"))
 
@@ -1291,7 +1303,7 @@ def last_apply(state_dir: Path) -> dict[str, Any] | None:
 
 
 def screen_waiting(state_dir: Path, now: datetime) -> dict[str, Any]:
-    """Whether a setup screen is waiting to be applied: its number of items and until when its code works
+    """Whether a setup list is waiting to be applied: its number of items and until when its code works
     (`open_until`), or no items and None once its code was used or has expired, or when none was shown."""
     kept = Store(state_dir).load_setup()
     shown = read_time(kept.get("shown_at"))
@@ -1325,7 +1337,7 @@ def apply(
     parsed = parse_apply(rest, cmd)
     if isinstance(parsed, str):
         return parsed
-    refused = f"That is not the code on the setup screen, or it has expired: {_open(cmd)}"
+    refused = f"That is not the code on the setup list, or it has expired: {_open(cmd)}"
     state = cfg.state_dir
     store = Store(state)
     with (
@@ -1340,7 +1352,7 @@ def apply(
         shown = kept.get("items") if isinstance(kept.get("items"), list) else []
         for n in parsed["numbers"]:
             if not 1 <= n <= len(shown):
-                return f"There is no item {n} on the setup screen: {_open(cmd)}"
+                return f"There is no item {n} on the setup list: {_open(cmd)}"
         data = store.load_grants()
         if data is None:
             return f"The grants file {state / 'grants.json'} could not be read; fix or remove it first."
@@ -1362,7 +1374,7 @@ def apply(
             gone = [p for p in item["proposals"] if p not in live]
             if gone and not [t for t in item["tags"] if t not in gone]:
                 lines.append(
-                    f"{n}. Not set: proposal {gone[0]} was discarded or has expired since the screen was shown."
+                    f"{n}. Not set: proposal {gone[0]} was discarded or has expired since the list was shown."
                 )
                 not_set += 1
                 continue
@@ -1416,7 +1428,31 @@ def apply(
         f"Remove a grant with {cmd('revoke')} <id> and a channel with {cmd('bind')} remove <channel>; "
         f"{cmd('grants')} lists what is in force."
     )
-    return "\n".join(["Set from the setup screen:", *lines, end])
+    return "\n".join([apply_headline(len(changes) + len(trusts), already, not_set), *lines, end])
+
+
+def _items(n: int) -> str:
+    return f"{n} item{'' if n == 1 else 's'}"
+
+
+def apply_headline(set_n: int, already: int, not_set: int) -> str:
+    """The first line of the reply to `apply`, saying plainly whether it worked: how many items it set, how many
+    were already set and how many it could not set (each item's own line follows)."""
+    was = f" ({already} {'was' if already == 1 else 'were'} already set)" if already else ""
+    if set_n and not not_set:
+        return (
+            f"✅ Done: Sentrook set {_items(set_n)} from your setup list{was} and will stop asking you about the "
+            "work they cover."
+        )
+    if set_n:
+        return (
+            f"⚠️ Partly done: Sentrook set {set_n} of {_items(set_n + already + not_set)} from your setup list{was}; "
+            f"{not_set} could not be set, see below."
+        )
+    if not not_set:
+        which = "the item you chose was" if already == 1 else "every item you chose was"
+        return f"✅ Nothing to change: {which} already set."
+    return f"❌ Nothing was set from your setup list{was}: see below for why."
 
 
 def _apply_one(
@@ -1646,7 +1682,7 @@ def run(
     verb, _, more = rest.strip().partition(" ")
     verb = verb.lower()
     if not verb:
-        return show(cfg, now, cmd, home=home, host_cfg=host_cfg, code=code)
+        return show(cfg, now, cmd, home=home, host_cfg=host_cfg, code=code, record=record)
     if verb == "apply":
         return apply(cfg, more, who, now, cmd, record)
     if verb == "discard":

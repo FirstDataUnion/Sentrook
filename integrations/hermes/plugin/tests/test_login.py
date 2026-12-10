@@ -129,6 +129,13 @@ def test_login_golden(case, state_dir):
         if value.startswith("sentrook-scan-"):
             continue
         assert all(value not in line for line in out), "the secret is never printed"
+    recorded = login.load_account(state_dir, (expect["saved"] or {}).get("SENTROOK_SCAN_CLIENT_ID"))
+    if "account" in expect:
+        assert (recorded or {}).get("account") == expect["account"]
+    if not expect["saved"]:
+        assert not (state_dir / login.ACCOUNT_FILE).exists(), (
+            "no account is recorded without a sign-in"
+        )
 
 
 def test_device_id_is_created_once_and_kept(tmp_path):
@@ -304,3 +311,22 @@ def test_a_damaged_device_id_file_ends_up_private(tmp_path):
     path.chmod(0o644)
     login.device_id(tmp_path)
     assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_the_recorded_account_is_named_only_for_the_credentials_it_came_with(tmp_path):
+    login.save_account(
+        tmp_path,
+        "m…@example.com",
+        login.datetime(2026, 12, 1, tzinfo=login.UTC),
+        "sentrook-scan-abc-0001",
+    )
+    assert login.load_account(tmp_path, "sentrook-scan-abc-0001")["account"] == "m…@example.com"
+    assert "sentrook-scan-abc-0001" not in (tmp_path / login.ACCOUNT_FILE).read_text(), (
+        "only a hash is kept"
+    )
+    # Credentials set by hand since, or stored by a sign-in on the machine that Hermes has not loaded yet.
+    assert login.load_account(tmp_path, "sentrook-scan-other-0002") is None
+    assert login.load_account(tmp_path, None) is None
+    # A sign-in that names no account removes the record.
+    login.save_account(tmp_path, None, login.datetime.now(login.UTC), "sentrook-scan-abc-0003")
+    assert not (tmp_path / login.ACCOUNT_FILE).exists()

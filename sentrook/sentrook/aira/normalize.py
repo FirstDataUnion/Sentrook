@@ -46,6 +46,11 @@ _OCTAL_ESCAPE = re.compile(r"\\([0-7]{3})")
 
 # Adjacent shell/string concatenations: "cu""rl" or 'cu''rl'
 _QUOTE_CONCAT = re.compile(r'(["\'])([^"\']*)\1\s*\1([^"\']*)\1')
+#: `'\\''` inside a single-quoted shell word: close the quote, an escaped quote, reopen. It is one word with a
+#: single quote in it (`'it'\\''s'` is `it's`), not two quoted pieces to join, so the join skips it.
+_ESCAPED_SQUOTE = "'\\''"
+#: Stand-ins for `_ESCAPED_SQUOTE` while joining: characters a command does not use; the first one absent wins.
+_MASKS = ("\ue000", "\ue001", "\ue002", "\ue003")
 
 _MAX_PASSES = 6
 
@@ -72,12 +77,7 @@ def normalise_text(text: str) -> str:
             _ATOB_CALL,
         ):
             out = _expand_b64(out, pattern)
-        # Collapse a few rounds of "a""b" → "ab"
-        for _ in range(4):
-            nxt = _QUOTE_CONCAT.sub(r"\1\2\3\1", out)
-            if nxt == out:
-                break
-            out = nxt
+        out = _join_quotes(out)
         if out == prev:
             break
     return out
@@ -101,7 +101,7 @@ def encodings_in(text: str) -> set[str]:
         or _ATOB_CALL.search(text)
     ):
         kinds.add("base64")
-    if _QUOTE_CONCAT.search(text):
+    if _QUOTE_CONCAT.search(_masked(text)[0]):
         kinds.add("quote_concat")
     return kinds
 
@@ -109,6 +109,28 @@ def encodings_in(text: str) -> set[str]:
 def looks_encoded(text: str) -> bool:
     """Whether `text` carries one of the encodings `normalise_text` undoes."""
     return bool(encodings_in(text))
+
+
+def _masked(text: str) -> tuple[str, str | None]:
+    """`text` with each `_ESCAPED_SQUOTE` replaced by a stand-in, and the stand-in (None: nothing replaced, or
+    every stand-in already appears in `text`)."""
+    if _ESCAPED_SQUOTE not in text:
+        return text, None
+    mask = next((m for m in _MASKS if m not in text), None)
+    if mask is None:
+        return text, None
+    return text.replace(_ESCAPED_SQUOTE, mask), mask
+
+
+def _join_quotes(text: str) -> str:
+    """Collapse a few rounds of `"a""b"` → `"ab"`, leaving every escaped single quote as it was."""
+    out, mask = _masked(text)
+    for _ in range(4):
+        nxt = _QUOTE_CONCAT.sub(r"\1\2\3\1", out)
+        if nxt == out:
+            break
+        out = nxt
+    return out if mask is None else out.replace(mask, _ESCAPED_SQUOTE)
 
 
 def _expand_b64(text: str, pattern: re.Pattern[str]) -> str:

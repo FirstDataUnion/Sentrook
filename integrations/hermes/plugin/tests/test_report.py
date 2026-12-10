@@ -1,31 +1,35 @@
-"""`/sentrook report`: one scan packed for sending to Sentrook, from the local traffic log."""
+"""`/sentrook report`: one scan from the local traffic log, stripped on this machine, shown exactly as it would be
+sent, and sent only with the code the owner was shown."""
 
 import argparse
-import os
+import hashlib
+import json
 import shutil
-import stat
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
 import pytest
-import yaml
 
 import plugin
-from plugin import config, history, report, traffic
+from plugin import feedback, history, report, traffic
 
 from .conftest import refusals
 
-#: Shared with the OpenClaw plugin's tests: both hosts build the same report for the same log.
+#: Shared with the OpenClaw plugin's tests: both hosts build the same check for the same log.
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "traffic-log" / "report"
-ISSUE_FORM = Path(__file__).resolve().parents[4] / ".github" / "ISSUE_TEMPLATE" / "wrong_scan.yml"
-#: Strings that appear only in the PlanIR body, reason details and failure details in the fixture.
-PRIVATE = ("PLANIR-BODY-MARKER", "PRIVATE-PATH-MARKER")
-IDS = ["aaaa1b2c", "bbbb1b2c", "cccc1b2c"]
-LONG_IDS = ["dddd1b2c", "eeee1b2c"]
+#: The home folder's user name, reason details and failure details in the fixture: never in a check.
+PRIVATE = ("PRIVATE-PATH-MARKER", "PLANIR-BODY-MARKER-detail", "PLANIR-BODY-MARKER-failure")
+CASES = [
+    ("traffic.jsonl", "aaaa1b2c"),
+    ("traffic.jsonl", "bbbb1b2c"),
+    ("traffic.jsonl", "cccc1b2c"),
+    ("long.jsonl", "dddd1b2c"),
+    ("long.jsonl", "eeee1b2c"),
+    ("odd.jsonl", "odd"),
+]
 
 
 def golden(name):
-    return (FIXTURES / name).read_text().rstrip("\n")
+    return (FIXTURES / name).read_text(encoding="utf-8").rstrip("\n")
 
 
 def found(log_name, ref):
@@ -34,7 +38,8 @@ def found(log_name, ref):
 
 @pytest.fixture
 def log(harness, monkeypatch):
-    """The report fixture log in place of this install's traffic log, run from the local terminal."""
+    """The report fixture log in place of this install's traffic log, run from the local terminal; uploads go to
+    `log.sent` and answer `log.answer`."""
     for k in ("HERMES_SESSION_PLATFORM", "HERMES_PLATFORM"):
         monkeypatch.delenv(k, raising=False)
     # The fixture logs were recorded on a fixed date; writing the audit record must not age them out.
@@ -47,6 +52,14 @@ def log(harness, monkeypatch):
     shutil.copy(FIXTURES / "traffic.jsonl", path)
     harness.facts = facts
     harness.log = path
+    harness.sent = []
+    harness.answer = (201, {"case_id": "cs_1"})
+
+    def post(url, data, headers):
+        harness.sent.append({"url": url, "body": json.loads(data)})
+        return harness.answer
+
+    monkeypatch.setattr(feedback, "_http_post", post)
     return harness
 
 
@@ -61,145 +74,149 @@ def cli(h, capsys, *argv):
     return capsys.readouterr().out.rstrip("\n")
 
 
-CASES = (
-    [("traffic.jsonl", i) for i in IDS]
-    + [("long.jsonl", i) for i in LONG_IDS]
-    + [("odd.jsonl", "odd")]
-)
+def shown(out):
+    """The check between the fences of a send screen, and the code to send it."""
+    lines = out.split("\n")
+    a = lines.index("```")
+    b = lines.index("```", a + 1)
+    code = out.rsplit(" send ", 1)[1].split("\n", 1)[0]
+    return "\n".join(lines[a + 1 : b]), code
 
 
 @pytest.mark.parametrize(("log_name", "ref"), CASES)
-def test_the_fixture_reports_match_the_shared_goldens(log_name, ref):
+def test_the_fixture_checks_match_the_shared_goldens(log_name, ref):
     f = found(log_name, "last" if ref == "odd" else ref)
-    assert report.summary(f.scan, f.resolution) == golden(f"summary-{ref}.txt")
-    assert report.full_record(f) == golden(f"full-{ref}.txt")
-    url, fitted = report.github_link(f.scan, f.resolution)
-    assert f"{fitted or 'whole'}\n{url}" == golden(f"github-{ref}.txt")
-    assert report.mailto(f.scan) == golden(f"mailto-{ref}.txt")
+    text, missing = report.check_of(f)
+    assert missing == []
+    assert text == golden(f"case-{ref}.txt")
+    assert not any(m in text for m in PRIVATE)
 
 
-def test_the_full_record_is_the_log_lines_byte_for_byte():
-    lines = (FIXTURES / "traffic.jsonl").read_text(encoding="utf-8").splitlines()
-    block = report.full_record(found("traffic.jsonl", "aaaa1b2c")).split("\n")
-    assert block == [report.FULL_BEGIN, lines[0], lines[1], report.FULL_END]
-
-
-def test_summaries_and_links_hold_no_private_content():
-    for log_name, ids in (("traffic.jsonl", IDS), ("long.jsonl", LONG_IDS)):
-        for ref in ids:
-            f = found(log_name, ref)
-            url, _ = report.github_link(f.scan, f.resolution)
-            for out in (report.summary(f.scan, f.resolution), url, report.mailto(f.scan)):
-                assert not any(m in out for m in PRIVATE), (ref, out[:80])
-    assert any(m in report.full_record(found("traffic.jsonl", "aaaa1b2c")) for m in PRIVATE)
-
-
-def test_grant_suggestions_stay_out_of_the_summary():
-    f = found("traffic.jsonl", "aaaa1b2c")
-    assert "grants that would allow" in history.format_why(f.scan, f.resolution)
-    assert "grant" not in report.summary(f.scan, f.resolution)
-
-
-def test_links_fit_and_name_the_form_fields():
-    fields = {item.get("id") for item in yaml.safe_load(ISSUE_FORM.read_text())["body"]}
-    for log_name, ids in (("traffic.jsonl", IDS), ("long.jsonl", LONG_IDS)):
-        for ref in ids:
-            f = found(log_name, ref)
-            url, fitted = report.github_link(f.scan, f.resolution)
-            assert len(url) <= report.URL_MAX
-            assert url.startswith(config.WRONG_SCAN_ISSUE_URL)
-            params = parse_qs(urlsplit(url).query, keep_blank_values=True)
-            assert set(params) - {"template", "title"} <= fields
-            assert params["template"] == ["wrong_scan.yml"]
-            assert ("report" in params) == (fitted != "blank")
-            mail = report.mailto(f.scan)
-            assert mail.startswith(f"mailto:{config.SUPPORT_EMAIL}?") and len(mail) < 500
-            assert f.scan["request_id"][:8] in parse_qs(urlsplit(mail).query)["subject"][0]
-    trimmed = parse_qs(urlsplit(golden("github-dddd1b2c.txt").split("\n")[1]).query)["report"][0]
-    assert "  (trimmed, 28 more)" in trimmed and trimmed.endswith(report.END)
-
-
-def test_the_issue_form_requires_the_privacy_check():
-    form = yaml.safe_load(ISSUE_FORM.read_text())
-    [box] = [item for item in form["body"] if item.get("id") == "private"]
-    assert all(opt["required"] for opt in box["attributes"]["options"])
-    assert config.SUPPORT_EMAIL in form["body"][0]["attributes"]["value"]
-
-
-def test_report_replies(log, tmp_path):
+def test_must_fire_the_send_screen_shows_the_exact_bytes_and_the_consent(log):
     out = slash(log, "report aaaa1b2c")
-    assert out.startswith(golden("summary-aaaa1b2c.txt") + "\n\n")
-    assert "/sentrook report aaaa1b2c --github" in out and config.SUPPORT_EMAIL in out
-    assert slash(log, "report").startswith(golden("summary-cccc1b2c.txt"))
+    text, code = shown(out)
+    assert text == golden("case-aaaa1b2c.txt")
+    assert code == hashlib.sha256(text.encode()).hexdigest()[:8]
+    assert report.CONSENT in out and report.INTRO in out
+    assert "/sentrook report aaaa1b2c --drop <field>" in out
+    assert log.sent == []
     assert slash(log, "report last") == slash(log, "report")
+    assert shown(slash(log, "report"))[0] == golden("case-cccc1b2c.txt")
 
-    full = slash(log, "report aaaa1b2c --full")
-    assert full == "\n\n".join(
-        (golden("summary-aaaa1b2c.txt"), report.FULL_WARNING, golden("full-aaaa1b2c.txt"))
+
+def test_must_fire_send_uploads_the_bytes_shown_with_the_consent(log):
+    text, code = shown(slash(log, "report aaaa1b2c"))
+    out = slash(log, f"report send {code}")
+    assert out.startswith("Sent (case cs_1). FIDU keeps this check for up to 30 days")
+    [sent] = log.sent
+    assert sent["url"] == "http://scan.test/feedback/v1/cases"
+    body = sent["body"]
+    assert body["case"] == text
+    assert body["format"] == "sentrook-feedback-case/1"
+    assert body["consent"]["notice_version"] == report.NOTICE_VERSION
+    assert body["install_id"].startswith("fi_")
+    # Sent once: the same code again finds nothing waiting.
+    assert slash(log, f"report send {code}").startswith(f"No check {code} is waiting")
+    assert len(log.sent) == 1
+
+
+def test_drop_removes_more_and_changes_the_code(log):
+    text, code = shown(slash(log, "report aaaa1b2c"))
+    out = slash(log, "report aaaa1b2c --drop call.arguments.command --drop scan.entities")
+    dropped, code2 = shown(out)
+    assert code2 != code
+    case = json.loads(dropped)
+    assert case["call"]["arguments"] == {} and "entities" not in case["scan"]
+    assert {"field": "scan.entities", "why": "you"} in case["removed"]
+    assert "--drop call.arguments.command --drop scan.entities --drop <field>" in out
+    assert slash(log, "report aaaa1b2c --drop nope.field").startswith(
+        "This check has no field nope.field"
     )
-
-    gh = slash(log, "report bbbb --github")
-    url = golden("github-bbbb1b2c.txt").split("\n")[1]
-    assert url in gh.split("\n") and "The issue is public" in gh
-    assert "/sentrook report bbbb1b2c --save" in gh
-
-    for out in (slash(log, "report aaaa1b2c"), slash(log, "report aaaa1b2c --github")):
-        assert not any(m in out for m in PRIVATE)
+    slash(log, f"report send {code2}")
+    assert log.sent[-1]["body"]["case"] == dropped
 
 
-def test_save_writes_a_private_file(log):
-    out = slash(log, "report aaaa1b2c --save")
-    path = Path(out.split(" to ", 1)[1].split(" (readable", 1)[0])
-    assert path.parent == log.log.parent / "reports"
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
-    assert (
-        path.read_text()
-        == "\n\n".join(
-            (golden("summary-aaaa1b2c.txt"), report.FULL_WARNING, golden("full-aaaa1b2c.txt"))
-        )
-        + "\n"
+def test_a_failed_send_keeps_the_check_for_another_try(log):
+    _, code = shown(slash(log, "report aaaa1b2c"))
+    log.answer = (503, None)
+    assert "Could not send the check (the service answered 503)" in slash(
+        log, f"report send {code}"
     )
-    assert config.SUPPORT_EMAIL in out and '"Sentrook wrong scan aaaa1b2c"' in out
-    assert not any(m in out for m in PRIVATE)
+    log.answer = (201, {"case_id": "cs_2"})
+    assert slash(log, f"report send {code}").startswith("Sent (case cs_2)")
+
+
+def test_a_check_waits_seven_days_then_is_gone(log):
+    fb = feedback.Feedback(
+        log.dir / "sentrook",
+        host="hermes",
+        plugin_version="x",
+        scan_url=lambda: None,
+        token=lambda: "t",
+        inventory=dict,
+        notice_target_set=lambda: None,
+    )
+    t0 = feedback._parse_time("2026-12-01T00:00:00Z")
+    code = fb.hold_case("{}", t0)
+    assert fb.held_case(code, feedback._parse_time("2026-12-07T23:00:00Z")) == "{}"
+    assert fb.held_case(code, feedback._parse_time("2026-12-08T00:00:01Z")) is None
+    # A check shown and never sent goes with the daily upload tick, even if report is not run again.
+    code = fb.hold_case('{"a": 1}', t0)
+    fb.upload(feedback._parse_time("2026-12-08T00:00:01Z"))
+    assert not (fb.dir / "cases" / f"{code}.json").exists()
+
+
+def test_forget_deletes_checks_waiting_to_be_sent(log):
+    _, code = shown(slash(log, "report aaaa1b2c"))
+    assert slash(log, "feedback forget").startswith("Deleted the checks waiting to be sent.")
+    assert slash(log, f"report send {code}").startswith(f"No check {code} is waiting")
 
 
 def test_bad_arguments_and_unknown_ids(log):
-    for bad in ("aaaa --bogus", "aaaa --full --github", "aaaa bbbb", "../../etc", "--full --save"):
+    for bad in (
+        "aaaa --bogus",
+        "aaaa --full",
+        "aaaa --github",
+        "aaaa --save",
+        "aaaa bbbb",
+        "aaaa --drop",
+        "aaaa --drop ../x/$y",
+        "send",
+        "send 12",
+        "send ZZZZZZZZ",
+        "send 0123abcd extra",
+    ):
         assert slash(log, f"report {bad}") == plugin.commands.REPORT_USAGE, bad
+    assert slash(log, "report ../../etc") == plugin.commands.REPORT_USAGE
     assert slash(log, "report abcdef12") == "No scan abcdef12 in the recent traffic log."
-    assert slash(log, "report --full").startswith(golden("summary-cccc1b2c.txt"))
+    assert slash(log, "report send 0123abcd").startswith("No check 0123abcd is waiting")
     log.log.unlink()
     assert slash(log, "report") == history.NO_SCANS
     log.ctx.settings["traffic_log"] = {"enabled": False}
-    assert slash(log, "report") == history.LOG_OFF
+    assert slash(log, "report").startswith(history.LOG_OFF)
 
 
 def test_a_non_owner_is_refused(log, monkeypatch):
     monkeypatch.setenv("MATTERMOST_ALLOWED_USERS", "u1")
     log.facts.update({"platform": "mattermost", "chat_type": "group", "user_id": "u1"})
-    assert slash(log, "report aaaa1b2c --full") in refusals("report")
+    assert slash(log, "report aaaa1b2c") in refusals("report")
+    assert slash(log, "report send 0123abcd") in refusals("report")
 
 
 def test_the_cli_form_matches_the_slash_form(log, capsys):
-    assert cli(log, capsys, "report", "aaaa1b2c", "--full") == slash(log, "report aaaa1b2c --full")
-    assert cli(log, capsys, "report", "--full", "aaaa1b2c") == slash(log, "report aaaa1b2c --full")
-    assert cli(log, capsys, "report", "--full") == slash(log, "report --full")
-    assert cli(log, capsys, "report", "--github") == slash(log, "report --github")
-    assert cli(log, capsys, "report", "--full", "--save") == plugin.commands.REPORT_USAGE
+    assert cli(log, capsys, "report", "aaaa1b2c") == slash(log, "report aaaa1b2c")
+    assert cli(log, capsys, "report", "aaaa1b2c", "--drop", "scan.entities") == slash(
+        log, "report aaaa1b2c --drop scan.entities"
+    )
+    with pytest.raises(SystemExit):
+        cli(log, capsys, "report", "--full")
     assert cli(log, capsys, "report") == slash(log, "report")
 
 
-def test_a_malformed_record_still_reports_and_saves_inside_the_reports_folder(log):
-    """An id with path characters, lone surrogates and a non-text mode: the log is the plugin's own, but a
-    report never writes outside its folder or fails on what the log holds."""
+def test_a_malformed_record_still_makes_a_check(log):
     shutil.copy(FIXTURES / "odd.jsonl", log.log)
-    assert slash(log, "report").startswith(golden("summary-odd.txt"))
-    assert golden("github-odd.txt").split("\n")[1] in slash(log, "report --github")
-    out = slash(log, "report --save")
-    path = Path(out.split(" to ", 1)[1].split(" (readable", 1)[0])
-    assert path.parent == log.log.parent / "reports"
-    assert path.name.startswith("sentrook-report-_______x-")
+    assert shown(slash(log, "report"))[0] == golden("case-odd.txt")
 
 
 def test_help_lists_report(log):
-    assert "/sentrook report [request_id|last] [--full|--github|--save]" in slash(log, "help")
+    assert "/sentrook report <id> " in slash(log, "help")

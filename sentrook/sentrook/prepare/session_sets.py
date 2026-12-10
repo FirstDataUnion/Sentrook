@@ -37,6 +37,7 @@ from .entities import (
     EntityKind,
     Role,
     _drop_wrappers,
+    call_path,
     extract_call,
     is_under,
     normalise_path,
@@ -44,6 +45,7 @@ from .entities import (
     shell_segment_wrappers,
     shell_segments,
 )
+from .file_operands import file_operands
 from .shell_read import shell_read_path
 
 #: Raw argument keys that name a database table.
@@ -107,6 +109,9 @@ _ACTING_FLAGS = {
     "gawk": ("-f",),
     "sed": ("-i", "--in-place", "-f"),
     "find": ("-exec", "-execdir", "-ok", "-okdir", "-delete"),
+    # `rg --pre CMD` runs CMD on every file it searches; `sort --compress-program=CMD` runs CMD on its temporary files.
+    "rg": ("--pre", "--pre-glob"),
+    "sort": ("--compress-program",),
 }
 #: A copy onto one of these locations applies what it copies (the agent's own setup).
 _APPLY_GROUPS = ("agent_config", "agent_plugins", "agent_memory", "agent_scheduler")
@@ -253,6 +258,20 @@ def call_artefacts(
             writes=f.role is Role.DATA_DESTINATION,
             runs=f.role in _RUNNING_ROLES,
         )
+    if call.tool_kind is ToolKind.EXEC and not call.code_cell and not call.get("interpreter"):
+        # A file the command takes where it runs if a `cd` before it failed (named, not acted on, as an
+        # entity) binds as the file it would be: the shell may well act on it there.
+        for op in file_operands(
+            call.command or "", home=home, workspace_root=workspace_root, cwd=call.get("cwd")
+        ):
+            if op.possible:
+                put(
+                    "path",
+                    op.path,
+                    takes=op.role is Role.DATA_SOURCE,
+                    writes=op.role is Role.DATA_DESTINATION,
+                    runs=op.role in _RUNNING_ROLES,
+                )
     if call.tool_kind in _GENERIC_KINDS:
         # Generic tools: any argument that is a path, or a table named by a table key.
         writeish = bool(_WRITEISH_TOOL.search(call.tool))
@@ -260,7 +279,9 @@ def call_artefacts(
             if key in TABLE_KEYS and value.strip():
                 put("table", table_key(value), takes=True, writes=writeish)
             elif _path_like(value):
-                norm = normalise_path(value.strip(), home=home, workspace_root=workspace_root)
+                norm = normalise_path(
+                    value.strip(), home=home, workspace_root=workspace_root, cwd=call.get("cwd")
+                )
                 put("path", norm, takes=key not in _OUTPUT_KEYS, writes=key in _OUTPUT_KEYS)
     for name, read in sql_table_uses(_sql_text(call)):
         put("table", name, takes=read, writes=not read)
@@ -297,13 +318,38 @@ def producer_artefacts(
 def _acting_flag(head: str, seg: list[str]) -> bool:
     """A reading head's segment carries a flag that makes it run or rewrite what it reads (`_ACTING_FLAGS`)."""
     flags = _ACTING_FLAGS.get(head, ())
-    return any(t == f or t.startswith(f) and f in ("-i", "-f") for t in seg[1:] for f in flags)
+    return any(
+        t == f
+        or (t.startswith(f) and f in ("-i", "-f"))
+        or (f.startswith("--") and t.startswith(f + "="))
+        or (head in _ABBREVIATING_HEADS and _abbreviates(t, f))
+        for t in seg[1:]
+        for f in flags
+    )
+
+
+#: Heads that take a long option by any prefix that names one option only (GNU `sort --compress=PROG`).
+_ABBREVIATING_HEADS = frozenset({"sort"})
+
+
+def _abbreviates(word: str, option: str) -> bool:
+    """`word` is a shortened `option` (`--compress`, `--compress=./z` for `--compress-program`): at least two
+    letters after `--`. A prefix another option shares (`--c`) is not taken for this one, as the program refuses it."""
+    name = word.split("=", 1)[0]
+    return option.startswith("--") and len(name) >= 4 and option.startswith(name)
+
+
+def _head(word: str) -> str:
+    """The program a segment's first word names, for the head lists: its name when it is a bare name or a program
+    in a system folder (`_system_head`), else the word as written (`./cat`, `~/bin/ls`), which names no listed head:
+    a file of that name elsewhere may be anything an earlier call wrote."""
+    return PurePosixPath(word).name if _system_head(word) else word
 
 
 def _plain_read(seg: list[str]) -> bool:
     """A segment only reads: a reading head with no flag that runs or rewrites what it reads, and no output
     into a file."""
-    head = PurePosixPath(seg[0]).name
+    head = _head(seg[0])
     return (
         head in READ_HEADS
         and not _acting_flag(head, seg)
@@ -323,11 +369,7 @@ _INERT_READ_HEADS = frozenset(
 def _inert_read(seg: list[str]) -> bool:
     """A segment of an inert reading head (`_INERT_READ_HEADS`) that redirects into no file and runs no
     other command."""
-    return (
-        PurePosixPath(seg[0]).name in _INERT_READ_HEADS
-        and not _redirects(seg)
-        and not _substitutes(seg)
-    )
+    return _head(seg[0]) in _INERT_READ_HEADS and not _redirects(seg) and not _substitutes(seg)
 
 
 def _substitutes(seg: list[str]) -> bool:
@@ -382,7 +424,7 @@ def _date_prints(seg: list[str]) -> bool:
 def _quiet(seg: list[str], wrappers: tuple[str, ...]) -> bool:
     """A segment that only prints, tests or names things (`_QUIET_HEADS`, or `command -v name`), writes
     no file, runs no command inside it and evaluates no text as arithmetic."""
-    head = PurePosixPath(seg[0]).name
+    head = _head(seg[0])
     if head in ("-v", "-V"):
         if not wrappers or wrappers[-1] != "command":  # `env -v x`, `time -v x` run x
             return False
@@ -406,7 +448,7 @@ def _quiet(seg: list[str], wrappers: tuple[str, ...]) -> bool:
 def _exec_acts(call: CanonicalCall, applies_to) -> bool:
     command = call.command or ""
     for seg, wrappers in zip(shell_segments(command), shell_segment_wrappers(command), strict=True):
-        head = PurePosixPath(seg[0]).name
+        head = _head(seg[0])
         if head in ("cd", "pushd", "popd"):
             continue
         if _quiet(seg, wrappers):
@@ -1043,7 +1085,7 @@ def _status_reads(head: str, seg: list[str]) -> bool | None:
 def _read_only_segment(seg: list[str]) -> bool:
     """A simple command that only reads or prints what it reads: a reading head (`READ_HEADS`) with no
     flag or program that writes a file or runs a command, `git` that reads, or `crontab -l`."""
-    head = PurePosixPath(seg[0]).name
+    head = _head(seg[0])
     if head in ("less", "more"):
         return False  # an input preprocessor (`LESSOPEN`) may run a command on the file
     if head == "git":
@@ -1530,7 +1572,7 @@ def owner_config_path(
         if not call.path:
             return None
         norm = _resolved(
-            normalise_path(call.path, home=home, workspace_root=workspace_root),
+            call_path(call, home=home, workspace_root=workspace_root),
             call,
             home=home,
             workspace_root=workspace_root,

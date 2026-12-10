@@ -10,7 +10,8 @@ import { configProblemsSummary, type PluginConfig, resolveConfig } from "./confi
 import { noticeStatus } from "./backgroundSave.ts";
 import * as grants from "./grants.ts";
 import { bindingProblemsSummary, clean, unsentSummary } from "./grants.ts";
-import { NOTIFY_UNSET, targetText, unsetWarning } from "./hold.ts";
+import { NO_TARGET, targetText, unsetWarning } from "./hold.ts";
+import { appsWithoutOwner, chatApps, noOwnerWarning } from "./owner.ts";
 import * as passes from "./passes.ts";
 import { memoryWriterChecks } from "./memoryWriters.ts";
 import { FOREIGN_TEXT, OWN_TOOL_LABELS } from "./setupReport.ts";
@@ -142,7 +143,7 @@ export async function runVerify(
   checks.push({
     name: "held-call notices",
     ok: !unset,
-    detail: (target ? `by ${targetText(target)}` : `not sent: ${NOTIFY_UNSET}`) + (unset ? `. ${unset}` : ""),
+    detail: (target ? `by ${targetText(target)}` : NO_TARGET) + (unset ? `. ${unset}` : ""),
   });
   // Failed when unreadable: a pass or denial the owner set could not be applied, so the job is held again.
   const passState = passes.counts(cfg.stateDir, new Date());
@@ -150,11 +151,21 @@ export async function runVerify(
   // Reported, not failed: OpenClaw's background saves are never asked about; without a target the owner is not told
   // what was let through, saved as a draft, held or blocked.
   checks.push({ name: "background-save notices", ok: true, detail: noticeStatus(target) });
+  // Failed when a chat app is on with no owner in `commands.ownerAllowFrom`: OpenClaw refuses every /sentrook command
+  // there.
+  const noOwner = appsWithoutOwner(opts.hostConfig);
+  if (chatApps(opts.hostConfig).length) {
+    checks.push({
+      name: "chat owner",
+      ok: !noOwner.length,
+      detail: noOwner.length ? noOwnerWarning(noOwner) : "commands.ownerAllowFrom names the owner for every chat app",
+    });
+  }
   // Reported, not failed: OpenClaw's own memory writers that no plugin sees, with the setting that turns each off.
   checks.push(...memoryWriterChecks(opts.hostConfig));
   // Reported, not failed: a workspace, project or managed skill with the name of one the plugin ships replaces it.
   checks.push(shadowCheck(opts.hostConfig, env, { home: opts.home }));
-  // Reported, not failed: an allow or deny list that hides the agent's setup tools; /sentrook-setup still works.
+  // Reported, not failed: an allow or deny list that hides the agent's setup tools; /sentrook setup still works.
   const setupTools = setupToolsCheck(opts.hostConfig);
   if (setupTools) checks.push(setupTools);
   // Reported, not failed: another plugin's tool ran under the name of one of the plugin's own, so every call of it is

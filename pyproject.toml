@@ -15,6 +15,8 @@ dependencies = [
     "pyjwt[crypto]>=2.13.0",
     "pyyaml>=6.0.2",
     "prometheus-client>=0.26.0",
+    # Host names in punycode as URL parsers and DNS clients write them (UTS 46, non-transitional).
+    "idna>=3.7",
     # Shell-command structure for the AIRA probe (carried from 1.x exec_shape).
     "tree-sitter>=0.26.0,<0.28",
     "tree-sitter-bash>=0.25.1,<0.26",
@@ -32,6 +34,8 @@ dev = [
     "jsonschema>=4.23.0",
     "pytest-xdist>=3.6",
     "pytest-timeout>=2.3",
+    # Renders docs/ into the documentation website (integrations/docs/site.py).
+    "markdown-it-py>=3.0",
 ]
 
 [project.scripts]

@@ -1,3 +1,4 @@
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,6 +28,7 @@ import {
   viewScript,
 } from "./dashboard.ts";
 import plugin from "./index.ts";
+import { chatCommand } from "./owner.ts";
 import * as report from "./report.ts";
 
 /** Shared with the Hermes plugin's tests: both plugins build the same model for the same log. */
@@ -243,7 +245,7 @@ test("buildModel adds the review and block lines, mode, grants and snooze text",
   assert.equal(typeof m.state.grants, "string");
   assert.equal(typeof m.state.snooze, "string");
   assert.deepStrictEqual(m.commands, COMMANDS);
-  assert.equal(m.commands.prefix, "/sentrook-");
+  assert.equal(m.commands.prefix, "/sentrook ");
   assert.equal(m.pending.review_window_s, 300);
   assert.equal(m.scans.length, 6);
   assert.equal(m.page.reached_start, true);
@@ -734,12 +736,12 @@ test("pending items sit at the top with the commands to answer them and their fu
   // History follows as its own section.
   assert.equal(root.children[2]!.textContent, "History6");
   assert.match(text, /\/approve <approval id> deny/);
-  assert.match(text, /\/sentrook-why 8888a1b2/);
-  assert.match(text, /\/sentrook-approve h-2c2c2c/);
+  assert.match(text, /\/sentrook why 8888a1b2/);
+  assert.match(text, /\/sentrook approve h-2c2c2c/);
   // A v2 hold lists the answers it offers, and how often it was held.
-  assert.match(text, /\/sentrook-allow h-4e4e4eCopyRun the job again now, letting this call through once\./);
-  assert.match(text, /\/sentrook-allow h-4e4e4e alwaysCopyLet this job make this call for 30 days\./);
-  assert.match(text, /\/sentrook-deny h-4e4e4eCopyRefuse it on this job for 30 days/);
+  assert.match(text, /\/sentrook allow h-4e4e4eCopyRun the job again now, letting this call through once\./);
+  assert.match(text, /\/sentrook allow h-4e4e4e alwaysCopyLet this job make this call for 30 days\./);
+  assert.match(text, /\/sentrook deny h-4e4e4eCopyRefuse it on this job for 30 days/);
   assert.match(text, /held 3 times/);
   assert.match(text, /destination channel:1234567890/);
   assert.match(text, /There is no suggested grant/);
@@ -751,7 +753,7 @@ test("pending items sit at the top with the commands to answer them and their fu
     assert.equal(d.byClass("srk-meter").length, 1);
     assert.equal(d.byClass("srk-cmd").length, 0);
   }
-  assert.match(text, /Its scan is no longer in the traffic log; \/sentrook-why h-3d3d3d shows it/);
+  assert.match(text, /Its scan is no longer in the traffic log; \/sentrook why h-3d3d3d shows it/);
   // Nothing pending: no section, and History comes first.
   const quiet = drawView(viewModel());
   assert.equal(quiet.byClass("srk-pending-section").length, 0);
@@ -771,9 +773,9 @@ test("pending: each hold can be dismissed, the section folds up, and only the fi
   assert.match(section.children[0]!.textContent, /^Waiting for you5$/);
   const text = section.textContent;
   for (const id of ["h-4e4e4e", "h-3d3d3d", "h-2c2c2c", "h-1b1b1b"]) {
-    assert.ok(text.includes(`/sentrook-dismiss ${id}Copy`), id);
+    assert.ok(text.includes(`/sentrook dismiss ${id}Copy`), id);
   }
-  assert.match(text, /\/sentrook-dismiss allCopyTake every held call off this list without answering/);
+  assert.match(text, /\/sentrook dismiss allCopyTake every held call off this list without answering/);
   assert.match(text, /dismiss it to take it off this list now/);
   // the first three items, then the rest behind a button
   const more = section.byClass("srk-pending-more")[0]!;
@@ -796,7 +798,7 @@ test("pending: three items or fewer need no button, and one hold no dismiss all"
   assert.equal(section.byClass("srk-pending-more").length, 0);
   assert.equal(section.byClass("srk-pending-show").length, 0);
   assert.doesNotMatch(section.textContent, /dismiss all/);
-  assert.match(section.textContent, /\/sentrook-dismiss h-4e4e4e/);
+  assert.match(section.textContent, /\/sentrook dismiss h-4e4e4e/);
 });
 
 test("pending: folding the section is remembered until something newer is waiting", () => {
@@ -933,10 +935,10 @@ test("report: buildModel adds the asked-for scan's report panel only when asked,
   assert.equal("report" in plain, false);
   const m = await buildModel(cfg(), queryOf(new URLSearchParams("n=10")), new Date(), "aaaa1b2c");
   const found = report.find(logFile, (id) => id.startsWith("aaaa1b2c"))!;
-  assert.deepStrictEqual(m.report, report.model(found, (v) => `/sentrook-${v}`));
-  assert.deepStrictEqual(m.report.full_commands, ["/sentrook-report aaaa1b2c --save", "/sentrook-report aaaa1b2c --full"]);
+  assert.deepStrictEqual(m.report, report.model(found, chatCommand));
+  // Only the command: the page never holds the check, which is not limited to the owner on every host.
+  assert.deepStrictEqual(m.report, { id: "aaaa1b2c-0000-4000-8000-00000000000a", command: "/sentrook report aaaa1b2c" });
   assert.ok(!/PLANIR-BODY-MARKER|PRIVATE-PATH-MARKER/.test(JSON.stringify(withoutCalls(m))));
-  assert.equal(m.report.summary, readFileSync(path.join(REPORT_FIXTURES, "summary-aaaa1b2c.txt"), "utf8").trimEnd());
   for (const ref of ["abcdef12", "last", "../etc"]) {
     assert.deepStrictEqual((await buildModel(cfg(), queryOf(new URLSearchParams("")), new Date(), ref)).report, { id: ref, missing: true }, ref);
   }
@@ -964,29 +966,18 @@ test("report: every scan offers a report button that keeps the search and adds t
   assert.equal(qs.get("risk"), "40");
 });
 
-test("report: the panel shows the summary, the GitHub and email links, the full record behind a warning, and Close", () => {
+test("report: the panel shows only the command, with Copy, and Close", () => {
   copyFileSync(path.join(REPORT_FIXTURES, "traffic.jsonl"), logFile);
   const found = report.find(logFile, (id) => id.startsWith("aaaa1b2c"))!;
-  const panel = report.model(found, (v) => `/sentrook-${v}`);
+  const panel = report.model(found, chatCommand);
   const { root, window } = drawViewWith({ ...viewModel(), query: { limit: 10, tool: "web" }, report: panel });
   const box = root.byClass("srk-report")[0]!;
   assert.equal(root.children.indexOf(box), 1); // right under the header
-  const areas = box.all().filter((n) => n.tag === "textarea");
-  assert.deepStrictEqual(areas.map((a) => a.textContent), [panel.summary]);
-  assert.equal(areas[0]!.attrs.readonly, "readonly");
-  const links = box.all().filter((n) => n.tag === "a");
-  assert.deepStrictEqual(links.map((a) => a.attrs.href), [panel.github, panel.mailto]);
-  assert.equal(links[0]!.attrs.target, "_blank");
-  assert.match(links[0]!.attrs.rel!, /noopener/);
-  // The full record sits in a collapsed section after the warning.
-  const details = box.all().find((n) => n.tag === "details")!;
-  assert.equal(details.attrs.open, undefined);
-  assert.ok(details.textContent.includes(panel.full_warning));
-  const codes = details.all().filter((n) => n.tag === "code").map((n) => n.textContent);
-  assert.deepStrictEqual(codes, ["/sentrook-report aaaa1b2c --save", "/sentrook-report aaaa1b2c --full"]);
-  assert.equal(root.all().filter((n) => n.tag === "form").length, 0);
+  assert.deepStrictEqual(box.all().filter((n) => n.tag === "code").map((n) => n.textContent), ["/sentrook report aaaa1b2c"]);
+  for (const tag of ["textarea", "a", "details", "form"]) assert.equal(box.all().filter((n) => n.tag === tag).length, 0, tag);
+  assert.ok(!/--save|--full|--github|mailto|@firstdataunion/.test(box.textContent));
   // Copy falls back without a clipboard (the test window has none), and Close keeps the search.
-  box.all().find((n) => n.tag === "button" && n.textContent === "Copy report")!.click();
+  box.all().find((n) => n.tag === "button" && n.textContent === "Copy")!.click();
   box.all().find((n) => n.tag === "button" && n.textContent === "Close")!.click();
   const qs = new URLSearchParams(window.location.search.slice(1));
   assert.equal(qs.get("report"), null);
@@ -1071,7 +1062,7 @@ test("the view: with calls hidden, Show the call says how to show them; by defau
   assert.equal(section.tag, "details");
   assert.equal(section.getAttribute("open"), null, "collapsed");
   assert.match(section.textContent, /openclaw config set plugins\.entries\.sentrook\.config\.hideToolCalls false/);
-  assert.match(section.textContent, /\/sentrook-report ca110013 --save/);
+  assert.ok(!section.textContent.includes("--save"));
 
   const model = await buildModel(resolveConfig({}, process.env), queryOf(new URLSearchParams("n=50&tool=edit")));
   const root = drawView(model);

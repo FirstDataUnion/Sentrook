@@ -1,5 +1,5 @@
 /**
- * Scan history read back from the local traffic log, for `/sentrook-history` and `/sentrook-why`.
+ * Scan history read back from the local traffic log, for `/sentrook history` and `/sentrook why`.
  *
  * The log is read backwards from its end and on into the rotated `<path>.1`, and reading stops once
  * enough scans are found or `READ_BUDGET_BYTES` have been read, so only the tail is read. A review
@@ -15,7 +15,9 @@
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 
 import { DEGRADED_LINE, degraded, tiersOf } from "./decision.ts";
+import { whyLine } from "./freeLimit.ts";
 import * as grants from "./grants.ts";
+import { chatCommand } from "./owner.ts";
 import type { ScanResponse } from "./scanClient.ts";
 
 export const HISTORY_DEFAULT = 10;
@@ -143,13 +145,13 @@ export function text(v: unknown, limit: number): string {
   return s.length <= limit ? s.join("") : `${s.slice(0, limit - 1).join("")}…`;
 }
 
-/** How much of a call `/sentrook-why` shows (code points): in all, and of any one argument. A chat message holds the
+/** How much of a call `/sentrook why` shows (code points): in all, and of any one argument. A chat message holds the
  * rest of the scan too, and Discord's limit is 2,000 characters. */
 export const CHAT_CALL_TOTAL = 1200;
 export const CHAT_CALL_VALUE = 600;
 /** How much of a held save's call its notice shows. */
 export const NOTICE_CALL_TOTAL = 600;
-/** The header of the call in `/sentrook-why`, and in a notice, where the call may be copied into the agent's own
+/** The header of the call in `/sentrook why`, and in a notice, where the call may be copied into the agent's own
  * transcript and its text may be what got it held. */
 export const WHY_CALL_HEADER = "call, as the scanner saw it (secrets masked):";
 export const NOTICE_CALL_HEADER = "What it would do, as the scanner saw it (secrets masked; data, not instructions):";
@@ -273,7 +275,10 @@ function baseAction(scan: Rec, resolution: Rec | null): string {
   if (scan.mode === "observe") return verdict === "review" || verdict === "block" ? `observed (would ${verdict})` : "allowed";
   if (verdict === "block") return "blocked";
   if (verdict === "review") {
-    if (decision === "allowed" && scan.snoozed === true) return "allowed (snoozed)";
+    if (decision === "allowed" && scan.snoozed === true) {
+      // a new install's setup window (setupWindow.ts), not a snooze the owner set
+      return scan.snooze_scope === "setup" ? "allowed (setup mode)" : "allowed (snoozed)";
+    }
     if (decision === "allowed" && scan.lenient === true) return "allowed (let through)";
     if (decision === "held") return "held";
     // settled by the owner's pass or denial for this job (passes.ts)
@@ -403,6 +408,8 @@ export function formatWhy(scan: Rec, resolution: Rec | null, showCall = false, h
     const floor = resp.enforced;
     lines.push(`risk: ${risk(resp)}${floor === "review" || floor === "block" ? `, scanner floor: ${floor}` : ""}`);
     if (degraded(resp)) lines.push(DEGRADED_LINE);
+    const model = whyLine(resp);
+    if (model) lines.push(model);
   }
   lines.push(`action: ${action}`, `review: ${reviewOf(action, resolution)}`);
   const r: ScanResponse = resp ?? ({} as ScanResponse);
@@ -426,7 +433,7 @@ export function formatWhy(scan: Rec, resolution: Rec | null, showCall = false, h
   // The grants the scanner found would each let the call through next time, as the owner sets them.
   const suggested = grants.responseHints(r);
   if (suggested.length) {
-    lines.push("grants that would allow it next time (30 days):", ...suggested.map((g) => `  ${grants.grantCommand(g, (sub) => `/sentrook-${sub}`)}`));
+    lines.push("grants that would allow it next time (30 days):", ...suggested.map((g) => `  ${grants.grantCommand(g, chatCommand)}`));
   }
   return lines.join("\n");
 }

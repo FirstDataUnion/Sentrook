@@ -3,10 +3,11 @@
  *
  * The review card ends with the command that sets the first suggested grant. "Allow always" is offered, and sets
  * it (persistent, 30 days), when the owner's own message asked for the work; elsewhere the card only shows the
- * command. A held call approved with /sentrook-approve sets it too, and /sentrook-why lists every suggestion. The
+ * command. A held call approved with /sentrook approve sets it too, and /sentrook why lists every suggestion. The
  * texts are shared with the Hermes plugin's tests (`integrations/fixtures/grant-hints`).
  */
 
+import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +19,7 @@ import { clearScanTokenCache } from "./auth.ts";
 import * as grants from "./grants.ts";
 import * as hold from "./hold.ts";
 import plugin from "./index.ts";
+import { chatCommand } from "./owner.ts";
 import { readTime } from "./store.ts";
 
 const CASES = JSON.parse(
@@ -33,7 +35,7 @@ const HINT = {
   scope: "persistent",
   expires_in_days: 30,
 };
-const CMD = (sub: string) => `/sentrook-${sub}`;
+const CMD = chatCommand;
 const DAY = 24 * 3600_000;
 
 const ENV_KEYS = [
@@ -214,9 +216,9 @@ for (const c of CASES.commands) {
   test(`hint command: ${c.hint.pattern}`, () => {
     const grant = grants.hintGrant(c.hint)!;
     const command = grants.grantCommand(grant, CMD);
-    assert.equal(command, c.command.replace("{grant}", "/sentrook-grant"));
+    assert.equal(command, c.command.replace("{grant}", "/sentrook grant"));
     // and the grant command accepts it as typed, setting the same grant for 30 days
-    const parsed = grants.parseGrant(command.slice("/sentrook-grant ".length), CMD);
+    const parsed = grants.parseGrant(command.slice("/sentrook grant ".length), CMD);
     assert.ok(typeof parsed !== "string");
     assert.deepEqual([parsed.kind, parsed.pattern, parsed.scope, parsed.allows], [c.hint.kind, c.hint.pattern, "persistent", c.hint.allows]);
     assert.equal(parsed.expiresInMs, CASES.grant_days * DAY);
@@ -308,12 +310,12 @@ test("why lists every hint", async () => {
   hints = [{ ...HINT }, { ...HINT, pattern: "mail.example.invalid", risk: 40 }];
   const r = registered();
   await r.review();
-  const lines = (await r.command("sentrook-why", "")).split("\n");
+  const lines = (await r.command("sentrook", "why")).split("\n");
   const i = lines.indexOf(CASES.why_header);
   assert.ok(i > 0, lines.join("\n"));
   assert.deepEqual(lines.slice(i + 1), [
-    `  /sentrook-grant destination ${HOST} --persistent --expires 30d`,
-    "  /sentrook-grant destination mail.example.invalid --persistent --expires 30d",
+    `  /sentrook grant destination ${HOST} --persistent --expires 30d`,
+    "  /sentrook grant destination mail.example.invalid --persistent --expires 30d",
   ]);
 });
 
@@ -327,10 +329,10 @@ test("a held call's hint is shown by why and never set by an answer", async () =
   assert.equal(rec.decision, "held");
   const id = rec.hold.id;
   assert.equal(rec.hold.hint, true);
-  const why = await r.command("sentrook-why", id);
-  assert.ok(why.includes("suggested grant: destination `discord:#ops-reports`; to set it yourself: `/sentrook-grant destination discord:#ops-reports --persistent --expires 30d`"), why);
-  assert.ok(why.includes("  /sentrook-grant destination discord:#ops-reports --persistent --expires 30d"), why);
-  const answer = await r.command("sentrook-approve", id);
+  const why = await r.command("sentrook", `why ${id}`);
+  assert.ok(why.includes("suggested grant: destination `discord:#ops-reports`; to set it yourself: `/sentrook grant destination discord:#ops-reports --persistent --expires 30d`"), why);
+  assert.ok(why.includes("  /sentrook grant destination discord:#ops-reports --persistent --expires 30d"), why);
+  const answer = await r.command("sentrook", `approve ${id}`);
   assert.ok(answer.includes("may go through once"), answer);
   assert.deepEqual(grantsFile(), []);
 });
@@ -346,12 +348,12 @@ for (const kind of ["cron", "heartbeat"]) {
     assert.equal(rec.decision, "held");
     assert.equal(rec.hold.hint, true);
     const id = rec.hold.id;
-    const lines = (await r.command("sentrook-why", id)).split("\n");
-    const i = lines.indexOf("suggested grant: destination `discord:#ops-reports`; to set it yourself: `/sentrook-grant destination discord:#ops-reports --persistent --expires 30d`");
+    const lines = (await r.command("sentrook", `why ${id}`)).split("\n");
+    const i = lines.indexOf("suggested grant: destination `discord:#ops-reports`; to set it yourself: `/sentrook grant destination discord:#ops-reports --persistent --expires 30d`");
     assert.ok(i > 0, lines.join("\n"));
     const where = JSON.parse(readFileSync(path.join(stateDir, "holds.json"), "utf8")).holds[0].where;
     assert.equal(lines[i + 1], CASES.hold_context.replace("{kind}", trig.kind).replace("{where}", where));
-    const answer = await r.command("sentrook-approve", id);
+    const answer = await r.command("sentrook", `approve ${id}`);
     // a heartbeat's hold is bound to its agent; a cron run OpenClaw names no job for, to the exact call
     assert.ok(answer.includes(kind === "cron" ? "may go through once" : "may make this call once more"), answer);
     assert.deepEqual(grantsFile(), []);
@@ -367,7 +369,7 @@ for (const requester of [undefined, { senderIsOwner: false, channel: "discord" }
     assert.deepEqual([rec.planir.trigger.kind, rec.planir.trigger.sender.relation], ["hook", requester ? "other" : "unknown"]);
     assert.equal(rec.decision, "held");
     assert.equal(rec.hold.hint, false);
-    const answer = await r.command("sentrook-approve", rec.hold.id);
+    const answer = await r.command("sentrook", `approve ${rec.hold.id}`);
     assert.ok(answer.includes("may go through once"), answer);
     assert.deepEqual(grantsFile(), []);
   });

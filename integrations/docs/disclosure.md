@@ -8,5 +8,9 @@ Disclosure: sends each pending tool call, with its recent inputs and session his
 service (sentrook.firstdataunion.org), run by First International Data Union Ltd. Recognised secrets (API keys,
 tokens, passwords) are replaced with placeholders first; other personal data, including other people's, is sent as
 it is. The service may pass the call to OpenRouter and TypeSafe (United States) to judge it. The scanner does not
-store scan content. {{details}} Sentrook is a beta and does not guarantee
-protection.
+store scan content. Unless turned off, the plugin also sends daily usage statistics, including counts of how the
+owner answers reviews, without message or file content. A short hash prefix of each installed skill and MCP server
+name is checked against our list of public names; a name is sent only if it is public and widely used. The owner can
+choose to send a check they think was wrong, with names and contact details masked, and tool results and file
+contents left out, on their machine first. {{details}}
+Sentrook is a beta and does not guarantee protection.

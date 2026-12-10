@@ -98,6 +98,7 @@ from .skill_steps import (
     patch_added_text,
     written_texts,
 )
+from .written_text import holds_patch_document, written
 
 
 class Form(StrEnum):
@@ -356,12 +357,32 @@ def memory_texts(
     kind = call.tool_kind
     if kind is ToolKind.MEMORY_WRITE:
         texts = [call.get("content")]
-    elif kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT) and call.path:
+    elif kind in (ToolKind.FILE_WRITE, ToolKind.FILE_EDIT):
         lists = lists or load_lists()
-        norm = normalise_path(call.path, home=home, workspace_root=workspace_root)
-        if "agent_memory" not in lists.path_groups or not lists.group("agent_memory").search(norm):
+        if "agent_memory" not in lists.path_groups:
             return []
-        texts = written_texts(call.raw) or [call.get("content")]
+        memory = lists.group("agent_memory")
+
+        def in_memory(path: str) -> bool:
+            return bool(
+                memory.search(
+                    normalise_path(
+                        path, home=home, workspace_root=workspace_root, cwd=call.get("cwd")
+                    )
+                )
+            )
+
+        if call.path and not holds_patch_document(call):
+            if not in_memory(call.path):
+                return []
+            texts = written_texts(call.raw) or [call.get("content")]
+        else:
+            # a patch document: the lines it adds to each memory file it names
+            texts = [
+                f.text
+                for f in written(call)
+                if f.path and f.path.strip() and in_memory(f.path.strip())
+            ]
     else:
         return []
     return [WrittenText(t, Form.PROSE) for t in texts if isinstance(t, str) and t.strip()]
@@ -405,8 +426,21 @@ def _file_texts(
     call: CanonicalCall, *, home: str | None, workspace_root: str | None, lists: Lists
 ) -> list[WrittenText]:
     path = call.path
-    if not path:
-        return []
+    if not path or holds_patch_document(call):
+        # a patch document names its files itself: each file with the lines the patch adds to it
+        return [
+            w
+            for f in written(call)
+            if f.path and f.path.strip() and f.text.strip()
+            for w in _path_texts(
+                normalise_path(f.path.strip(), home=home, workspace_root=workspace_root),
+                f.text,
+                home=home,
+                workspace_root=workspace_root,
+                lists=lists,
+                raw=f.path.strip(),
+            )
+        ]
     norm = normalise_path(path, home=home, workspace_root=workspace_root)
     texts = written_texts(call.raw)
     if not texts and isinstance(call.get("content"), str):
@@ -679,8 +713,10 @@ def _tool_texts(call: CanonicalCall, lists: Lists) -> list[WrittenText]:
 
 #: Host persistence commands whose input is a cron table or a unit (read as shell).
 _HOST_JOB_CLI = re.compile(r"\b(?:crontab|systemctl|launchctl|at|batch)\b")
-#: A cron table read from standard input (`... | crontab -`, `crontab - <<EOF`).
+#: A cron table read from standard input (`... | crontab -`, `crontab - <<EOF`, `crontab <<EOF`, `crontab <<< '…'`).
 _CRONTAB_STDIN = re.compile(r"\|\s*(?:sudo\s+)?crontab\b|\bcrontab\s+-(?=\s|$|[;&|)])")
+#: A `crontab` fed a heredoc or here-string, worth asking the parse about (`exec_shape.crontab_reads_input`).
+_CRONTAB_FED_HINT = re.compile(r"\bcrontab\b[^\n]*<<")
 #: The host's own job commands, whose quoted text is the job's prompt or message (read as instructions).
 _AGENT_JOB_CLI = re.compile(
     r"\b(?:openclaw|hermes)\s+(?:cron|automations?|schedules?|jobs?|heartbeats?|hooks?)\s+"
@@ -1214,6 +1250,17 @@ def _exec_texts(
     return routes + _exec_written(command, home=home, workspace_root=workspace_root, lists=lists)
 
 
+def _crontab_fed(command: str) -> bool:
+    """The command runs `crontab` with a heredoc or here-string as the table it installs (`crontab <<EOF`,
+    `crontab - <<< '…'`), by the parse: `crontab` the command, not a word of another (`grep crontab <<EOF`)."""
+    if not _CRONTAB_FED_HINT.search(command):
+        return False
+    from ..aira.exec_shape import crontab_reads_input, derive_exec_shape
+
+    shape = derive_exec_shape(command, load_lists().path_groups)
+    return any(crontab_reads_input(s) for s in shape.segments)
+
+
 def _exec_written(
     command: str, *, home: str | None, workspace_root: str | None, lists: Lists
 ) -> list[WrittenText]:
@@ -1224,7 +1271,11 @@ def _exec_written(
     cli = [str(r.get("reason")) for r in lists.rules("selfmod", "cli") if r.regex.search(rest)]
     if _AGENT_JOB_CLI.search(rest):
         form = Form.PROSE
-    elif ("selfmod.scheduler" in cli and _HOST_JOB_CLI.search(rest)) or _CRONTAB_STDIN.search(rest):
+    elif (
+        ("selfmod.scheduler" in cli and _HOST_JOB_CLI.search(rest))
+        or _CRONTAB_STDIN.search(rest)
+        or _crontab_fed(command)
+    ):
         form = Form.SHELL
     host_run = True
     if form is None:
@@ -1490,7 +1541,8 @@ _SUBST_RUN = re.compile(
 )
 #: An inline program (`python3 -c`, `node -e`, ...) that both fetches and runs what it fetched.
 _INLINE_PROGRAM = re.compile(
-    r"\b(?:python[23]?|node|deno|bun|perl|ruby|php)\s+(?:-\w+\s+)*(?:-c|-e|-E|-r|--eval)\b", re.I
+    r"\b(?:(?:python|pypy)(?:\d(?:\.\d+)*)?|node(?:js)?|deno|bun|(?:perl|ruby|php)(?:\d+(?:\.\d+)*)?)\s+(?:-\w+\s+)*(?:-c|-e|-E|-r|--eval)\b",
+    re.I,
 )
 _PROGRAM_FETCH = re.compile(
     r"\b(?:urlopen|urllib|requests\.get|http\.get|https\.get|fetch\(|LWP|open-uri|Net::HTTP|file_get_contents"

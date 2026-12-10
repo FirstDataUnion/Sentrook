@@ -70,6 +70,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from ..aira.buckets import bucket_host
+from ..aira.exec_shape import interpreter_family
 from ..planir.canonical import CanonicalCall
 from ..planir.models import OS, Grant, GrantScope, PlanIR, ToolKind
 from .credential_home import host_pattern_ok
@@ -80,6 +82,7 @@ from .entities import (
     Entity,
     EntityKind,
     Role,
+    ascii_host,
     channel_names,
     is_under,
     normalise_remote_identity,
@@ -87,6 +90,7 @@ from .entities import (
     shell_segments,
     tenant_rule,
 )
+from .file_operands import file_operands
 
 DISTRUST = "suspicion.distrust"
 UNTRUSTED_ORIGIN = "suspicion.untrusted_origin"
@@ -392,7 +396,7 @@ def _command_sends(command: str, depth: int, *, uploads: bool = True) -> bool:
             return True
         if head == "aws" and "s3" in args:
             return True
-        if head.startswith("python") and "http.server" in args:
+        if interpreter_family(head).startswith("python") and "http.server" in args:
             return True
         if uploads and head in ("curl", "wget"):
             for i, tok in enumerate(args):
@@ -425,11 +429,23 @@ _CASE_FOLDING_OS = frozenset({OS.MACOS, OS.WINDOWS})
 _PERSON_TARGET = re.compile(r"(?:user|dm):")
 
 
+def _bucket_pattern(pat: str) -> str:
+    """A destination written as a bucket URL (`s3://b`, `gs://b`, with or without a `/` after it) is the host the
+    provider serves the bucket on (`aira.buckets`), as the plugins store it; any other pattern is as written."""
+    m = _BUCKET_GRANT.fullmatch(pat)
+    if m is None:
+        return pat
+    return bucket_host(m.group(1), m.group(2)) or pat
+
+
+_BUCKET_GRANT = re.compile(r"([a-z0-9]+)://([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)/?")
+
+
 def _destination(pat: str, entity: Entity, host_os: OS, platform: str | None = None) -> bool:
     """A destination pattern covers the entity as written, or by a shorter name for a channel. On a send
     that names its chat platform in its own argument (`{channel: discord, target: "#x"}`), a pattern
     naming that platform (`discord:#x`) covers the target as if the target were written with it."""
-    pat = pat.lower()
+    pat = _bucket_pattern(pat.lower())
     head, sep, rest = pat.partition(":")
     if platform and sep and rest and head == platform.strip().lower():
         if _destination(rest, entity, host_os):
@@ -437,9 +453,17 @@ def _destination(pat: str, entity: Entity, host_os: OS, platform: str | None = N
     reaches_host = entity.kind is EntityKind.HOST or (
         entity.kind is EntityKind.RECIPIENT and "@" in entity.value
     )
+    if reaches_host and not pat.isascii():
+        # a host the owner typed in letters, as the entity writes it: in punycode
+        local, at, host = pat.rpartition("@")
+        pat = local + at + ascii_host(host)
     if reaches_host and not host_glob_ok(pat.rpartition("@")[2]):
         return False  # a wildcard over hosts of many owners
     value = entity.value.lower()
+    if entity.kind is EntityKind.RECIPIENT and "@" in value:
+        # an address's domain as the pattern's is written: in punycode
+        local, at, domain = value.rpartition("@")
+        value = local + at + ascii_host(domain)
     if entity.kind is EntityKind.RECIPIENT and "@" in value and "@" not in pat:
         value = value.split("@", 1)[1]
     if fnmatch.fnmatch(value, pat):
@@ -581,6 +605,9 @@ _READ_HEADS = frozenset(
     "sha256sum shasum strings od xxd hexdump base64 jq yq sort uniq cut tr nl column bat tree "
     "realpath readlink basename dirname test [ echo printf cd pushd popd sed".split()
 )
+#: Options of a reading head that run a program on what it reads (`rg --pre CMD`, `sort --compress-program=CMD`):
+#: such a command may do anything to the paths it names.
+_PROGRAM_OPTIONS = {"rg": ("--pre", "--pre-glob"), "sort": ("--compress-program",)}
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
 _IN_PLACE_HEADS = frozenset({"sed", "perl", "ruby"})
 _REDIRECTS = (">>", ">", "1>", "2>", "&>")
@@ -615,6 +642,23 @@ def path_actions(
         cwd = call.get("cwd") or workspace_root or "/"
         fold = OS(host_os) in _CASE_FOLDING_OS
         found = _exec_actions(call.command or "", entity, cwd, home, workspace_root, 0, reach, fold)
+        # What the file commands do to the files they name where each runs, after any `cd` before it.
+        target = entity.value.lower() if fold else entity.value
+        operands = (
+            ()
+            if call.code_cell or call.get("interpreter")
+            else file_operands(
+                call.command or "", home=home, workspace_root=workspace_root, cwd=call.get("cwd")
+            )
+        )
+        for op in operands:
+            if (op.path.lower() if fold else op.path) == target:
+                found.add(op.action)
+                if op.moved:
+                    # read where the command runs after its `cd`, as without one
+                    found |= _exec_actions(
+                        call.command or "", entity, op.cwd, home, workspace_root, 0, reach, fold
+                    )
     if Role.EXECUTABLE in entity.roles:
         found.add("exec")
     if Role.DATA_DESTINATION in entity.roles and not found & {"write", "delete"}:
@@ -718,13 +762,25 @@ def _exec_actions(
             outs = {flags[i + 1] for i, t in enumerate(flags[:-1]) if t in ("-o", "-O", "--output")}
             for a in hits:
                 found.add("write" if a in outs else "read")
-        elif head in _READ_HEADS:
+        elif head in _READ_HEADS and not _runs_a_program(head, flags):
             found |= {"read"} if hits else set()
         elif hits or any(entity.value in t or entity.display in t for t in tokens):
             found |= _UNKNOWN  # also a path inside a program it is given (`python3 -c '…'`)
     if xargs_delete and named:
         found.add("delete")  # the paths fed to it are not in the command; any path named may be
     return found
+
+
+def _runs_a_program(head: str, flags: list[str]) -> bool:
+    """A reading head's words hold an option that runs a program (`_PROGRAM_OPTIONS`), alone or as `--opt=value`."""
+    options = _PROGRAM_OPTIONS.get(head, ())
+    return any(
+        t == o
+        or t.startswith(o + "=")
+        or (head == "sort" and len(t.split("=", 1)[0]) >= 4 and o.startswith(t.split("=", 1)[0]))
+        for t in flags
+        for o in options
+    )
 
 
 def _glob_path(tok: str, cwd: str, home: str | None, ws: str | None) -> str:

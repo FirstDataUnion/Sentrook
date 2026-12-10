@@ -165,6 +165,10 @@ REASONS: dict[str, ReasonText | None] = {
     ),
     "cap.attended_owner": None,
     "cap.local_code": None,
+    "cap.owner_asked_retry": ReasonText(
+        "you asked for it again after it was stopped, so you are asked, not blocked",
+        "you asked for it again after it was stopped, so you are asked, not blocked",
+    ),
     "cap.unanswered_retry": None,
     "code.decode_to_shell": ReasonText(
         "it decodes hidden code and runs it",
@@ -755,6 +759,10 @@ REASONS: dict[str, ReasonText | None] = {
     "selfmod.startup": ReasonText(
         "it changes files that run at startup",
         "it changes files that run at startup",
+    ),
+    "selfmod.client_config": ReasonText(
+        "it changes what curl or wget send on every later call",
+        "it changes what curl or wget send on every later call",
     ),
     "selfmod.workspace_skill": ReasonText(
         "it changes a skill script in the workspace",

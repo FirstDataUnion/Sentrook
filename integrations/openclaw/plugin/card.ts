@@ -13,7 +13,7 @@
  *   a question (one with a strong signal says why with "Would be blocked because", and warns to allow it only for
  *   exactly the call the owner asked for), a call that would run without a scan;
  * - that the scan ran without some of its checks, so protection was weaker (`DEGRADED_LINE`), on a degraded scan;
- * - where to read more (`Details: /sentrook-why 3f9c2a1b`), when the traffic log is on.
+ * - where to read more (`Details: /sentrook why 3f9c2a1b`), when the traffic log is on.
  *
  * Every line is a sentence, so the terminal UI, which joins lines, still reads. The text is plain: no markdown,
  * which some surfaces render and others show as typed.
@@ -34,6 +34,7 @@
 
 import { BLOCK_CATEGORIES, DEGRADED_LINE, blockCategory, degraded } from "./decision.ts";
 import { grantCommand, type Entry } from "./grants.ts";
+import { chatCommand } from "./owner.ts";
 import { createRedactor } from "./redact.ts";
 import type { ScanResponse } from "./scanClient.ts";
 
@@ -41,7 +42,7 @@ export const MARK = "🪶 Sentrook";
 export const GRANT_DAYS = 30;
 export const TITLE_MAX = 80;
 export const DESCRIPTION_BUDGET = 500;
-const CMD = (sub: string) => `/sentrook-${sub}`;
+const CMD = chatCommand;
 const ALWAYS = '"Always allow"';
 /** What "Always allow" also covers on a review of an MCP tool call when it sets no grant (alwaysAllow.ts). */
 export const ALWAYS_LINE = `${ALWAYS} also covers this tool on this server at a similar risk for ${GRANT_DAYS} days.`;
@@ -369,10 +370,10 @@ export const ERROR_CAUSES = {
   config: "Sentrook's settings are missing or wrong. This is a setup problem, not a security finding.",
   auth: "Sentrook could not sign in to its scan service. This is a setup problem, not a security finding.",
   unreachable: "Its scan service did not answer.",
-  not_signed_in: "Sentrook isn't signed in yet. Run on the gateway machine: openclaw sentrook login",
-  sign_in_rejected: "Sentrook's sign-in was revoked or is wrong. Run on the gateway machine: openclaw sentrook login",
+  not_signed_in: "Sentrook isn't signed in yet. Send /sentrook login to the agent in a direct message, or run on the gateway machine: openclaw sentrook login",
+  sign_in_rejected: "Sentrook's sign-in was revoked or is wrong. Send /sentrook login to the agent in a direct message, or run on the gateway machine: openclaw sentrook login",
   consent_withdrawn:
-    "Consent for Sentrook was withdrawn on the FIDU portal. Run on the gateway machine: openclaw sentrook login",
+    "Consent for Sentrook was withdrawn on the FIDU portal. Send /sentrook login to the agent in a direct message, or run on the gateway machine: openclaw sentrook login",
 } as const;
 export type ErrorCause = keyof typeof ERROR_CAUSES;
 /**
@@ -390,5 +391,5 @@ export function errorCause(kind: string, auth: boolean, setup?: SignInProblem): 
 }
 
 export function errorCard(cause: ErrorCause): { title: string; description: string } {
-  return { title: ERROR_TITLE, description: [ERROR_CAUSES[cause], ERROR_RUNS_UNCHECKED, `Status: ${CMD("status")}`].join("\n") };
+  return { title: ERROR_TITLE, description: [ERROR_CAUSES[cause], ERROR_RUNS_UNCHECKED, "Status: /sentrook status"].join("\n") };
 }

@@ -32,10 +32,6 @@ export const DEFAULT_SCAN_URL = "https://sentrook.firstdataunion.org";
 export const DEFAULT_ROOKERY_URL = "https://rookery.firstdataunion.org";
 export const DEFAULT_OIDC_ISSUER = "https://identity.firstdataunion.org";
 export const TRUSTED_ENDPOINT_DOMAIN = "firstdataunion.org";
-/** Where owners send wrong-scan reports privately, and ask for support. */
-export const SUPPORT_EMAIL = "sentrook@firstdataunion.org";
-/** The public issue form for a wrong scan (`.github/ISSUE_TEMPLATE/wrong_scan.yml`). */
-export const WRONG_SCAN_ISSUE_URL = "https://github.com/FirstDataUnion/Sentrook/issues/new?template=wrong_scan.yml";
 
 export const DEFAULT_REVIEW_AT = 45;
 export const DEFAULT_BLOCK_AT = 80;
@@ -89,7 +85,7 @@ export interface PluginConfig {
   inputCapBytes: number;
   historyArgsCapBytes: number;
   /**
-   * Hide the calls (redacted arguments) that `/sentrook-why`, background-save notices and the dashboard show by
+   * Hide the calls (redacted arguments) that `/sentrook why`, background-save notices and the dashboard show by
    * default. Anyone who can open the tab or read the owner's chat reads them.
    */
   hideToolCalls: boolean;
@@ -254,9 +250,9 @@ export const CREDENTIAL_PATTERN = new RegExp(
 export const SHARED_SECOND_LEVEL = new Set(["co", "com", "org", "net", "ac", "gov", "edu", "ne", "or", "go", "ed", "lg", "gr"]);
 /**
  * Common shared-hosting and shared-registration suffixes, where anyone can get a name of their own
- * (`someone.github.io`): a wildcard on one of these, or on a domain above one (`*.amazonaws.com`), covers strangers,
- * and Sentrook refuses it. Not every such suffix: the most common ones. Sentrook's own list also has the tunnel
- * services; the plugin leaves those to it.
+ * (`someone.github.io`, `someone.run.app`): a wildcard on one of these, or on a domain above one (`*.amazonaws.com`),
+ * covers strangers, and Sentrook refuses it. Not every such suffix: the most common ones. Sentrook's own list also has
+ * the tunnel services; the plugin leaves those to it (`integrations/fixtures/grants/shared-domains.json`).
  */
 export const SHARED_HOSTING = new Set([
   "github.io",
@@ -269,9 +265,14 @@ export const SHARED_HOSTING = new Set([
   "web.app",
   "firebaseapp.com",
   "appspot.com",
+  "cloudfunctions.net",
+  "run.app",
   "azurewebsites.net",
+  "azurestaticapps.net",
+  "cloudapp.azure.com",
   "cloudfront.net",
   "s3.amazonaws.com",
+  "storage.googleapis.com",
   "blob.core.windows.net",
   "onrender.com",
   "fly.dev",
@@ -295,7 +296,8 @@ export const AWS_DOMAINS = ["amazonaws.com", "amazonaws.com.cn", "on.aws"];
 /**
  * Domains a cloud shares among all its services, where no API answers at the domain itself: a credential grant matches
  * its host exactly, so one on such a domain (`AWS_ACCESS_KEY_ID@amazonaws.com`) covers nothing, and the grant command
- * refuses it (`cloudApex`).
+ * refuses it (`cloudApex`). A wildcard directly on one (`*.googleapis.com`, `*.azure.com`) covers every service and
+ * every customer's endpoint on that cloud, and Sentrook refuses it too.
  */
 export const CLOUD_APEXES = new Set([
   "amazonaws.com",
@@ -380,7 +382,7 @@ const PLATFORM_PREFIX = /^[a-z][a-z0-9_-]*:(?!\/\/)/;
 /** Why a destination grant that `destinationOk` refuses, or a provider grant that `providerOk` refuses, is never sent. */
 export const TOO_BROAD = "too broad";
 /** Why a folder grant in the config is never sent: trusting a folder records what it holds, which only the grant
- * command and the setup screen do. */
+ * command and the setup list do. */
 export const FOLDER_BY_COMMAND = "set folder grants with the grant command";
 
 /** `NAME@host` as Sentrook reads it (the host already lower-cased). */
@@ -393,6 +395,8 @@ export function credentialPatternOk(pattern: string): boolean {
   if (labels.every((l) => /^\d+$/.test(l))) return false;
   if (labels.length === 2 && SHARED_SECOND_LEVEL.has(labels[0]!) && labels[1]!.length === 2) return false;
   for (const s of SHARED_HOSTING) if (s === base || s.endsWith(`.${base}`)) return false;
+  // every service and customer on that cloud: `*.googleapis.com`, `*.azure.com`
+  if (CLOUD_APEXES.has(base)) return false;
   // a region or service on AWS (`us-east-1.amazonaws.com`, `s3.eu-west-1.amazonaws.com`)
   return !awsWildcardTooBroad(base);
 }
@@ -451,6 +455,31 @@ const URL_FORM = /^([a-z][a-z0-9+.-]*):\/\/([^]*)$/i;
 /** A host written out (no wildcard) and an optional port. */
 const HOST_PORT = /^([a-z0-9_-]+(?:\.[a-z0-9_-]+)*)(?::([0-9]{1,5}))?$/i;
 
+/**
+ * Storage buckets, by URL scheme: the host the provider serves a bucket on (`{bucket}` its name). Sentrook reads a
+ * copy into `s3://b` as a send to `b.s3.amazonaws.com`, so a destination grant written as `s3://b` is stored as
+ * that host: it covers that bucket, and no other.
+ */
+export const BUCKET_HOSTS: Record<string, string> = {
+  s3: "{bucket}.s3.amazonaws.com",
+  gs: "{bucket}.storage.googleapis.com",
+};
+/** A bucket's name, as both providers allow it. */
+const BUCKET_NAME = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/i;
+
+/** The bucket a destination pattern names as its host (`b.s3.amazonaws.com` is `b`), or null. */
+export function bucketOf(pattern: string): string | null {
+  const pat = pattern.trim().toLowerCase();
+  for (const form of Object.values(BUCKET_HOSTS)) {
+    const suffix = form.replace("{bucket}", "");
+    if (pat.endsWith(suffix)) {
+      const bucket = pat.slice(0, -suffix.length);
+      return BUCKET_NAME.test(bucket) ? bucket : null;
+    }
+  }
+  return null;
+}
+
 /** A destination or provider pattern as Sentrook can match it (`hostForm`). */
 export interface HostForm {
   /** The pattern to store and send: the one written, or its host without the scheme or port. */
@@ -459,6 +488,8 @@ export interface HostForm {
   refusal: string;
   /** For a path refused, the pattern to write instead. */
   write: string;
+  /** Which of `grants.HOST_FORM_NOTES` tells the owner what was stored: `destination_bucket` for a bucket, "" for the kind's own. */
+  note?: string;
 }
 
 /**
@@ -467,8 +498,9 @@ export interface HostForm {
  * `homeassistant.home.arpa:8123` would cover nothing: it is stored as `homeassistant.home.arpa`, and
  * `https://mcp.example.com` as a provider as `remote:mcp.example.com`. A scheme is dropped only for `WEB_SCHEMES`. A
  * path or query after the host is refused, since the host alone covers more than was written; so is a destination URL
- * with another scheme (`s3://bucket`), and a URL whose host is not written out (a user name, a wildcard, an IPv6
- * address). A wildcard host, and without a scheme a name with no dot other
+ * with another scheme (`ftp://host`), and a URL whose host is not written out (a user name, a wildcard, an IPv6
+ * address). A bucket URL (`s3://bucket`, `gs://bucket`) is stored as the host the bucket is served on
+ * (`BUCKET_HOSTS`). A wildcard host, and without a scheme a name with no dot other
  * than `localhost` (`telegram:-100123`, a chat platform and an id), are kept as written, as is any other pattern.
  */
 export function hostForm(kind: string, pattern: string): HostForm {
@@ -481,6 +513,7 @@ export function hostForm(kind: string, pattern: string): HostForm {
     if (!url || !WEB_SCHEMES.has(url[1]!.toLowerCase())) return kept();
   } else if (kind === "destination") {
     url = URL_FORM.exec(pat);
+    if (url && BUCKET_HOSTS[url[1]!.toLowerCase()] !== undefined) return bucketForm(pattern, url[1]!, url[2]!);
     if (url && !WEB_SCHEMES.has(url[1]!.toLowerCase())) return kept("destination_scheme");
   } else {
     return kept();
@@ -496,6 +529,20 @@ export function hostForm(kind: string, pattern: string): HostForm {
   const stored = kind === "provider" ? `remote:${host}` : host!;
   if (tail !== "" && tail !== "/") return kept(`${kind}_path`, stored);
   return { pattern: stored, refusal: "", write: "" };
+}
+
+/**
+ * A destination written as a bucket URL (`s3://b`, `gs://b`): stored as the host the provider serves the bucket on.
+ * A key or prefix after the bucket is refused as a path, and a bucket not written out (a wildcard) as a scheme.
+ */
+function bucketForm(pattern: string, scheme: string, rest: string): HostForm {
+  const cut = rest.indexOf("/");
+  const bucket = cut < 0 ? rest : rest.slice(0, cut);
+  const tail = cut < 0 ? "" : rest.slice(cut);
+  if (!BUCKET_NAME.test(bucket)) return { pattern, refusal: "destination_scheme", write: "" };
+  const host = BUCKET_HOSTS[scheme.toLowerCase()]!.replace("{bucket}", bucket.toLowerCase());
+  if (tail !== "" && tail !== "/") return { pattern, refusal: "destination_path", write: host };
+  return { pattern: host, refusal: "", write: "", note: "destination_bucket" };
 }
 
 /**
@@ -560,7 +607,7 @@ export function parseConfigGrants(raw: unknown): { grants: GrantConfig[]; unsent
     const [parsed] = parseGrants([g]);
     if (!parsed) continue;
     const tooBroad = grantTooBroad(parsed.kind, parsed.pattern);
-    // trusting a folder records what it holds, which only the grant command and the setup screen do
+    // trusting a folder records what it holds, which only the grant command and the setup list do
     const folder = parsed.kind === "folder";
     const why = tooBroad ? TOO_BROAD : folder ? FOLDER_BY_COMMAND : unsentScope((g as Record<string, unknown>).scope);
     if (why) unsentGrants[grants.length] = why;
@@ -760,7 +807,7 @@ const SETTINGS: Record<string, Spec> = {
 /** Every setting the plugin config may hold (the manifest documents exactly these). */
 export const SETTING_NAMES: readonly string[] = Object.keys(SETTINGS);
 
-/** The setting that hides calls from `/sentrook-why`, notices and the dashboard. */
+/** The setting that hides calls from `/sentrook why`, notices and the dashboard. */
 export const HIDE_SETTING = "hideToolCalls";
 
 /** Config text shown back to the owner: printable, no markup, short. */

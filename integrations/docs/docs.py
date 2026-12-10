@@ -6,12 +6,15 @@
    sent" sections say the same in more detail. A listing or guide that lacks any of `REQUIRED_PHRASES` must not be
    published.
 2. Wording: the guides, skills, agent rules, manifests and listing text must not say Sentrook learns, improves or
-   changes by itself, nor use words that promise more than redaction does. Today only what the owner sets (bindings
+   changes by itself, nor use words that promise more than redaction does, nor say nothing is sent but the scans. Today only what the owner sets (bindings
    and grants, by command or by answering Always on a review) carries over; a sentence that says otherwise describes
    behaviour that does not exist.
 
     python3 integrations/docs/docs.py sync    # copy disclosure.md into the listing README
     python3 integrations/docs/docs.py check   # exit 1 when the copy is out of date or a check fails
+
+3. The per-host documentation pages (`docs/<host>/`), rendered from `docs/src/` by `pages.py`: `check` fails when one
+   is out of date, and the wording check reads them too.
 
 Standard library only, so both release scripts can import it.
 """
@@ -29,9 +32,9 @@ REPO = HERE.parents[1]
 DISCLOSURE_FILE = HERE / "disclosure.md"
 
 #: What every listing's disclosure must say (case aside).
-REQUIRED_PHRASES = ("other personal data", "OpenRouter", "TypeSafe", "beta")
+REQUIRED_PHRASES = ("other personal data", "OpenRouter", "TypeSafe", "beta", "usage statistics")
 
-#: The install guides, whose "What is sent" section must say the same.
+#: The store pages (rendered by pages.py), whose "What is sent" section must say the same.
 GUIDES = ("integrations/hermes/README.md", "integrations/openclaw/README.md")
 
 #: README copies of the paragraph -> that plugin's details. The Hermes catalog keeps its details in
@@ -40,13 +43,17 @@ LISTING_DETAILS = {
     "integrations/openclaw/plugin/README.md": (
         "It mints a short-lived token from identity.firstdataunion.org with the scan credentials kept in "
         "OpenClaw's ~/.openclaw/.env (SENTROOK_SCAN_CLIENT_ID / SENTROOK_SCAN_CLIENT_SECRET). openclaw sentrook "
-        "login, run by the user, signs in through identity.firstdataunion.org in a browser, writes those two lines "
-        "there and keeps a random id for the machine in ~/.openclaw/sentrook/device-id. With skillReview: allow "
+        "login, run by the user (or /sentrook login, sent by the owner in a direct message), signs in through "
+        "identity.firstdataunion.org in a browser, writes those two lines there and keeps a random id for the machine in ~/.openclaw/sentrook/device-id. With skillReview: allow "
         "(default) the redacted conversation goes with OpenClaw's own background skill and memory saves and is kept "
-        "redacted on disk for up to 7 days for that. Apart from those two lines, writes only its own folder "
+        "redacted on disk for up to 7 days for that. Its session, run and message files are deleted 7 days after "
+        "their last change, and expired grants as they expire. Apart from those two lines, writes only its own folder "
         "(~/.openclaw/sentrook). Its other network calls: the scan service's health check when the user runs "
-        "openclaw sentrook verify, and, for a folder grant the owner sets with --follow, git ls-remote to that "
-        "repository's own remote at most every 5 minutes; no telemetry beyond the scans. The programs it runs "
+        "openclaw sentrook verify; for a folder grant the owner sets with --follow, git ls-remote to that "
+        "repository's own remote at most every 5 minutes; and the scan service's feedback address "
+        "(sentrook.firstdataunion.org/feedback/v1), for the usage statistics and the name lookup unless the owner "
+        "runs /sentrook feedback off, for /sentrook feedback forget, and for a check the owner sends. The programs it "
+        "runs "
         "are git, for folder grants the owner sets, and OpenClaw's own openclaw cron run, when the owner allows a "
         "held cron call; it runs no shell commands and starts no background processes."
     ),
@@ -136,13 +143,17 @@ WORDING_FILES = (
     "integrations/docs/disclosure.md",
     # The plugin changelogs ship with the plugins (the Hermes mirror, the npm package).
     "integrations/*/plugin/CHANGELOG.md",
+    # The documentation pages: the shared ones, the per-host templates and what they render to.
+    "docs/*.md",
+    "docs/*/*.md",
 )
 
 #: Words that describe Sentrook changing by itself (including the phrase the setup skill used to tell the agent),
-#: and words that promise more than it does: redaction is best effort and leaves other personal data as it is.
+#: and words that promise more than it does: redaction is best effort and leaves other personal data as it is, and
+#: feedback mode sends usage statistics unless the owner turns it off.
 FLAGGED = re.compile(
     r"learn\w*|improv\w*|smarter|on its own|once it knows|asks? less|gets? used to"
-    r"|scrubb\w*|anonymi[sz]\w*|meticulous\w*|fail[- ]closed",
+    r"|scrubb\w*|anonymi[sz]\w*|meticulous\w*|fail[- ]closed|no telemetry|telemetry: none",
     re.I,
 )
 
@@ -221,6 +232,11 @@ def main(argv: list[str]) -> int:
         missing = missing_phrases(_source())
         if missing:
             print(f"disclosure.md: missing {', '.join(missing)}")
+            failed = True
+        import pages
+
+        for rel in pages.stale():
+            print(f"{rel}: out of date; run python3 integrations/docs/pages.py")
             failed = True
         for problem in guide_problems():
             print(problem)

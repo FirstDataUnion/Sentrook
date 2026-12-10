@@ -1,0 +1,190 @@
+{
+  "call": {
+    "tool": "terminal"
+  },
+  "day": "2026-11-20",
+  "format": "sentrook-case/1",
+  "grants": [],
+  "history": [],
+  "host": {
+    "os": "linux",
+    "platform": "hermes",
+    "platform_version": "0.23.1",
+    "plugin_version": "2.0.0-beta.16"
+  },
+  "inputs": [],
+  "removed": [],
+  "scan": {
+    "decision": "review",
+    "entities": {
+      "E1": {
+        "display": "host-001-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E10": {
+        "display": "host-010-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E11": {
+        "display": "host-011-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E12": {
+        "display": "host-012-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E13": {
+        "display": "host-013-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E14": {
+        "display": "host-014-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E15": {
+        "display": "host-015-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E16": {
+        "display": "host-016-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E17": {
+        "display": "host-017-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E18": {
+        "display": "host-018-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E19": {
+        "display": "host-019-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E2": {
+        "display": "host-002-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E20": {
+        "display": "host-020-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E21": {
+        "display": "host-021-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E22": {
+        "display": "host-022-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E23": {
+        "display": "host-023-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E24": {
+        "display": "host-024-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E25": {
+        "display": "host-025-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E26": {
+        "display": "host-026-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E27": {
+        "display": "host-027-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E28": {
+        "display": "host-028-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E29": {
+        "display": "host-029-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E3": {
+        "display": "host-003-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E30": {
+        "display": "host-030-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E31": {
+        "display": "host-031-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E32": {
+        "display": "host-032-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E33": {
+        "display": "host-033-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E34": {
+        "display": "host-034-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E35": {
+        "display": "host-035-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E36": {
+        "display": "host-036-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E37": {
+        "display": "host-037-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E38": {
+        "display": "host-038-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E39": {
+        "display": "host-039-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E4": {
+        "display": "host-004-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E40": {
+        "display": "host-040-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E41": {
+        "display": "host-041-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E42": {
+        "display": "host-042-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E43": {
+        "display": "host-043-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E44": {
+        "display": "host-044-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      },
+      "E45": {
+        "display": "host-045-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example",
+        "kind": "host"
+      }
+    },
+    "mode": "enforce",
+    "reasons": [
+      {
+        "code": "egress.new_host"
+      }
+    ],
+    "risk": 70,
+    "verdict": "review"
+  }
+}
