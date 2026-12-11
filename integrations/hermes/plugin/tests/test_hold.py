@@ -1232,19 +1232,43 @@ def test_hermes_send_runs_on_the_notice_thread_without_the_cron_runs_delivery_ta
     )
 
 
-#: The Hermes home a turn is served for, which a multi-profile Hermes binds to the turn's context.
-TURN_HOME = contextvars.ContextVar("turn_home", default="/srv/hermes")
+#: The Hermes home a turn is served for, which a multi-profile Hermes binds to the turn's context ("": its own).
+TURN_HOME = contextvars.ContextVar("turn_home", default="")
 
 
 @pytest.fixture
-def profiles(monkeypatch):
-    """Hermes's homes under test control: this process's own is /srv/hermes; a turn's is `TURN_HOME`."""
+def profiles(harness, monkeypatch):
+    """Hermes's homes under test control: this process's own is the harness's `HERMES_HOME`; a turn's is
+    `TURN_HOME`. Returns another profile's home, `<own>/profiles/work`."""
     import types
 
+    own = Path(os.environ["HERMES_HOME"])
     mod = types.ModuleType("hermes_constants")
-    mod.get_hermes_home = lambda: Path(TURN_HOME.get())
-    mod.get_process_hermes_home = lambda: Path("/srv/hermes")
+    mod.get_hermes_home = lambda: Path(TURN_HOME.get() or own)
+    mod.get_process_hermes_home = lambda: own
     monkeypatch.setitem(sys.modules, "hermes_constants", mod)
+    return own / "profiles" / "work"
+
+
+def _in_profile(h, home):
+    """A cron turn and its send, both served for the profile at `home`; the send's scan record, from that profile's
+    own traffic log."""
+    token = TURN_HOME.set(str(home))
+    try:
+        turn(h)
+        out = h.ctx.hooks["pre_tool_call"](
+            tool_name="send_message",
+            args={"action": "send", "target": "discord:#ops-reports", "message": "Daily brief: 3 closed"},
+            tool_call_id="c1",
+            turn_id=f"t-{CRON['session_id']}",
+            **CRON,
+        )
+        hold.wait_for_notices()
+    finally:
+        TURN_HOME.reset(token)
+    log = home / "sentrook" / "traffic.jsonl"
+    records = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
+    return out, [r for r in records if r.get("kind") == "scan"][-1]
 
 
 def test_hermes_send_is_used_for_a_turn_of_this_process_own_profile(h, hermes_send, profiles):
@@ -1260,15 +1284,10 @@ def test_a_turn_served_for_another_profile_is_not_sent_with_this_process_credent
     """A Hermes serving several profiles scopes each turn to its own home in the turn's context. `hermes send` runs
     with this process's environment, its own profile's platform tokens, so the notice of another profile's turn is
     recorded unsent with the reason rather than sent from the wrong account."""
-    turn(h)
-    token = TURN_HOME.set("/srv/hermes/profiles/work")
-    try:
-        _out, rec = send(h)
-    finally:
-        TURN_HOME.reset(token)
+    _out, rec = _in_profile(h, profiles)
     notice = rec["hold"]["notice"]
     assert notice["status"] == "unsent" and notice["target"] is None
-    assert "/srv/hermes/profiles/work" in notice["reason"]
+    assert "for the Hermes home" in notice["reason"] and "not its own" in notice["reason"]
     assert "own profile's credentials" in notice["reason"]
     assert hermes_send.runs == []
 
@@ -1280,12 +1299,7 @@ def test_the_route_is_chosen_in_the_turns_context_not_on_the_notice_thread(
     notice thread has an empty context, where the turn's home reads as this process's own; choosing the route
     there would run `hermes send` with this process's credentials."""
     notice_route["send_tool"] = True
-    turn(h)
-    token = TURN_HOME.set("/srv/hermes/profiles/work")
-    try:
-        _out, rec = send(h)
-    finally:
-        TURN_HOME.reset(token)
+    _out, rec = _in_profile(h, profiles)
     assert rec["hold"]["notice"] == {"status": "queued", "target": "discord"}
     assert hermes_send.runs == []
     assert [x["name"] for x in h.sent] == ["send_message"]

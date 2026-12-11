@@ -421,7 +421,9 @@ The plugin runs no shell commands and starts no background processes. Programs i
 
 {{#hermes}}
 The plugin writes only to its own folder in Hermes's home, `~/.hermes/sentrook/` (`/opt/data/sentrook/` in Docker),
-or to the paths you set with `state_dir` and `traffic_log.path`. One exception: for a save it stages, it sets mode
+or to the paths you set with `state_dir` and `traffic_log.path`. When one Hermes serves several profiles, each
+profile's turns use that profile's own home, so each profile keeps its own grants, held calls, logs and keys, unless
+`HERMES_STATE_DIR` names one home for all of them. One exception: for a save it stages, it sets mode
 600 on Hermes's record `pending/<store>/<id>.json` in Hermes's home, and may delete that record when staging fails.
 {{/hermes}}
 {{#openclaw}}
