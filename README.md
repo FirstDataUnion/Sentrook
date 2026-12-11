@@ -168,8 +168,8 @@ One agent owner sees only their own agent. Sentrook is built so that what is kno
 - **A shared library of known names.** Sentrook keeps a library of well-known services, packages and tools
   and of known-bad addresses, and uses it to spot look-alikes of real ones. Every check on every install is judged against the same
   library, and an update to it reaches everyone at once, with no plugin update.
-- **Feedback from real use.** Your reports of wrong checks, and the usage counts the plugin sends unless you turn
-  them off, show people at FIDU where Sentrook raises false alarms. They fix the rules and the library for everyone.
+- **Feedback from real use.** Your reports of wrong checks, and the usage counts the plugin sends if you turn them
+  on, show people at FIDU where Sentrook raises false alarms. They fix the rules and the library for everyone.
   Nothing changes automatically.
 
 We plan to grow this, towards warning signs shared between installs with their owners' agreement. Today nothing
@@ -187,8 +187,8 @@ with placeholders. This is best effort and can miss some. Hosts, recipients and 
 are what the check judges. Other personal data, including other people's, is sent as it is.
 
 The scan service does not store the content of checks. A redacted copy of each check stays on your machine for 30
-days so that you can review it. The plugin also sends daily usage statistics, without message or file content, and
-you can turn these off.
+days so that you can review it. If you turn them on with `/sentrook feedback on`, the plugin also sends daily usage
+statistics, without message or file content; they are off until you do.
 
 [Privacy and data](docs/privacy.md) has the full list of what is sent, what is kept and for how long.
 
