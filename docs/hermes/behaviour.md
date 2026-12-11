@@ -516,12 +516,6 @@ Notices:
 
 History shows a held save as "not saved" and one Hermes staged as "pending in Hermes".
 
-Earlier versions of the plugin put held saves in Hermes's pending list themselves. Once you approve or reject one of
-those in Hermes, history, `status` and the dashboard show:
-
-- a new skill: "approved in Hermes" or "rejected in Hermes" (by whether the skill now exists);
-- any other save: "resolved in Hermes", as Sentrook cannot tell which you chose.
-
 Sentrook only reads Hermes's pending list, never changes it.
 
 ### Other calls of background runs
