@@ -1,6 +1,6 @@
 # Terms of service
 
-Version 1.0 · 3 December 2026
+Version 1.1 · 11 December 2026
 
 ## **1. Who we are and what these terms cover**
 
@@ -55,7 +55,7 @@ Sentrook is free during the beta. We may set limits on how much you can use it, 
 - We will publish the current limits in the plugin and on the [Sentrook page of our website](https://firstdataunion.org/sentrook/), and we will give you 30 days' notice before we change them in a way that makes Sentrook materially worse for you.
 - We may introduce charges for Sentrook in future. We will tell you first, and you will not be charged unless you agree.
 
-Turning off usage statistics (section 9) is free for everyone.
+Usage statistics (section 9) are off until you turn them on, and leaving them off or turning them off again is free for everyone.
 
 ## **7. Rules of use**
 
@@ -80,7 +80,7 @@ If you are a security researcher and find a weakness, please follow the security
 
 ## **9. Beta, reports and feedback**
 
-Sentrook is a beta, and things will change and sometimes break. If you send us a report that a check was wrong, we use it to look into the problem and fix it, as the privacy policy says. Unless you turn them off, the plugin sends us daily usage statistics, including counts of how you answer reviews, with no message or file content. Turning them off is free and works the same for everyone. You can also choose to send us a check you think was wrong: the plugin masks names and contact details and leaves out tool results and file contents on your machine first and shows you exactly what will be sent. The privacy policy explains both. We use them to fix and improve Sentrook. Changes are made by people at FIDU; Sentrook does not change itself.
+Sentrook is a beta, and things will change and sometimes break. If you send us a report that a check was wrong, we use it to look into the problem and fix it, as the privacy policy says. If you turn them on in the plugin, it sends us daily usage statistics, including counts of how you answer reviews, with no message or file content. They are off until you do. Leaving them off, or turning them off again, is free and works the same for everyone. You can also choose to send us a check you think was wrong: the plugin masks names and contact details and leaves out tool results and file contents on your machine first and shows you exactly what will be sent. The privacy policy explains both. We use them to fix and improve Sentrook. Changes are made by people at FIDU; Sentrook does not change itself.
 
 ## **10. Our responsibility to you**
 
