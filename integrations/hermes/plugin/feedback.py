@@ -1,5 +1,5 @@
-"""Feedback mode: daily usage counts, on by default, with `/sentrook feedback off` to stop them
-(integrations/docs/feedback.md).
+"""Feedback mode: daily usage counts, off until the owner runs `/sentrook feedback on`, and `/sentrook feedback off`
+to stop them again (integrations/docs/feedback.md).
 
 Every record the plugin writes to its traffic log is also shown to `observe`, whether or not the log is
 kept. The counter reads only a few fixed fields of it (reason codes, the model's action category, tool and
@@ -738,7 +738,9 @@ class Feedback:
         forget = raw.get("forget") if isinstance(raw.get("forget"), list) else []
         return {
             "install_id": iid if isinstance(iid, str) and _INSTALL_ID.fullmatch(iid) else None,
-            "off": raw.get("off") is True,
+            # Off unless the owner turned it on: `on` is written only by `feedback on`. An install file from before
+            # usage counts were opt-in has `off: false` and no `on`, which is not the owner's choice, so it reads as off.
+            "off": raw.get("on") is not True,
             "last_attempt": raw.get("last_attempt")
             if isinstance(raw.get("last_attempt"), str)
             else None,
@@ -752,6 +754,11 @@ class Feedback:
             and not isinstance(raw.get("generation"), bool)
             else 0,
         }
+
+    def _write_install(self, inst: Rec) -> None:
+        stored = {k: v for k, v in inst.items() if k != "off"}
+        stored["on"] = not inst["off"]
+        self._write(self._install_file, stored)
 
     def outbox(self) -> Rec:
         raw = self._read(self._outbox_file)
@@ -771,7 +778,7 @@ class Feedback:
             box = self.outbox()
             out, wrote_install, wrote_box = fn(inst, box)
             if wrote_install:
-                self._write(self._install_file, inst)
+                self._write_install(inst)
             if wrote_box:
                 self._write(self._outbox_file, box)
             return out
@@ -908,7 +915,7 @@ class Feedback:
         ]
         if inst["off"]:
             lines.append(
-                "Nothing is collected or sent. Turn it back on with /sentrook feedback on."
+                "Nothing is collected or sent until you turn it on with /sentrook feedback on."
             )
         nxt, complete = self._pending(now or self._now(), not inst["off"])
         if nxt is None:

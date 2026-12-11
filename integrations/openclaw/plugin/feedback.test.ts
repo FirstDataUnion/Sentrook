@@ -79,8 +79,9 @@ const INVENTORY: fb.Inventory = GOLDEN.inventory;
 
 type Call = { url: string; body: any; auth: string | null };
 
-/** `names(body)` answers a name lookup (null: the lookup fails); lookups are kept apart in `names`. */
-function setup(over: Partial<fb.FeedbackOptions> = {}, names: (body: any) => unknown = () => GOLDEN.names) {
+/** `names(body)` answers a name lookup (null: the lookup fails); lookups are kept apart in `names`. The counter is
+ * turned on as the owner's `feedback on` does, unless `on` is false. */
+function setup(over: Partial<fb.FeedbackOptions> = {}, names: (body: any) => unknown = () => GOLDEN.names, on = true) {
   const stateDir = path.join(mkdtempSync(path.join(tmpdir(), "sentrook-feedback-")), "sentrook");
   const calls: Call[] = [];
   const lookups: Call[] = [];
@@ -107,13 +108,49 @@ function setup(over: Partial<fb.FeedbackOptions> = {}, names: (body: any) => unk
     now: () => now,
     ...over,
   });
+  if (on) f.setOff(false);
   return { f, calls, lookups, stateDir, setNow: (d: string) => (now = new Date(d)) };
 }
 
 const scanRec = { kind: "scan", request_id: "r-1", decision: "allowed", verdict: "allow", mode: "enforce", response: { risk: 3 }, latency_ms: 80 };
 
-test("must fire: a fresh install is on, and its first upload holds the counts with the scan token", async () => {
-  const { f, calls, setNow } = setup();
+test("must stay silent: a fresh install is off until the owner turns it on", async () => {
+  const { f, calls, lookups, stateDir, setNow } = setup({}, () => GOLDEN.names, false);
+  assert.equal(f.isOff(), true);
+  f.observe(scanRec);
+  f.noteError("TimeoutError");
+  setNow("2026-12-02T08:00:00Z");
+  await f.maybeUpload();
+  const shown = await f.show();
+  assert.equal(calls.length, 0);
+  assert.equal(lookups.length, 0);
+  assert.deepEqual(f.outbox().days, {});
+  assert.equal(existsSync(path.join(stateDir, "feedback", "names.json")), false);
+  assert.match(shown, /Feedback mode: off/);
+  assert.match(shown, /\/sentrook feedback on/);
+});
+
+test("must stay silent: an install from before opt-in reads as off", async () => {
+  // Earlier versions wrote `off: false` for every install that uploaded; that was never the owner's choice.
+  const { f, calls, stateDir, setNow } = setup({}, () => GOLDEN.names, false);
+  mkdirSync(path.join(stateDir, "feedback"), { recursive: true });
+  writeFileSync(
+    path.join(stateDir, "feedback", "install.json"),
+    JSON.stringify({ install_id: `fi_${"a".repeat(32)}`, off: false, last_attempt: null }),
+  );
+  assert.equal(f.isOff(), true);
+  f.observe(scanRec);
+  setNow("2026-12-02T08:00:00Z");
+  await f.maybeUpload();
+  assert.equal(calls.length, 0);
+});
+
+test("must fire: on is kept, and the first upload holds the counts with the scan token", async () => {
+  const { f, calls, stateDir, setNow } = setup({}, () => GOLDEN.names, false);
+  assert.match(f.setOff(false), /Feedback mode is on/);
+  const stored = JSON.parse(readFileSync(path.join(stateDir, "feedback", "install.json"), "utf8"));
+  assert.equal(stored.on, true);
+  assert.equal("off" in stored, false);
   assert.equal(f.isOff(), false);
   f.observe(scanRec);
   setNow("2026-12-02T08:00:00Z");

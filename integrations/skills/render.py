@@ -137,10 +137,10 @@ SUMMARIES: dict[str, tuple[str, str]] = {
     ),
     "feedback": (
         "[show|on|off|forget]",
-        "feedback mode: once a day the plugin sends usage counts (which checks fired and how the owner answered, "
-        "never requests, arguments, messages, names or file content); `show` prints the next upload exactly as it "
-        "will be sent; `off` stops counting and sending; `forget` deletes the local counts and what the server holds "
-        "for this install",
+        "feedback mode, off until the owner turns it on: with `on`, once a day the plugin sends usage counts (which "
+        "checks fired and how the owner answered, never requests, arguments, messages, names or file content); "
+        "`show` prints the next upload exactly as it will be sent; `off` stops counting and sending; `forget` deletes "
+        "the local counts and what the server holds for this install",
     ),
 }
 

@@ -338,8 +338,9 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
   feedback: {
     args: "[show|on|off|forget]",
     description:
-      "Feedback mode (daily usage counts, no message or file content): show prints the next upload exactly, off " +
-      "stops collecting and sending, on starts again, forget deletes the local outbox and what our server holds",
+      "Feedback mode (daily usage counts, no message or file content), off until you turn it on: on starts " +
+      "collecting and sending, show prints the next upload exactly, off stops them, forget deletes the local outbox " +
+      "and what our server holds",
     run: (ctx, rest) => feedbackText(ctx, rest),
   },
 };
@@ -456,7 +457,7 @@ export const HELP: ReadonlyArray<readonly [string, ReadonlyArray<readonly [strin
   [
     "Other",
     [
-      ["feedback", "The usage counts Sentrook sends, and how to see or stop them."],
+      ["feedback", "Usage counts: off until you turn them on, and how to see or stop them."],
       ["help", "This list."],
     ],
   ],
@@ -657,7 +658,7 @@ function statusText(ctx: CommandContext): string {
     `channel bindings: ${bindingCount}`,
     `setup: ${setup.statusLine(setup.appliedAt(cfg.stateDir), CMD)}`,
     `snooze: ${snooze.statusLine(snooze.load(cfg.stateDir), new Date())}`,
-    `feedback mode: ${feedbackOf(ctx).isOff() ? "off" : "on (daily usage counts; /sentrook feedback show)"}`,
+    `feedback mode: ${feedbackOf(ctx).isOff() ? `off (usage counts are sent only after ${CMD("feedback on")})` : "on (daily usage counts; /sentrook feedback show)"}`,
     freeLimit.statusLine(freeLimit.load(cfg.stateDir), new Date()),
     `held calls: ${hold.statusLine(cfg.stateDir, target, new Date())}`,
     `passes: ${passes.counts(cfg.stateDir, new Date())}`,

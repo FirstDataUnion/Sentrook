@@ -31,7 +31,7 @@ SIGNED_IN_TEXT: tuple[str, ...] = (
     "Sentrook is a beta and does not guarantee protection.",
     "Policy and terms: {links}.",
     "To stop, run {stop} or close your FIDU account.",
-    "Usage statistics are on; {feedback} off turns them off.",
+    "Usage statistics are off until you run {feedback} on.",
     "{feedback} show shows what is waiting to be sent, and {feedback} forget deletes it on the machine and on our "
     "server.",
 )

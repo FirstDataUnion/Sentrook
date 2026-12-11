@@ -57,8 +57,9 @@ unusual format.
 The scan service does not store the content of checks, and FIDU does not use it to train models. A redacted copy of
 each check stays on your machine for 30 days.
 
-**Can I turn the usage statistics off?**
-Yes: `/sentrook feedback off`. It is free and changes nothing else.
+**Does Sentrook send usage statistics?**
+Only if you turn them on with `/sentrook feedback on`. `/sentrook feedback off` turns them off again. Either way is
+free and changes nothing else.
 
 ## Day to day
 

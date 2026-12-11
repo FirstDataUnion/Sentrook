@@ -1,5 +1,6 @@
 /**
- * Feedback mode: daily usage counts, on by default, with the owner's `feedback off` command to stop them (docs/feedback.md).
+ * Feedback mode: daily usage counts, off until the owner runs `feedback on`, and `feedback off` to stop them again
+ * (docs/feedback.md).
  *
  * Every record the plugin writes to its traffic log is also shown to `observe`, whether or not the log is kept. The
  * counter reads only a few fixed fields of it (reason codes, the model's action category, tool and trigger kinds,
@@ -667,11 +668,18 @@ export class Feedback {
     renameSync(tmp, file);
   }
 
+  private writeInstall(inst: InstallState): void {
+    const { off, ...rest } = inst;
+    this.write(this.installFile, { ...rest, on: !off });
+  }
+
   install(): InstallState {
     const raw = this.read<Rec>(this.installFile, {});
     return {
       install_id: typeof raw.install_id === "string" && /^fi_[0-9a-f]{32}$/.test(raw.install_id) ? raw.install_id : null,
-      off: raw.off === true,
+      // Off unless the owner turned it on: `on` is written only by `feedback on`. An install file from before usage
+      // counts were opt-in has `off: false` and no `on`, which is not the owner's choice, so it reads as off.
+      off: raw.on !== true,
       last_attempt: typeof raw.last_attempt === "string" ? raw.last_attempt : null,
       last_profile: typeof raw.last_profile === "string" ? raw.last_profile : null,
       forget: Array.isArray(raw.forget) ? raw.forget.filter((s: unknown) => typeof s === "string" && /^fi_[0-9a-f]{32}$/.test(s)) : [],
@@ -695,7 +703,7 @@ export class Feedback {
       const inst = this.install();
       const box = this.outbox();
       const [out, wroteInstall, wroteBox] = fn(inst, box);
-      if (wroteInstall) this.write(this.installFile, inst);
+      if (wroteInstall) this.writeInstall(inst);
       if (wroteBox) this.write(this.outboxFile, box);
       return out;
     });
@@ -849,7 +857,7 @@ export class Feedback {
       `Feedback mode: ${inst.off ? "off" : "on"} (usage counts, no message or file content).`,
       `Install id: ${inst.install_id ?? "none yet (made at the first upload)"}`,
     ];
-    if (inst.off) lines.push(`Nothing is collected or sent. Turn it back on with ${this.cmd("on")}.`);
+    if (inst.off) lines.push(`Nothing is collected or sent until you turn it on with ${this.cmd("on")}.`);
     const { body: next, complete } = await this.nextBody(now, !inst.off);
     if (!next) {
       lines.push("Nothing is waiting to be sent: today's counts go once the day is over.");

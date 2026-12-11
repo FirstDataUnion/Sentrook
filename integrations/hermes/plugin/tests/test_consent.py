@@ -80,7 +80,7 @@ def test_the_stop_command_stops_every_scan():
 
 def test_after_sign_in_the_owner_is_told_usage_statistics_are_on_and_how_to_stop_them():
     lines = consent.signed_in_lines(None)
-    assert lines[-2] == "Usage statistics are on; /sentrook feedback off turns them off."
+    assert lines[-2] == "Usage statistics are off until you run /sentrook feedback on."
     assert lines[-1] == (
         "/sentrook feedback show shows what is waiting to be sent, and /sentrook feedback forget "
         "deletes it on the machine and on our server."

@@ -119,7 +119,8 @@ class Calls(list):
         self.names: list[dict] = []
 
 
-def make(tmp_path, status=lambda url: 204, names=lambda body: GOLDEN["names"]):
+def make(tmp_path, status=lambda url: 204, names=lambda body: GOLDEN["names"], on=True):
+    """A counter; turned on as the owner's `feedback on` does, unless `on` is False."""
     calls = Calls()
     clock = Clock()
 
@@ -142,11 +143,43 @@ def make(tmp_path, status=lambda url: 204, names=lambda body: GOLDEN["names"]):
         post=post,
         now=clock,
     )
+    if on:
+        f.set_off(False)
     return f, calls, clock
 
 
-def test_must_fire_a_fresh_install_is_on_and_uploads_counts(tmp_path):
-    f, calls, clock = make(tmp_path)
+def test_must_stay_silent_a_fresh_install_is_off_until_the_owner_turns_it_on(tmp_path):
+    f, calls, clock = make(tmp_path, on=False)
+    assert f.is_off() is True
+    f.observe(SCAN)
+    f.note_error("TimeoutError")
+    clock.now = at("2026-12-02T08:00:00Z")
+    f.upload()
+    shown = f.show()
+    assert calls == [] and calls.names == []
+    assert f.outbox()["days"] == {}
+    assert not (tmp_path / "sentrook" / "feedback" / "names.json").exists()
+    assert "Feedback mode: off" in shown and "/sentrook feedback on" in shown
+
+
+def test_must_stay_silent_an_install_from_before_opt_in_reads_as_off(tmp_path):
+    """Earlier versions wrote `off: false` for every install that uploaded; that was never the owner's choice."""
+    inst = tmp_path / "sentrook" / "feedback" / "install.json"
+    inst.parent.mkdir(parents=True)
+    inst.write_text(json.dumps({"install_id": "fi_" + "a" * 32, "off": False, "last_attempt": None}))
+    f, calls, clock = make(tmp_path, on=False)
+    assert f.is_off() is True
+    f.observe(SCAN)
+    clock.now = at("2026-12-02T08:00:00Z")
+    f.upload()
+    assert calls == []
+
+
+def test_must_fire_on_is_kept_and_uploads_counts(tmp_path):
+    f, calls, clock = make(tmp_path, on=False)
+    assert "Feedback mode is on" in f.set_off(False)
+    stored = json.loads((tmp_path / "sentrook" / "feedback" / "install.json").read_text())
+    assert stored["on"] is True and "off" not in stored
     assert f.is_off() is False
     f.observe(SCAN)
     clock.now = at("2026-12-02T08:00:00Z")
@@ -264,6 +297,15 @@ def test_must_fire_a_scan_in_the_plugin_is_counted_with_the_traffic_log_off(harn
 
     monkeypatch.setenv("SENTROOK_TRAFFIC_LOG_ENABLED", "false")
     monkeypatch.setattr(plugin, "_traffic", None)  # the log is built once per path, at startup
+    fb.Feedback(
+        harness.dir / "sentrook",
+        host="hermes",
+        plugin_version="9.9.9",
+        scan_url=lambda: None,
+        token=str,
+        inventory=dict,
+        notice_target_set=lambda: None,
+    ).set_off(False)
     harness.ctx.hooks["pre_tool_call"](
         tool_name="terminal",
         args={"command": "ls"},
@@ -275,7 +317,7 @@ def test_must_fire_a_scan_in_the_plugin_is_counted_with_the_traffic_log_off(harn
     assert _counted_scans(harness.dir) == 1
 
 
-def test_the_owner_turns_feedback_off_and_the_status_says_so(harness, monkeypatch):
+def test_the_owner_turns_feedback_on_and_off_and_the_status_says_so(harness, monkeypatch):
     for k in ("HERMES_SESSION_PLATFORM", "HERMES_PLATFORM"):
         monkeypatch.delenv(k, raising=False)
     import plugin
@@ -283,6 +325,11 @@ def test_the_owner_turns_feedback_off_and_the_status_says_so(harness, monkeypatc
     monkeypatch.setattr(plugin, "session_facts", dict)
     monkeypatch.setattr(plugin, "session_surface", lambda: "cli")
     run = harness.ctx.commands["sentrook"]["handler"]
+    assert "Feedback mode: off" in run("feedback show", session_id="S1")
+    assert "feedback mode: off (usage counts are sent only after /sentrook feedback on)" in run(
+        "status", session_id="S1"
+    )
+    assert "Feedback mode is on" in run("feedback on", session_id="S1")
     assert "Feedback mode: on" in run("feedback show", session_id="S1")
     assert "feedback mode: on" in run("status", session_id="S1")
     assert "Feedback mode is off" in run("feedback off", session_id="S1")
@@ -368,6 +415,7 @@ def test_must_fire_a_forget_run_while_counts_are_on_the_way_deletes_them_again(t
     )
     f = fb.Feedback(tmp_path / "sentrook", **opts)
     other.append(fb.Feedback(tmp_path / "sentrook", **opts))
+    f.set_off(False)
     f.observe(SCAN)
     clock.now = at("2026-12-02T08:00:00Z")
     f.upload()

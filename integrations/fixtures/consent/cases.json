@@ -21,7 +21,7 @@
     "Sentrook is a beta and does not guarantee protection.",
     "Policy and terms: {links}.",
     "To stop, run {stop} or close your FIDU account.",
-    "Usage statistics are on; {feedback} off turns them off.",
+    "Usage statistics are off until you run {feedback} on.",
     "{feedback} show shows what is waiting to be sent, and {feedback} forget deletes it on the machine and on our server."
   ],
   "withdrawn_notice": "Sentrook consent withdrawn: scans stopped. Run {reconnect} to connect again, or switch to observe mode, or uninstall. Observe mode: {observe}",
@@ -50,7 +50,7 @@
         "Sentrook is a beta and does not guarantee protection.",
         "Policy and terms: https://firstdataunion.org/sentrook/privacy/ and https://firstdataunion.org/sentrook/terms/.",
         "To stop, run hermes plugins disable sentrook && hermes gateway restart or close your FIDU account.",
-        "Usage statistics are on; /sentrook feedback off turns them off.",
+        "Usage statistics are off until you run /sentrook feedback on.",
         "/sentrook feedback show shows what is waiting to be sent, and /sentrook feedback forget deletes it on the machine and on our server."
       ],
       "signed_in_dated": [
@@ -61,7 +61,7 @@
         "Sentrook is a beta and does not guarantee protection.",
         "Policy and terms: https://firstdataunion.org/sentrook/privacy/ and https://firstdataunion.org/sentrook/terms/.",
         "To stop, run hermes plugins disable sentrook && hermes gateway restart or close your FIDU account.",
-        "Usage statistics are on; /sentrook feedback off turns them off.",
+        "Usage statistics are off until you run /sentrook feedback on.",
         "/sentrook feedback show shows what is waiting to be sent, and /sentrook feedback forget deletes it on the machine and on our server."
       ],
       "withdrawn_notice": "Sentrook consent withdrawn: scans stopped. Run hermes sentrook login to connect again, or switch to observe mode, or uninstall. Observe mode: hermes config set plugins.entries.sentrook.settings.mode observe && hermes gateway restart"
@@ -74,7 +74,7 @@
         "Sentrook is a beta and does not guarantee protection.",
         "Policy and terms: https://firstdataunion.org/sentrook/privacy/ and https://firstdataunion.org/sentrook/terms/.",
         "To stop, run openclaw plugins disable sentrook && openclaw gateway restart or close your FIDU account.",
-        "Usage statistics are on; /sentrook feedback off turns them off.",
+        "Usage statistics are off until you run /sentrook feedback on.",
         "/sentrook feedback show shows what is waiting to be sent, and /sentrook feedback forget deletes it on the machine and on our server."
       ],
       "signed_in_dated": [
@@ -85,7 +85,7 @@
         "Sentrook is a beta and does not guarantee protection.",
         "Policy and terms: https://firstdataunion.org/sentrook/privacy/ and https://firstdataunion.org/sentrook/terms/.",
         "To stop, run openclaw plugins disable sentrook && openclaw gateway restart or close your FIDU account.",
-        "Usage statistics are on; /sentrook feedback off turns them off.",
+        "Usage statistics are off until you run /sentrook feedback on.",
         "/sentrook feedback show shows what is waiting to be sent, and /sentrook feedback forget deletes it on the machine and on our server."
       ],
       "withdrawn_notice": "Sentrook consent withdrawn: scans stopped. Run openclaw sentrook login to connect again, or switch to observe mode, or uninstall. Observe mode: openclaw config set plugins.entries.sentrook.config.mode observe && openclaw gateway restart"

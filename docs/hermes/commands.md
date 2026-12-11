@@ -396,15 +396,15 @@ Steps: [Report a wrong scan](#report-a-wrong-scan).
 
 ### feedback
 
-Shows and changes usage statistics. See [What is sent](../privacy.md).
+Shows and changes usage statistics. They are off until you turn them on. See [What is sent](../privacy.md).
 
 - Syntax: `/sentrook feedback [show|on|off|forget]`
 
 | Argument | Effect |
 | --- | --- |
+| `on` | Starts counting and sending once a day |
 | `show` | Prints the next upload exactly as it will be sent |
 | `off` | Stops counting and sending |
-| `on` | Starts again |
 | `forget` | Deletes the local counts and what our server holds for this install, a sent report included |
 
 ## Grant reference
