@@ -272,13 +272,13 @@ def test_must_stay_silent_the_plugin_never_changes_or_deletes_a_file_in_hermess_
     ):
         path = d / f"{pid}.json"
         path.write_text(json.dumps({"id": pid, "summary": summary, "payload": {}}))
-        os.chmod(path, 0o644)
+        os.chmod(path, 0o640)  # not 0o600, so a chmod by the plugin would show
         kept[path] = path.read_bytes()
     for name in STAGEABLE:
         save(h, *STAGEABLE[name][:2])
     assert sorted(d.glob("*.json")) == sorted(kept)
     for path, data in kept.items():
-        assert path.read_bytes() == data and stat.S_IMODE(os.stat(path).st_mode) == 0o644
+        assert path.read_bytes() == data and stat.S_IMODE(os.stat(path).st_mode) == 0o640
     assert h.wa.calls == []
 
 
