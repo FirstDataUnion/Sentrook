@@ -270,8 +270,7 @@ The plugin runs no shell commands. Programs it starts:
 The plugin writes only to its own folder in Hermes's home, `~/.hermes/sentrook/` (`/opt/data/sentrook/` in Docker),
 or to the paths you set with `state_dir` and `traffic_log.path`. When one Hermes serves several profiles, each
 profile's turns use that profile's own home, so each profile keeps its own grants, held calls, logs and keys, unless
-`HERMES_STATE_DIR` names one home for all of them. One exception: for a save it stages, it sets mode
-600 on Hermes's record `pending/<store>/<id>.json` in Hermes's home, and may delete that record when staging fails.
+`HERMES_STATE_DIR` names one home for all of them. It never writes Hermes's own files, its pending list included.
 It deletes what is past its time when it starts and at most once an hour while it runs.
 
 | File or folder | Holds | Kept |
@@ -300,7 +299,7 @@ It deletes what is past its time when it starts and at most once an hour while i
 | `salt` | The random value that keys the hashes of session, run, chat and agent references | |
 | `device-id` | A random id for this machine, so signing in again replaces this machine's credentials | |
 | `account.json` | The masked FIDU account that approved the sign-in, when the identity service gives one | |
-| `*.lock`, `staging.lock` | Lock files | |
+| `*.lock` | Lock files | |
 
 Read outside the folder:
 
@@ -309,7 +308,7 @@ Read outside the folder:
 | Hermes's `config.yaml` | Whether approvals and secret redaction are on. When you open `/sentrook setup`: your MCP servers |
 | `cron/jobs.json` | A running job's own prompt. On `allow` of a held call: the job. When you open `/sentrook setup`: every job's delivery. For the weekly install profile: the number of enabled jobs |
 | `skills/**/SKILL.md` in Hermes's home | Installed skills |
-| `pending/` in Hermes's home | What became of a save the plugin staged |
+| Hermes's pending list (`get_pending`) | What became of a save an earlier version of the plugin staged |
 | `.install-metadata.json` in the plugins folder | The revision Hermes installed the plugin at |
 | `/proc/<pid>/stat`, `/proc/stat` | When a Hermes process started |
 | A trusted folder's files | In full, to record their digests |
@@ -333,7 +332,7 @@ Read outside the folder:
 | `held` | A review on an unattended run was held |
 | `allowed_by_pass`, `denied_by_owner` | A pass or a denial from an earlier held call decided |
 | `allowed_on_error`, `blocked_on_error` | The scan failed |
-| `staged` | A background save was staged in Hermes's pending list |
+| `staged` | Earlier versions: a background save was staged in Hermes's pending list |
 | `host_staging` | A change to memory entries was left to Hermes. Resolves as `host_staged`, `host_saved`, `host_unknown` or `host_not_saved` |
 
 ## Updating

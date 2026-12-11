@@ -11,8 +11,9 @@ import sys
 import types
 from pathlib import Path
 
-import plugin
 import pytest
+
+import plugin
 from plugin.config import hermes_home, resolve_config, turn_home
 
 #: The home Hermes binds to the current turn ("": the process's own).
@@ -61,7 +62,9 @@ def test_must_stay_silent_a_turn_of_the_process_own_profile_reads_hermes_home(he
 
 def test_a_pinned_state_dir_wins_over_the_turns_profile(hermes):
     with In(hermes / "profiles" / "work"):
-        assert hermes_home({"HERMES_STATE_DIR": "/pinned", "HERMES_HOME": str(hermes)}) == Path("/pinned")
+        assert hermes_home({"HERMES_STATE_DIR": "/pinned", "HERMES_HOME": str(hermes)}) == Path(
+            "/pinned"
+        )
 
 
 def test_outside_hermes_or_on_an_older_hermes_the_environment_decides(monkeypatch):
@@ -122,7 +125,11 @@ def test_must_fire_each_profiles_scans_are_logged_in_its_own_folder(harness, two
 
     def scan(cid: str) -> None:
         harness.ctx.hooks["pre_tool_call"](
-            tool_name="terminal", args={"command": "ls"}, tool_call_id=cid, turn_id="t", session_id="S1"
+            tool_name="terminal",
+            args={"command": "ls"},
+            tool_call_id=cid,
+            turn_id="t",
+            session_id="S1",
         )
 
     with In(work):

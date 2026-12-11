@@ -483,10 +483,10 @@ your approval settings.
   turn it follows, and is not a turn of its own. If you have written nothing in the session yet, the request names
   the background review.
 - With `skill_review: allow` (default) Sentrook judges the save against the part of the conversation the review
-  read. With `review` it has nothing to judge against: expect more saves reviewed or blocked, and none staged.
+  read. With `review` it has nothing to judge against: expect more saves reviewed or blocked.
   Values: [Skill review](settings.md#skill-review).
 - Every background save is scanned and logged, and marked "(self-edit)" in history. `status` counts them: allowed,
-  blocked, held, staged and let through.
+  blocked, held, staged by Hermes and let through.
 
 A save that follows from what you said and did goes through. It is reviewed or blocked when it carries instructions
 that came from content the agent read or from other people, weakens one of your rules, claims approvals you never
@@ -496,8 +496,8 @@ gave, or stores secrets you did not ask it to keep.
 | --- | --- | --- |
 | Allow | Saved | Nothing; it is in history. |
 | Review, and Sentrook finds nothing in the save that needs you | Saved without asking | A notice that a save Sentrook would normally ask about was let through. |
-| Review, and Hermes can keep it for you ([Staged saves](#staged-saves)) | Held, not saved, and **staged** in Hermes's own pending list. | A notice with its pending id and the commands. |
-| Review, otherwise | Held: not saved, and nothing keeps it. To keep it, ask the agent for it in a chat. | A notice that a background save was held. |
+| Review | Held: not saved, and nothing keeps it. To keep it, ask the agent for it in a chat. Sentrook never puts it in Hermes's pending list. | A notice that a background save was held. |
+| Review of a change to memory entries, on a verified Hermes ([Memory changes Hermes stages](#memory-changes-hermes-stages)) | Left to Hermes, which stages it in its own pending list. | A notice with Hermes's pending id and the commands. |
 | Block | Not saved | A notice that a background save was blocked. |
 | The scan failed | As on an unattended run ([When the scan service fails](#when-the-scan-service-fails)): not saved with `on_scan_error` `review` or `deny`, saved with `allow`. | The scan-failure notice when it is not saved. |
 
@@ -514,13 +514,15 @@ Notices:
   but nothing tells you. `status` and `verify` say so, and the saves show only in `/sentrook history` and the
   `skill review` counts in `status`.
 
-History shows a held save as "not saved" and a staged one as "pending in Hermes". Once you approve or reject a
-staged save in Hermes, history, `status` and the dashboard show:
+History shows a held save as "not saved" and one Hermes staged as "pending in Hermes".
+
+Earlier versions of the plugin put held saves in Hermes's pending list themselves. Once you approve or reject one of
+those in Hermes, history, `status` and the dashboard show:
 
 - a new skill: "approved in Hermes" or "rejected in Hermes" (by whether the skill now exists);
 - any other save: "resolved in Hermes", as Sentrook cannot tell which you chose.
 
-`status` then counts it as resolved, not staged. Sentrook only looks at Hermes's pending list, never changes it.
+Sentrook only reads Hermes's pending list, never changes it.
 
 ### Other calls of background runs
 
@@ -532,49 +534,32 @@ The background review's and the curator's other calls (reading a file, a termina
   can approve. Logged as: "held" in history.
 - Scan failure → follows `on_scan_error`, as for any unattended run.
 
-### Staged saves
+### Memory changes Hermes stages
 
-A held background save that Hermes can replay is put in Hermes's own pending list (the one its
-`skills.write_approval` and `memory.write_approval` settings use; they need not be on). The notice gives its id and
-the commands, which work in a chat and on the local terminal:
-
-| Save | Commands |
-| --- | --- |
-| Skill | `/skills pending` lists every pending skill save; `/skills diff <id>` shows what it would write; `/skills approve <id>` saves it; `/skills reject <id>` drops it. |
-| Memory | `/memory pending` lists it; `/memory approve <id>` or `/memory reject <id>`. The list shows what kind of change it is, not the text; the text is in `pending/memory/<id>.json` in the Hermes home folder. |
-
-- Approving replays the save through Hermes's own skill or memory tool, with Hermes's own checks.
-- The skill changed since, so that an edit no longer fits → the diff and the approval say so and nothing is written;
-  reject it.
-- Sentrook writes each entry's summary itself ("Held by Sentrook ...": the kind of change, never what it saves) and
-  makes the staged file readable by you only.
-- At most 20 of Sentrook's own entries wait in each list; past that, saves are held and not staged until you approve
-  or reject some.
-- The agent is told the save was not made, is waiting for you, and must not be retried in that run.
-- Staging fails for any reason → the save is held, and the notice says it was not saved.
-
-| Staged | Held and lost |
-| --- | --- |
-| A new skill | Deleting a skill (Hermes deletes an approved skill for good, not to its archive) |
-| A skill edit or patch | A save Sentrook finds a secret in, which staging would write to a file in plain text |
-| Writing or removing a file in a skill, alone or in one batch | A save too large for Sentrook to scan whole (over `input_cap_bytes`) |
-| Adding memory entries, alone or in one batch | A save Sentrook blocks, or one that scored at the block line |
-| | With `skill_review: review`, every held save |
-| | Changing or removing memory entries, except on a verified Hermes build |
+Sentrook never puts a held save in Hermes's pending list, and never changes or deletes anything in it: Hermes has no
+way for a plugin to do that. A held save is not saved.
 
 Changing or removing memory entries: Hermes itself never lets its unattended background review do it, and puts the
 change in its pending list instead. Sentrook checks the code of that safeguard in the Hermes it runs in against a
 list of builds it has verified (at present Hermes 0.23.0 to 1.0.0).
 
 - Verified build → Sentrook leaves the change to Hermes, and the notice says what Hermes did: staged it (with its
-  id), or, if Hermes reports otherwise, that it may have been saved without your approval. After that, Sentrook
-  holds such changes until Hermes restarts.
+  id and the commands: `/memory pending` lists it; `/memory approve <id>` or `/memory reject <id>`), or, if Hermes
+  reports otherwise, that it may have been saved without your approval. After that, Sentrook holds such changes until
+  Hermes restarts. Sentrook leaves Hermes's entry exactly as Hermes wrote it.
 - Any other build → the change is held and lost.
+
+Never left to Hermes, even on a verified build, and held:
+
+- a save Sentrook blocks, or one that scored at the block line;
+- a save Sentrook finds a secret in, which Hermes's pending list would keep in a file in plain text;
+- a save too large for Sentrook to scan whole (over `input_cap_bytes`);
+- with `skill_review: review`, every held save.
 
 ### Plugin isolation
 
 These rules need the plugin to run inside Hermes's own process (`plugins.isolation: in_process`, Hermes's default).
-With `plugins.isolation: host` background saves are not recognised and none of them applies, staging included:
+With `plugins.isolation: host` background saves are not recognised and none of them applies:
 [Plugin isolation](settings.md#plugin-isolation).
 
 ## When the scan service fails

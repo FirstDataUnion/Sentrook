@@ -166,7 +166,9 @@ def test_must_stay_silent_an_install_from_before_opt_in_reads_as_off(tmp_path):
     """Earlier versions wrote `off: false` for every install that uploaded; that was never the owner's choice."""
     inst = tmp_path / "sentrook" / "feedback" / "install.json"
     inst.parent.mkdir(parents=True)
-    inst.write_text(json.dumps({"install_id": "fi_" + "a" * 32, "off": False, "last_attempt": None}))
+    inst.write_text(
+        json.dumps({"install_id": "fi_" + "a" * 32, "off": False, "last_attempt": None})
+    )
     f, calls, clock = make(tmp_path, on=False)
     assert f.is_off() is True
     f.observe(SCAN)

@@ -295,8 +295,8 @@ After a turn, Hermes saves skills and memory in the background. Nobody is there 
 asks about these saves. It judges each one against the conversation it came from:
 
 - A save that follows from what you said and did goes through.
-- A save Sentrook would ask about is let through, staged in Hermes's pending list (`/skills pending`,
-  `/memory pending`) for you to look at, or held.
+- A save Sentrook would ask about is let through or held. A held save is not saved; to keep it, ask the agent for
+  it in a chat.
 - A save Sentrook would block is not saved.
 
 A notice tells you which, in the chat where held-action notices go. A save is stopped when it carries instructions

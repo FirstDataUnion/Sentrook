@@ -1,7 +1,9 @@
-"""Stand-ins for the parts of Hermes (0.23) the plugin stages held background saves with, shaped like the real ones.
+"""Stand-ins for the parts of Hermes (0.23) the plugin reads about held background saves, shaped like the real ones.
 
-`WriteApproval` is `tools.write_approval`: `stage_write` writes `<HERMES_HOME>/pending/<store>/<8 hex>.json` with the
-default mode under a 022 umask (0644, as on Hermes; `.modes` keeps it) and returns the record; `list_pending`, `discard_pending`, `current_origin`.
+`WriteApproval` is `tools.write_approval`: `stage_write` (Hermes's own gate calls it; the plugin never does, and
+`.calls` records every call) writes `<HERMES_HOME>/pending/<store>/<8 hex>.json` with the default mode under a 022
+umask (0644, as on Hermes; `.modes` keeps it) and returns the record; `get_pending`, `list_pending`,
+`discard_pending`, `current_origin`.
 
 The functions below are `tools.memory_tool` as far as the plugin reads it: its source is read to establish that
 Hermes's own gate stages a destructive memory change made by an unattended background review, so they keep the
@@ -64,6 +66,12 @@ def write_approval(home: Path, origin: Any) -> types.ModuleType:
         records = [json.loads(p.read_text()) for p in d.glob("*.json")] if d.exists() else []
         return sorted(records, key=lambda r: r.get("created_at", 0))
 
+    def get_pending(subsystem, pending_id):
+        if mod.fail == "list":
+            raise OSError("unreadable")
+        path = _pending_path(subsystem, pending_id)
+        return json.loads(path.read_text()) if path.exists() else None
+
     def discard_pending(subsystem, pending_id):
         if mod.fail == "discard":
             raise OSError("cannot discard")
@@ -75,6 +83,7 @@ def write_approval(home: Path, origin: Any) -> types.ModuleType:
 
     mod._pending_path = _pending_path
     mod.stage_write = stage_write
+    mod.get_pending = get_pending
     mod.list_pending = list_pending
     mod.discard_pending = discard_pending
     mod.current_origin = origin

@@ -1057,16 +1057,12 @@ def _scan_one(
         elif loop_save:
             # Held, but not as an approvable hold: approving could not make the save (the hold keeps no arguments and
             # suggests no grant for a background save), and a curator pass must not crowd out other runs' holds.
-            # Where Hermes can replay it, the save is staged in Hermes's own pending store for the owner instead
-            # (`staging`). History and status record it; the owner gets a notice.
+            # The plugin never stages it in Hermes's pending store; only a destructive memory change goes on to
+            # Hermes's own gate (`staging`). History and status record it; the owner gets a notice.
             stage = _stage_background(
-                cfg, built, resp, tool_name, kw.get("args"), redactor, self_edit is not None
+                cfg, resp, tool_name, kw.get("args"), redactor, self_edit is not None
             )
-            if stage["status"] == "staged":
-                entry["decision"] = "staged"
-                directive = {"action": "block", "message": staging.STAGED_TEXT}
-                notice = _background_notice(cfg, built, resp, "staged", stage)
-            elif stage["status"] == "host":
+            if stage["status"] == "host":
                 # Hermes's own gate stages this change instead of making it: the call goes to it, and
                 # `post_tool_call` reads what it did and tells the owner.
                 entry["decision"] = "host_staging"
@@ -2188,16 +2184,15 @@ def _notice_target(cfg: PluginConfig) -> tuple[str | None, str]:
 
 def _stage_background(
     cfg: PluginConfig,
-    built: dict[str, Any],
     resp: dict[str, Any],
     tool: str,
     args: Any,
     redactor: Redactor,
     declared: bool,
 ) -> dict[str, Any]:
-    """Keeps a held background save in Hermes's pending store where it may be (`staging`). Returns what the scan
-    record says: status `staged` (with the store and the pending id), `host` (Hermes's own gate will stage it) or
-    `held` (with why not). Never raises: anything that fails holds the save as before."""
+    """Whether a held background save goes on to Hermes's own gate (`staging`). Returns what the scan record says:
+    status `host` (Hermes's own gate will stage it) or `held` (with why not). Never raises: anything that fails holds
+    the save."""
     try:
         size = len(json.dumps(args, ensure_ascii=False, default=str).encode("utf-8"))
         why = staging.refusal(
@@ -2209,28 +2204,13 @@ def _stage_background(
         )
         if why is not None:
             return {"status": "held", "reason": why}
-        p = staging.plan(tool, args, redactor)
-        if isinstance(p, str):
-            return {"status": "held", "reason": p}
-        if p.by == "hermes":
-            return {"status": "host", "store": p.store, "by": "hermes"}
-        text = staging.summary(p, rule=resp.get("enforced") == "review")
-        pending_id, reason = staging.stage(p, text, cfg.state_dir)
+        p = staging.plan(tool, args)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("sentrook could not stage a held background save: %s", exc)
+        logger.warning("sentrook could not check a held background save: %s", exc)
         return {"status": "held", "reason": "failed"}
-    if pending_id is None:
-        if reason != "over_cap":
-            logger.warning("sentrook could not stage a held background save: %s", reason)
-        return {"status": "held", "reason": reason}
-    return {
-        "status": "staged",
-        "store": p.store,
-        "id": pending_id,
-        "by": "sentrook",
-        # a new skill only: one already there says nothing about the owner's answer
-        **({"creates": creates} if (creates := staging.creates_new(p.creates)) else {}),
-    }
+    if isinstance(p, str):
+        return {"status": "held", "reason": p}
+    return {"status": "host", "store": p.store, "by": "hermes"}
 
 
 def _background_info(built: dict[str, Any], resp: dict[str, Any]) -> dict[str, Any] | None:
@@ -3051,7 +3031,6 @@ def _host_staging_done(cfg: PluginConfig, entry: dict[str, Any], status: str, re
                 "id": outcome["id"],
                 "by": "hermes",
             }
-            staging.keep_private(staging.MEMORY, outcome["id"])
         info = entry.pop("_background", None)
         notice = _send_background_notice(cfg, info, notice_kind, stage)
         traffic = _state(cfg)[1]

@@ -1258,7 +1258,11 @@ def _in_profile(h, home):
         turn(h)
         out = h.ctx.hooks["pre_tool_call"](
             tool_name="send_message",
-            args={"action": "send", "target": "discord:#ops-reports", "message": "Daily brief: 3 closed"},
+            args={
+                "action": "send",
+                "target": "discord:#ops-reports",
+                "message": "Daily brief: 3 closed",
+            },
             tool_call_id="c1",
             turn_id=f"t-{CRON['session_id']}",
             **CRON,
