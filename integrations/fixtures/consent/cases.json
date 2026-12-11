@@ -64,7 +64,8 @@
         "Usage statistics are off until you run /sentrook feedback on.",
         "/sentrook feedback show shows what is waiting to be sent, and /sentrook feedback forget deletes it on the machine and on our server."
       ],
-      "withdrawn_notice": "Sentrook consent withdrawn: scans stopped. Run hermes sentrook login to connect again, or switch to observe mode, or uninstall. Observe mode: hermes config set plugins.entries.sentrook.settings.mode observe && hermes gateway restart"
+      "withdrawn_notice": "Sentrook consent withdrawn: scans stopped. Run hermes sentrook login to connect again, or switch to observe mode, or uninstall. Observe mode: hermes config set plugins.entries.sentrook.settings.mode observe && hermes gateway restart",
+      "feedback_invite": "It would really help us make Sentrook better if you turned on usage statistics: daily counts of what Sentrook checked and how you answered, never your messages or files. To turn them on, run hermes sentrook feedback on."
     },
     "openclaw": {
       "signed_in": [
@@ -88,11 +89,18 @@
         "Usage statistics are off until you run /sentrook feedback on.",
         "/sentrook feedback show shows what is waiting to be sent, and /sentrook feedback forget deletes it on the machine and on our server."
       ],
-      "withdrawn_notice": "Sentrook consent withdrawn: scans stopped. Run openclaw sentrook login to connect again, or switch to observe mode, or uninstall. Observe mode: openclaw config set plugins.entries.sentrook.config.mode observe && openclaw gateway restart"
+      "withdrawn_notice": "Sentrook consent withdrawn: scans stopped. Run openclaw sentrook login to connect again, or switch to observe mode, or uninstall. Observe mode: openclaw config set plugins.entries.sentrook.config.mode observe && openclaw gateway restart",
+      "feedback_invite": "It would really help us make Sentrook better if you turned on usage statistics: daily counts of what Sentrook checked and how you answered, never your messages or files. To turn them on, run openclaw sentrook feedback on."
     }
   },
   "dated_case": {
     "terms_version": "1",
     "terms_accepted_at": "2026-11-26T09:30:00Z"
+  },
+  "_comment_feedback_invite": "`feedback_invite` follows the signed-in text, after a blank line, only while usage statistics are off. {feedback_on} is the host's `feedback_on_cli` after `{cmd} sentrook login`, and the host's {feedback} command with ` on` after a sign-in from a chat.",
+  "feedback_invite": "It would really help us make Sentrook better if you turned on usage statistics: daily counts of what Sentrook checked and how you answered, never your messages or files. To turn them on, run {feedback_on}.",
+  "feedback_on_cli": {
+    "hermes": "hermes sentrook feedback on",
+    "openclaw": "openclaw sentrook feedback on"
   }
 }

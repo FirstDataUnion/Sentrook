@@ -651,6 +651,17 @@ def profile_of(inv: Rec, names: Names, ident: Ident) -> Rec:
 # ---- state on disk and the upload -------------------------------------------------------------------
 
 
+def turned_on(state_dir: Path) -> bool:
+    """Whether the owner turned usage statistics on (`feedback on`), as `Feedback.install` reads it."""
+    try:
+        raw = json.loads(
+            (Path(state_dir) / "feedback" / "install.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return False
+    return isinstance(raw, dict) and raw.get("on") is True
+
+
 def feedback_base(scan_url: str | None) -> str | None:
     if not scan_url:
         return None

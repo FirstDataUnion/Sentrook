@@ -8,7 +8,8 @@ since the version the catalog pins.
 
 - Usage statistics are now off until you turn them on with `/sentrook feedback on`. Nothing is counted, looked up or
   sent before that, the weekly install profile included. This applies to existing installs too: if you had them on,
-  run `/sentrook feedback on` again to keep sending them.
+  run `/sentrook feedback on` again to keep sending them. After `hermes sentrook login` or `/sentrook login`, a line
+  asks whether you would turn them on and gives the command; it is not shown once they are on.
 - Each Hermes profile keeps its own Sentrook files. When one Hermes serves several profiles, a profile's grants, held
   calls, logs and keys now live in that profile's home, and a grant made in one profile no longer applies in another.
 - A background save Sentrook holds is now held and not saved. Sentrook no longer puts it in Hermes's pending list,

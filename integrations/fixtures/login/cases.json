@@ -1,5 +1,5 @@
 {
-  "_comment": "`openclaw sentrook login` and `hermes sentrook login` against a fake identity service. Each case drives the device sign-in: discovery, the device-code request, then one answer per poll of the credential endpoint, in order. A poll answer is {status, body} or {network_error: true}. Both plugins must send `code_request` (with `device_name` from `name_arg`, cleaned) and, on every poll, `client_id` and the device code; sleep exactly `sleeps` (seconds, on a fake clock that each sleep advances); store `saved` (null: nothing stored); exit with `exit`; and print `output`, line by line, where {cmd} is `openclaw` or `hermes`, {where} is where that host stored the credentials, {restart} is that host's restart line (or nothing), {signed_in} is the text printed after sign-in (`integrations/fixtures/consent`: `rendered` `signed_in` for that host, or `signed_in_dated` when `expect.terms` is `dated`), and {verify} is the verify report (tests stub it as `verify_report`, failing when `verify_ok` is false). `requests` lists which endpoints were called, in order. The plugin prints no text the identity service chose, and never the secret. `account` in the 200 answer is the approving FIDU account, masked by the identity service: when it is safe to show (letters, digits and ._%+-… before the one @, at most 64, and a plain domain), the line after sign-in names it and the plugin records it for status (`expect.account`, null: none recorded); anything else is neither shown nor recorded.",
+  "_comment": "`openclaw sentrook login` and `hermes sentrook login` against a fake identity service. Each case drives the device sign-in: discovery, the device-code request, then one answer per poll of the credential endpoint, in order. A poll answer is {status, body} or {network_error: true}. Both plugins must send `code_request` (with `device_name` from `name_arg`, cleaned) and, on every poll, `client_id` and the device code; sleep exactly `sleeps` (seconds, on a fake clock that each sleep advances); store `saved` (null: nothing stored); exit with `exit`; and print `output`, line by line, where {cmd} is `openclaw` or `hermes`, {where} is where that host stored the credentials, {restart} is that host's restart line (or nothing), {signed_in} is the text printed after sign-in (`integrations/fixtures/consent`: `rendered` `signed_in` for that host, or `signed_in_dated` when `expect.terms` is `dated`), {feedback_invite} is that host's `rendered` `feedback_invite` from the same file (a fresh install has usage statistics off), and {verify} is the verify report (tests stub it as `verify_report`, failing when `verify_ok` is false). `requests` lists which endpoints were called, in order. The plugin prints no text the identity service chose, and never the secret. `account` in the 200 answer is the approving FIDU account, masked by the identity service: when it is safe to show (letters, digits and ._%+-… before the one @, at most 64, and a plain domain), the line after sign-in names it and the plugin records it for status (`expect.account`, null: none recorded); anything else is neither shown nor recorded.",
   "issuer": "https://identity.firstdataunion.org",
   "discovery": {
     "issuer": "https://identity.firstdataunion.org",
@@ -83,6 +83,8 @@
           "{restart}",
           "",
           "{signed_in}",
+          "",
+          "{feedback_invite}",
           "",
           "{verify}"
         ]
@@ -271,6 +273,8 @@
           "",
           "{signed_in}",
           "",
+          "{feedback_invite}",
+          "",
           "{verify}"
         ]
       }
@@ -310,6 +314,8 @@
           "{restart}",
           "",
           "{signed_in}",
+          "",
+          "{feedback_invite}",
           "",
           "{verify}",
           "Signed in, but a check above failed. Fix it, then run {cmd} sentrook verify."
@@ -587,6 +593,8 @@
           "",
           "{signed_in}",
           "",
+          "{feedback_invite}",
+          "",
           "{verify}"
         ],
         "terms": "dated"
@@ -628,6 +636,8 @@
           "{restart}",
           "",
           "{signed_in}",
+          "",
+          "{feedback_invite}",
           "",
           "{verify}"
         ]
@@ -671,6 +681,8 @@
           "",
           "{signed_in}",
           "",
+          "{feedback_invite}",
+          "",
           "{verify}"
         ]
       }
@@ -712,6 +724,8 @@
           "{restart}",
           "",
           "{signed_in}",
+          "",
+          "{feedback_invite}",
           "",
           "{verify}"
         ]
@@ -755,6 +769,8 @@
           "",
           "{signed_in}",
           "",
+          "{feedback_invite}",
+          "",
           "{verify}"
         ]
       }
@@ -796,6 +812,8 @@
           "{restart}",
           "",
           "{signed_in}",
+          "",
+          "{feedback_invite}",
           "",
           "{verify}"
         ]

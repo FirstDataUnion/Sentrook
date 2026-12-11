@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 
+import { turnedOn } from "./feedback.ts";
 import { withFileLock } from "./store.ts";
 
 /**
@@ -32,6 +33,14 @@ export const SIGNED_IN_TEXT: readonly string[] = [
   "{feedback} show shows what is waiting to be sent, and {feedback} forget deletes it on the machine and on our " +
     "server.",
 ];
+/**
+ * Follows the signed-in text, after a blank line, only while usage statistics are off (`feedbackInvite`). Keep it
+ * identical to `feedback_invite` in the consent fixture and to `FEEDBACK_INVITE` in the Hermes plugin's `consent.py`.
+ */
+export const FEEDBACK_INVITE =
+  "It would really help us make Sentrook better if you turned on usage statistics: daily counts of what Sentrook " +
+  "checked and how you answered, never your messages or files. To turn them on, run {feedback_on}.";
+export const FEEDBACK_ON_CLI = "openclaw sentrook feedback on";
 export const TERMS_LINE = "Terms version {version} accepted.";
 export const TERMS_LINE_DATED = "Terms version {version} accepted {date}.";
 export const PRIVACY_URL = "https://firstdataunion.org/sentrook/privacy/";
@@ -50,6 +59,15 @@ export const COMMANDS = {
   observe: "openclaw config set plugins.entries.sentrook.config.mode observe && openclaw gateway restart",
   feedback: "/sentrook feedback",
 } as const;
+
+/**
+ * The invitation to turn usage statistics on, with a blank line before it, while they are off; nothing once the owner
+ * has turned them on. `inChat`: the sign-in came from a chat, so the chat command is named.
+ */
+export function feedbackInvite(stateDir: string, inChat: boolean): string[] {
+  if (turnedOn(stateDir)) return [];
+  return ["", FEEDBACK_INVITE.replace("{feedback_on}", inChat ? `${COMMANDS.feedback} on` : FEEDBACK_ON_CLI)];
+}
 
 export const FILE = "consent-notice.json";
 

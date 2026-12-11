@@ -155,6 +155,16 @@ export interface Outbox {
   first_apply: string | null;
 }
 
+/** Whether the owner turned usage statistics on (`feedback on`), as `Feedback.install` reads it. */
+export function turnedOn(stateDir: string): boolean {
+  try {
+    const raw = JSON.parse(readFileSync(path.join(stateDir, "feedback", "install.json"), "utf8"));
+    return !!raw && typeof raw === "object" && raw.on === true;
+  } catch {
+    return false;
+  }
+}
+
 export function emptyOutbox(): Outbox {
   return { version: 1, days: {}, pending: {}, first_apply: null };
 }

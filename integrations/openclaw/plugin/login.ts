@@ -523,6 +523,7 @@ export async function runLogin(
   if (saved.replacedEarlier) deps.out(RESTART_LINE);
   deps.out("");
   for (const line of consent.signedInLines(terms)) deps.out(line);
+  for (const line of consent.feedbackInvite(cfg.stateDir, false)) deps.out(line);
   deps.out("");
   if (!deps.verify) return EXIT_OK;
   const { report, ok } = await deps.verify(values);

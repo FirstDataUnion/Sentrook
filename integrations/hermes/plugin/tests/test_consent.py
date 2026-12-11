@@ -68,6 +68,11 @@ def test_the_texts_match_the_shared_cases():
     dated = consent.accepted_terms(FIXTURE["dated_case"])
     assert consent.signed_in_lines(dated) == rendered["signed_in_dated"]
     assert consent.withdrawn_text() == NOTICE
+    assert consent.FEEDBACK_INVITE == FIXTURE["feedback_invite"]
+    assert consent.FEEDBACK_ON_CLI == FIXTURE["feedback_on_cli"]["hermes"]
+    assert rendered["feedback_invite"] == FIXTURE["feedback_invite"].replace(
+        "{feedback_on}", consent.FEEDBACK_ON_CLI
+    )
 
 
 def test_the_stop_command_stops_every_scan():
@@ -253,9 +258,7 @@ def test_no_credential_sends_nothing(h, monkeypatch, missing):
 # ---- sign-in ---------------------------------------------------------------------------------------------
 
 
-def test_sign_in_resets_the_notice_and_prints_what_is_sent(tmp_path):
-    state = tmp_path / "sentrook"
-    assert consent.claim(state, "old-client", "2026-11-26T00:00:00Z")
+def _sign_in(state):
     disc = {"device_authorization_endpoint": f"{ISSUER}/oauth/device/code"}
     code = {
         "device_code": "dc",
@@ -283,6 +286,51 @@ def test_sign_in_resets_the_notice_and_prints_what_is_sent(tmp_path):
         {"state_dir": str(state), "oidc_issuer": ISSUER}, name="box", env={}, deps=deps
     )
     assert code_ == login.EXIT_OK
+    return out
+
+
+def test_sign_in_resets_the_notice_and_prints_what_is_sent(tmp_path):
+    state = tmp_path / "sentrook"
+    assert consent.claim(state, "old-client", "2026-11-26T00:00:00Z")
+    out = _sign_in(state)
     assert not (state / consent.FILE).exists()
-    assert out[-2] == FIXTURE["rendered"]["hermes"]["signed_in"][-1]
+    assert FIXTURE["rendered"]["hermes"]["signed_in"][-1] in out
     assert "Terms version 1 accepted." in out
+
+
+def test_must_fire_after_sign_in_the_owner_is_invited_to_turn_usage_statistics_on(tmp_path):
+    out = _sign_in(tmp_path / "sentrook")
+    last = FIXTURE["rendered"]["hermes"]["signed_in"][-1]
+    assert out[out.index(last) + 1 :][:3] == [
+        "",
+        FIXTURE["rendered"]["hermes"]["feedback_invite"],
+        "",
+    ]
+
+
+def test_must_stay_silent_no_invitation_once_usage_statistics_are_on(tmp_path):
+    state = tmp_path / "sentrook"
+    (state / "feedback").mkdir(parents=True)
+    (state / "feedback" / "install.json").write_text('{"on": true}', encoding="utf-8")
+    out = _sign_in(state)
+    assert not [line for line in out if "usage statistics:" in line]
+    assert out[-2] == FIXTURE["rendered"]["hermes"]["signed_in"][-1]
+
+
+@pytest.mark.parametrize("raw", ['{"off": false}', '{"on": "yes"}', "not json", None])
+def test_an_old_or_damaged_install_file_still_reads_as_off_for_the_invitation(tmp_path, raw):
+    state = tmp_path / "sentrook"
+    if raw is not None:
+        (state / "feedback").mkdir(parents=True)
+        (state / "feedback" / "install.json").write_text(raw, encoding="utf-8")
+    assert consent.feedback_invite(state, in_chat=False) == [
+        "",
+        FIXTURE["rendered"]["hermes"]["feedback_invite"],
+    ]
+
+
+def test_a_sign_in_from_chat_names_the_chat_command(tmp_path):
+    invite = consent.feedback_invite(tmp_path / "sentrook", in_chat=True)
+    assert invite[1] == FIXTURE["feedback_invite"].replace(
+        "{feedback_on}", FIXTURE["hosts"]["hermes"]["feedback"] + " on"
+    )
