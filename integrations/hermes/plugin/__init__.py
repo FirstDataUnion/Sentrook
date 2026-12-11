@@ -8,12 +8,14 @@ traffic log.
 
 from __future__ import annotations
 
+import contextvars
 import functools
 import hashlib
 import hmac
 import json
 import logging
 import os
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -144,9 +146,18 @@ SETTINGS_KEYS = (
 )
 
 _ctx: Any = None
-_store: Store | None = None
-_traffic: TrafficLog | None = None
-_feedback: Feedback | None = None
+#: One store per state folder and one traffic log per path: a Hermes process can serve several profiles, each turn
+#: scoped to its own home, and each profile keeps its own files.
+_stores: dict[Path, Store] = {}
+_traffics: dict[Path, TrafficLog] = {}
+#: Feedback mode's counter for each traffic log, by the log's path: a record is counted for the profile whose log it is
+#: written to, whatever thread writes it.
+_counters: dict[Path, Feedback] = {}
+#: The counter of the profile the current turn is for (context-local, like Hermes's own profile scope).
+_feedback: contextvars.ContextVar[Feedback | None] = contextvars.ContextVar(
+    "sentrook_feedback", default=None
+)
+_state_lock = threading.Lock()
 #: The plugin's own agent tools that `ctx.register_tool` took (the setup report and the setup proposal), by name,
 #: with the handler each was registered with.
 _own_tools: dict[str, Callable[..., str]] = {}
@@ -180,37 +191,46 @@ def _load() -> tuple[PluginConfig, dict[str, str]]:
 
 
 def _state(cfg: PluginConfig) -> tuple[Store, TrafficLog]:
-    global _store, _traffic, _feedback
-    if _store is None or _store.dir != cfg.state_dir:
-        _store = Store(cfg.state_dir)
+    """The store and traffic log of the profile this call is for (`cfg.state_dir`, read per turn)."""
     # Feedback mode's counter follows the config in force (its endpoints and state folder); the traffic log shows it
     # every record, also with the log itself off.
     env = dict(os.environ)
-    _feedback = feedback_for(cfg, _settings, env, hermes_home(env), hermes_config)
-    if _traffic is None or _traffic.path != cfg.traffic_log_path:
-        _traffic = TrafficLog(
-            cfg.traffic_log_path,
-            cfg.traffic_log_max_bytes,
-            cfg.traffic_log_enabled,
-            on_record=_count,
-        )
-    return _store, _traffic
+    counter = feedback_for(cfg, _settings, env, hermes_home(env), hermes_config)
+    path = cfg.traffic_log_path
+    with _state_lock:
+        store = _stores.get(cfg.state_dir)
+        if store is None:
+            store = _stores[cfg.state_dir] = Store(cfg.state_dir)
+        _counters[path] = counter
+        traffic = _traffics.get(path)
+        if traffic is None:
+            traffic = _traffics[path] = TrafficLog(
+                path,
+                cfg.traffic_log_max_bytes,
+                cfg.traffic_log_enabled,
+                on_record=lambda record, now, log=path: _count(log, record, now),
+            )
+    _feedback.set(counter)
+    return store, traffic
 
 
-def _count(record: dict[str, Any], now: datetime) -> None:
-    if _feedback is not None:
-        _feedback.observe(record, now)
+def _count(log: Path, record: dict[str, Any], now: datetime) -> None:
+    counter = _counters.get(log)
+    if counter is not None:
+        counter.observe(record, now)
 
 
 def _feedback_upload() -> None:
     """Starts the daily upload on its own thread when one is due; a scan never waits for it."""
-    if _feedback is not None:
-        _feedback.maybe_upload()
+    counter = _feedback.get()
+    if counter is not None:
+        counter.maybe_upload()
 
 
 def _feedback_error(exc: BaseException) -> None:
-    if _feedback is not None:
-        _feedback.note_error(type(exc).__name__)
+    counter = _feedback.get()
+    if counter is not None:
+        counter.note_error(type(exc).__name__)
 
 
 def _sid(kw: dict[str, Any]) -> str:

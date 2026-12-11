@@ -217,10 +217,10 @@ files are deleted 7 days after their last change, and expired grants as they exp
 only its own folder (~/.openclaw/sentrook). Its other network calls: the scan service's health check when the user runs
 openclaw sentrook verify; for a folder grant the owner sets with --follow, git ls-remote to that repository's own remote
 at most every 5 minutes; and the scan service's feedback address (sentrook.firstdataunion.org/feedback/v1), for the
-usage statistics and the name lookup unless the owner runs /sentrook feedback off, for /sentrook feedback forget, and
-for a check the owner sends. The programs it runs are git, for folder grants the owner sets, and OpenClaw's own openclaw
-cron run, when the owner allows a held cron call; it runs no shell commands and starts no background processes. Sentrook
-is a beta and does not guarantee protection.
+usage statistics and the name lookup only after the owner runs /sentrook feedback on (both are off until then), for
+/sentrook feedback forget, and for a check the owner sends. The programs it runs are git, for folder grants the owner
+sets, and OpenClaw's own openclaw cron run, when the owner allows a held cron call; it runs no shell commands and starts
+no background processes. Sentrook is a beta and does not guarantee protection.
 <!-- disclosure: end -->
 
 ## Licence

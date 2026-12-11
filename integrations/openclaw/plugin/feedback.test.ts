@@ -484,3 +484,17 @@ test("must fire: show says when the lookup failed, and the profile is sent again
   assert.notEqual(profile, null);
   assert.deepEqual(profile.mcp_servers, GOLDEN.expected.profile.mcp_servers);
 });
+
+test("must stay silent: counts kept before the owner turned it on are never sent", async () => {
+  // An earlier version counted with feedback on by default; turning it on starts with an empty outbox.
+  const { f, calls, stateDir, setNow } = setup();
+  f.observe(scanRec);
+  assert.notDeepEqual(f.outbox().days, {});
+  writeFileSync(path.join(stateDir, "feedback", "install.json"), JSON.stringify({ install_id: null, off: false }));
+  assert.equal(f.isOff(), true);
+  f.setOff(false);
+  assert.deepEqual(f.outbox().days, {});
+  setNow("2026-12-02T08:00:00Z");
+  await f.maybeUpload();
+  assert.equal(calls.length, 0);
+});

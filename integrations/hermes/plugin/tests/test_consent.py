@@ -136,8 +136,8 @@ def test_the_notice_is_sent_once_and_not_again_after_a_restart(h, monkeypatch):
     assert out["action"] == "block"
     assert rec["notice"] == {"status": "quiet"}
     _cron(h, job="7b3e1d", sid="cron-3")
-    monkeypatch.setattr(plugin, "_store", None)  # a restart: only the state folder is left
-    monkeypatch.setattr(plugin, "_traffic", None)
+    monkeypatch.setattr(plugin, "_stores", {})  # a restart: only the state folder is left
+    monkeypatch.setattr(plugin, "_traffics", {})
     _cron(h, sid="cron-4")
     assert len(h.sent) == 1
 

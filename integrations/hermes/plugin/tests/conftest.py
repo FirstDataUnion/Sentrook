@@ -1,3 +1,4 @@
+import contextvars
 import json
 import sys
 from pathlib import Path
@@ -136,9 +137,12 @@ def harness(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "http_json", fake)
     monkeypatch.setattr(scan_client, "http_json", fake)
     auth.clear_scan_token_cache()
-    monkeypatch.setattr(plugin, "_store", None)
-    monkeypatch.setattr(plugin, "_traffic", None)
-    monkeypatch.setattr(plugin, "_feedback", None)
+    monkeypatch.setattr(plugin, "_stores", {})
+    monkeypatch.setattr(plugin, "_traffics", {})
+    monkeypatch.setattr(plugin, "_counters", {})
+    monkeypatch.setattr(
+        plugin, "_feedback", contextvars.ContextVar("sentrook_feedback", default=None)
+    )
 
     class Ctx:
         """Hermes's plugin context: settings are read one key at a time, like `ctx.get_config`."""

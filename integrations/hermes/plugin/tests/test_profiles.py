@@ -143,3 +143,48 @@ def test_must_fire_each_profiles_scans_are_logged_in_its_own_folder(harness, two
 
     assert scans(work) == 1
     assert scans(own) == 1
+
+
+def _outbox_scans(home: Path) -> int:
+    box = home / "sentrook" / "feedback" / "outbox.json"
+    if not box.exists():
+        return 0
+    days = json.loads(box.read_text())["days"]
+    return sum(n for d in days.values() for n in d["scans"].values())
+
+
+def test_must_stay_silent_a_record_in_one_profiles_log_is_never_counted_for_another(
+    harness, two_profiles
+):
+    """Usage counts on in one profile and off in another: a record written to the second profile's log (as a notice
+    thread of its turn does, after the first profile's turn ran) is never counted, or sent, for the first."""
+    own, work = two_profiles
+    run = harness.ctx.commands["sentrook"]["handler"]
+
+    def scan(cid: str) -> None:
+        harness.ctx.hooks["pre_tool_call"](
+            tool_name="terminal",
+            args={"command": "ls"},
+            tool_call_id=cid,
+            turn_id="t",
+            session_id="S1",
+        )
+
+    with In(work):
+        run("feedback on", session_id="S1")
+    scan("c-own")
+    with In(work):
+        scan("c-work")
+    counted = _outbox_scans(work)
+    assert counted == 1
+    plugin._traffics[own / "sentrook" / "traffic.jsonl"].write(
+        {
+            "kind": "scan",
+            "request_id": "r-late",
+            "decision": "allowed",
+            "verdict": "allow",
+            "mode": "enforce",
+        }
+    )
+    assert _outbox_scans(work) == counted
+    assert _outbox_scans(own) == 0

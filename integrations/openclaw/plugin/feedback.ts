@@ -872,9 +872,12 @@ export class Feedback {
   }
 
   setOff(off: boolean): string {
-    this.change((inst) => {
+    this.change((inst, box) => {
+      // Turning it on starts afresh: counts an earlier version kept while on by default were never chosen.
+      const fresh = inst.off && !off;
       inst.off = off;
-      return [null, true, false];
+      if (fresh) Object.assign(box, emptyOutbox());
+      return [null, true, fresh];
     });
     return off
       ? `Feedback mode is off: no usage counts are collected or sent. What was sent before is kept on our server until you run ${this.cmd("forget")}.`

@@ -23,7 +23,8 @@ Feedback never changes the scanner's behaviour automatically. Owner answers are 
   separate from the key that hashes session ids. `forget` lists ids whose server records still have to be deleted;
   they are retried a day later, also with feedback off (off stops counts, never a delete). `on` is written only by
   `feedback on`; a file without `on: true` reads as off, so an install file from before usage counts were opt-in
-  (which held `"off": false`) is off until the owner turns it on.
+  (which held `"off": false`) is off until the owner turns it on. Turning it on empties the outbox first, so counts
+  an earlier version kept are never sent.
 - `outbox.json`: `{"version": 1, "days": {"YYYY-MM-DD": Day}, "pending": {request_id: Pending},
   "first_apply": "YYYY-MM-DD" | null}`. Days and pending answers older than 7 days are dropped. `forget` deletes the
   whole file, so the install starts afresh, its first-apply day included. Collection starts when the plugin with feedback mode is installed: nothing

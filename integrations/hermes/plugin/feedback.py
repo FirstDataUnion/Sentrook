@@ -11,6 +11,7 @@ byte-identical bodies from the same records (`integrations/fixtures/feedback/`).
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import logging
@@ -938,9 +939,14 @@ class Feedback:
         return "\n".join(lines)
 
     def set_off(self, off: bool) -> str:
-        def fn(inst: Rec, _box: Rec) -> tuple[None, bool, bool]:
+        def fn(inst: Rec, box: Rec) -> tuple[None, bool, bool]:
+            # Turning it on starts afresh: counts an earlier version kept while on by default were never chosen.
+            fresh = inst["off"] and not off
             inst["off"] = off
-            return None, True, False
+            if fresh:
+                box.clear()
+                box.update(empty_outbox())
+            return None, True, fresh
 
         self._change(fn)
         if off:
@@ -1118,8 +1124,12 @@ class Feedback:
             self._uploading.release()
 
     def maybe_upload(self) -> None:
-        """Starts `upload` on a daemon thread, so a scan never waits for it."""
-        threading.Thread(target=self.upload, name="sentrook-feedback", daemon=True).start()
+        """Starts `upload` on a daemon thread, so a scan never waits for it. The thread runs in a copy of the caller's
+        context, so it reads the host as the turn it was started from sees it (on Hermes, that turn's profile)."""
+        context = contextvars.copy_context()
+        threading.Thread(
+            target=context.run, args=(self.upload,), name="sentrook-feedback", daemon=True
+        ).start()
 
     def _upload(self, now: datetime) -> None:
         # Checks shown and never sent go after 7 days even if `report` is not run again.

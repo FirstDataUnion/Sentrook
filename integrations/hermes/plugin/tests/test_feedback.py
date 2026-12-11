@@ -298,7 +298,7 @@ def test_must_fire_a_scan_in_the_plugin_is_counted_with_the_traffic_log_off(harn
     import plugin
 
     monkeypatch.setenv("SENTROOK_TRAFFIC_LOG_ENABLED", "false")
-    monkeypatch.setattr(plugin, "_traffic", None)  # the log is built once per path, at startup
+    monkeypatch.setattr(plugin, "_traffics", {})  # the log is built once per path, at startup
     fb.Feedback(
         harness.dir / "sentrook",
         host="hermes",
@@ -315,7 +315,8 @@ def test_must_fire_a_scan_in_the_plugin_is_counted_with_the_traffic_log_off(harn
         turn_id="t",
         session_id="S1",
     )
-    assert plugin._traffic is not None and plugin._traffic.enabled is False
+    (log,) = plugin._traffics.values()
+    assert log.enabled is False
     assert _counted_scans(harness.dir) == 1
 
 
@@ -343,7 +344,7 @@ def test_the_owner_turns_feedback_on_and_off_and_the_status_says_so(harness, mon
         turn_id="t",
         session_id="S1",
     )
-    assert not (harness.dir / "sentrook" / "feedback" / "outbox.json").exists()
+    assert _counted_scans(harness.dir) == 0
     assert run("feedback nonsense", session_id="S1").startswith("usage: /sentrook feedback")
 
 
@@ -626,3 +627,47 @@ def test_must_fire_show_says_when_the_lookup_failed_and_the_profile_is_sent_agai
     profile = calls[-1]["body"]["profile"]
     assert profile is not None
     assert profile["mcp_servers"] == GOLDEN["expected"]["profile"]["mcp_servers"]
+
+
+def test_must_fire_the_upload_thread_reads_the_host_as_the_turn_that_started_it(tmp_path):
+    """On Hermes the turn's profile is context-local; the upload thread must see the same one, so the weekly profile
+    lists that profile's skills and MCP servers, not the launch profile's."""
+    import contextvars
+    import threading
+
+    profile = contextvars.ContextVar("profile", default="launch")
+    seen: list[str] = []
+    done = threading.Event()
+
+    def inventory():
+        seen.append(profile.get())
+        done.set()
+        return GOLDEN["inventory"]
+
+    f, _calls, clock = make(tmp_path)
+    f._inventory = inventory
+    f.observe(SCAN)
+    clock.now = at("2026-12-02T08:00:00Z")
+    token = profile.set("work")
+    try:
+        f.maybe_upload()
+    finally:
+        profile.reset(token)
+    assert done.wait(10)
+    assert seen[0] == "work"
+
+
+def test_must_stay_silent_counts_kept_before_the_owner_turned_it_on_are_never_sent(tmp_path):
+    """An earlier version counted with feedback on by default; turning it on starts with an empty outbox."""
+    f, calls, clock = make(tmp_path)
+    f.observe(SCAN)
+    assert f.outbox()["days"]
+    # as an install from before opt-in looks: no `on`, counts in the outbox
+    inst = tmp_path / "sentrook" / "feedback" / "install.json"
+    inst.write_text(json.dumps({"install_id": None, "off": False}))
+    assert f.is_off() is True
+    f.set_off(False)
+    assert f.outbox()["days"] == {}
+    clock.now = at("2026-12-02T08:00:00Z")
+    f.upload()
+    assert calls == []
