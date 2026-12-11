@@ -87,7 +87,7 @@ hermes config set plugins.entries.sentrook.allow_gateway_injection true
 ## Requirements
 
 - Hermes Agent **v0.23.0 or newer** (`hermes --version`), the oldest version the plugin declares. Tested on v0.23.0
-  and v1.0.0. On an older Hermes, update Hermes first (`hermes update`).
+  and v1.0.2. On an older Hermes, update Hermes first (`hermes update`).
 - Plugins loaded inside Hermes: `plugins.isolation: in_process`, the default ([Plugin isolation](#plugin-isolation)).
 - A shell on the machine that runs Hermes, as the user that runs it. In Docker, run the commands inside the
   container (`docker exec -it <container> sh`).
