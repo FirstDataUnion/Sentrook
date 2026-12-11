@@ -21,11 +21,11 @@ def test_the_disclosure_says_what_every_listing_must():
         "including other people's, is sent as it is",
         "OpenRouter and TypeSafe (United States)",
         "The scanner does not store scan content.",
-        # feedback mode: on unless turned off, no content, names only by a hashed lookup, an owner-sent check
-        "Unless turned off, the plugin also sends daily usage statistics, including counts of how the owner answers "
-        "reviews, without message or file content.",
-        "A short hash prefix of each installed skill and MCP server name is checked against our list of public names; a name "
-        "is sent only if it is public and widely used.",
+        # feedback mode: off until the owner turns it on, no content, names only by a hashed lookup, an owner-sent check
+        "Only if the owner turns them on does the plugin also send daily usage statistics, including counts of how the "
+        "owner answers reviews, without message or file content;",
+        "a short hash prefix of each installed skill and MCP server name is checked against our list of public names, "
+        "and a name is sent only if it is public and widely used.",
         "The owner can choose to send a check they think was wrong, with names and contact details masked, and tool "
         "results and file contents left out, on their machine first.",
     ):
@@ -65,11 +65,12 @@ def test_the_guides_say_what_is_sent():
             "Other personal data, including other people's, is sent as it is",
             "OpenRouter and TypeSafe, in the United States",
             "does not store the content of checks",
-            "the plugin also sends daily usage statistics, including counts of how you answer checks, without "
-            "message or file content.",
+            "Usage statistics are off until you turn them on",
+            "the plugin sends daily usage statistics, including counts of how you answer checks, without message or "
+            "file content.",
             "a short hash prefix of each installed skill and MCP server name against our list of public names",
             "A name is sent only if it is public and widely used",
-            "Turning them off is free and the same for everyone.",
+            "Leaving them off is free and the same for everyone.",
             "is sent only when you choose to report it and confirm",
         ):
             assert fact in sent, (rel, fact)

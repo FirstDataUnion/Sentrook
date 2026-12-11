@@ -56,7 +56,7 @@ def test_another_install_gives_the_same_session_other_refs(harness, tmp_path):
     first = scan(harness)
     salt_file = harness.dir / "sentrook" / "salt"
     salt_file.write_text("another-install")
-    plugin._store = None  # the plugin reads the salt afresh, as a new install would
+    plugin._stores.clear()  # the plugin reads the salt afresh, as a new install would
     second = scan(harness, "c2")
     for key in ("session_ref", "agent_ref"):
         assert second["session"][key] != first["session"][key], key
@@ -66,7 +66,7 @@ def test_another_install_gives_the_same_session_other_refs(harness, tmp_path):
 def test_a_session_keeps_its_refs_across_a_restart(harness):
     first = scan(harness)
     plugin.register(harness.ctx)  # Hermes starts again on the same home
-    plugin._store = None
+    plugin._stores.clear()
     second = scan(harness, "c2", "ls -la")
     assert second["session"]["session_ref"] == first["session"]["session_ref"]
     assert second["session"]["agent_ref"] == first["session"]["agent_ref"]

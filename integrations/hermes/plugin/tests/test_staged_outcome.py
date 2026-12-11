@@ -1,8 +1,10 @@
-"""What became of a save the plugin staged in Hermes's pending store, as history, status and the dashboard show it.
+"""What became of a save an earlier version of the plugin staged in Hermes's pending store, as history, status and the
+dashboard show it. The plugin no longer stages saves; these records stay in traffic logs from before.
 
 The owner approves or rejects a staged save with Hermes's own commands (`/skills approve|reject`, `/memory
 approve|reject`), which remove its record from Hermes's `pending/` folder; nothing tells the plugin. So whenever history,
-status or the dashboard is read, each save the plugin staged is looked up there: while its record is there it is
+status or the dashboard is read, each save the plugin staged is looked up through Hermes's public `get_pending`: while
+its record is there it is
 pending in Hermes. Once it is gone, a skill create is approved when the skill now exists and rejected when it does
 not; anything else is resolved in Hermes (approve and reject cannot be told apart). Reading never changes Hermes's
 pending store, and records Hermes staged itself are not looked at.
@@ -12,11 +14,49 @@ import json
 
 import pytest
 
-from plugin import commands, dashboard, history, staging
+from plugin import commands, dashboard, history
 
-from .test_staged_saves import STAGEABLE, h, pending, save  # noqa: F401 - `h` is the fixture
+from .test_staged_saves import STAGEABLE, h, pending  # noqa: F401 - `h` is the fixture
 
 LOG = "sentrook/traffic.jsonl"
+
+
+def save(h, tool, args):  # noqa: F811
+    """What an earlier version of the plugin left for a held save it staged: Hermes's pending record (through
+    `stage_write`) and the scan's traffic record."""
+    store = next(v[2] for v in STAGEABLE.values() if v[0] == tool and v[1] == args)
+    payload = next(v[3] for v in STAGEABLE.values() if v[0] == tool and v[1] == args)
+    record = h.wa.stage_write(
+        store,
+        payload,
+        summary="Held by Sentrook (Sentrook asks for a review): x",
+        origin="background_review",
+    )
+    creates = args.get("name") if args.get("action") == "create" else None
+    if creates and (h.dir / "skills" / creates).exists():
+        creates = None  # a skill already there says nothing about the owner's answer
+    staging_rec = {
+        "status": "staged",
+        "store": store,
+        "id": record["id"],
+        "by": "sentrook",
+        **({"creates": creates} if creates else {}),
+    }
+    traffic = h.dir / LOG
+    traffic.parent.mkdir(parents=True, exist_ok=True)
+    rec = {
+        "kind": "scan",
+        "request_id": f"r-{record['id']}",
+        "tool": tool,
+        "verdict": "review",
+        "decision": "staged",
+        "skill_review": True,
+        "staging": staging_rec,
+        "response": {"risk": 55},
+    }
+    with traffic.open("a") as f:
+        f.write(json.dumps(rec) + "\n")
+    return None, rec
 
 
 def shown(h):  # noqa: F811
@@ -122,10 +162,7 @@ def test_when_the_pending_store_cannot_be_read_the_save_stays_pending(h, monkeyp
     (path,) = pending(h, "skills")
     path.unlink()
 
-    def broken(_store, _id):
-        raise OSError("no Hermes home")
-
-    monkeypatch.setattr(staging, "_pending_file", broken)
+    h.wa.fail = "list"
     assert shown(h) == ("staged (self-edit)", "pending in Hermes")
     assert skill_line(h).endswith("1 staged")
 
@@ -150,10 +187,8 @@ def test_reading_never_changes_hermess_pending_store(h):  # noqa: F811
 def test_only_records_the_plugin_staged_are_looked_up(h, monkeypatch):  # noqa: F811
     """A scan the plugin did not stage (held, or left to Hermes's own gate) is never looked up in the store."""
     looked: list[str] = []
-    real = staging._pending_file
-    monkeypatch.setattr(
-        staging, "_pending_file", lambda store, pid: looked.append(pid) or real(store, pid)
-    )
+    real = h.wa.get_pending
+    h.wa.get_pending = lambda store, pid: looked.append(pid) or real(store, pid)
     traffic = h.dir / LOG
     traffic.parent.mkdir(parents=True, exist_ok=True)
     with traffic.open("a") as f:

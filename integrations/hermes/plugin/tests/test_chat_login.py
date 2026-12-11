@@ -149,6 +149,10 @@ def test_the_owners_dm_gets_the_link_then_the_credentials_are_used_and_the_dm_na
         f'Sentrook is connected as "Hermes on vps-1" to the FIDU account {ACCOUNT}.'
     )
     assert chat_login.NO_RESTART in text
+    invite = consent.FEEDBACK_INVITE.replace("{feedback_on}", "/sentrook feedback on")
+    assert text.endswith("\n\n" + invite), (
+        "a chat sign-in names the chat command to turn statistics on"
+    )
     assert SECRET not in reply and SECRET not in text
     state = h.dir / "sentrook"
     assert login.load_account(state, ID)["account"] == ACCOUNT

@@ -346,7 +346,8 @@ or by hand.
    [`{{k_scan_error}}` decides](behaviour.md#when-the-scan-service-fails). Plugin error: the call is blocked with
    "Sentrook plugin error".
 9. **Record.** The redacted request and the response are appended to the [traffic log](#traffic-records); an
-   approval answer follows as a `resolution` record. Unless feedback is off, the day's usage counts are updated.
+   approval answer follows as a `resolution` record. If the owner turned feedback on, the day's usage counts are
+   updated.
 10. **After the call.** The plugin records whether the call succeeded and how much it returned. The next scan sends
     that in the session history, and the result itself as a new input.
 
@@ -362,7 +363,7 @@ Both services are run by First Data Union.
 | Identity service, `identity.firstdataunion.org` | A token is needed; `{{cli login}}` or `{{cmd login}}` | Exchanges the scan credentials for a short-lived token; the sign-in |
 | Scan service, `/healthz` | `{{cli verify}}` | Health check. Carries nothing about you |
 | A trusted folder's own Git remote | A [folder grant](commands.md#trusted-folders) set with `--follow`, at most every 5 minutes | `git ls-remote`, for the branch tip |
-| Scan service's feedback address | Daily, unless `{{cmd feedback}} off` | Usage statistics, with a weekly install profile and a name lookup that sends only short hash prefixes |
+| Scan service's feedback address | Daily, only after `{{cmd feedback}} on` | Usage statistics, with a weekly install profile and a name lookup that sends only short hash prefixes |
 | Scan service's feedback address | `{{cmd feedback}} forget` | Asks it to delete what it holds for this install |
 | Scan service's feedback address | You confirm a [report](commands.md#report-a-wrong-scan) | The scan you chose to send. Nothing is sent before you confirm |
 
@@ -420,8 +421,9 @@ The plugin runs no shell commands and starts no background processes. Programs i
 
 {{#hermes}}
 The plugin writes only to its own folder in Hermes's home, `~/.hermes/sentrook/` (`/opt/data/sentrook/` in Docker),
-or to the paths you set with `state_dir` and `traffic_log.path`. One exception: for a save it stages, it sets mode
-600 on Hermes's record `pending/<store>/<id>.json` in Hermes's home, and may delete that record when staging fails.
+or to the paths you set with `state_dir` and `traffic_log.path`. When one Hermes serves several profiles, each
+profile's turns use that profile's own home, so each profile keeps its own grants, held calls, logs and keys, unless
+`HERMES_STATE_DIR` names one home for all of them. It never writes Hermes's own files, its pending list included.
 {{/hermes}}
 {{#openclaw}}
 The plugin writes only to its own folder, `~/.openclaw/sentrook/`, or to the paths you set with `stateDir` and
@@ -479,7 +481,7 @@ It deletes what is past its time when it starts and at most once an hour while i
 | `device-id` | A random id for this machine, so signing in again replaces this machine's credentials | |
 | `account.json` | The masked FIDU account that approved the sign-in, when the identity service gives one | |
 {{#hermes}}
-| `*.lock`, `staging.lock` | Lock files | |
+| `*.lock` | Lock files | |
 {{/hermes}}
 {{#openclaw}}
 | `*.lockdb` | Lock files beside the files above | |
@@ -493,7 +495,7 @@ Read outside the folder:
 | Hermes's `config.yaml` | Whether approvals and secret redaction are on. When you open `/sentrook setup`: your MCP servers |
 | `cron/jobs.json` | A running job's own prompt. On `allow` of a held call: the job. When you open `/sentrook setup`: every job's delivery. For the weekly install profile: the number of enabled jobs |
 | `skills/**/SKILL.md` in Hermes's home | Installed skills |
-| `pending/` in Hermes's home | What became of a save the plugin staged |
+| Hermes's pending list (`get_pending`) | What became of a save an earlier version of the plugin staged |
 | `.install-metadata.json` in the plugins folder | The revision Hermes installed the plugin at |
 | `/proc/<pid>/stat`, `/proc/stat` | When a Hermes process started |
 | A trusted folder's files | In full, to record their digests |
@@ -532,7 +534,7 @@ Read outside the folder:
 | `allowed_by_pass`, `denied_by_owner` | A pass or a denial from an earlier held call decided |
 | `allowed_on_error`, `blocked_on_error` | The scan failed |
 {{#hermes}}
-| `staged` | A background save was staged in Hermes's pending list |
+| `staged` | Earlier versions: a background save was staged in Hermes's pending list |
 | `host_staging` | A change to memory entries was left to Hermes. Resolves as `host_staged`, `host_saved`, `host_unknown` or `host_not_saved` |
 {{/hermes}}
 {{#openclaw}}

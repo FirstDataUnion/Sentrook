@@ -81,6 +81,8 @@ def _expected_output(case):
         elif line == "{signed_in}":
             dated = case["expect"].get("terms") == "dated"
             lines.extend(CONSENT["signed_in_dated" if dated else "signed_in"])
+        elif line == "{feedback_invite}":
+            lines.append(CONSENT["feedback_invite"])
         else:
             lines.append(line.replace("{cmd}", "hermes").replace("{where}", "in Hermes"))
     return lines

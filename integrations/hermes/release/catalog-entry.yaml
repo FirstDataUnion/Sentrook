@@ -24,8 +24,9 @@ disclosure_details: >-
   own folder (HERMES_HOME/sentrook: traffic log, grants, snooze state, held calls, conversation logs). Its other network
   calls: the scan service's health check when the user runs hermes sentrook verify; for a folder grant the owner
   sets with --follow, git ls-remote to that repository's own remote at most every 5 minutes; and the scan service's
-  feedback address (sentrook.firstdataunion.org/feedback/v1), for the usage statistics and the name lookup unless
-  the owner runs /sentrook feedback off, for /sentrook feedback forget, and for a check the owner sends. Runs no
+  feedback address (sentrook.firstdataunion.org/feedback/v1), for the usage statistics and the name lookup only
+  after the owner runs /sentrook feedback on (both are off until then), for /sentrook feedback forget, and for a
+  check the owner sends. Runs no
   shell commands; the programs it starts are git, for folder grants the owner sets,
   Hermes's own hermes send, for a notice, hermes cron run, when the owner allows a held cron call, and, where
   /proc is missing, ps, to read when a Hermes process started. Never approves a call itself;

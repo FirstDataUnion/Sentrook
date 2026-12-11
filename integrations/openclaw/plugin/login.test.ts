@@ -80,6 +80,7 @@ function expectedOutput(c: any, where: string): string[] {
     else if (line === "{restart}") continue; // first sign-in into an empty .env: no restart needed
     else if (line === "{verify}") lines.push(FIXTURE.verify_report);
     else if (line === "{signed_in}") lines.push(...CONSENT[c.expect.terms === "dated" ? "signed_in_dated" : "signed_in"]);
+    else if (line === "{feedback_invite}") lines.push(CONSENT.feedback_invite);
     else lines.push(line.replaceAll("{cmd}", "openclaw").replaceAll("{where}", where));
   }
   return lines;

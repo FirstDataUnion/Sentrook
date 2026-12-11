@@ -24,6 +24,7 @@ import {
   USAGE,
   waitForChatLogins,
 } from "./chatLogin.ts";
+import * as consent from "./consent.ts";
 import { type CommandContext, OWNER_SUBCOMMANDS, runSentrookCommand } from "./commands.ts";
 import { DEVICE_ID_FILE, deviceId, loadAccount, type LoginDeps, rememberDotenvCredentials } from "./login.ts";
 import { roomRefusal, refusal } from "./owner.ts";
@@ -144,6 +145,8 @@ test("the owner's DM gets the link; once approved the credentials are saved and 
   assert.deepEqual(h.sent[0]!.target, { channel: "discord", to: "user:123", set_at: h.sent[0]!.target.set_at, set_by: h.ctx.owner!.by });
   const done = h.sent[0]!.text;
   assert.ok(done.startsWith('Sentrook is connected as "OpenClaw on vps-1" to the FIDU account m…@example.com.'), done);
+  const invite = consent.FEEDBACK_INVITE.replace("{feedback_on}", "/sentrook feedback on");
+  assert.ok(done.endsWith(`\n\n${invite}`), "a chat sign-in names the chat command to turn statistics on");
   assert.ok(done.includes("no restart is needed"), done);
   assert.ok(!done.includes(SECRET) && !reply.includes(SECRET), "the secret is never shown");
   assert.equal(loadAccount(h.stateDir, ID)?.account, "m…@example.com");

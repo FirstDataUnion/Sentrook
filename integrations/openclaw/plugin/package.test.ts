@@ -72,7 +72,7 @@ test("the package README discloses what leaves the machine, what the plugin can 
     "observe",
     "openclaw plugins disable sentrook",
     "usage statistics",
-    "/sentrook feedback off",
+    "/sentrook feedback on",
     "/sentrook report <id>",
     "https://firstdataunion.org/sentrook/docs/openclaw/quick-start/",
   ]) {

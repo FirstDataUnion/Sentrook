@@ -159,8 +159,8 @@ def test_over_the_limit_the_owner_is_told_once_a_day_and_why_and_status_say_so(h
     assert rec["notice"] == {"status": "queued", "target": "discord"}
     assert [s["args"]["message"] for s in h.sent] == [FIXTURE["notice"].replace("{limit}", "300")]
     _cron(h, sid="cron-3")
-    monkeypatch.setattr(plugin, "_store", None)  # a restart: only the state folder is left
-    monkeypatch.setattr(plugin, "_traffic", None)
+    monkeypatch.setattr(plugin, "_stores", {})  # a restart: only the state folder is left
+    monkeypatch.setattr(plugin, "_traffics", {})
     _cron(h, sid="cron-4")
     assert len(h.sent) == 1
     status = slash(h, "status")

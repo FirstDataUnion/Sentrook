@@ -3,7 +3,7 @@
 
 import "./testEnv.testutil.ts";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -32,6 +32,9 @@ test("the texts match the shared cases", () => {
   assert.deepEqual(consent.signedInLines(null), RENDERED.signed_in);
   assert.deepEqual(consent.signedInLines(consent.acceptedTerms(FIXTURE.dated_case)), RENDERED.signed_in_dated);
   assert.equal(consent.withdrawnText(), RENDERED.withdrawn_notice);
+  assert.equal(consent.FEEDBACK_INVITE, FIXTURE.feedback_invite);
+  assert.equal(consent.FEEDBACK_ON_CLI, FIXTURE.feedback_on_cli.openclaw);
+  assert.equal(RENDERED.feedback_invite, FIXTURE.feedback_invite.replace("{feedback_on}", consent.FEEDBACK_ON_CLI));
 });
 
 test("the stop command stops every scan", () => {
@@ -41,7 +44,7 @@ test("the stop command stops every scan", () => {
 
 test("after sign-in the owner is told usage statistics are on and how to see, stop and delete them", () => {
   const lines = consent.signedInLines(null);
-  assert.equal(lines.at(-2), "Usage statistics are on; /sentrook feedback off turns them off.");
+  assert.equal(lines.at(-2), "Usage statistics are off until you run /sentrook feedback on.");
   assert.equal(
     lines.at(-1),
     "/sentrook feedback show shows what is waiting to be sent, and /sentrook feedback forget deletes it on the machine and on our server.",
@@ -100,12 +103,7 @@ test("the withdrawal answer is told from other refusals", async () => {
   });
 });
 
-test("signing in resets the consent notice and prints what is sent", async () => {
-  const dir = path.join(mkdtempSync(path.join(tmpdir(), "sentrook-consent-")), "sentrook");
-  deviceId(dir);
-  assert.ok(consent.claim(dir, "old-client", new Date()));
-  assert.ok(existsSync(path.join(dir, consent.FILE)));
-  assert.ok(existsSync(path.join(dir, DEVICE_ID_FILE)));
+async function signIn(dir: string): Promise<string[]> {
   const issuer = "https://identity.firstdataunion.org";
   const fetchImpl = (async (input: string) => {
     const url = String(input);
@@ -128,7 +126,52 @@ test("signing in resets the consent notice and prints what is sent", async () =>
   };
   const code = await runLogin({ stateDir: dir }, { name: "box", env: {}, deps });
   assert.equal(code, 0);
+  return out;
+}
+
+function stateDir(): string {
+  return path.join(mkdtempSync(path.join(tmpdir(), "sentrook-consent-")), "sentrook");
+}
+
+test("signing in resets the consent notice and prints what is sent", async () => {
+  const dir = stateDir();
+  deviceId(dir);
+  assert.ok(consent.claim(dir, "old-client", new Date()));
+  assert.ok(existsSync(path.join(dir, consent.FILE)));
+  assert.ok(existsSync(path.join(dir, DEVICE_ID_FILE)));
+  const out = await signIn(dir);
   assert.ok(!existsSync(path.join(dir, consent.FILE)));
   assert.ok(out.includes("Terms version 1 accepted."));
+  assert.ok(out.includes(RENDERED.signed_in.at(-1)!));
+});
+
+test("must fire: after sign-in the owner is invited to turn usage statistics on", async () => {
+  const out = await signIn(stateDir());
+  const at = out.indexOf(RENDERED.signed_in.at(-1)!);
+  assert.deepEqual(out.slice(at + 1, at + 4), ["", RENDERED.feedback_invite, ""]);
+});
+
+test("must stay silent: no invitation once usage statistics are on", async () => {
+  const dir = stateDir();
+  mkdirSync(path.join(dir, "feedback"), { recursive: true });
+  writeFileSync(path.join(dir, "feedback", "install.json"), '{"on": true}');
+  const out = await signIn(dir);
+  assert.ok(!out.some((l) => l.includes("usage statistics:")));
   assert.equal(out.at(-2), RENDERED.signed_in.at(-1));
+});
+
+test("an old or damaged install file still reads as off for the invitation", () => {
+  for (const raw of ['{"off": false}', '{"on": "yes"}', "not json", null]) {
+    const dir = stateDir();
+    if (raw !== null) {
+      mkdirSync(path.join(dir, "feedback"), { recursive: true });
+      writeFileSync(path.join(dir, "feedback", "install.json"), raw);
+    }
+    assert.deepEqual(consent.feedbackInvite(dir, false), ["", RENDERED.feedback_invite], String(raw));
+  }
+});
+
+test("a sign-in from chat names the chat command", () => {
+  const invite = consent.feedbackInvite(stateDir(), true);
+  assert.equal(invite[1], FIXTURE.feedback_invite.replace("{feedback_on}", `${FIXTURE.hosts.openclaw.feedback} on`));
 });

@@ -141,7 +141,7 @@ One agent owner sees only their own agent. Sentrook is built so that what is kno
 
 - **The library of known names** is the same for every install. It lists well-known services, packages and tools and known-bad addresses, and Sentrook uses it to spot look-alikes of
   real ones. When it is updated, every install's next check uses the new version.
-- **Your reports and usage counts** show people at FIDU where Sentrook gets it wrong. They fix the rules and the
+- **Your reports and usage counts** (when you turn them on) show people at FIDU where Sentrook gets it wrong. They fix the rules and the
   library, and the fix reaches everyone. Nothing changes automatically.
 
 We plan to grow this, towards warning signs shared between installs with their owners' agreement. Today nothing

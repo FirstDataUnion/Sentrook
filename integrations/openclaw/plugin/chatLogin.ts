@@ -351,6 +351,7 @@ export async function chatLogin(rest: string, run: ChatLoginRun): Promise<string
         `Sentrook is connected as "${name}"${accountPhrase(signedIn.account)}. ${NO_RESTART}`,
         "",
         ...consent.signedInLines(signedIn.terms),
+        ...consent.feedbackInvite(cfg.stateDir, true),
       ].join("\n"),
     );
   })();

@@ -110,7 +110,7 @@ def answer(h, out, choice, sid, key=OWNER_DM["key"], surface="gateway"):
 
 
 def history_of(h, sid):
-    return plugin._store.load_session(sid)["history"]
+    return plugin._stores[h.dir / "sentrook"].load_session(sid)["history"]
 
 
 def slash(h, raw):

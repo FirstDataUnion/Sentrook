@@ -14,7 +14,7 @@ summary. Commands are shown as `/sentrook …`; on OpenClaw they are written `/s
 | Each check: the action and its context, with recognised secrets replaced | FIDU's scan service. Most checks also go to an AI model through OpenRouter and TypeSafe | Not stored by the scan service |
 | Metadata about each request: time, kind, result, a shortened IP address | FIDU's server logs | Up to 60 days |
 | A redacted copy of each check and its verdict | A file on your machine | 30 days |
-| Daily usage statistics, without message or file content | FIDU's feedback store | 13 months. You can turn them off |
+| Daily usage statistics, without message or file content, only if you turn them on | FIDU's feedback store | 13 months. You can turn them off again |
 | A check you report as wrong | FIDU's review queue, only when you confirm | Up to 30 days |
 
 ## What is sent with each check
@@ -107,7 +107,8 @@ The plugin makes no other connections.
 
 ## Usage statistics
 
-Unless you turn them off, the plugin sends counts once a day:
+Usage statistics are off until you turn them on with `/sentrook feedback on`. Nothing is counted or sent before
+that. Once they are on, the plugin sends counts once a day:
 
 - checks and reviews, by reason, kind of action and decision;
 - how you answered reviews and how long you took;
@@ -128,6 +129,7 @@ Sentrook treats your agent, and they are not used to train AI models.
 
 | To | Send |
 | --- | --- |
+| Start counting and sending | `/sentrook feedback on` |
 | See the next upload, exactly as it will be sent | `/sentrook feedback show` |
 | Stop counting and sending | `/sentrook feedback off` |
 | Delete the counts on your machine and everything FIDU holds for this install | `/sentrook feedback forget` |

@@ -195,6 +195,19 @@ one, run `{{cli why}} last`.
 
 An empty list means your agent has not used a tool since the restart. Ask it again.
 
+## 6. Optional: share usage statistics
+
+Usage statistics are off until you turn them on. With them on, the plugin sends us daily counts of what Sentrook
+checked and how you answered, never your messages, files or the actions themselves. They show us where Sentrook asks
+too often or misses something, so we can fix it for everyone. To turn them on:
+
+```bash
+{{cli feedback}} on
+```
+
+`{{cli feedback}} show` prints the next upload exactly as it will be sent, and `{{cli feedback}} off` stops it.
+[Privacy and data](../privacy.md) lists everything they contain.
+
 ## What happens next
 
 **A new install starts in setup mode.** Actions your own messages set off, which Sentrook would otherwise

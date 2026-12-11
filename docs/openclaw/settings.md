@@ -188,7 +188,8 @@ or by hand.
    [`onScanError` decides](behaviour.md#when-the-scan-service-fails). Plugin error: the call is blocked with
    "Sentrook plugin error".
 9. **Record.** The redacted request and the response are appended to the [traffic log](#traffic-records); an
-   approval answer follows as a `resolution` record. Unless feedback is off, the day's usage counts are updated.
+   approval answer follows as a `resolution` record. If the owner turned feedback on, the day's usage counts are
+   updated.
 10. **After the call.** The plugin records whether the call succeeded and how much it returned. The next scan sends
     that in the session history, and the result itself as a new input.
 
@@ -204,7 +205,7 @@ Both services are run by First Data Union.
 | Identity service, `identity.firstdataunion.org` | A token is needed; `openclaw sentrook login` or `/sentrook login` | Exchanges the scan credentials for a short-lived token; the sign-in |
 | Scan service, `/healthz` | `openclaw sentrook verify` | Health check. Carries nothing about you |
 | A trusted folder's own Git remote | A [folder grant](commands.md#trusted-folders) set with `--follow`, at most every 5 minutes | `git ls-remote`, for the branch tip |
-| Scan service's feedback address | Daily, unless `/sentrook feedback off` | Usage statistics, with a weekly install profile and a name lookup that sends only short hash prefixes |
+| Scan service's feedback address | Daily, only after `/sentrook feedback on` | Usage statistics, with a weekly install profile and a name lookup that sends only short hash prefixes |
 | Scan service's feedback address | `/sentrook feedback forget` | Asks it to delete what it holds for this install |
 | Scan service's feedback address | You confirm a [report](commands.md#report-a-wrong-scan) | The scan you chose to send. Nothing is sent before you confirm |
 

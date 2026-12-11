@@ -3,11 +3,12 @@
 Feedback mode helps find false alarms on real installs. Both plugins build the same records from the same local
 events. The scanner itself stays stateless: feedback goes to a separate endpoint on the scan host.
 
-- **Usage counts (on by default).** Once a day the plugin sends counts of its scans and of how the owner answered
+- **Usage counts (off until the owner turns them on).** Nothing is counted, looked up or sent until the owner runs
+  `/sentrook feedback on`. Then, once a day, the plugin sends counts of its scans and of how the owner answered
   reviews. No request text, arguments, messages, file contents, tool results, names, contact details, or any id
-  other than the install id. `/sentrook feedback off` stops collection and uploads; `on` starts them again;
-  `show` prints exactly what the next upload holds; `forget` deletes the local outbox and, by install id, what the
-  server holds. Turning it off is free and the same for everyone.
+  other than the install id. `/sentrook feedback off` stops collection and uploads again; `show` prints exactly
+  what the next upload holds; `forget` deletes the local outbox and, by install id, what the server holds. Leaving
+  it off is free and the same for everyone.
 - **A wrong check the owner chooses to send** (never automatic): `/sentrook report <id>` strips the check on the
   owner's machine, shows it exactly as it would be uploaded, and sends it only when the owner confirms.
 
@@ -17,10 +18,13 @@ Feedback never changes the scanner's behaviour automatically. Owner answers are 
 
 `<state dir>/feedback/` (folder 0700, files 0600, written under a file lock):
 
-- `install.json`: `{"install_id": "fi_<32 hex>" | null, "off": bool, "last_attempt": ISO | null,
+- `install.json`: `{"install_id": "fi_<32 hex>" | null, "on": bool, "last_attempt": ISO | null,
   "last_profile": ISO | null, "forget": ["fi_…"]}`. The install id is random, created at the first upload, and
   separate from the key that hashes session ids. `forget` lists ids whose server records still have to be deleted;
-  they are retried a day later, also with feedback off (off stops counts, never a delete).
+  they are retried a day later, also with feedback off (off stops counts, never a delete). `on` is written only by
+  `feedback on`; a file without `on: true` reads as off, so an install file from before usage counts were opt-in
+  (which held `"off": false`) is off until the owner turns it on. Turning it on empties the outbox first, so counts
+  an earlier version kept are never sent.
 - `outbox.json`: `{"version": 1, "days": {"YYYY-MM-DD": Day}, "pending": {request_id: Pending},
   "first_apply": "YYYY-MM-DD" | null}`. Days and pending answers older than 7 days are dropped. `forget` deletes the
   whole file, so the install starts afresh, its first-apply day included. Collection starts when the plugin with feedback mode is installed: nothing
