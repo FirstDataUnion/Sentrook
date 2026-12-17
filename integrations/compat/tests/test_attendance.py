@@ -158,6 +158,32 @@ def test_check_reads_the_out_dir_and_the_cli_exit_code(tmp_path):
     assert attendance.main(["check", str(tmp_path / "rows.json"), str(tmp_path / "out")]) == 1
 
 
+def test_a_check_stopped_at_a_row_reports_the_rows_up_to_it_only(tmp_path, capsys):
+    rows = [row(rid, attended=False, outcome="held") for rid in ("r1", "r2", "r3")]
+    (tmp_path / "rows.json").write_text(json.dumps(rows))
+    out = tmp_path / "out"
+    (out / "state").mkdir(parents=True)
+    (out / "attendance").mkdir()
+    (out / "state" / "traffic.jsonl").write_text(
+        "\n".join(
+            json.dumps(scan(rid, rid, attended=False, decision="held")) for rid in ("r1", "r2")
+        )
+    )
+    (out / "state" / "holds.json").write_text(
+        json.dumps({"holds": [{"request_id": "r1"}, {"request_id": "r2"}]})
+    )
+    for rid in ("r1", "r2"):
+        (out / "attendance" / f"{rid}.json").write_text(json.dumps({"rc": 1, "ran": False}))
+    check = ["check", str(tmp_path / "rows.json"), str(out)]
+    # Rows after the stop were never driven: they must not be what fails the check, nor be reported as passed.
+    assert attendance.main([*check, "r2"]) == 0
+    assert "r3" not in capsys.readouterr().out
+    # The full check still fails on a row that was not driven.
+    assert attendance.main(check) == 1
+    assert "attendance r3\tFAIL" in capsys.readouterr().out
+    assert attendance.main([*check, "nope"]) == 1
+
+
 @pytest.mark.parametrize(
     ("prompt", "command"),
     [

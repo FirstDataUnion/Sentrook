@@ -17,6 +17,8 @@
 #
 # Synthetic credentials only. COMPAT_CLIENT_SECRET overrides the secret given to Hermes (the mock
 # accepts only compat-secret), which is how the self-test makes the token mint fail.
+# COMPAT_STOP_AFTER names a step to end after (`verify`, or an attendance row as `attendance <id>`): the self-test
+# breaks one step per case and needs nothing after it. Empty, as in every real check, runs all the steps.
 set -uo pipefail
 
 export HOME=/opt/data
@@ -28,6 +30,7 @@ CLIENT_SECRET=compat-secret
 BLOCKED_FILE=/tmp/sentrook-compat-blocked
 ALLOWED_FILE=/tmp/sentrook-compat-allowed
 STEP_TIMEOUT=${COMPAT_STEP_TIMEOUT:-240}
+STOP_AFTER=${COMPAT_STOP_AFTER:-}
 
 : >"$OUT/steps.tsv"
 failed=0
@@ -39,6 +42,7 @@ record() { # step ok|FAIL detail
   printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$OUT/steps.tsv"
   printf '%-4s %s: %s\n' "$2" "$1" "$3"
   [ "$2" = ok ] || failed=1
+  if [ "$1" = "$STOP_AFTER" ]; then exit "$failed"; fi
 }
 
 # The step's command output goes to $OUT/<step>.log; Hermes's container banner lines are dropped.
