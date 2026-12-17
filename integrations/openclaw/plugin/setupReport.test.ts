@@ -458,6 +458,22 @@ test("its result goes to the next scan like any tool result", async () => {
   }
 });
 
+// The scanner keeps the session across this step by these fields: no scan recorded, the earlier token.
+test("the scan after it sends the last scan's token, and its step has no scan recorded", async () => {
+  const h = harness();
+  await h.fire("before_agent_run", { runId: "r1", prompt: "help me set up Sentrook", senderIsOwner: true }, { ...OWNER, trigger: "user" });
+  await h.fire("before_tool_call", { toolName: "exec", params: { command: "ls" }, runId: "r1", toolCallId: "c0" }, OWNER);
+  assert.equal((await h.ask(OWNER, "user")).hook, undefined);
+  assert.equal(h.scans.length, 1);
+  await h.fire("before_tool_call", { toolName: "exec", params: { command: "ls" }, runId: "r1", toolCallId: "c2" }, OWNER);
+  const { session, history } = h.scans.at(-1);
+  assert.deepEqual([session.step, session.state], [3, "state-1"]);
+  const [scanned, own] = history;
+  assert.equal(scanned.action_fingerprint, "afp1:exec|step:1");
+  assert.deepEqual([own.tool, own.decision], [report.TOOL, "allowed"]);
+  assert.deepEqual([own.action_fingerprint, own.risk, own.tiers], [null, null, null]);
+});
+
 test("a refused call leaves no step behind", async () => {
   const h = harness();
   await h.ask(OWNER, "cron");
