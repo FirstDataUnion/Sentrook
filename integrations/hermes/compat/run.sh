@@ -9,6 +9,8 @@
 # compares the validator's warnings with warnings-baseline.txt and checks the attendance rows (attendance.json).
 # Exit 1 when any step fails. Needs Docker and python3.
 # COMPAT_CLIENT_SECRET is passed through (see container_check.sh).
+# COMPAT_STOP_AFTER=<step> ends the check after that step, for the self-test: only the steps up to it are run and
+# reported, so its result says nothing about the rest. Never set it for a real check.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -27,10 +29,16 @@ mkdir -p "$stage/sentrook"
 chmod -R a+rX "$stage"
 chmod a+rwx "$out"
 
+# The warnings step is made here, from what the container's validate step reports.
+stop=${COMPAT_STOP_AFTER:-}
+container_stop=$stop
+if [ "$stop" = warnings ]; then container_stop=validate; fi
+
 echo "== $image"
+if [ -n "$stop" ]; then echo "partial check: stops after '$stop'"; fi
 status=0
 docker run --rm --init --user hermes \
-  -e COMPAT_CLIENT_SECRET="${COMPAT_CLIENT_SECRET:-}" \
+  -e COMPAT_CLIENT_SECRET="${COMPAT_CLIENT_SECRET:-}" -e COMPAT_STOP_AFTER="$container_stop" \
   -v "$stage/sentrook:/plugin:ro" -v "$here:/compat:ro" -v "$root/integrations/compat:/shared:ro" -v "$out:/out" \
   --entrypoint bash "$image" /compat/container_check.sh || status=1
 
@@ -44,12 +52,16 @@ else
 fi
 echo "$warnings"
 
-# The attendance rows the container drove: what the plugin recorded for each way of starting a session.
-if ! attendance=$(python3 "$root/integrations/compat/attendance.py" check "$here/attendance.json" "$out"); then
-  status=1
+# The attendance rows the container drove: what the plugin recorded for each way of starting a session. They are the
+# last steps, so a check stopped at an earlier one drove none; stopped at a row, it drove the rows up to it.
+if [ -z "$stop" ] || [[ "$stop" = "attendance "* ]]; then
+  if ! attendance=$(python3 "$root/integrations/compat/attendance.py" check "$here/attendance.json" "$out" \
+    ${stop:+"${stop#attendance }"}); then
+    status=1
+  fi
+  printf '%s\n' "$attendance" >>"$out/steps.tsv"
+  awk -F'\t' '{ printf "%-4s %s: %s\n", $2, $1, $3 }' <<<"$attendance"
 fi
-printf '%s\n' "$attendance" >>"$out/steps.tsv"
-awk -F'\t' '{ printf "%-4s %s: %s\n", $2, $1, $3 }' <<<"$attendance"
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   {

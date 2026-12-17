@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Proves the compatibility check fails when it should: each case breaks the plugin or its setup in
-# one way and expects run.sh to fail at a named step with a named message.
+# one way and expects run.sh to fail at a named step with a named message. Each case stops the check after that
+# step (COMPAT_STOP_AFTER): the full check, every step and attendance row, runs in its own jobs, and six full runs
+# here took over half an hour.
 #
 #   integrations/hermes/compat/selftest.sh <image>
 set -uo pipefail
@@ -25,7 +27,7 @@ expect_fail() { # case step pattern plugin-dir [env...]
   local name=$1 step=$2 pattern=$3 plugin=$4
   shift 4
   local out="$work/out-$name"
-  if env "$@" "$here/run.sh" "$image" "$plugin" "$out" >"$work/$name.log" 2>&1; then
+  if env COMPAT_STOP_AFTER="$step" "$@" "$here/run.sh" "$image" "$plugin" "$out" >"$work/$name.log" 2>&1; then
     echo "FAIL $name: the check passed"
     failures=1
   elif failed_at "$out" "$step" | grep -qiE "$pattern"; then

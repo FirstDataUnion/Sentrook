@@ -1,7 +1,9 @@
 """The attendance matrix: for each way a host starts a session, whether the plugin reads it as attended (a review is
 asked, someone is there to answer) or not (a review is held for the owner), checked on the real host image.
 
-    python3 attendance.py check <rows.json> <out dir>    one steps.tsv line per row; exit 1 when a row fails
+    python3 attendance.py check <rows.json> <out dir> [last row]
+                                                         one steps.tsv line per row; exit 1 when a row fails; with
+                                                         a row id, only the rows up to it (a check stopped there)
     python3 attendance.py rows <rows.json>               validate the rows file; exit 1 when it is malformed
 
 Each host keeps its rows in `integrations/<host>/compat/attendance.json`: a list of objects with
@@ -207,7 +209,13 @@ def main(argv: list[str]) -> int:
         if argv[0] == "rows":
             print(f"attendance rows\tok\t{len(rows)} rows")
             return 0
-        if len(argv) == 3:
+        if len(argv) in (3, 4):
+            if len(argv) == 4:
+                ids = [row["id"] for row in rows]
+                if argv[3] not in ids:
+                    print(f"attendance rows\tFAIL\tno row {argv[3]}")
+                    return 1
+                rows = rows[: ids.index(argv[3]) + 1]
             results = check(rows, Path(argv[2]))
             for step, status, detail in results:
                 print(f"{step}\t{status}\t{detail.replace(chr(9), ' ')}")

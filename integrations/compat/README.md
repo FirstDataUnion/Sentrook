@@ -35,7 +35,8 @@ or if the settings page's "Tested on" line names other versions than `versions.t
   - `versions.txt`: `floor` and `latest`;
   - `warnings-baseline.txt`: what the host's own checks report about the plugin today; any other report fails;
   - `run.sh <image>`: the check against one host image (needs Docker);
-  - `selftest.sh <image>`: breaks the plugin in known ways and expects the check to fail at the right step;
+  - `selftest.sh <image>`: breaks the plugin in known ways and expects the check to fail at the right step. On
+    Hermes each case ends the check after that step (`COMPAT_STOP_AFTER`), as the full check runs in its own jobs;
   - whatever runs inside the host image.
 
 To add a host, add it to `HOSTS` in `compat.py` and to `HOSTS` in both workflows, and give it the directory above.

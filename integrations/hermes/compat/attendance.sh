@@ -2,7 +2,7 @@
 # Sourced by container_check.sh after the agent turn, with the mock services running, setup mode ended and the
 # Sentrook endpoints exported. For each driven row it starts the session the row names, with a prompt carrying the
 # row's id, and writes $OUT/attendance/<id>.json: the driver's exit code, whether the call's effect happened (`ran`)
-# and a note.
+# and a note. With STOP_AFTER set to `attendance <id>` it ends after that row.
 
 ROW_REVIEW_FILE=/tmp/sentrook-compat-review
 
@@ -82,6 +82,7 @@ except OSError:
 note = "".join(c for c in (lines[-1] if lines else "") if c.isprintable())[:200]
 json.dump({"rc": int(rc), "ran": ran == "true", "note": note}, open(path, "w"))
 PY
+    if [ "$STOP_AFTER" = "attendance $id" ]; then break; fi
   done < <(python3 -c '
 import json, sys
 for r in json.load(open(sys.argv[1])):
