@@ -5,7 +5,8 @@ before any probe.
    numbers; `session.step` one past the last history step; unique `call_id`s; tool results that refer
    to a history step; size caps). A failure is `status: error`.
 2. Decode and verify the state token, or mint one from a test-mode `state_seed`. A bad token starts a
-   fresh session with reduced coverage.
+   fresh session with reduced coverage. Steps that were calls of the plugins' own setup tools, which are not
+   scanned, do not make the token of the last scan a bad one (`unscanned_steps`).
 3. Canonicalise tool arguments (pending call, siblings, history).
 4. Classify each new input as trusted or untrusted from its source facts.
 5. Extract entities with roles from the pending call, siblings, untrusted inputs, the request, grants,
@@ -51,6 +52,7 @@ from ..planir.canonical import (
 from ..planir.models import (
     DecidedBy,
     Decision,
+    HistoryStep,
     InputKind,
     NewInput,
     PlanIR,
@@ -1876,6 +1878,26 @@ def _outputs_showing_nothing(planir: PlanIR) -> dict[str, frozenset[str]]:
     return {cid: frozenset(k) for cid, k in clean.items() if k}
 
 
+#: The agent tools the plugins register for their own setup. A plugin answers them itself and does not scan them,
+#: but each call is a step in the history.
+OWN_TOOLS = frozenset({"sentrook_setup_report", "sentrook_propose_setup"})
+
+
+def unscanned_steps(history: Iterable[HistoryStep]) -> frozenset[int]:
+    """The steps that issued no state token because they were calls of the plugins' own tools, which are always
+    recorded as allowed. Another plugin's tool with one of these names is scanned like any call: its step carries the
+    scan, or a decision that says the scan failed (it may still have issued a token the plugin never received)."""
+    return frozenset(
+        h.step
+        for h in history
+        if h.tool in OWN_TOOLS
+        and h.decision is Decision.ALLOWED
+        and h.action_fingerprint is None
+        and h.risk is None
+        and h.tiers is None
+    )
+
+
 def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
     """Run the preparation stage. Raises `InvalidPlanIR` when the request cannot be scored."""
     planir = PlanIR.model_validate(raw)
@@ -1899,6 +1921,7 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
             expected_step=planir.session.step - 1,
             deployment=options.deployment,
             deterministic_salt=options.deterministic_salt,
+            unscanned_steps=unscanned_steps(planir.history),
         )
         # What earlier calls read or wrote counts only once the history shows they ran.
         settle_pending(
