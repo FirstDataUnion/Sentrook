@@ -431,6 +431,28 @@ def test_episode_its_result_goes_to_the_next_scan_like_any_tool_result(h):
     dump_planirs("episode-setup-report", h.scans)
 
 
+def test_episode_the_scan_after_it_sends_the_last_scans_token_and_a_step_with_no_scan(h):
+    """The scanner keeps the session across this step by these fields: no scan recorded, the earlier token."""
+
+    def scan(cid):
+        h.ctx.hooks["pre_tool_call"](
+            tool_name="terminal", args={"command": "ls"}, tool_call_id=cid, turn_id="t1", **SID
+        )
+        return h.scans[-1]
+
+    first = scan("c0")
+    assert ask(h) is None
+    assert len(h.scans) == 1
+    last = scan("c2")
+    assert first["session"]["step"] == 1
+    assert (last["session"]["step"], last["session"]["state"]) == (3, "state-1")
+    own = last["history"][-1]
+    assert (own["tool"], own["decision"]) == (setup_report.TOOL, "allowed")
+    assert [own[k] for k in ("action_fingerprint", "risk", "tiers")] == [None, None, None]
+    assert last["history"][-2]["action_fingerprint"]
+    dump_planirs("episode-setup-report-between-scans", h.scans)
+
+
 def test_a_refused_call_leaves_no_step_behind(h):
     h.facts = {"platform": "telegram", "chat_type": "group", "user_id": "u1"}
     assert ask(h) == REFUSED

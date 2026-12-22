@@ -40,7 +40,9 @@ existed, or a session restarted from a lost token. Then the trend reads the hist
 
 A token without one of the sets (issued before it existed) reads as an empty one. The token is an HS256
 JWT bound to its `session_ref` and the step it was issued at; it is accepted only when presented with
-the same `session_ref` at `session.step − 1`, so an older token cannot be replayed to shed a flag.
+the same `session_ref` and the step of the last scan, so an older token cannot be replayed to shed a flag.
+That is `session.step − 1`, or earlier when every step since was a call the plugin does not scan (its own
+setup tools, `prepare.unscanned_steps`): no scan of those steps issued a newer token.
 
 An invalid, stale or missing token never rejects the request: it starts a fresh session with reduced
 coverage, and the outcome is recorded in `SessionState.status` for the response's coverage signal.
@@ -50,7 +52,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -85,10 +87,10 @@ TABLE_PREFIX = "table:"
 
 class TokenStatus(StrEnum):
     VALID = "valid"  # verified, bound to this session and step
-    FIRST_STEP = "first_step"  # step 1, no token expected
-    MISSING = "missing"  # null after step 1
+    FIRST_STEP = "first_step"  # the first scan of the session, no token expected
+    MISSING = "missing"  # null after an earlier scan
     INVALID = "invalid"  # signature or format failure
-    STALE = "stale"  # issued at a different step
+    STALE = "stale"  # not issued at the last scanned step
     MISMATCH = "mismatch"  # a different session_ref
     SEEDED = "seeded"  # minted from a test-mode state_seed
 
@@ -379,11 +381,18 @@ def decode_state(
     expected_step: int,
     deployment: str | None,
     deterministic_salt: str | None = None,
+    unscanned_steps: Collection[int] = (),
 ) -> SessionState:
-    """Verify `token` for this request. Never raises; failures start a fresh session."""
+    """Verify `token` for this request. Never raises; failures start a fresh session.
+
+    `expected_step` is the step before this one. `unscanned_steps` are the steps that issued no token because the
+    plugin does not scan them; the ones that run up to `expected_step` are passed over."""
     salt = new_salt(deterministic_salt)
+    last_scan = expected_step
+    while last_scan in unscanned_steps:
+        last_scan -= 1
     if token is None:
-        status = TokenStatus.FIRST_STEP if expected_step == 0 else TokenStatus.MISSING
+        status = TokenStatus.FIRST_STEP if last_scan == 0 else TokenStatus.MISSING
         return fresh_state(salt, status, deployment)
     try:
         claims = jwt.decode(
@@ -398,7 +407,7 @@ def decode_state(
         return fresh_state(salt, TokenStatus.INVALID, deployment)
     if claims.get("sid") != session_ref:
         return fresh_state(salt, TokenStatus.MISMATCH, deployment)
-    if claims["step"] != expected_step:
+    if not last_scan <= claims["step"] <= expected_step:
         return fresh_state(salt, TokenStatus.STALE, deployment)
     flags = {
         SessionFlag(f)
