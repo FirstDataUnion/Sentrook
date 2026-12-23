@@ -62,7 +62,8 @@ Sentrook is in public beta. It needs OpenClaw 2026.9.5 or newer and a free FIDU 
 
    A `chat owner` line that is not `ok` means OpenClaw does not know you are its owner in a chat app, so it refuses
    Sentrook's commands there. The [quick start](https://firstdataunion.org/sentrook/docs/openclaw/quick-start/#set-yourself-as-the-owner) says
-   how to set it.
+   how to set it. A `conversation access` line that is not `ok` means Sentrook cannot see what you asked your agent
+   for: run the first command of step 1 again, then `openclaw gateway restart`.
 
 4. **Set up.** Start a chat in the terminal and ask your agent: "Help me set up Sentrook." It proposes what is
    routine for you, and nothing is set until you apply it.

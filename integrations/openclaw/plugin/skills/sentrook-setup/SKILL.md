@@ -63,6 +63,8 @@ Do this every time this skill says to call a setup tool. Only if the catalog doe
 
    **The owner first.** If the `chat owner` line warns that OpenClaw does not know who its owner is in a chat app, tell the owner before any other step: until it is set, OpenClaw refuses every Sentrook command in that app ("This command requires gateway scope: operator.admin"), so `/sentrook notify here` and `/sentrook setup apply` cannot work there. Give them the two commands the line names, to run in a terminal on this machine, and carry on in the Control UI or the terminal meanwhile.
 
+   **Conversation access.** If the `conversation access` line warns that Sentrook cannot read the conversation, tell the owner: until it is on, Sentrook cannot see what they asked for and flags more routine work. Give them the command the line names, to run in a terminal on this machine. If the line says it is off as set, that was their choice: do not ask them to change it.
+
    If `openclaw sentrook status` or the setup report says setup mode is on, a new install's first hour is running: until it
    ends, a call on the owner's own message that Sentrook would ask about goes through and is logged, and blocks still
    stop. It ends by itself once setup is complete (signed in, not in observe mode, a notice target set, approval cards

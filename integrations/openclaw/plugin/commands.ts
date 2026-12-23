@@ -24,6 +24,7 @@ import { homedir } from "node:os";
 
 import { CLIENT_ID_VAR, CLIENT_SECRET_VAR, envWithOpenclawDotenv, resolveSecretString } from "./auth.ts";
 import { applyToGateway, chatLogin, chatLoginStatus } from "./chatLogin.ts";
+import { accessText, conversationAccess } from "./conversationAccess.ts";
 import { configProblemsSummary, HIDE_SETTING, openclawDir, type PluginConfig, resolveConfig } from "./config.ts";
 import { noticeStatus } from "./backgroundSave.ts";
 import * as alwaysAllow from "./alwaysAllow.ts";
@@ -621,6 +622,12 @@ function chatOwnerLines(hostConfig: unknown): string[] {
   return [`chat owner: ${apps.length ? `warning: ${noOwnerWarning(apps)}` : "set for every chat app (commands.ownerAllowFrom)"}`];
 }
 
+/** Status's line on conversation access; none when OpenClaw's config cannot be read. */
+function conversationAccessLines(hostConfig: unknown): string[] {
+  const access = conversationAccess(hostConfig);
+  return access ? [`conversation access: ${access === "missing" ? "warning: " : ""}${accessText(access)}`] : [];
+}
+
 function statusText(ctx: CommandContext): string {
   const env = envWithOpenclawDotenv(ctx.env);
   const cfg = resolveConfig(ctx.pluginConfig, env);
@@ -668,6 +675,7 @@ function statusText(ctx: CommandContext): string {
       cfg.trafficLog.enabled ? cfg.trafficLog.path : null,
     )}`,
     ...chatOwnerLines(ctx.hostConfig),
+    ...conversationAccessLines(ctx.hostConfig),
     `settings: ${
       cfg.configProblems.length
         ? `${cfg.configProblems.length} not read as written: ${configProblemsSummary(cfg.configProblems)} (see openclaw sentrook verify)`
