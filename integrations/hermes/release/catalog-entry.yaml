@@ -36,6 +36,9 @@ maintainer: FirstDataUnion
 tier: community
 category: tools
 docs_url: https://firstdataunion.org/sentrook/docs/
+# The banner on the catalog card and the store page, 2:1. A path in this repository: release.py makes it the raw URL
+# at the commit released. Without it the store shows the GitHub avatar and the Hermes app shows nothing.
+image: brand/sentrook-banner.png
 readme: true
 platforms: []
 known_issues:

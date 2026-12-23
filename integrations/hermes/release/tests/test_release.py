@@ -6,6 +6,7 @@ A local bare repository stands in for the mirror, so the build, the dry run and 
 import json
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -314,7 +315,12 @@ def previous_entry(tmp_path, version="2.0.0-beta.9", sha="c" * 40) -> Path:
 
 
 def info_for(version=None, sha="d" * 40) -> dict:
-    return {"sha": sha, "version": version or release.manifest()["version"], "parent": "e" * 40}
+    return {
+        "sha": sha,
+        "version": version or release.manifest()["version"],
+        "parent": "e" * 40,
+        "upstream_sha": UPSTREAM,
+    }
 
 
 def test_a_first_submission_reads_as_one(tmp_path):
@@ -366,7 +372,7 @@ def test_a_security_fix_is_flagged_in_the_title(tmp_path):
 
 
 def test_the_catalog_description_carries_the_disclosure():
-    entry = release.catalog_entry({"sha": "b" * 40, "version": release.manifest()["version"]})
+    entry = release.catalog_entry(info_for())
     description = entry["description"]
     for phrase in ("other personal data", "OpenRouter", "TypeSafe", "beta"):
         assert phrase.lower() in description.lower(), phrase
@@ -390,3 +396,32 @@ def test_a_readme_without_the_disclosure_is_refused_before_building(tmp_path, mi
     with pytest.raises(release.ReleaseError, match="README.md must disclose"):
         release.build(mirror, tmp_path / "out", upstream_sha=UPSTREAM, date=DATE, readme=readme)
     assert not (tmp_path / "out" / "mirror").exists()
+
+
+def test_the_catalog_entry_shows_the_banner_at_the_released_commit(tmp_path, mirror):
+    info = build(mirror, tmp_path / "out")
+    release.write_catalog(info, tmp_path / "catalog")
+    entry = yaml.safe_load((tmp_path / "catalog/plugin-catalog/sentrook.yaml").read_text())
+    prefix = f"https://raw.githubusercontent.com/FirstDataUnion/Sentrook/{UPSTREAM}/"
+    assert entry["image"].startswith(prefix)
+    # The file there is a PNG in the 2:1 shape the catalog shows, so nothing is cropped.
+    png = (release.REPO_ROOT / entry["image"].removeprefix(prefix)).read_bytes()
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    width, height = struct.unpack(">II", png[16:24])
+    assert (width, height) == (1200, 600)
+
+
+@pytest.mark.parametrize("image", [None, "", "brand/no-such-banner.png"])
+def test_a_catalog_entry_without_a_banner_is_refused(tmp_path, image):
+    template = yaml.safe_load(release.ENTRY_TEMPLATE.read_text())
+    template["image"] = image
+    path = tmp_path / "entry.yaml"
+    path.write_text(yaml.safe_dump(template))
+    with pytest.raises(release.ReleaseError, match="image"):
+        release.check_listing(entry_template=path, upstream_sha=UPSTREAM)
+
+
+@pytest.mark.parametrize("sha", ["", "main", "a" * 39])
+def test_a_banner_not_pinned_to_a_full_commit_is_refused(sha):
+    with pytest.raises(release.ReleaseError, match="banner is pinned"):
+        release.catalog_entry({**info_for(), "upstream_sha": sha})
