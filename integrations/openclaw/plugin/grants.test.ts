@@ -117,7 +117,11 @@ async function registered(pluginConfig: Record<string, unknown> = {}, hostConfig
   plugin.register({
     pluginConfig,
     registrationMode: "full",
-    config: { tools: { exec: { mode: "full" } }, ...hostConfig },
+    config: {
+      tools: { exec: { mode: "full" } },
+      plugins: { entries: { sentrook: { hooks: { allowConversationAccess: true } } } },
+      ...hostConfig,
+    },
     logger: { info: () => undefined, warn: (m: string) => void warnings.push(m), error: () => undefined },
     on: (hook: string, h: any) => (on[hook] ??= []).push(h),
     registerCli: (r: any) => {

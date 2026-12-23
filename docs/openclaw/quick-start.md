@@ -81,6 +81,7 @@ most common fixes:
 | `credentials` or `token mint` | Sign in again (step 2), then run `openclaw gateway restart`. |
 | `scanner health` | This machine cannot reach `sentrook.firstdataunion.org`. Check its internet connection and firewall. |
 | `chat owner` | OpenClaw does not know you are its owner in that chat app: see [Set yourself as the owner](#set-yourself-as-the-owner). |
+| `conversation access` | Sentrook cannot see what you asked your agent for. Run the first line of step 1 again, then `openclaw gateway restart`. |
 
 ### Set yourself as the owner
 

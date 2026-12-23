@@ -393,6 +393,10 @@ HOSTS: dict[str, dict] = {
                 'command in that app ("This command requires gateway scope: operator.admin"), so `{{cmd notify}} '
                 "here` and `{{cmd setup}} apply` cannot work there. Give them the two commands the line names, to run "
                 "in a terminal on this machine, and carry on in the Control UI or the terminal meanwhile."
+                "\n\n   **Conversation access.** If the `conversation access` line warns that Sentrook cannot read the "
+                "conversation, tell the owner: until it is on, Sentrook cannot see what they asked for and flags more "
+                "routine work. Give them the command the line names, to run in a terminal on this machine. If the line "
+                "says it is off as set, that was their choice: do not ask them to change it."
             ),
             #: A rule line of its own, after the last shared one.
             "owner_rule": (

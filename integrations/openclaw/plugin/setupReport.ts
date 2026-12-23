@@ -41,6 +41,7 @@ import * as grants from "./grants.ts";
 import { READ_BUDGET_BYTES } from "./history.ts";
 import { inert } from "./hold.ts";
 import { channelOf, chatKindOfTurn, isSystemAgentTurn, senderOf, triggerKind } from "./planir.ts";
+import { ACCESS_WARNING, type ConversationAccess } from "./conversationAccess.ts";
 import { noOwnerWarning } from "./owner.ts";
 import * as setup from "./setup.ts";
 import { readTime, type RunContext } from "./store.ts";
@@ -172,6 +173,8 @@ export interface ReportState {
   shadowed_skills?: string[] | null;
   /** The chat apps on with no owner in `commands.ownerAllowFrom` (owner.ts `appsWithoutOwner`). */
   apps_without_owner?: string[] | null;
+  /** Whether OpenClaw lets the plugin read the conversation (conversationAccess.ts); null: not read. */
+  conversation_access?: ConversationAccess | null;
   traffic_log: boolean;
   /** Held calls waiting for the owner; null when the holds file cannot be read. */
   held_waiting?: number | null;
@@ -319,6 +322,7 @@ export function gaps(state: ReportState): string[] {
         "remove or rename it unless they wrote it.",
     );
   }
+  if (state.conversation_access === "missing") out.push(ACCESS_WARNING);
   if (state.apps_without_owner?.length) {
     out.push(
       `${noOwnerWarning(state.apps_without_owner.map((a) => inert(a, 40)))} Until then the owner cannot run any ` +

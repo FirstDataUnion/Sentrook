@@ -34,6 +34,7 @@ import * as dashboard from "./dashboard.ts";
 import * as folders from "./folders.ts";
 import * as trustHints from "./trustHints.ts";
 import * as conversation from "./conversation.ts";
+import { ACCESS_WARNING, conversationAccess } from "./conversationAccess.ts";
 import * as grants from "./grants.ts";
 import * as history from "./history.ts";
 import * as hold from "./hold.ts";
@@ -337,6 +338,7 @@ const plugin = {
       if (!rules.length) api.logger.warn(`${LOG} agent rules missing from the plugin folder; the agent is not given them`);
       const noOwner = mode === "full" ? appsWithoutOwner(hostConfig()) : [];
       if (noOwner.length) api.logger.warn(`${LOG} ${noOwnerWarning(noOwner)}`);
+      if (mode === "full" && conversationAccess(hostConfig()) === "missing") api.logger.warn(`${LOG} ${ACCESS_WARNING}`);
       api.registerCommand?.({
         name: "sentrook",
         description: "Sentrook: status, held calls, scans, grants and setup (owner only)",
@@ -539,6 +541,13 @@ const plugin = {
         apps_without_owner: (() => {
           try {
             return appsWithoutOwner(hostConfig());
+          } catch {
+            return null;
+          }
+        })(),
+        conversation_access: (() => {
+          try {
+            return conversationAccess(hostConfig());
           } catch {
             return null;
           }

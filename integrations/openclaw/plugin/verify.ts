@@ -8,6 +8,7 @@ import { shadowCheck } from "./agentSkills.ts";
 import { clearScanTokenCache, ConsentWithdrawnError, envWithOpenclawDotenv, getScanAccessToken, resolveOidcCredentials } from "./auth.ts";
 import { configProblemsSummary, type PluginConfig, resolveConfig } from "./config.ts";
 import { noticeStatus } from "./backgroundSave.ts";
+import { accessText, conversationAccess } from "./conversationAccess.ts";
 import * as grants from "./grants.ts";
 import { bindingProblemsSummary, clean, unsentSummary } from "./grants.ts";
 import { NO_TARGET, targetText, unsetWarning } from "./hold.ts";
@@ -161,6 +162,9 @@ export async function runVerify(
       detail: noOwner.length ? noOwnerWarning(noOwner) : "commands.ownerAllowFrom names the owner for every chat app",
     });
   }
+  // Failed when never set: scans then carry no request text. Set to false is the owner's choice, so only reported.
+  const access = conversationAccess(opts.hostConfig);
+  if (access) checks.push({ name: "conversation access", ok: access !== "missing", detail: accessText(access) });
   // Reported, not failed: OpenClaw's own memory writers that no plugin sees, with the setting that turns each off.
   checks.push(...memoryWriterChecks(opts.hostConfig));
   // Reported, not failed: a workspace, project or managed skill with the name of one the plugin ships replaces it.
