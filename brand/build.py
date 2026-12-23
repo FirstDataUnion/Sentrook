@@ -1,13 +1,14 @@
 """Rebuild the Sentrook logo variants from the master mark.
 
-sentrook-mark.svg is the only hand-edited file. Everything else in this folder
-is written by this script:
+sentrook-mark.svg and sentrook-wordmark.svg (the name in Poppins SemiBold, as
+outlines) are the sources. Everything else in this folder is written by this script:
 
     python3 brand/build.py
 
-Writes the fixed-colour marks, one tile SVG per entry in TILES, and a 512 px
-PNG of each tile. PNGs need Inkscape or rsvg-convert; without either, only the
-SVGs are rebuilt. To add a colour option, add a line to TILES and rerun.
+Writes the fixed-colour marks, one tile SVG per entry in TILES, a 512 px PNG of
+each tile, and the store banner (SVG and 1200x600 PNG). PNGs need Inkscape or
+rsvg-convert; without either, only the SVGs are rebuilt. To add a colour option,
+add a line to TILES and rerun.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 MASTER = HERE / "sentrook-mark.svg"
+WORDMARK = HERE / "sentrook-wordmark.svg"
 TILE_DIR = HERE / "tiles"
 
 # name: (tile background, mark colour). Colours are the FIDU site palette.
@@ -38,13 +40,18 @@ MARK_SCALE = 0.72  # mark size inside the tile; the rest is padding
 CORNER_RADIUS = 96
 PNG_SIZE = 512
 
+# The store banner. Stores show it at 2:1. The Hermes store page fades out its left side and bottom, so the
+# logo and name sit right of centre and a little high.
+BANNER_SIZE = (1200, 600)
+BANNER_BACKGROUND, BANNER_INK, BANNER_BACKDROP = "#3e1964", "#ffffff", "#eddcff"
+
 INKSCAPE_APP = Path("/Applications/Inkscape.app/Contents/MacOS/inkscape")
 
 
-def mark_path() -> str:
-    match = re.search(r' d="([^"]+)"', MASTER.read_text())
+def path_data(source: Path) -> str:
+    match = re.search(r' d="([^"]+)"', source.read_text())
     if not match:
-        sys.exit(f"no path data in {MASTER}")
+        sys.exit(f"no path data in {source}")
     return match.group(1)
 
 
@@ -61,21 +68,33 @@ def tile_svg(d: str, background: str, ink: str) -> str:
     )
 
 
-def png_renderer() -> list[str] | None:
+def banner_svg(mark: str, wordmark: str) -> str:
+    width, height = BANNER_SIZE
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}">'
+        f'<rect width="{width}" height="{height}" fill="{BANNER_BACKGROUND}"/>'
+        f'<path fill="{BANNER_BACKDROP}" fill-opacity=".07" transform="translate(520.0 -190.0) scale(1.9141)" d="{mark}"/>'
+        f'<path fill="{BANNER_INK}" transform="translate(235.3 165.0) scale(0.4492)" d="{mark}"/>'
+        f'<path fill="{BANNER_INK}" transform="translate(499.3 323.9)" d="{wordmark}"/>'
+        "</svg>\n"
+    )
+
+
+def png_renderer(width: int, height: int) -> list[str] | None:
     inkscape = shutil.which("inkscape") or (str(INKSCAPE_APP) if INKSCAPE_APP.exists() else None)
     if inkscape:
         return [
             inkscape,
             "--export-type=png",
             "-w",
-            str(PNG_SIZE),
+            str(width),
             "-h",
-            str(PNG_SIZE),
+            str(height),
             "--export-filename",
         ]
     rsvg = shutil.which("rsvg-convert")
     if rsvg:
-        return [rsvg, "-w", str(PNG_SIZE), "-h", str(PNG_SIZE), "-o"]
+        return [rsvg, "-w", str(width), "-h", str(height), "-o"]
     return None
 
 
@@ -84,7 +103,7 @@ def render_png(renderer: list[str], source: Path, target: Path) -> None:
 
 
 def main() -> None:
-    d = mark_path()
+    d = path_data(MASTER)
     written: list[Path] = []
 
     for name, colour in (("black", "#000000"), ("white", "#ffffff")):
@@ -104,7 +123,11 @@ def main() -> None:
     primary.write_text(tiles[PRIMARY].read_text())
     written.append(primary)
 
-    renderer = png_renderer()
+    banner = HERE / "sentrook-banner.svg"
+    banner.write_text(banner_svg(d, path_data(WORDMARK)))
+    written.append(banner)
+
+    renderer = png_renderer(PNG_SIZE, PNG_SIZE)
     if renderer is None:
         print("no Inkscape or rsvg-convert found: PNGs not rebuilt", file=sys.stderr)
     else:
@@ -114,6 +137,9 @@ def main() -> None:
             written.append(target)
         target = HERE / f"sentrook-icon-{PNG_SIZE}.png"
         render_png(renderer, primary, target)
+        written.append(target)
+        target = HERE / "sentrook-banner.png"
+        render_png(png_renderer(*BANNER_SIZE), banner, target)
         written.append(target)
 
     for path in written:

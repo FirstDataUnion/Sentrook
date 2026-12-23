@@ -167,7 +167,7 @@ def build(
     if not changelog.exists():
         raise ReleaseError(f"{changelog} is missing")
     changelog_entry(changelog.read_text(), version)  # refuses before anything is built
-    check_listing(readme)
+    check_listing(readme, upstream_sha=upstream_sha)
 
     out.mkdir(parents=True, exist_ok=True)
     work = out / "mirror"
@@ -314,9 +314,25 @@ def listing_description(template: dict) -> str:
     return description
 
 
-def check_listing(readme: Path = README, entry_template: Path = ENTRY_TEMPLATE) -> None:
-    """Refuses a release whose catalog description or README (which the catalog shows) lacks the disclosure."""
-    listing_description(yaml.safe_load(Path(entry_template).read_text()))
+def listing_image(template: dict, upstream_sha: str) -> str:
+    """The banner's URL, pinned to the monorepo commit released. Refused when the template names no banner
+    or the file is missing: the store would fall back to the GitHub avatar."""
+    path = str(template.get("image") or "")
+    if not path or not (REPO_ROOT / path).is_file():
+        raise ReleaseError(f"the catalog entry's image {path!r} is not a file in this repository")
+    if not SHA.fullmatch(upstream_sha):
+        raise ReleaseError(f"the banner is pinned to a full commit sha, not {upstream_sha!r}")
+    return f"https://raw.githubusercontent.com/{UPSTREAM_REPO}/{upstream_sha}/{path}"
+
+
+def check_listing(
+    readme: Path = README, entry_template: Path = ENTRY_TEMPLATE, *, upstream_sha: str
+) -> None:
+    """Refuses a release whose catalog description or README (which the catalog shows) lacks the disclosure,
+    or whose catalog entry has no banner."""
+    template = yaml.safe_load(Path(entry_template).read_text())
+    listing_description(template)
+    listing_image(template, upstream_sha)
     missing = docs.missing_phrases(Path(readme).read_text())
     if missing:
         raise ReleaseError(
@@ -338,6 +354,7 @@ def catalog_entry(info: dict, plugin_dir: Path = PLUGIN_DIR) -> dict:
     if template["name"] != m["name"]:
         raise ReleaseError(f"catalog name {template['name']} is not plugin.yaml's {m['name']}")
     template["description"] = listing_description(template)
+    template["image"] = listing_image(template, str(info.get("upstream_sha", "")))
     template.pop("disclosure_details", None)
     entry: dict = {}
     for key, value in template.items():
@@ -371,6 +388,7 @@ def catalog_entry(info: dict, plugin_dir: Path = PLUGIN_DIR) -> dict:
         "category",
         "requires_hermes",
         "docs_url",
+        "image",
         "readme",
         "platforms",
         "known_issues",
