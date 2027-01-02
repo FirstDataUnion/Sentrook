@@ -83,7 +83,7 @@ command that does nothing else. A file you or anyone else changed, or a new file
 there). Never change a file in a trusted folder to make it say something new and then rely on it: it is not trusted
 once changed.
 
-A **trusted chat** or **trusted user** is a group chat or person the owner knows, set by the owner with
+{{script_guide}}A **trusted chat** or **trusted user** is a group chat or person the owner knows, set by the owner with
 `{{cmd trust-chat}}` or `{{cmd trust-user}}`; a trusted Discord server (`discord:server:<server id>`) covers every channel
 and thread in it, including new ones, but not direct messages from its members. Messages from them count as from someone the owner trusts rather than a
 stranger, so routine work they ask for is not treated as a stranger's request. Trusted is never the owner: grants,

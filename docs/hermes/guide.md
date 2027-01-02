@@ -164,6 +164,7 @@ set it by hand.
 | Run install scripts from a repository you trust | `/sentrook grant repo github.com/yourteam/tools` |
 | Use your own API key with its service | `/sentrook grant credential MY_SERVICE_TOKEN@api.myservice.example` |
 | Follow instructions you keep in your own repository | `/sentrook grant folder ~/src/my-jobs` |
+| Run a script of your own in a job | `/sentrook grant script ~/tools/report.py --args "--check"` |
 
 What to know:
 

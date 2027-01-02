@@ -189,7 +189,7 @@ item they kept, each in its own code block, to send as a direct message to you:
 | An API key and its service | `{{cmd grant}} credential EXAMPLE_API_KEY@api.example.com` |
 | Their own MCP servers | `{{cmd grant}} provider npm:@example/` |
 | A repository or folder they write and maintain themselves | `{{cmd grant}} folder ~/src/my-repo` |
-| A chat channel a scheduled job posts to | `{{cmd bind}} add discord:#daily-brief` |
+{{script_row}}| A chat channel a scheduled job posts to | `{{cmd bind}} add discord:#daily-brief` |
 | A group chat where the owner knows every member | `{{cmd trust-chat}} add discord:1234567890` |
 | A person the owner knows | `{{cmd trust-user}} add discord:2345678901` |
 
@@ -241,7 +241,7 @@ after you read the owner's own files. Then:
   than the file-read tool is not trusted, and the owner refreshes a pinned folder by setting it again from
   `{{cmd setup}}` or with `{{cmd grant}} folder <path>`.
 
-## Group chats
+{{script_setup}}## Group chats
 
 In a group chat or server channel, only the owner's own messages count as the owner's. Everyone else's count as a
 stranger's, which makes Sentrook much stricter with what they ask for: it may block routine work. The owner can change

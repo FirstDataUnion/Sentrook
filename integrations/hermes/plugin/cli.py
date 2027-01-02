@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import functools
 import os
+import shlex
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -185,7 +186,7 @@ def _login(settings: dict[str, Any], name: str | None) -> int:
 CLI_COMMANDS = tuple(name for name in COMMANDS if name not in ("help", "login"))
 #: `grant`'s valued flags, declared to argparse so they may come before or after the positionals;
 #: the values themselves are checked by the shared parser, which refuses a session grant.
-GRANT_FLAGS = ("scope", "session", "allows", "expires")
+GRANT_FLAGS = ("scope", "session", "allows", "args", "expires")
 #: `grant`'s flags with no value.
 GRANT_SWITCHES = ("persistent", "until-revoked")
 
@@ -197,7 +198,11 @@ def _rest(cmd: str, args: argparse.Namespace) -> str:
     if cmd == "grant":
         # taken and changing nothing: every grant is persistent and lasts until revoked
         words += [f"--{f}" for f in GRANT_SWITCHES if getattr(args, f.replace("-", "_"))]
-        words += [f"--{f}={getattr(args, f)}" for f in GRANT_FLAGS if getattr(args, f) is not None]
+        words += [
+            f"--{f}={shlex.quote(value) if f == 'args' else value}"
+            for f in GRANT_FLAGS
+            if (value := getattr(args, f)) is not None
+        ]
     if cmd == "snooze" and args.all:
         words.append("--all")
     if cmd in ("attended", "trust-chat", "trust-user", "me") and args.confirm:

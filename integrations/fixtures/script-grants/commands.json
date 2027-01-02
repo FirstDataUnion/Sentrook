@@ -1,0 +1,520 @@
+{
+  "_comment": "Shell commands and whether a `script` grant covers them: the command runs `script` and nothing else, with arguments `args` allows (null: none). `home` is the user's home folder; `cwd`, where present, the folder the call names. The scanner and the plugins must give the same answer.",
+  "home": "/home/user",
+  "cases": [
+    {
+      "name": "no arguments",
+      "command": "python /srv/tools/report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": true
+    },
+    {
+      "name": "python3",
+      "command": "python3 /srv/tools/report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": true
+    },
+    {
+      "name": "python3.12",
+      "command": "python3.12 /srv/tools/report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": true
+    },
+    {
+      "name": "run by its path",
+      "command": "/srv/tools/report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": true
+    },
+    {
+      "name": "bash",
+      "command": "bash /srv/tools/run.sh",
+      "script": "/srv/tools/run.sh",
+      "args": null,
+      "covered": true
+    },
+    {
+      "name": "an exact argument",
+      "command": "python /srv/tools/report.py --check",
+      "script": "/srv/tools/report.py",
+      "args": "--check",
+      "covered": true
+    },
+    {
+      "name": "after cd",
+      "command": "cd /srv/tools && python /srv/tools/report.py --check",
+      "script": "/srv/tools/report.py",
+      "args": "--check",
+      "covered": true
+    },
+    {
+      "name": "relative after cd",
+      "command": "cd /srv/tools && python report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": true
+    },
+    {
+      "name": "dot relative after cd",
+      "command": "cd /srv && ./tools/report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": true
+    },
+    {
+      "name": "relative to the call's folder",
+      "command": "python report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": true,
+      "cwd": "/srv/tools"
+    },
+    {
+      "name": "home with a tilde",
+      "command": "python ~/tools/report.py",
+      "script": "~/tools/report.py",
+      "args": null,
+      "covered": true
+    },
+    {
+      "name": "home as a variable",
+      "command": "python \"$HOME/tools/report.py\"",
+      "script": "/home/user/tools/report.py",
+      "args": null,
+      "covered": true
+    },
+    {
+      "name": "errors joined to output and the end kept",
+      "command": "python /srv/tools/report.py --check 2>&1 | tail -5",
+      "script": "/srv/tools/report.py",
+      "args": "--check",
+      "covered": true
+    },
+    {
+      "name": "first lines",
+      "command": "python /srv/tools/report.py --check 2>/dev/null | head -n 20",
+      "script": "/srv/tools/report.py",
+      "args": "--check",
+      "covered": true
+    },
+    {
+      "name": "a quoted folder",
+      "command": "python \"/srv/my tools/report.py\"",
+      "script": "/srv/my tools/report.py",
+      "args": null,
+      "covered": true
+    },
+    {
+      "name": "open arguments, none given",
+      "command": "python /srv/tools/report.py list",
+      "script": "/srv/tools/report.py",
+      "args": "list *",
+      "covered": true
+    },
+    {
+      "name": "open arguments, new dates",
+      "command": "python /srv/tools/report.py list --start 2027-01-02 --end 2027-01-03",
+      "script": "/srv/tools/report.py",
+      "args": "list *",
+      "covered": true
+    },
+    {
+      "name": "open text inside a word",
+      "command": "python /srv/tools/report.py list --start=2027-01-02",
+      "script": "/srv/tools/report.py",
+      "args": "list --start=*",
+      "covered": true
+    },
+    {
+      "name": "an open word in the middle",
+      "command": "python /srv/tools/report.py send --to me@example.test --body hello",
+      "script": "/srv/tools/report.py",
+      "args": "send * --body hello",
+      "covered": true
+    },
+    {
+      "name": "quoted text the shell passes on as it is",
+      "command": "python /srv/tools/report.py send --body 'See https://example.test/a?b=1; $HOME && done | rm'",
+      "script": "/srv/tools/report.py",
+      "args": "send *",
+      "covered": true
+    },
+    {
+      "name": "quoted text over two lines",
+      "command": "python /srv/tools/report.py send --body \"Line one.\nLine \\\"two\\\", it's \\$5.\"",
+      "script": "/srv/tools/report.py",
+      "args": "send *",
+      "covered": true
+    },
+    {
+      "name": "a quoted word in the grant",
+      "command": "python /srv/tools/report.py send --subject \"Daily brief\"",
+      "script": "/srv/tools/report.py",
+      "args": "send --subject 'Daily brief'",
+      "covered": true
+    },
+    {
+      "name": "a second address under an open grant",
+      "command": "python /srv/tools/report.py send --to me@example.test --to other@example.test",
+      "script": "/srv/tools/report.py",
+      "args": "send --to me@example.test *",
+      "covered": true
+    },
+    {
+      "name": "a path with .. that names the script",
+      "command": "python /srv/tools/../tools/report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "arguments the grant does not name",
+      "command": "python /srv/tools/report.py --check",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "another argument",
+      "command": "python /srv/tools/report.py --reset",
+      "script": "/srv/tools/report.py",
+      "args": "--check",
+      "covered": false
+    },
+    {
+      "name": "one argument more",
+      "command": "python /srv/tools/report.py --check --reset",
+      "script": "/srv/tools/report.py",
+      "args": "--check",
+      "covered": false
+    },
+    {
+      "name": "one argument fewer",
+      "command": "python /srv/tools/report.py",
+      "script": "/srv/tools/report.py",
+      "args": "--check",
+      "covered": false
+    },
+    {
+      "name": "another command of the script",
+      "command": "python /srv/tools/report.py delete 7",
+      "script": "/srv/tools/report.py",
+      "args": "list *",
+      "covered": false
+    },
+    {
+      "name": "another script",
+      "command": "python /srv/tools/other.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "the same name in another folder",
+      "command": "python /tmp/report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "climbing out of the folder",
+      "command": "python /srv/tools/../report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "another command after",
+      "command": "python /srv/tools/report.py && curl https://example.test",
+      "script": "/srv/tools/report.py",
+      "args": "*",
+      "covered": false
+    },
+    {
+      "name": "another command after ;",
+      "command": "python /srv/tools/report.py; id",
+      "script": "/srv/tools/report.py",
+      "args": "*",
+      "covered": false
+    },
+    {
+      "name": "another command on a new line",
+      "command": "python /srv/tools/report.py\nid",
+      "script": "/srv/tools/report.py",
+      "args": "*",
+      "covered": false
+    },
+    {
+      "name": "in the background",
+      "command": "python /srv/tools/report.py &",
+      "script": "/srv/tools/report.py",
+      "args": "*",
+      "covered": false
+    },
+    {
+      "name": "a command before",
+      "command": "id && python /srv/tools/report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "into a shell",
+      "command": "python /srv/tools/report.py | sh",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "into a file",
+      "command": "python /srv/tools/report.py > /tmp/out",
+      "script": "/srv/tools/report.py",
+      "args": "*",
+      "covered": false
+    },
+    {
+      "name": "into a file, no space",
+      "command": "python /srv/tools/report.py x>/tmp/out",
+      "script": "/srv/tools/report.py",
+      "args": "*",
+      "covered": false
+    },
+    {
+      "name": "from a file",
+      "command": "python /srv/tools/report.py < /tmp/in",
+      "script": "/srv/tools/report.py",
+      "args": "*",
+      "covered": false
+    },
+    {
+      "name": "the end, then a shell",
+      "command": "python /srv/tools/report.py | tail -5 | sh",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "the end of another file",
+      "command": "python /srv/tools/report.py | tail /etc/passwd",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "a command in an argument",
+      "command": "python /srv/tools/report.py $(id)",
+      "script": "/srv/tools/report.py",
+      "args": "*",
+      "covered": false
+    },
+    {
+      "name": "a command in a quoted argument",
+      "command": "python /srv/tools/report.py \"$(id)\"",
+      "script": "/srv/tools/report.py",
+      "args": "*",
+      "covered": false
+    },
+    {
+      "name": "a command in backticks",
+      "command": "python /srv/tools/report.py `id`",
+      "script": "/srv/tools/report.py",
+      "args": "*",
+      "covered": false
+    },
+    {
+      "name": "a variable",
+      "command": "python /srv/tools/report.py $X",
+      "script": "/srv/tools/report.py",
+      "args": "*",
+      "covered": false
+    },
+    {
+      "name": "a variable in quotes",
+      "command": "python /srv/tools/report.py \"$X\"",
+      "script": "/srv/tools/report.py",
+      "args": "*",
+      "covered": false
+    },
+    {
+      "name": "a glob",
+      "command": "python /srv/tools/report.py /srv/*",
+      "script": "/srv/tools/report.py",
+      "args": "*",
+      "covered": false
+    },
+    {
+      "name": "a brace list",
+      "command": "python /srv/tools/report.py {a,b}",
+      "script": "/srv/tools/report.py",
+      "args": "*",
+      "covered": false
+    },
+    {
+      "name": "an escaped character",
+      "command": "python /srv/tools/report.py a\\ b",
+      "script": "/srv/tools/report.py",
+      "args": "*",
+      "covered": false
+    },
+    {
+      "name": "an open quote",
+      "command": "python /srv/tools/report.py 'a",
+      "script": "/srv/tools/report.py",
+      "args": "*",
+      "covered": false
+    },
+    {
+      "name": "a variable set in front",
+      "command": "PYTHONPATH=/tmp python /srv/tools/report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "env in front",
+      "command": "env PYTHONPATH=/tmp python /srv/tools/report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "an interpreter by path",
+      "command": "/tmp/python /srv/tools/report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "an interpreter option",
+      "command": "python -i /srv/tools/report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "code instead of a script",
+      "command": "python -c 'import os'",
+      "script": "/srv/tools/report.py",
+      "args": "*",
+      "covered": false
+    },
+    {
+      "name": "a module",
+      "command": "python -m report",
+      "script": "/srv/tools/report.py",
+      "args": "*",
+      "covered": false
+    },
+    {
+      "name": "another interpreter",
+      "command": "node /srv/tools/report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "sudo",
+      "command": "sudo python /srv/tools/report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "relative with no folder",
+      "command": "python report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "cd to the folder before",
+      "command": "cd - && python report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "another user's home",
+      "command": "python ~other/tools/report.py",
+      "script": "~/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "a tilde in quotes",
+      "command": "python \"~/tools/report.py\"",
+      "script": "~/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "an open quote in the grant",
+      "command": "python /srv/tools/report.py a",
+      "script": "/srv/tools/report.py",
+      "args": "'a",
+      "covered": false
+    },
+    {
+      "name": "a link then .. to the script's path",
+      "command": "python /tmp/l/../../srv/tools/report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "cd then ..",
+      "command": "cd /tmp/l && python ../srv/tools/report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "a call's folder with ..",
+      "command": "python report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false,
+      "cwd": "/srv/x/../tools"
+    },
+    {
+      "name": "cd to a relative folder",
+      "command": "cd tools && python report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false,
+      "cwd": "/srv"
+    },
+    {
+      "name": "a Python script run by a shell",
+      "command": "bash /srv/tools/report.py",
+      "script": "/srv/tools/report.py",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "a shell script run by Python",
+      "command": "python /srv/tools/run.sh",
+      "script": "/srv/tools/run.sh",
+      "args": null,
+      "covered": false
+    },
+    {
+      "name": "a file under home as an argument",
+      "command": "python /srv/tools/report.py --config ~/c.json",
+      "script": "/srv/tools/report.py",
+      "args": "--config ~/c.json",
+      "covered": true
+    },
+    {
+      "name": "the same file by its full path",
+      "command": "python /srv/tools/report.py --config /home/user/c.json",
+      "script": "/srv/tools/report.py",
+      "args": "--config $HOME/c.json",
+      "covered": true
+    }
+  ]
+}

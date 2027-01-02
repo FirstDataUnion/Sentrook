@@ -217,6 +217,9 @@ set it by hand.
 | Run install scripts from a repository you trust | `{{cmd grant}} repo github.com/yourteam/tools` |
 | Use your own API key with its service | `{{cmd grant}} credential MY_SERVICE_TOKEN@api.myservice.example` |
 | Follow instructions you keep in your own repository | `{{cmd grant}} folder ~/src/my-jobs` |
+{{#hermes}}
+| Run a script of your own in a job | `{{cmd grant}} script ~/tools/report.py --args "--check"` |
+{{/hermes}}
 
 What to know:
 

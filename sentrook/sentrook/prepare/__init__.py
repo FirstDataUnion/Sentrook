@@ -119,6 +119,7 @@ from .host_text import owner_words
 from .own_jobs import is_job_tool, job_hash, job_texts, mask_own_jobs, shares_text
 from .own_store import NOT_OWN_STORE, exec_store_writes, memory_path_spellings, own_store_read
 from .own_store import SKILL as OWN_STORE_SKILL
+from .script_run import trusted_run
 from .session_sets import (
     SessionBinding,
     acts,
@@ -410,6 +411,9 @@ class Prepared:
     #: Those of `owner_config_inputs` that read an instruction file (`AGENTS.md`, `SOUL.md`, ...): the owner's
     #: orders to the agent, left out of the exposure probe like `own_store_inputs`. A config file is still judged.
     owner_instruction_inputs: frozenset[int] = frozenset()
+
+    #: The `script` grant that covers the pending call (`script_run.trusted_run`).
+    trusted_script: str | None = None
 
     @property
     def exposure_left_out(self) -> frozenset[int]:
@@ -2307,6 +2311,7 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
                 )
 
     written: WrittenFile | None = None
+    trusted_script = trusted_run(planir, pending, siblings)
     for exe_path, exe_display, required in _run_targets(pending, table, home):
         written = _find_executed(planir, history, copies, exe_path, home, ws)
         if written is not None:
@@ -2325,7 +2330,7 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
                     )
                 )
             break
-        if required:
+        if required and trusted_script is None:
             coverage.append(CoverageNote("written_file_not_visible", exe_display))
     if written is None:
         # A scheduler tool call that names a script the agent wrote: the job runs that file later,
@@ -2558,6 +2563,7 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
         planir, pending, table, inputs, state, relieved, home=home, ws=ws
     )
     return Prepared(
+        trusted_script=trusted_script,
         planir=planir,
         raw=raw,
         clock=clock,

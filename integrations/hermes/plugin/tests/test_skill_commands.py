@@ -20,13 +20,14 @@ def fallback_commands() -> list[str]:
 
 def test_the_fallback_table_names_the_commands_the_plugin_accepts(tmp_path):
     commands = fallback_commands()
-    assert len(commands) == 8
+    assert len(commands) == 9
     cfg = resolve_config({"state_dir": str(tmp_path)}, {"HOME": str(tmp_path)})
     for line in commands:
         _slash, verb, *words = line.split(" ")
         rest = " ".join(words)
         if verb == "grant":
-            parsed = grants.parse_grant(rest)
+            parse = grants.parse_script if words[0] == "script" else grants.parse_grant
+            parsed = parse(rest)
             assert isinstance(parsed, dict), f"{line}: {parsed}"
         elif verb == "bind":
             reply, change = grants.bind(

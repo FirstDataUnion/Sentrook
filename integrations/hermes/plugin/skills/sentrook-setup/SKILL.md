@@ -190,6 +190,7 @@ item they kept, each in its own code block, to send as a direct message to you:
 | An API key and its service | `/sentrook grant credential EXAMPLE_API_KEY@api.example.com` |
 | Their own MCP servers | `/sentrook grant provider npm:@example/` |
 | A repository or folder they write and maintain themselves | `/sentrook grant folder ~/src/my-repo` |
+| A script of their own that a job runs | `/sentrook grant script ~/tools/report.py --args "--check"` |
 | A chat channel a scheduled job posts to | `/sentrook bind add discord:#daily-brief` |
 | A group chat where the owner knows every member | `/sentrook trust-chat add discord:1234567890` |
 | A person the owner knows | `/sentrook trust-user add discord:2345678901` |
@@ -241,6 +242,21 @@ after you read the owner's own files. Then:
 - **Say what it does not do:** a file you or anyone changes, a new file, or a file read through a command rather
   than the file-read tool is not trusted, and the owner refreshes a pinned folder by setting it again from
   `/sentrook setup` or with `/sentrook grant folder <path>`.
+
+## Trusted scripts
+
+A `script` grant lets one script of the owner's run without a review, called as they allow. Offer it when a job, or the owner's routine work with you, runs the same script again and again and the run is held or asked about. It is not an item for `sentrook_propose_setup`: give the owner the command, in a code block, to send themselves:
+
+```
+/sentrook grant script ~/tools/report.py --args "--check"
+```
+
+- **Take the path and the arguments from the command the job really runs** (`hermes sentrook why <id>` shows it). The path is the script's own file, never the interpreter or a link to it. One grant per way of calling it. Never put a key in the arguments: Sentrook refuses it.
+- **Exact arguments first.** Put a `*` only where they change from run to run, such as dates: `--args "calendar list *"`. A `*` alone stands for any arguments, more options included; inside a word (`--start=*`) for any text. No `--args` means the script with no arguments at all.
+- **Say what a `*` means.** You choose what goes there, and something you read could influence that. For a script that sends, shares or deletes, keep the command and the recipient fixed (`--args "send --to me@example.com *"`) and tell the owner that `*` still allows more options, a second recipient too. Sentrook shows this warning and answers with `/sentrook grant confirm <code>`, which the owner sends to accept.
+- **Only a script the owner knows.** Not one you just downloaded, or wrote and they have not seen. Sentrook has not read it: the owner answers for what it does.
+- **Run it once before the owner sets the grant**, so the files Python writes beside it (`__pycache__`) are there. Every file in the script's folder is recorded, and when one changes the grant stops until it is set again: a script that writes its own logs or data there needs another place for them.
+- **Then write the command in the plain form in the job too:** full path, no variables, nothing else in the same command (`sentrook:sentrook-guide` has the exact form).
 
 ## Group chats
 

@@ -166,6 +166,9 @@ GRANT_KINDS: dict[str, GrantKind] = {
         GrantKind("automation"),
         # Read by preparation through `NewInput.trusted_by` (`folder_root`); no entity relief.
         GrantKind("folder"),
+        # Read by preparation through `PendingCall.trusted_by` (`script_run`); its relief is convergence's
+        # script-grant rule, not the table's.
+        GrantKind("script", reason="relief.script_grant"),
     )
 }
 
@@ -185,6 +188,8 @@ def lapse(grant: Grant, planir: PlanIR) -> str | None:
         and folder_root(grant.pattern, home=planir.host.home, host_os=planir.host.os) is None
     ):
         return "too_broad"
+    if grant.kind == "script" and script_ok(grant.pattern, home=planir.host.home) is None:
+        return "too_broad"
     if grant.expires_at is not None and _aware(grant.expires_at) <= _aware(planir.sent_at):
         return "expired"
     if grant.scope is GrantScope.SESSION:
@@ -197,6 +202,28 @@ def lapse(grant: Grant, planir: PlanIR) -> str | None:
 
 def _aware(t: datetime) -> datetime:
     return t if t.tzinfo is not None else t.replace(tzinfo=UTC)
+
+
+#: Folders of the system's own programs: a script the owner trusts is never one of them.
+_SYSTEM_PROGRAMS = ("/bin", "/sbin", "/usr", "/dev", "/proc", "/sys", "/System", "/opt/homebrew")
+
+
+def script_ok(pattern: str, *, home: str | None) -> str | None:
+    """The script a `script` grant names, as an absolute path, or None when it may not name one: a relative path, a
+    glob character, a file at the top of the filesystem, or a system program."""
+    pat = pattern.strip()
+    if not pat or _GLOB_CHARS.search(pat) or not pat.isprintable() or pat.endswith("/"):
+        return None
+    if pat.startswith("~/"):
+        if not home or not home.strip("/"):
+            return None
+        pat = home.rstrip("/") + pat[1:]
+    if not pat.startswith("/"):
+        return None
+    path = "/" + posixpath.normpath(pat).lstrip("/")
+    if path.count("/") < 2 or any(is_under(path, d) for d in _SYSTEM_PROGRAMS):
+        return None
+    return path
 
 
 #: Characters that are never the literal part of a pattern: glob characters and separators.

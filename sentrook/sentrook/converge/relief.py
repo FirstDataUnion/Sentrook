@@ -95,6 +95,11 @@ class Relief:
     excluded: tuple[tuple[str, str | None], ...]
 
 
+def script_grant_relief(grant_ref: str, effect: str) -> Relief:
+    """A run of the script this grant trusts (`converge.script_grant`): no one entity's relief."""
+    return Relief(grant_ref, None, effect, "relief.script_grant", ())
+
+
 def granted_send_relief(grant_ref: str, effect: str, reason: str) -> Relief:
     """The record of a granted-send part (`converge.granted_send`): named by a grant that covers the send, on the whole
     call, excluding nothing (the part holds claim values down rather than removing claims)."""

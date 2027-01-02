@@ -53,6 +53,7 @@ from . import (
     snooze,
     trust,
     trust_hints,
+    trusted_scripts,
 )
 from .auth import missing_credentials
 from .config import HIDE_SETTING, PluginConfig, hermes_home, resolve_config
@@ -368,6 +369,11 @@ def run_grants(
     return "\n".join([listing, "", *standing]) if standing else listing
 
 
+def _runs_here(env: dict[str, str] | None) -> bool:
+    """Whether Hermes runs commands on this machine (`trusted_scripts.local_shell`)."""
+    return trusted_scripts.local_shell(dict(os.environ) if env is None else env, hermes_config())
+
+
 def run_grant(
     rest: str,
     settings: dict[str, Any],
@@ -378,7 +384,9 @@ def run_grant(
     if who is None:
         return refusal("grant")
     now = datetime.now(UTC)
-    return _changed(cfg, grants.add_grant(cfg.state_dir, rest, who, now, CMD), who)
+    return _changed(
+        cfg, grants.add_grant(cfg.state_dir, rest, who, now, CMD, here=_runs_here(env)), who
+    )
 
 
 def run_revoke(
@@ -782,8 +790,9 @@ COMMANDS: dict[str, Subcommand] = {
         session=True,
     ),
     "grant": Subcommand(
-        "add a grant: kind destination|file|provider|repo; it covers every chat, cron job and subagent and lasts "
-        "until you revoke it; flags --allows read,write (file only), --expires 12h to set an end date",
+        "add a grant: kind destination|file|provider|repo|credential|folder|script; it covers every chat, cron job "
+        'and subagent and lasts until you revoke it; flags --allows read,write (file only), --args "list *" (script '
+        "only), --expires 12h to set an end date; confirm <code> accepts a script grant with open arguments",
         run_grant,
         args="<kind> <pattern> [flags]",
         owner_only=True,

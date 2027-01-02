@@ -277,7 +277,7 @@ def test_a_grant_for_one_session_is_refused_and_sets_nothing(term, kind, option)
         ("grant destination #ops --persistant", "Unknown option --persistant."),
         (
             "grant destinaton #ops",
-            'Unknown grant kind "destinaton": use destination, file, provider, repo, credential or folder.',
+            'Unknown grant kind "destinaton": use destination, file, provider, repo, credential, folder or script.',
         ),
         (
             "grant credential EXAMPLE_API_KEY",
