@@ -442,6 +442,7 @@ It deletes what is past its time when it starts and at most once an hour while i
 | `grants.json` | Grants and channel bindings set by command | A grant until you revoke it, or until its end date |
 | `always-allows.json` | Always answers | 30 days each |
 | `folders/` | Per folder grant: each file's path and content digest | |
+| `scripts/` | Per script grant: each file in the script's folder and its digest; a grant waiting for your confirmation | |
 | `settings.json` | Set by command: the notice target, attended platforms, trusted chats and users, your added addresses | |
 | `snooze.json`, `setup-window.json` | Snoozes; that this install's setup mode has started | |
 | `holds.json`, `passes.json` | Held calls; the passes and denials your answers set | [Held calls](behaviour.md#held-calls-on-unattended-runs) |

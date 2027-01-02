@@ -80,6 +80,10 @@ SESSION = "A grant is never for one session: every grant is persistent; give exp
 NO_REASON = "Each item needs a reason: one sentence on why the owner would want it."
 LONG_REASON = f"The reason must be at most {MAX_REASON} characters."
 NO_KIND = "A grant needs a kind: destination, file, provider, repo, credential or folder."
+SCRIPT = (
+    "A script grant is not proposed: only the owner sets one. Give them the command to send themselves, such as "
+    '/sentrook grant script ~/tools/report.py --args "list *", with the arguments the job uses.'
+)
 NO_PATTERN = "A grant needs a pattern, such as api.example.com."
 BAD_FOLLOW = "follow is a branch on a remote, such as origin/main."
 ONE_WORD = "The pattern must be one word, with no spaces or backticks."
@@ -356,12 +360,15 @@ def _grant(raw: dict[str, Any], notes: list[str]) -> dict[str, Any] | str:
         if not isinstance(follow, str) or not follow or any(c.isspace() for c in follow):
             return BAD_FOLLOW
         words.append("--follow=" + follow)
+    if kind.lower() == "script":
+        return SCRIPT
     # The agent's own, stricter rule first: the grant command's refusal would offer it forms it may not propose.
     if kind.lower() == "destination" and _too_broad(pattern):
         return BROAD
     parsed = grants.parse_grant(" ".join(words), notes)
     if isinstance(parsed, str):
-        return parsed or NOT_A_GRANT
+        # a script is not among what the agent may propose
+        return parsed.replace("credential, folder or script", "credential or folder") or NOT_A_GRANT
     if parsed["kind"] == "credential" and _value_shaped(parsed["pattern"].partition("@")[0]):
         return VALUE_NAME
     out: dict[str, Any] = {"kind": parsed["kind"], "pattern": parsed["pattern"]}

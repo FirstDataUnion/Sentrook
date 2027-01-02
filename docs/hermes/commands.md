@@ -170,6 +170,7 @@ Lists every grant in force with its id: from config (read-only) and set by comma
 
 - Syntax: `/sentrook grants`
 - Flags a config grant that is never sent, and shows what each folder grant is pinned to.
+- Shows what each script grant may run with, and says `NOT IN USE` when a file in the script's folder has changed.
 
 ### grant
 
@@ -179,14 +180,16 @@ Adds a grant. It covers every session, cron jobs and subagents included, and las
 
 | Argument | Values | Default | Effect |
 | --- | --- | --- | --- |
-| `kind` | `destination`, `file`, `provider`, `repo`, `credential`, `folder` | required | See [Grant reference](#grant-reference) |
+| `kind` | `destination`, `file`, `provider`, `repo`, `credential`, `folder`, `script` | required | See [Grant reference](#grant-reference) |
 | `pattern` | per kind | required | What the grant covers |
 | `--allows` | `read`, `write`, `edit`, `delete`, `exec`, comma-separated | `read` | `file` only: what the call may do to the file |
 | `--follow` | such as `origin/main` | off | `folder` in a git repository only |
+| `--args` | arguments in quotes, `*` for what may vary | no arguments | `script` only: what the script may be called with |
 | `--expires` | a duration: `4h`, `12h`, `30d` | none | Sets an end date |
 
 - `--persistent` and `--until-revoked` are accepted and change nothing.
 - `--session` and `--scope session` are refused, and nothing is set: a grant cannot be limited to one session.
+- `/sentrook grant confirm <code>` accepts a `script` grant whose arguments hold a `*` ([Trusted scripts](#trusted-scripts)).
 
 ### revoke
 
@@ -585,6 +588,72 @@ When Sentrook names a folder to trust:
   command to trust it, for two weeks, and `/sentrook why <held call id>` does too for a call held in that chat.
 - Nothing is set until you run the command.
 - A folder the grant would refuse is never named.
+
+### Trusted scripts
+
+A `script` grant lets one script of yours run without a review, called the way you allow. Nothing in a command shows
+what a script does, so without it a scheduled job that runs one can be held each time.
+
+```
+/sentrook grant script ~/tools/report.py --args "--check"
+/sentrook grant script ~/tools/google.py --args "calendar list *"
+/sentrook grant script ~/tools/google.py --args "send --to me@example.com *"
+```
+
+Effect: such a run is not held for being unfamiliar, for what it might send, or because the agent read a page that
+told it to run it. Sentrook's floors still apply (an SSH key in the arguments, say), and every other call is checked
+as before.
+
+What `--args` covers:
+
+- No `--args`: the script with no arguments, and nothing else.
+- Words without a `*`: exactly those arguments, in that order.
+- A `*` as a whole word: any arguments from there on, or none, more options included. `send --to me@example.com *` also
+  covers a second `--to`.
+- A `*` inside a word: any text there (`--start=*`).
+- Several grants on one script add up. Set the same script and arguments again to replace a grant.
+
+With a `*`, the agent chooses part of the command, and a web page or message it reads could influence that choice.
+Sentrook has not read the script, so it cannot tell you what it is able to do. It shows this warning and sets nothing
+until you send `/sentrook grant confirm <code>`, within 15 minutes.
+
+Which commands it covers: the script and nothing else.
+
+- The script by its full path, `~/…` or `$HOME/…`, or by a relative path after `cd <folder> &&` in the same command, with
+  that folder written in full. No `..` in either.
+- `python` or `python3` (not for a `.sh` file), or `bash` or `sh` (not for a `.py` file) in front, without options, or
+  the script run by its own path.
+- After it: `2>&1` or `2>/dev/null`, then `| head` or `| tail`.
+- Not: a second command, another pipe, a redirect to a file, a variable, `$(…)`, a wildcard outside quotes, or a
+  variable set in front (`PYTHONPATH=… python …`).
+
+When it stops applying:
+
+- A file in the script's folder changes, is added or is removed. Every file there is recorded when you set the grant
+  (sha256, at most 500 files and 20 MB) and read again on every run, `__pycache__` included. Run the script once before
+  you set the grant, so Python's own files are there, and keep logs and data somewhere else. Set the grant again after
+  a change.
+- An earlier command changed the shell: it exported `PATH`, `PYTHONPATH`, a proxy or the like, or activated an
+  environment. Hermes carries exported variables from one command to the next, and shares one shell between its cron
+  jobs, and between an agent and its sub-agents. What your own login files set is fine.
+- A login file (`~/.bashrc`, `~/.profile`, or one they load) changed since you set the grant, or the `python` or `bash` it
+  runs with was replaced, as an update does. Set the grant again.
+- Another call in the same step runs a command or changes a file.
+
+When the files or the shell are the reason, `/sentrook why <id>` on that call says which.
+
+Where it is set:
+
+- Only with `/sentrook grant`. The agent can give you the command, but not propose it in `/sentrook setup`, and a script grant in
+  the plugin's config is never sent.
+- Refused: a system program, a link to a script (name the real file), arguments that hold a key, a script in your home
+  folder itself or in Sentrook's folder, and any script while Hermes runs commands in a container or on another
+  machine, where Sentrook cannot check the files. Also when your login files give every shell a different `PATH`, as
+  some version managers do: Sentrook could not tell that from a changed shell.
+- On the command line, write the arguments with `=`: `hermes sentrook grant script ~/tools/report.py --args="--check"`.
+
+Trust only a script you know. Anything elsewhere that the script uses (a library, its settings, another program it runs)
+is not checked.
 
 ### Scope and expiry
 

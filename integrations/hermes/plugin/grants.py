@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import re
 import secrets
+import shlex
 import subprocess
 import threading
 from collections.abc import Callable
@@ -51,7 +52,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import folders
+from . import folders, trusted_scripts
 from .config import (
     PluginConfig,
     cloud_apex,
@@ -64,9 +65,10 @@ from .config import (
     provider_ok,
 )
 from .planir import binding_problem
+from .redact import Redactor
 from .store import Store, file_lock, grant_expired, read_time
 
-KINDS = ("destination", "file", "provider", "repo", "credential", "folder")
+KINDS = ("destination", "file", "provider", "repo", "credential", "folder", "script")
 #: Why the grant command refuses a destination `destination_ok` refuses; `{pattern}` is the pattern as typed.
 TOO_BROAD = (
     "`{pattern}` is too broad for a destination grant: a wildcard may cover only one registrable domain "
@@ -218,10 +220,11 @@ def effective(
     for raw, g in _file_grants(data):
         if expired(raw, now) or (g["scope"] == "session" and _bound(raw) != session_ref):
             continue
-        if g["kind"] == "folder":
+        if g["kind"] in ("folder", "script"):
             if not isinstance(raw.get("id"), str):
                 continue
-            # which manifest vouches for a read (`folders.attest`); never sent (`planir.relevant_grants`)
+            # which manifest vouches for a read (`folders.attest`) or a run
+            # (`trusted_scripts.covers`); never sent (`planir.relevant_grants`)
             g["_id"] = raw["id"]
         if g["scope"] == "session":
             g["session_ref"] = session_ref
@@ -288,6 +291,10 @@ def format_grants(
             details.append(f"allows {','.join(g['allows'])}")
         if g["kind"] == "folder" and state_dir is not None and isinstance(raw.get("id"), str):
             details.append(folders.describe(folders.load(state_dir, raw["id"])))
+        if g["kind"] == "script" and state_dir is not None and isinstance(raw.get("id"), str):
+            details.append(
+                trusted_scripts.describe(trusted_scripts.load(state_dir, raw["id"]), g.get("args"))
+            )
         if "expires_at" in raw:
             at = read_time(raw["expires_at"])
             past = expired(raw, now)
@@ -369,9 +376,21 @@ def grant_usage(cmd: Cmd) -> str:
         f"usage: {cmd('grant')} <kind> <pattern> [--allows read,write] [--expires 12h]\n"
         "kind is destination, file, provider, repo (github.com/<owner>/<repo>), credential "
         "(NAME@host: the key and the host it is meant for) or folder (a folder of your own whose files count as "
-        "yours while unchanged; --follow origin/main to follow that branch); --allows is for file grants. "
+        "yours while unchanged; --follow origin/main to follow that branch) or script (a script of your own, "
+        'run with the arguments in --args "..."); --allows is for file grants. '
         "A grant covers every chat, cron job and subagent and lasts until you revoke it; --expires sets an end date"
     )
+
+
+def _span(value: str) -> timedelta | str:
+    """`12h` as a lifetime, or why it is refused."""
+    m = _DURATION.fullmatch(value)
+    span = timedelta(**{_UNITS[m.group(2)]: int(m.group(1))}) if m else None
+    if span is None or not timedelta(minutes=1) <= span <= MAX_EXPIRY:
+        return (
+            f'Unknown expiry "{_clean(value, 40)}": use a number with m, h or d, from 1m to 365d.'
+        )
+    return span
 
 
 def parse_grant(rest: str, notes: list[str] | None = None) -> dict[str, Any] | str:
@@ -410,7 +429,9 @@ def parse_grant(rest: str, notes: list[str] | None = None) -> dict[str, Any] | s
         return ""
     kind, pattern = pos[0].lower(), pos[1]
     if kind not in KINDS:
-        return f'Unknown grant kind "{_clean(pos[0], 40)}": use destination, file, provider, repo, credential or folder.'
+        return f'Unknown grant kind "{_clean(pos[0], 40)}": use destination, file, provider, repo, credential, folder or script.'
+    if kind == "script":
+        return "Write a script grant as `script <path> --args ...`."
     if len(pattern) > MAX_PATTERN or not pattern.isprintable():
         return f"The pattern must be at most {MAX_PATTERN} printable characters."
     if kind == "credential":
@@ -468,13 +489,9 @@ def parse_grant(rest: str, notes: list[str] | None = None) -> dict[str, Any] | s
                 return f'Unknown allows value "{_clean(a, 40)}": use read, write, edit, delete or exec.'
         grant["allows"] = list(dict.fromkeys(allows))
     if "expires" in opts:
-        m = _DURATION.fullmatch(opts["expires"])
-        span = timedelta(**{_UNITS[m.group(2)]: int(m.group(1))}) if m else None
-        if span is None or not timedelta(minutes=1) <= span <= MAX_EXPIRY:
-            return (
-                f'Unknown expiry "{_clean(opts["expires"], 40)}": '
-                "use a number with m, h or d, from 1m to 365d."
-            )
+        span = _span(opts["expires"])
+        if isinstance(span, str):
+            return span
         grant["expires_in"] = span
     return grant
 
@@ -519,6 +536,161 @@ def record_folder(
         return f"Not trusted: the folder could not be read ({_clean(exc, 120)})."
 
 
+SCRIPT_USAGE = (
+    'usage: {cmd} script <path> [--args "<arguments>"] [--expires 12h]\n'
+    "The path is the script's own, in full. --args holds the arguments it may run with, in quotes: a * alone stands "
+    "for any arguments, a * inside a word for any text. Leave --args out to allow it with no arguments only."
+)
+#: What the owner reads before a grant that leaves arguments to the agent is set.
+OPEN_ARGS = (
+    "Not set yet. {script} with {args} leaves part of the command to the agent: wherever there is a *, it chooses "
+    "what goes there, and a web page or message it reads could influence that. Such a run is not held, also when it "
+    "sends, shares or deletes something. Sentrook has not read the script: it is yours to judge what it can do.\n"
+    "To accept: {confirm} (within 15 minutes). Or name the exact arguments instead."
+)
+
+
+def parse_script(rest: str) -> dict[str, Any] | str:
+    """`script <path> [--args "..."] [--expires 12h]`, or why it is refused ("" for a plain usage error)."""
+    # a phone's keyboard turns quotes and dashes into typographic ones
+    plain = rest.translate({0x201C: '"', 0x201D: '"', 0x2018: "'", 0x2019: "'", 0x2014: "--"})
+    try:
+        words = shlex.split(plain)[1:]
+    except ValueError:
+        return "A quote is left open."
+    path: str | None = None
+    opts: dict[str, str] = {}
+    i = 0
+    while i < len(words):
+        word = words[i]
+        i += 1
+        if not word.startswith("--"):
+            if path is not None:
+                return "Put the script's arguments in quotes after --args."
+            path = word
+            continue
+        name, eq, value = word[2:].partition("=")
+        if name in ("persistent", "until-revoked") and not eq:
+            continue
+        if name == "session" or (name == "scope" and "session" in (value, *words[i : i + 1])):
+            return NO_SESSION_GRANTS
+        if name not in ("args", "expires"):
+            return f"Unknown option --{_clean(name, 40)}."
+        if not eq:
+            if i >= len(words):
+                return f"--{name} needs a value."
+            value = words[i]
+            i += 1
+        opts[name] = value.strip()
+    if not path:
+        return ""
+    if len(path) > MAX_PATTERN:
+        return f"The path must be at most {MAX_PATTERN} characters."
+    args = opts.get("args") or None
+    if problem := trusted_scripts.args_problem(args):
+        return problem
+    grant: dict[str, Any] = {"kind": "script", "pattern": path, "scope": "persistent"}
+    if args:
+        grant["args"] = args
+    if "expires" in opts:
+        span = _span(opts["expires"])
+        if isinstance(span, str):
+            return span
+        grant["expires_in"] = span
+    return grant
+
+
+def add_script(
+    state_dir: Path,
+    rest: str,
+    by: dict[str, Any],
+    now: datetime,
+    cmd: Cmd,
+    home: str | None = None,
+    *,
+    accepted: dict[str, str] | None = None,
+    here: bool = True,
+) -> tuple[str, dict[str, Any] | None]:
+    """`grant script ...`. Open arguments wait for `grant confirm <code>`; `accepted` is the record of the files the
+    owner was shown the warning for. `here`: Hermes runs commands on this machine."""
+    parsed = parse_script(rest)
+    if isinstance(parsed, str):
+        usage = SCRIPT_USAGE.replace("{cmd}", cmd("grant"))
+        return (f"{parsed}\n{usage}" if parsed else usage), None
+    if not here:
+        return (
+            "Not trusted: Hermes runs commands in a container or on another machine, where Sentrook cannot check the "
+            "script's files.",
+            None,
+        )
+    try:
+        script = trusted_scripts.resolve(
+            parsed["pattern"], home=home or str(Path.home()), state_dir=state_dir
+        )
+        record = trusted_scripts.build(script, home or str(Path.home()))
+    except trusted_scripts.ScriptError as exc:
+        return f"Not trusted: {exc}", None
+    args = parsed.get("args")
+    if accepted is not None and accepted != record["files"]:
+        return (
+            "Not set: a file in the script's folder changed since you asked. Grant it again.",
+            None,
+        )
+    shown = f"python {script} {args or ''}"
+    if Redactor("standard", Store(state_dir).salt()).string(shown) != shown:
+        return (
+            "Not set: part of the arguments looks like a key or other secret, which Sentrook never sees, so the grant "
+            "could not match. Let the script read it from a file or the environment, or put a * in its place.",
+            None,
+        )
+    if accepted is None and trusted_scripts.open_args(args):
+        token = trusted_scripts.ask(state_dir, rest, record, by)
+        return (
+            OPEN_ARGS.replace("{script}", code(script))
+            .replace("{confirm}", code(f"{cmd('grant')} confirm {token}"))
+            .replace("{args}", code(args)),
+            None,
+        )
+    parsed["pattern"] = script
+    replaced: list[str] = []
+
+    def fn(data: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+        gone = [
+            g
+            for g in data["grants"]
+            if isinstance(g, dict)
+            and g.get("kind") == "script"
+            and (g.get("pattern"), g.get("args")) == (script, args)
+        ]
+        data["grants"] = [g for g in data["grants"] if not any(g is x for x in gone)]
+        replaced.extend(str(g.get("id")) for g in gone)
+        taken = {g.get("id") for g in data["grants"] if isinstance(g, dict)} | set(replaced)
+        gid = f"gr-{secrets.token_hex(3)}"
+        while gid in taken:
+            gid = f"gr-{secrets.token_hex(3)}"
+        trusted_scripts.save(state_dir, gid, record)
+        span = parsed.pop("expires_in", None)
+        entry = {"id": gid, **parsed, "granted_at": _iso(now)}
+        if span is not None:
+            entry["expires_at"] = _iso(now + span)
+        entry["set_by"] = by
+        data["grants"].append(entry)
+        what = f"with the arguments {code(args)}" if args else "with no arguments"
+        also = f", replaces {', '.join(replaced)}" if replaced else ""
+        return (
+            f"Granted {gid}: script {code(script)} {what} (persistent, {life(entry)}{also}). It covers a command that "
+            f"runs the script and nothing else, in every chat and cron job, while the {len(record['files'])} files in "
+            "its folder stay as they are now. After you change one, grant it again.",
+            {"op": "grant", "entry": entry},
+        )
+
+    reply, change = _change(state_dir, now, fn)
+    if change is not None:
+        for gid in replaced:
+            trusted_scripts.remove(state_dir, gid)
+    return reply, change
+
+
 def _drop_folder(data: dict[str, Any], pattern: str) -> list[dict[str, Any]]:
     """Takes the folder grants on `pattern` out of `data` (a folder set again replaces them) and returns them."""
     gone = [
@@ -536,6 +708,18 @@ def life(entry: dict[str, Any]) -> str:
     return f"expires {_show(at)}" if at else "until you revoke it"
 
 
+def _kind_first(rest: str) -> str:
+    """`--expires 12h script ...` as `script ... --expires 12h`; anything else as typed."""
+    words = rest.split()
+    i = 0
+    while i < len(words) and words[i].startswith("--"):
+        valued = words[i][2:] in ("expires", "args", "scope")
+        i += 2 if valued else 1
+    if not i or i >= len(words) or words[i].lower() != "script":
+        return rest
+    return " ".join([rest.split(maxsplit=i)[i], *words[:i]])
+
+
 def add_grant(
     state_dir: Path,
     rest: str,
@@ -543,8 +727,26 @@ def add_grant(
     now: datetime,
     cmd: Cmd,
     home: str | None = None,
+    *,
+    here: bool = True,
 ) -> tuple[str, dict[str, Any] | None]:
     """`grant ...`: a persistent grant, ending only when `--expires` says so."""
+    rest = _kind_first(rest)
+    words = rest.split()
+    first = words[0].lower() if words else ""
+    if first == "script":
+        return add_script(state_dir, rest, by, now, cmd, home, here=here)
+    if first == "confirm":
+        waiting = trusted_scripts.confirmed(state_dir, words[1], by) if len(words) == 2 else None
+        if waiting is None:
+            return (
+                f"No grant is waiting under that code (a code lasts 15 minutes): see {cmd('grants')}, or grant the "
+                "script again.",
+                None,
+            )
+        return add_script(
+            state_dir, waiting["rest"], by, now, cmd, home, accepted=waiting["files"], here=here
+        )
     notes: list[str] = []
     parsed = parse_grant(rest, notes)
     if isinstance(parsed, str):
@@ -612,6 +814,9 @@ def hint_grant(hint: Any, *, folder: bool = False) -> dict[str, Any] | None:
         return None
     # Trusting a folder records what it holds: only the owner's command or the setup list (`folder`) sets one,
     # never a grant Sentrook suggested.
+    # A script is the owner's command alone.
+    if kind.strip().lower() == "script":
+        return None
     is_folder = kind.strip().lower() == "folder"
     if is_folder and not folder:
         return None
@@ -778,6 +983,8 @@ def revoke(
                 del data["grants"][i]
                 if g.get("kind") == "folder":
                     folders.remove(state_dir, gid)
+                if g.get("kind") == "script":
+                    trusted_scripts.remove(state_dir, gid)
                 return (
                     f"Revoked {gid}: {_clean(g.get('kind'))} {code(g.get('pattern'))}.",
                     {"op": "revoke", "entry": g},

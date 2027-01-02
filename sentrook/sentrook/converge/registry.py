@@ -552,6 +552,7 @@ REASONS: dict[str, ReasonText | None] = {
     "relief.repo_grant": None,
     "relief.request_named_destination": None,
     "relief.request_named_service": None,
+    "relief.script_grant": None,
     "relief.tool_grant": None,
     "remote.account_change": ReasonText(
         "it changes an account or payment setting on {subject}",

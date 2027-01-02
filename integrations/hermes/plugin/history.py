@@ -528,6 +528,11 @@ def format_why(
         if model:
             lines.append(model)
     lines += [f"action: {action}", f"review: {review_of(action, resolution, scan)}"]
+    script = scan.get("script_grant")
+    if isinstance(script, dict) and isinstance(script.get("not_used"), str):
+        lines.append(
+            f"script grant {_text(script.get('id') or '?', 20)} not used: {_text(script['not_used'], 200)}"
+        )
     resp = resp or {}
     scores = _scores(resp)
     if scores:

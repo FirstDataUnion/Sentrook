@@ -415,6 +415,12 @@ class PendingCall(_Model):
         "the plugin sets it, from the host's config and hook context, never from the call's arguments alone",
     )
     batch: Batch | None = None
+    trusted_by: str | None = Field(
+        default=None,
+        description="The `grant_ref` of a `script` grant whose script this call runs, when the plugin found every file "
+        "in the script's folder as it was when the owner set the grant. The scanner checks the grant, the command and "
+        "its arguments itself",
+    )
 
 
 class Grant(_Model):
@@ -426,6 +432,11 @@ class Grant(_Model):
     pattern: str
     allows: list[str] = Field(
         default_factory=list, description="read | write | edit | delete | exec, where relevant"
+    )
+    args: str | None = Field(
+        default=None,
+        description="Kind script only: the arguments the script may run with. `*` alone stands for any arguments, "
+        "inside a word for any text; absent: no arguments",
     )
     granted_at: datetime | None = None
     scope: GrantScope = GrantScope.SESSION

@@ -57,6 +57,7 @@ from . import (
     staging,
     trust,
     trust_hints,
+    trusted_scripts,
 )
 from . import intent as _intent
 from .auth import CREDENTIAL_VARS, resolve_oidc_credentials
@@ -92,10 +93,12 @@ from .intent import (
 from .planir import (
     PLUGIN_VERSION,
     build_planir,
+    call_cwd,
     previous_turn_id,
     request_turn_id,
     session_ref,
     tool_kind,
+    trusted_call,
 )
 from .redact import Redactor, cap_head_tail
 from .scan_client import ScanOk, post_scan
@@ -808,6 +811,45 @@ def on_pre_tool_call(tool_name: str = "", args: Any = None, **kw: Any) -> dict[s
         }
 
 
+#: What the agent reads when a trusted script's files changed while the call was scanned.
+SCRIPT_CHANGED = (
+    "Not run: a file in the script's folder, or the shell it runs in, changed while Sentrook checked this call. Run it once more; it will be "
+    "checked as it is now."
+)
+
+
+def _trusted_script(
+    cfg: PluginConfig,
+    tool: str,
+    kw: dict[str, Any],
+    in_force: list[dict[str, Any]],
+    env: dict[str, str],
+    host_cfg: dict[str, Any],
+) -> tuple[str | None, str | None]:
+    """The script grant that is for this call, and why it cannot be used now (`trusted_scripts.covers`)."""
+    args = kw.get("args")
+    scripts = [g for g in in_force if g.get("kind") == "script"]
+    if not scripts or tool not in SHELL_TOOLS or not isinstance(args, dict):
+        return None, None
+    try:
+        gid, problem = trusted_scripts.covers(
+            cfg.state_dir,
+            scripts,
+            args.get("command"),
+            home=str(Path.home()),
+            cwd=call_cwd(args),
+            task_id=kw.get("task_id"),
+        )
+    except Exception as exc:  # noqa: BLE001 - a run the plugin cannot check is simply not vouched for
+        logger.debug("script check failed: %s", exc)
+        return None, None
+    if gid is not None and not trusted_scripts.local_shell(env, host_cfg):
+        problem = "Hermes runs commands in a container or on another machine"
+    if problem is not None:
+        logger.info("sentrook script grant %s not used: %s", gid, problem)
+    return gid, problem
+
+
 def _scan_one(
     cfg: PluginConfig,
     env: dict[str, str],
@@ -835,6 +877,10 @@ def _scan_one(
         if loop_save and cfg.skill_review == "allow"
         else None
     )
+    in_force = grants.effective(
+        cfg, store.load_grants(), datetime.now(UTC), session_ref(sid, store.salt())
+    )
+    script_grant, script_problem = _trusted_script(cfg, tool_name, kw, in_force, env, host_cfg)
     built = build_planir(
         kw=kw,
         cfg=cfg,
@@ -846,9 +892,7 @@ def _scan_one(
         facts=facts,
         env=env,
         host_cfg=host_cfg,
-        grants=grants.effective(
-            cfg, store.load_grants(), datetime.now(UTC), session_ref(sid, store.salt())
-        ),
+        grants=in_force,
         self_edit=self_edit,
         # The background review's calls serve the owner's last request, not a turn of their own.
         request_turn=last_request if skill_review.in_background_review() else None,
@@ -857,6 +901,8 @@ def _scan_one(
         owner_addresses=owner_hint.addresses_of(cfg),
     )
     planir = built["planir"]
+    if script_grant is not None and script_problem is None:
+        trusted_call(planir, in_force, script_grant)
     built["loop_save"] = loop_save
     # The cron run this call belongs to: kept on the run's own session, so its sub-agents find it (`_inherited_run`).
     own_run = _cron_record()
@@ -1362,6 +1408,24 @@ def _scan_one(
         if told is not None and notice is None:
             notice = told
 
+    # The scan let it run as the script the owner trusts: only while the files and the shell are still those.
+    if (
+        script_grant is not None
+        and script_problem is None
+        and directive is None
+        and cfg.mode != "observe"
+        and trusted_scripts.unusable(
+            cfg.state_dir,
+            script_grant,
+            str((kw.get("args") or {}).get("command")),
+            home=str(Path.home()),
+            task_id=kw.get("task_id"),
+        )
+        is not None
+    ):
+        entry["decision"] = "blocked"
+        directive = {"action": "block", "message": SCRIPT_CHANGED}
+
     sess["history"].append(entry)
     store.save_session(sid, sess, cfg.history_limit * 2)
 
@@ -1395,6 +1459,11 @@ def _scan_one(
             **({"background_run": True} if background_run else {}),
             **({"parent_chat": True} if in_parent_chat else {}),
             **({"group": built["group"]} if built.get("group") else {}),
+            **(
+                {"script_grant": {"id": script_grant, "not_used": script_problem}}
+                if script_grant is not None
+                else {}
+            ),
             "latency_ms": result.latency_ms if isinstance(result, ScanOk) else None,
             "planir": planir,
             "response": result.response if isinstance(result, ScanOk) else None,

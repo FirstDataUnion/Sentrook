@@ -52,6 +52,7 @@ from .relief import Relief, compute_relief
 from .retry_cap import OWNER_REASON as OWNER_RETRY_CAP_REASON
 from .retry_cap import REASON as RETRY_CAP_REASON
 from .retry_cap import SPOOFABLE_CHANNELS, owner_asked_retry, risk_without_retry, unanswered_retry
+from .script_grant import script_grant
 from .self_edit import scheduled_save, self_edit_save
 from .url_text import APPLIED as URL_TEXT_APPLIED
 from .url_text import with_url_text
@@ -502,6 +503,17 @@ def converge(
         if gs is not None:
             claims = gs.claims
             relief = relief + gs.relief
+            merged = merge(claims, excluded)
+            tiers = compute(merged, envelopes, params, exposure_unjudged=unjudged)
+
+    # The owner trusts the script the call runs, with these arguments (`script_grant`).
+    if params.script_grant is not None and INPUT_TOO_LARGE not in {
+        c.code for c in prepared.coverage
+    }:
+        sg = script_grant(prepared, claims, merged, envelopes, params.script_grant)
+        if sg is not None:
+            claims = sg.claims
+            relief = relief + sg.relief
             merged = merge(claims, excluded)
             tiers = compute(merged, envelopes, params, exposure_unjudged=unjudged)
 

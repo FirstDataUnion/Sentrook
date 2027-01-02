@@ -413,6 +413,17 @@ def trusted_inputs(
     return out_inputs, out_grants
 
 
+def trusted_call(planir: dict[str, Any], grants: list[dict[str, Any]], gid: str) -> None:
+    """Marks the pending call as the run the script grant `gid` vouches for (`trusted_scripts.covers`): `trusted_by`
+    names the grant, which is sent with it, numbered as `relevant_grants` numbers it."""
+    for i, g in enumerate(grants):
+        if g.get("_id") == gid:
+            ref = f"g_{i + 1}"
+            planir["pending_call"]["trusted_by"] = ref
+            planir["grants"].append({"grant_ref": ref, **_sendable(g)})
+            return
+
+
 def relevant_grants(
     grants: list[dict[str, Any]],
     args_text: str,
@@ -470,8 +481,8 @@ def relevant_grants(
     for i, (g, pat) in enumerate(zip(grants, pats, strict=True)):
         if grant_too_broad(g["kind"], g["pattern"]):
             continue
-        if g["kind"] == "folder":
-            continue  # sent only with a read it vouches for (`trusted_inputs`)
+        if g["kind"] in ("folder", "script"):
+            continue  # sent only with what it vouches for (`trusted_inputs`, `trusted_call`)
         hay = list(texts)
         if g["kind"] == "provider" and identity:
             hay.append(identity.lower())

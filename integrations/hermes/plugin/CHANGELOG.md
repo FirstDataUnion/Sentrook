@@ -6,6 +6,11 @@ since the version the catalog pins.
 
 ## Unreleased
 
+- New `script` grant: trust one script of yours and the arguments it runs with, so a scheduled job that runs it is not
+  held each time: `/sentrook grant script ~/tools/report.py --args "--check"`. A `*` stands for any arguments and has to
+  be confirmed. The grant stops when a file in the script's folder changes, or the shell or the `python` that runs it
+  does, and `/sentrook why` says so. It needs a scanner that knows it: the hosted one does, and with an older one of
+  your own such a call is judged as before.
 - Every grant now lasts until you revoke it and covers every chat, cron job and subagent. Before, `/sentrook grant`
   covered only the chat it was typed in unless you added `--persistent`, and a grant set by **Always**, a suggested
   command or `/sentrook setup` ended after 30 days. `--expires` still sets an end date, and an end date your agent

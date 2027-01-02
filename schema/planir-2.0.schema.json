@@ -224,6 +224,19 @@
           "title": "Allows",
           "type": "array"
         },
+        "args": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Kind script only: the arguments the script may run with. `*` alone stands for any arguments, inside a word for any text; absent: no arguments",
+          "title": "Args"
+        },
         "expires_at": {
           "anyOf": [
             {
@@ -859,6 +872,19 @@
         "tool_kind": {
           "$ref": "#/$defs/ToolKind",
           "default": "other"
+        },
+        "trusted_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The `grant_ref` of a `script` grant whose script this call runs, when the plugin found every file in the script's folder as it was when the owner set the grant. The scanner checks the grant, the command and its arguments itself",
+          "title": "Trusted By"
         }
       },
       "required": [

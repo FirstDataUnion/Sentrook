@@ -138,6 +138,8 @@ _PLATFORM_PREFIX = re.compile(r"[a-z][a-z0-9_-]*:(?!//)")
 #: sent.
 TOO_BROAD = "too broad"
 FOLDER_BY_COMMAND = "set folder grants with the grant command"
+#: Why a script grant in the settings is never sent: only the grant command records the script's files.
+SCRIPT_BY_COMMAND = "set script grants with the grant command"
 
 
 def credential_pattern_ok(pattern: str) -> bool:
@@ -645,6 +647,8 @@ def parse_grants(raw: Any) -> list[dict[str, Any]]:
         }
         if isinstance(g.get("allows"), list):
             grant["allows"] = _list(g["allows"])
+        if kind == "script" and _str(g.get("args")):
+            grant["args"] = g["args"].strip()
         if _str(g.get("granted_at")):
             grant["granted_at"] = g["granted_at"].strip()
         out.append(grant)
@@ -662,10 +666,10 @@ def parse_config_grants(raw: Any) -> tuple[list[dict[str, Any]], dict[int, str]]
         if not parsed:
             continue
         too_broad = grant_too_broad(parsed[0]["kind"], parsed[0]["pattern"])
-        # trusting a folder records what it holds, which only the grant command and the setup list do
-        folder = parsed[0]["kind"] == "folder"
+        # trusting a folder or a script records what is there, which only the grant command and the setup list do
+        by_command = {"folder": FOLDER_BY_COMMAND, "script": SCRIPT_BY_COMMAND}
         if why := (
-            TOO_BROAD if too_broad else FOLDER_BY_COMMAND if folder else _unsent(g.get("scope"))
+            TOO_BROAD if too_broad else by_command.get(parsed[0]["kind"]) or _unsent(g.get("scope"))
         ):
             unsent[len(grants)] = why
         grants.append(parsed[0])
