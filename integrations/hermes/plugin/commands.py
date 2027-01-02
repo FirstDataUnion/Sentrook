@@ -19,8 +19,7 @@ anyone in a group chat or server channel, gets a short form (`run_status`).
 `notify here` stores the chat the slash command was sent in: Hermes passes the handler that chat (`source`, a
 gateway SessionSource). The CLI has no chat, so there it takes `notify <platform>`.
 
-`snooze` and a session `grant` cover the session the slash command was sent from (Hermes passes its
-`session_id`). The CLI has no session, so there a snooze needs `--all` and a session grant `--session`.
+`snooze` covers the session the slash command was sent from (Hermes passes its `session_id`). The CLI has no session, so there a snooze needs `--all`.
 """
 
 from __future__ import annotations
@@ -374,14 +373,12 @@ def run_grant(
     settings: dict[str, Any],
     env: dict[str, str] | None = None,
     who: Who | None = None,
-    session_id: str = "",
 ) -> str:
     cfg = resolve_config(settings, env)
     if who is None:
         return refusal("grant")
-    ref = session_ref(session_id, Store(cfg.state_dir).salt()) if session_id else None
     now = datetime.now(UTC)
-    return _changed(cfg, grants.add_grant(cfg.state_dir, rest, ref, who, now, CMD), who)
+    return _changed(cfg, grants.add_grant(cfg.state_dir, rest, who, now, CMD), who)
 
 
 def run_revoke(
@@ -683,7 +680,7 @@ HELP: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("grants", "What Sentrook lets through without asking, with each one's id."),
             (
                 "grant <kind> <pattern>",
-                "Let a website, file, tool provider or repo through in this chat (--persistent: everywhere).",
+                "Let a website, file, tool provider or repo through, in every chat and job, until you revoke it.",
             ),
             ("revoke <id>", "Remove a grant."),
             ("bind add <channel>", "A chat channel your jobs normally post to."),
@@ -785,14 +782,12 @@ COMMANDS: dict[str, Subcommand] = {
         session=True,
     ),
     "grant": Subcommand(
-        "add a grant: kind destination|file|provider|repo; flags --persistent (default: this session "
-        "only, not cron jobs, subagents or other chats), --session <ref> (from history), "
-        "--allows read,write (file only), --expires 12h",
+        "add a grant: kind destination|file|provider|repo; it covers every chat, cron job and subagent and lasts "
+        "until you revoke it; flags --allows read,write (file only), --expires 12h to set an end date",
         run_grant,
         args="<kind> <pattern> [flags]",
         owner_only=True,
         cli_rest=True,
-        session=True,
     ),
     "revoke": Subcommand(
         "remove a grant set by command, or an Always answer kept for an MCP tool",

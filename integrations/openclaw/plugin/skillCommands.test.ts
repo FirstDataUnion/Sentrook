@@ -34,7 +34,7 @@ test("the fallback table names the commands the plugin accepts", () => {
     const typed = CMD(verb!);
     const rest = words.join(" ");
     if (typed === CMD("grant")) {
-      const parsed = grants.parseGrant(rest, CMD);
+      const parsed = grants.parseGrant(rest);
       assert.equal(typeof parsed, "object", `${line}: ${String(parsed)}`);
     } else if (typed === CMD("bind")) {
       const { change, reply } = grants.bind(dir, cfg, rest, { basis: ["test"] }, new Date(), CMD, () => {});

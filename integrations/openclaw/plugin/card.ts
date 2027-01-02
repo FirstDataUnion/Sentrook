@@ -39,13 +39,14 @@ import { createRedactor } from "./redact.ts";
 import type { ScanResponse } from "./scanClient.ts";
 
 export const MARK = "🪶 Sentrook";
-export const GRANT_DAYS = 30;
+/** Days an Always answer covers an MCP tool on its server (alwaysAllow.ts). A grant has no end date. */
+export const ALWAYS_DAYS = 30;
 export const TITLE_MAX = 80;
 export const DESCRIPTION_BUDGET = 500;
 const CMD = chatCommand;
 const ALWAYS = '"Always allow"';
 /** What "Always allow" also covers on a review of an MCP tool call when it sets no grant (alwaysAllow.ts). */
-export const ALWAYS_LINE = `${ALWAYS} also covers this tool on this server at a similar risk for ${GRANT_DAYS} days.`;
+export const ALWAYS_LINE = `${ALWAYS} also covers this tool on this server at a similar risk for ${ALWAYS_DAYS} days.`;
 
 /** Shown when the scanner's leading reasons say that only content the agent read asked for the call. */
 export const ORIGIN_LINE = "Only a web page or message the agent read asked for this, not you.";
@@ -253,12 +254,12 @@ function answer(
 ): string[] {
   const lines: string[] = [];
   if (hint) {
-    if (remember) lines.push(`${ALWAYS} also ${grantPhrase(hint, true, cap)} for ${GRANT_DAYS} days.`);
+    if (remember) lines.push(`${ALWAYS} also ${grantPhrase(hint, true, cap)} until you revoke it.`);
     else if (short || !commandShown(hint)) {
       // `why` lists the command, and the details line names it. Without `why` (the traffic log is off) the line is
       // left out rather than cut: a cut command would set a different grant.
-      if (whyId) lines.push(`To ${grantPhrase(hint, false, cap)} for ${GRANT_DAYS} days, see Details.`);
-    } else lines.push(`To allow this for ${GRANT_DAYS} days: ${grantCommand(hint, CMD)}`);
+      if (whyId) lines.push(`To ${grantPhrase(hint, false, cap)} from now on, see Details.`);
+    } else lines.push(`To allow this from now on: ${grantCommand(hint, CMD)}`);
   }
   if (always && !relaxed && !(hint && remember)) lines.push(ALWAYS_LINE);
   if (relaxed) lines.push(strong ? STRONG_NOTE : RELAXED_NOTE);

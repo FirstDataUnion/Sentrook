@@ -7,21 +7,23 @@
  *
  * A grant set by command has the PlanIR grant fields (kind, pattern, scope, allows, granted_at) plus
  * an id, who set it (`set_by`: the owner basis, channel and hashed sender) and an optional
- * `expires_at`. Scope is `session` unless the owner asks for `persistent`; any other value is refused.
+ * `expires_at`. Every grant set by command is persistent: it is sent on every scan, cron jobs and subagents
+ * included, and lasts until the owner revokes it, or until the end date `--expires` gives it. `--persistent`,
+ * `--scope persistent` and `--until-revoked` are taken and change nothing; `--session` and `--scope session` are
+ * refused, so a command never sets a wider grant than it asks for.
+ *
  * A `credential` grant (`NAME@host`: a key's environment name, or `PREFIX*`, and the host it is meant
- * for, or `*.example.com`) is `persistent` unless the owner asks for `session`: a key's home rarely
- * changes. Its pattern is checked here as Sentrook reads it, so a typo is refused at once rather than
- * relieving nothing. A `destination` grant is checked the same way (`config.destinationOk`): a wildcard that can
+ * for, or `*.example.com`) has its pattern checked here as Sentrook reads it, so a typo is refused at once rather
+ * than relieving nothing. A `destination` grant is checked the same way (`config.destinationOk`): a wildcard that can
  * reach a host or a mail domain may only be `*.` and one registrable domain, so `*.com` or `*.co.uk` is refused, and
  * one in the config, or in the file from before, is listed as too broad and never sent. A `provider` grant for a remote
  * MCP server (`remote:<host>`) is held to the same rule for its host (`config.providerOk`): `remote:*.example.com` is
  * taken, `remote:*.com` is refused.
  *
- * A session grant is bound to one session: the one the command was sent from, or the one `--session`
- * names (a `session_ref` as `history` shows it). It stores that `session_ref`, the same hash a scan of
- * the session sends, and is sent only on scans of that session: not in cron jobs, subagents or other
- * chats. A session grant with no session (the command line without `--session`) is refused, and one
- * stored without a session is never sent. Persistent grants are sent on every scan. A config grant has
+ * A session grant is bound to one session. None is set any more, but the file may hold some from before every grant
+ * was persistent: each keeps its scope. It stores the `session_ref` of its session, the same hash a scan of the
+ * session sends, and is sent only on scans of that session: not in cron jobs, subagents or other chats. One stored
+ * without a session is never sent. A config grant has
  * no session to be bound to, so one with scope session, or with an unknown scope (read as session), is
  * never sent either; the listing, status, verify and the startup log name it. A scan sends a session
  * grant with its `session_ref` and a grant with an expiry with its `expires_at`, and Sentrook checks
@@ -30,7 +32,7 @@
  *
  * A `folder` grant (`grant folder <dir> [--follow origin/main]`) trusts a folder the owner keeps as their own: a file
  * the agent reads from it while it is unchanged since then counts as the owner's own content, not outside text
- * (`folders.ts`). It is `persistent` unless the owner asks for `session`. Setting it records what the folder holds;
+ * (`folders.ts`). Setting it records what the folder holds;
  * setting it again for the same folder replaces it and records the folder afresh. It is only ever set by command or
  * from the setup list: a folder grant in the plugin config is never sent, and a suggested grant is never a folder.
  *
@@ -111,7 +113,10 @@ export const CLOUD_APEX =
   "only the host it names. Name the service's API host instead, such as `ce.us-east-1.amazonaws.com` or " +
   "`sheets.googleapis.com`, or a wildcard under your own name, such as `*.mybucket.s3.amazonaws.com`.";
 export const ALLOWS = ["read", "write", "edit", "delete", "exec"];
-export const SCOPES = ["session", "persistent"];
+/** Why the grant command refuses `--session` and `--scope session`. */
+export const NO_SESSION_GRANTS =
+  "Nothing was set: grants are persistent, so a grant covers every chat, cron job and subagent and cannot be " +
+  "limited to one session. Leave that option out, and add --expires (such as --expires 4h) to set an end date.";
 export const SESSION_REF = /^s_[0-9a-f]{12}$/;
 export const MAX_PATTERN = 256;
 export const MAX_EXPIRY_MS = 365 * 24 * 3600_000;
@@ -335,30 +340,18 @@ export function counts(cfg: PluginConfig, data: GrantsFile | null): [string, str
 
 export function grantUsage(cmd: Cmd): string {
   return (
-    `usage: ${cmd("grant")} <kind> <pattern> [--persistent | --scope session|persistent] ` +
-    "[--session <ref>] [--allows read,write] [--expires 12h]\n" +
+    `usage: ${cmd("grant")} <kind> <pattern> [--allows read,write] [--expires 12h]\n` +
     "kind is destination, file, provider, repo (github.com/<owner>/<repo>), credential " +
     "(NAME@host: the key and the host it is meant for) or folder (a folder of your own whose files count as " +
-    "yours while unchanged; --follow origin/main to follow that branch); --allows is for file grants; scope " +
-    "defaults to " +
-    "session: this session only, or the one --session names (a ref from " +
-    `${cmd("history")}); cron jobs, subagents and other chats need --persistent. ` +
-    "A credential or folder grant is persistent unless --scope session is given"
-  );
-}
-
-function noSession(cmd: Cmd): string {
-  return (
-    "There is no current session here, so a session grant cannot be bound to one; " +
-    `give --session <ref> (from ${cmd("history")}) or --persistent (with --expires to end it).`
+    "yours while unchanged; --follow origin/main to follow that branch); --allows is for file grants. " +
+    "A grant covers every chat, cron job and subagent and lasts until you revoke it; --expires sets an end date"
   );
 }
 
 interface ParsedGrant {
   kind: string;
   pattern: string;
-  scope: string;
-  session_ref?: string | null;
+  scope: "persistent";
   allows?: string[];
   follow?: string;
   expiresInMs?: number;
@@ -368,7 +361,7 @@ interface ParsedGrant {
  * The grant typed after `grant`, or the reason it is refused ("" for a plain usage error). When it stores a pattern
  * other than the one typed for a reason the owner should hear (`HOST_FORM_NOTES`), says so in `notes`.
  */
-export function parseGrant(rest: string, cmd: Cmd, notes?: string[]): ParsedGrant | string {
+export function parseGrant(rest: string, notes?: string[]): ParsedGrant | string {
   const tokens = rest.split(/\s+/).filter(Boolean);
   const pos: string[] = [];
   const opts: Record<string, string> = {};
@@ -381,14 +374,17 @@ export function parseGrant(rest: string, cmd: Cmd, notes?: string[]): ParsedGran
     const eq = tok.indexOf("=");
     const name = eq < 0 ? tok.slice(2) : tok.slice(2, eq);
     let value = eq < 0 ? undefined : tok.slice(eq + 1);
-    if (name === "persistent" && eq < 0) {
-      opts.scope = "persistent";
-      continue;
-    }
-    if (!["scope", "session", "allows", "expires", "follow"].includes(name)) return `Unknown option --${clean(name, 40)}.`;
+    if ((name === "persistent" || name === "until-revoked") && eq < 0) continue; // what every grant is
+    if (name === "session") return NO_SESSION_GRANTS;
+    if (!["scope", "allows", "expires", "follow"].includes(name)) return `Unknown option --${clean(name, 40)}.`;
     if (value === undefined) {
       if (i >= tokens.length) return `--${name} needs a value.`;
       value = tokens[i++]!;
+    }
+    if (name === "scope") {
+      if (value === "session") return NO_SESSION_GRANTS;
+      if (value !== "persistent") return `Unknown scope "${clean(value, 40)}": grants are persistent, so leave --scope out.`;
+      continue;
     }
     opts[name] = value;
   }
@@ -437,20 +433,8 @@ export function parseGrant(rest: string, cmd: Cmd, notes?: string[]): ParsedGran
       throw err;
     }
   }
-  // a credential or folder grant is persistent unless the owner asks for a session (naming one with --session asks
-  // too)
-  const scope =
-    opts.scope ?? ((kind === "credential" || kind === "folder") && opts.session === undefined ? "persistent" : "session");
-  if (!SCOPES.includes(scope)) return `Unknown scope "${clean(scope, 40)}": use session or persistent.`;
-  const grant: ParsedGrant = { kind, pattern, scope };
+  const grant: ParsedGrant = { kind, pattern, scope: "persistent" };
   if (opts.follow !== undefined) grant.follow = opts.follow.trim();
-  if (opts.session !== undefined) {
-    if (scope !== "session") return "--session applies to session grants only.";
-    if (!SESSION_REF.test(opts.session)) {
-      return `Unknown session "${clean(opts.session, 40)}": use a session ref (s_ and 12 hex digits) from ${cmd("history")}.`;
-    }
-    grant.session_ref = opts.session;
-  }
   if (opts.allows !== undefined) {
     if (kind !== "file") return "--allows applies to file grants only.";
     const allows = opts.allows.split(",").map((a) => a.trim()).filter(Boolean);
@@ -527,11 +511,16 @@ export function dropFolder(data: GrantsFile, pattern: string): Entry[] {
   return gone;
 }
 
-/** `grant ...` from the session `ref` (null: no current session). */
+/** How long a new grant lasts, as the reply says it. */
+function life(entry: Entry): string {
+  const at = readTime(entry.expires_at);
+  return at ? `expires ${show(at)}` : "until you revoke it";
+}
+
+/** `grant ...`: a persistent grant, ending only when `--expires` says so. */
 export function addGrant(
   stateDir: string,
   rest: string,
-  ref: string | null,
   by: Entry,
   now: Date,
   cmd: Cmd,
@@ -539,14 +528,10 @@ export function addGrant(
   home?: string | null,
 ): ChangeResult {
   const notes: string[] = [];
-  const parsed = parseGrant(rest, cmd, notes);
+  const parsed = parseGrant(rest, notes);
   if (typeof parsed === "string") {
     const usage = grantUsage(cmd);
     return { reply: parsed ? `${parsed}\n${usage}` : usage, change: null };
-  }
-  if (parsed.scope === "session") {
-    parsed.session_ref ??= ref;
-    if (parsed.session_ref === null) return { reply: noSession(cmd), change: null };
   }
   let manifest: folders.Manifest | null = null;
   if (parsed.kind === "folder") {
@@ -566,14 +551,10 @@ export function addGrant(
       if (manifest !== null) folders.save(stateDir, id, manifest);
       const { expiresInMs, ...grant } = parsed;
       const entry: Entry = { id, ...grant, granted_at: iso(now) };
-      const expires = expiresInMs === undefined ? null : new Date(now.getTime() + expiresInMs);
-      if (expires) entry.expires_at = iso(expires);
+      if (expiresInMs !== undefined) entry.expires_at = iso(new Date(now.getTime() + expiresInMs));
       entry.set_by = by;
       data.grants.push(entry);
-      const where =
-        entry.scope !== "session" ? entry.scope : entry.session_ref === ref ? "this session only" : `session ${entry.session_ref} only`;
-      const details = [where, ...(entry.allows ? [`allows ${entry.allows.join(",")}`] : [])];
-      if (expires) details.push(`expires ${show(expires)}`);
+      const details = ["persistent", ...(entry.allows ? [`allows ${entry.allows.join(",")}`] : []), life(entry)];
       if (manifest !== null) details.push(folders.describe(manifest));
       if (replaced.length) details.push(`replaces ${replaced.map((g) => String(g.id)).join(", ")}`);
       const trusted =
@@ -581,10 +562,9 @@ export function addGrant(
           ? " A file the agent reads from it counts as yours while it is unchanged; set it again after you change the " +
             `folder${entry.follow ? " (it follows the branch by itself)." : "."}`
           : "";
-      const note = entry.scope === "session" ? " Cron jobs, subagents and other chats need a --persistent grant (add --expires to end it)." : "";
       return {
         reply:
-          `Granted ${id}: ${entry.kind} ${code(entry.pattern)} (${details.join(", ")}).${trusted}${note}` +
+          `Granted ${id}: ${entry.kind} ${code(entry.pattern)} (${details.join(", ")}).${trusted}` +
           notes.map((n) => ` ${n}`).join(""),
         change: { op: "grant", entry },
       };
@@ -599,9 +579,9 @@ export function addGrant(
 
 /**
  * A suggested grant as the owner could have typed it: run through `parseGrant` with the same rules as
- * `grant <kind> <pattern> --persistent [--allows ...]`, so a suggestion can never set more than the command could.
- * Kind, pattern and allows only; the scope is always persistent and the expiry is the hold's. Null when it is not
- * one the command would accept.
+ * `grant <kind> <pattern> [--allows ...]`, so a suggestion can never set more than the command could. Kind, pattern
+ * and allows only: a scope or a lifetime the scanner sends with it is ignored. Null when it is not one the command
+ * would accept.
  */
 export function hintGrant(hint: unknown, opts: { folder?: boolean } = {}): Entry | null {
   if (!hint || typeof hint !== "object" || Array.isArray(hint)) return null;
@@ -613,7 +593,7 @@ export function hintGrant(hint: unknown, opts: { folder?: boolean } = {}): Entry
   if (isFolder && !opts.folder) return null;
   const follow: unknown = (hint as Entry).follow ?? null;
   if (follow !== null && (!isFolder || typeof follow !== "string" || !follow.trim())) return null;
-  const words = [kind, pattern.trim(), "--persistent"];
+  const words = [kind, pattern.trim()];
   if (typeof follow === "string") words.push(`--follow=${follow.trim()}`);
   if (allows !== undefined && allows !== null) {
     // Each one known verb, exactly: no spaces, commas or anything the command line would split.
@@ -622,8 +602,8 @@ export function hintGrant(hint: unknown, opts: { folder?: boolean } = {}): Entry
   }
   // One word each, as typed: a kind or pattern with spaces could not have been typed either.
   if (words.slice(0, 2).some((w) => !w || /\s/u.test(w))) return null;
-  if (words.slice(3).some((w) => /\s/u.test(w))) return null;
-  const parsed = parseGrant(words.join(" "), (sub) => sub);
+  if (words.slice(2).some((w) => /\s/u.test(w))) return null;
+  const parsed = parseGrant(words.join(" "));
   if (typeof parsed === "string") return null;
   return {
     kind: parsed.kind,
@@ -633,8 +613,6 @@ export function hintGrant(hint: unknown, opts: { folder?: boolean } = {}): Entry
   };
 }
 
-/** Days a suggested grant lasts when the owner sets it (by command, by approving a held call, or by approving a review always). */
-export const HINT_DAYS = 30;
 /** Sender bases that put a message in a room others can write to. */
 const SHARED_BASIS = new Set(["group_chat", "host_open_access"]);
 /** Sender bases that say nothing about how the relation was derived. */
@@ -657,9 +635,9 @@ export function responseHints(resp: unknown, reviewAt?: number): Entry[] {
   return out;
 }
 
-/** The command that sets `grant` (from `hintGrant`) as the owner types it: persistent, ending in 30 days. */
+/** The command that sets `grant` (from `hintGrant`) as the owner types it. */
 export function grantCommand(grant: Entry, cmd: Cmd): string {
-  const words = [cmd("grant"), grant.kind, grant.pattern, "--persistent", "--expires", `${HINT_DAYS}d`];
+  const words = [cmd("grant"), grant.kind, grant.pattern];
   if (Array.isArray(grant.allows) && grant.allows.length) words.push("--allows", grant.allows.join(","));
   return clean(words.join(" "), 400);
 }
@@ -710,7 +688,7 @@ export function describeGrant(grant: Entry, spanned = false): string {
 }
 
 /**
- * Adds `grant` (from `hintGrant`) as a persistent grant ending `spanMs` from now, for an approved hold (`source`
+ * Adds `grant` (from `hintGrant`) as a persistent grant that lasts until revoked, for an approved hold (`source`
  * `from_hold`, `holdId` its id) or a review approved always (`from_review`, the scan's request id). The reply names
  * the new grant's id; no change when the file could not be read.
  */
@@ -719,7 +697,6 @@ export function addSuggested(
   grant: Entry,
   by: Entry,
   now: Date,
-  spanMs: number,
   holdId: string,
   beforeWrite: () => void,
   source: "from_hold" | "from_review" = "from_hold",
@@ -733,28 +710,25 @@ export function addSuggested(
         | Entry
         | undefined;
       if (prior) {
-        const at = readTime(prior.expires_at);
         return {
-          reply: `Granted ${prior.id}: ${describeGrant(prior, true)} (persistent, expires ${at ? show(at) : "?"}).`,
+          reply: `Granted ${prior.id}: ${describeGrant(prior, true)} (persistent, ${life(prior)}).`,
           change: { op: "grant", entry: prior, existing: true },
         };
       }
       const taken = new Set(data.grants.map((g) => (g as Entry)?.id));
       let id = `gr-${randomBytes(3).toString("hex")}`;
       while (taken.has(id)) id = `gr-${randomBytes(3).toString("hex")}`;
-      const expires = new Date(now.getTime() + spanMs);
       const entry: Entry = {
         id,
         ...grant,
         scope: "persistent",
         granted_at: iso(now),
-        expires_at: iso(expires),
         set_by: by,
         [source]: holdId,
       };
       data.grants.push(entry);
       return {
-        reply: `Granted ${id}: ${describeGrant(entry, true)} (persistent, expires ${show(expires)}).`,
+        reply: `Granted ${id}: ${describeGrant(entry, true)} (persistent, ${life(entry)}).`,
         change: { op: "grant", entry },
       };
     },

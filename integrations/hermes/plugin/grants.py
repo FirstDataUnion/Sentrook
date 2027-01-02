@@ -6,20 +6,23 @@ grants and bindings, in that order, so adding by command never renumbers a confi
 
 A grant set by command has the PlanIR grant fields (kind, pattern, scope, allows, granted_at) plus an
 id, who set it (`set_by`: the owner basis, platform and hashed sender) and an optional `expires_at`.
-Scope is `session` unless the owner asks for `persistent`; any other value is refused. A `credential` grant
-(`NAME@host`: a key's environment name, or `PREFIX*`, and the host it is meant for, or `*.example.com`) is
-`persistent` unless the owner asks for `session`: a key's home rarely changes. Its pattern is checked here as
-Sentrook reads it, so a typo is refused at once rather than relieving nothing. A `destination` grant is checked the
+Every grant set by command is persistent: it is sent on every scan, cron jobs and subagents included, and lasts
+until the owner revokes it, or until the end date `--expires` gives it. `--persistent`, `--scope persistent` and
+`--until-revoked` are taken and change nothing; `--session` and `--scope session` are refused, so a command never
+sets a wider grant than it asks for.
+
+A `credential` grant (`NAME@host`: a key's environment name, or `PREFIX*`, and the host it is meant for, or
+`*.example.com`) has its pattern checked here as Sentrook reads it, so a typo is refused at once rather than
+relieving nothing. A `destination` grant is checked the
 same way (`config.destination_ok`): a wildcard that can reach a host or a mail domain may only be `*.` and one
 registrable domain, so `*.com` or `*.co.uk` is refused, and one in the settings, or in the file from before, is
 listed as too broad and never sent. A `provider` grant for a remote MCP server (`remote:<host>`) is held to the same
 rule for its host (`config.provider_ok`): `remote:*.example.com` is taken, `remote:*.com` is refused.
 
-A session grant is bound to one session: the one the command was sent from, or the one `--session`
-names (a `session_ref` as `history` shows it). It stores that `session_ref`, the same hash a scan
-of the session sends, and is sent only on scans of that session: not in cron jobs, subagents or
-other chats. A session grant with no session (the command line without `--session`) is refused, and
-one stored without a session is never sent. Persistent grants are sent on every scan. A settings
+A session grant is bound to one session. Only the Session answer on a review sets one (`add_suggested`), and the
+file may hold some set by command before every grant was persistent: each keeps its scope. It stores the
+`session_ref` of its session, the same hash a scan of the session sends, and is sent only on scans of that
+session: not in cron jobs, subagents or other chats. One stored without a session is never sent. A settings
 grant has no session to be bound to, so one with scope session, or with an unknown scope (read as
 session), is never sent either; the listing, status, verify and the startup log name it. A scan sends a
 session grant with its `session_ref` and a grant with an expiry with its `expires_at`, and Sentrook
@@ -29,7 +32,7 @@ relieve on.
 
 A `folder` grant (`grant folder <dir> [--follow origin/main]`) trusts a folder the owner keeps as their own: a file
 the agent reads from it while it is unchanged since then counts as the owner's own content, not outside text
-(`folders`). It is `persistent` unless the owner asks for `session`. Setting it records what the folder holds; setting
+(`folders`). Setting it records what the folder holds; setting
 it again for the same folder replaces it and records the folder afresh. It is only ever set by command or from the
 setup list: a folder grant in the plugin settings is never sent, and a suggested grant is never a folder.
 
@@ -119,10 +122,16 @@ CLOUD_APEX = (
     "`sheets.googleapis.com`, or a wildcard under your own name, such as `*.mybucket.s3.amazonaws.com`."
 )
 ALLOWS = ("read", "write", "edit", "delete", "exec")
-SCOPES = ("session", "persistent")
+#: Why the grant command refuses `--session` and `--scope session`.
+NO_SESSION_GRANTS = (
+    "Nothing was set: grants are persistent, so a grant covers every chat, cron job and subagent and cannot be "
+    "limited to one session. Leave that option out, and add --expires (such as --expires 4h) to set an end date."
+)
 SESSION_REF = re.compile(r"s_[0-9a-f]{12}")
 MAX_PATTERN = 256
 MAX_EXPIRY = timedelta(days=365)
+#: The longest a grant set by the Session answer lasts; its session usually ends first.
+SESSION_TTL = timedelta(days=30)
 _DURATION = re.compile(r"([0-9]{1,6})([mhd])")
 _UNITS = {"m": "minutes", "h": "hours", "d": "days"}
 #: Serialises read-modify-write of the file within this process; writes are atomic across processes.
@@ -357,26 +366,15 @@ def counts(cfg: PluginConfig, data: dict[str, Any] | None) -> tuple[str, str]:
 
 def grant_usage(cmd: Cmd) -> str:
     return (
-        f"usage: {cmd('grant')} <kind> <pattern> [--persistent | --scope session|persistent] "
-        "[--session <ref>] [--allows read,write] [--expires 12h]\n"
+        f"usage: {cmd('grant')} <kind> <pattern> [--allows read,write] [--expires 12h]\n"
         "kind is destination, file, provider, repo (github.com/<owner>/<repo>), credential "
         "(NAME@host: the key and the host it is meant for) or folder (a folder of your own whose files count as "
-        "yours while unchanged; --follow origin/main to follow that branch); --allows is for file grants; scope "
-        "defaults to "
-        "session: this session only, or the one --session names (a ref from "
-        f"{cmd('history')}); cron jobs, subagents and other chats need --persistent. "
-        "A credential or folder grant is persistent unless --scope session is given"
+        "yours while unchanged; --follow origin/main to follow that branch); --allows is for file grants. "
+        "A grant covers every chat, cron job and subagent and lasts until you revoke it; --expires sets an end date"
     )
 
 
-def _no_session(cmd: Cmd) -> str:
-    return (
-        "There is no current session here, so a session grant cannot be bound to one; "
-        f"give --session <ref> (from {cmd('history')}) or --persistent (with --expires to end it)."
-    )
-
-
-def parse_grant(rest: str, cmd: Cmd, notes: list[str] | None = None) -> dict[str, Any] | str:
+def parse_grant(rest: str, notes: list[str] | None = None) -> dict[str, Any] | str:
     """The grant typed after `grant`, or the reason it is refused ("" for a plain usage error). When it stores a
     pattern other than the one typed for a reason the owner should hear (`HOST_FORM_NOTES`), says so in `notes`."""
     tokens = rest.split()
@@ -390,16 +388,23 @@ def parse_grant(rest: str, cmd: Cmd, notes: list[str] | None = None) -> dict[str
             pos.append(tok)
             continue
         name, eq, value = tok[2:].partition("=")
-        if name == "persistent" and not eq:
-            opts["scope"] = "persistent"
-            continue
-        if name not in ("scope", "session", "allows", "expires", "follow"):
+        if name in ("persistent", "until-revoked") and not eq:
+            continue  # what every grant is
+        if name == "session":
+            return NO_SESSION_GRANTS
+        if name not in ("scope", "allows", "expires", "follow"):
             return f"Unknown option --{_clean(name, 40)}."
         if not eq:
             if i >= len(tokens):
                 return f"--{name} needs a value."
             value = tokens[i]
             i += 1
+        if name == "scope":
+            if value == "session":
+                return NO_SESSION_GRANTS
+            if value != "persistent":
+                return f'Unknown scope "{_clean(value, 40)}": grants are persistent, so leave --scope out.'
+            continue
         opts[name] = value
     if len(pos) != 2:
         return ""
@@ -449,26 +454,9 @@ def parse_grant(rest: str, cmd: Cmd, notes: list[str] | None = None) -> dict[str
             folders.parse_follow(opts["follow"])
         except folders.FolderError as exc:
             return str(exc)
-    # a credential or folder grant is persistent unless the owner asks for a session (naming one with --session
-    # asks too)
-    default = (
-        "persistent" if kind in ("credential", "folder") and "session" not in opts else "session"
-    )
-    scope = opts.get("scope", default)
-    if scope not in SCOPES:
-        return f'Unknown scope "{_clean(scope, 40)}": use session or persistent.'
-    grant: dict[str, Any] = {"kind": kind, "pattern": pattern, "scope": scope}
+    grant: dict[str, Any] = {"kind": kind, "pattern": pattern, "scope": "persistent"}
     if "follow" in opts:
         grant["follow"] = opts["follow"].strip()
-    if "session" in opts:
-        if scope != "session":
-            return "--session applies to session grants only."
-        if not SESSION_REF.fullmatch(opts["session"]):
-            return (
-                f'Unknown session "{_clean(opts["session"], 40)}": '
-                f"use a session ref (s_ and 12 hex digits) from {cmd('history')}."
-            )
-        grant["session_ref"] = opts["session"]
     if "allows" in opts:
         if kind != "file":
             return "--allows applies to file grants only."
@@ -542,25 +530,26 @@ def _drop_folder(data: dict[str, Any], pattern: str) -> list[dict[str, Any]]:
     return gone
 
 
+def _life(entry: dict[str, Any]) -> str:
+    """How long a new grant lasts, as the reply says it."""
+    at = read_time(entry.get("expires_at"))
+    return f"expires {_show(at)}" if at else "until you revoke it"
+
+
 def add_grant(
     state_dir: Path,
     rest: str,
-    ref: str | None,
     by: dict[str, Any],
     now: datetime,
     cmd: Cmd,
     home: str | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
-    """`grant ...` from the session `ref` (None: no current session)."""
+    """`grant ...`: a persistent grant, ending only when `--expires` says so."""
     notes: list[str] = []
-    parsed = parse_grant(rest, cmd, notes)
+    parsed = parse_grant(rest, notes)
     if isinstance(parsed, str):
         usage = grant_usage(cmd)
         return (f"{parsed}\n{usage}" if parsed else usage), None
-    if parsed["scope"] == "session":
-        parsed.setdefault("session_ref", ref)
-        if parsed["session_ref"] is None:
-            return _no_session(cmd), None
     manifest: dict[str, Any] | None = None
     if parsed["kind"] == "folder":
         got = record_folder(state_dir, parsed["pattern"], parsed.get("follow"), now, home)
@@ -584,16 +573,10 @@ def add_grant(
             entry["expires_at"] = _iso(now + span)
         entry["set_by"] = by
         data["grants"].append(entry)
-        if entry["scope"] != "session":
-            details = [entry["scope"]]
-        elif entry["session_ref"] == ref:
-            details = ["this session only"]
-        else:
-            details = [f"session {entry['session_ref']} only"]
+        details = ["persistent"]
         if entry.get("allows"):
             details.append(f"allows {','.join(entry['allows'])}")
-        if span is not None:
-            details.append(f"expires {_show(now + span)}")
+        details.append(_life(entry))
         if manifest is not None:
             details.append(folders.describe(manifest))
         if replaced:
@@ -605,8 +588,6 @@ def add_grant(
                 "change the folder"
                 + (" (it follows the branch by itself)." if entry.get("follow") else ".")
             )
-        if entry["scope"] == "session":
-            reply += " Cron jobs, subagents and other chats need a --persistent grant (add --expires to end it)."
         for note in notes:
             reply += " " + note
         return reply, {"op": "grant", "entry": entry}
@@ -621,9 +602,9 @@ def add_grant(
 
 def hint_grant(hint: Any, *, folder: bool = False) -> dict[str, Any] | None:
     """A suggested grant as the owner could have typed it: run through `parse_grant` with the same
-    rules as `grant <kind> <pattern> --persistent [--allows ...]`, so a suggestion can never set more
-    than the command could. Kind, pattern and allows only; the scope is always persistent and the
-    expiry is the hold's. None when it is not one the command would accept."""
+    rules as `grant <kind> <pattern> [--allows ...]`, so a suggestion can never set more than the command
+    could. Kind, pattern and allows only: a scope or a lifetime the scanner sends with it is ignored. None when it
+    is not one the command would accept."""
     if not isinstance(hint, dict):
         return None
     kind, pattern, allows = hint.get("kind"), hint.get("pattern"), hint.get("allows")
@@ -637,7 +618,7 @@ def hint_grant(hint: Any, *, folder: bool = False) -> dict[str, Any] | None:
     follow = hint.get("follow")
     if follow is not None and (not is_folder or not isinstance(follow, str) or not follow.strip()):
         return None
-    words = [kind, pattern.strip(), "--persistent"]
+    words = [kind, pattern.strip()]
     if follow is not None:
         words.append("--follow=" + follow.strip())
     if allows is not None:
@@ -650,17 +631,14 @@ def hint_grant(hint: Any, *, folder: bool = False) -> dict[str, Any] | None:
     # One word each, as typed: a kind or pattern with spaces could not have been typed either.
     if any(not w or any(c.isspace() for c in w) for w in words[:2]):
         return None
-    if any(any(c.isspace() for c in w) for w in words[3:]):
+    if any(any(c.isspace() for c in w) for w in words[2:]):
         return None
-    parsed = parse_grant(" ".join(words), lambda sub: sub)
+    parsed = parse_grant(" ".join(words))
     if isinstance(parsed, str):
         return None
     return {k: v for k, v in parsed.items() if k in ("kind", "pattern", "allows", "follow")}
 
 
-#: Days a suggested grant lasts when the owner sets it (by command, by approving a held call, or by approving a
-#: review always).
-HINT_DAYS = 30
 #: Sender bases that put a message in a room others can write to.
 _SHARED_BASIS = frozenset({"group_chat", "host_open_access"})
 
@@ -686,15 +664,8 @@ def response_hints(resp: Any, review_at: float | None = None) -> list[dict[str, 
 
 
 def grant_command(grant: dict[str, Any], cmd: Cmd) -> str:
-    """The command that sets `grant` (from `hint_grant`) as the owner types it: persistent, ending in 30 days."""
-    words = [
-        cmd("grant"),
-        grant["kind"],
-        grant["pattern"],
-        "--persistent",
-        "--expires",
-        f"{HINT_DAYS}d",
-    ]
+    """The command that sets `grant` (from `hint_grant`) as the owner types it."""
+    words = [cmd("grant"), grant["kind"], grant["pattern"]]
     if grant.get("allows"):
         words += ["--allows", ",".join(grant["allows"])]
     return _clean(" ".join(words), 400)
@@ -750,15 +721,14 @@ def add_suggested(
     grant: dict[str, Any],
     by: dict[str, Any],
     now: datetime,
-    span: timedelta,
     hold_id: str,
     source: str = "from_hold",
     session_ref: str | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
-    """Adds `grant` (from `hint_grant`) as a persistent grant ending `span` from now, for an approved
+    """Adds `grant` (from `hint_grant`) as a persistent grant that lasts until revoked, for an approved
     hold (`source` `from_hold`, `hold_id` its id) or a review approved always (`from_review`, the scan's
     request id); with `session_ref` (a review approved for the session), as a grant bound to that session, ending
-    `span` from now at the latest. The reply names the new grant's id; None for the record when the file could not
+    after `SESSION_TTL` at the latest. The reply names the new grant's id; None for the record when the file could not
     be read."""
     scope = "session" if session_ref else "persistent"
 
@@ -766,10 +736,8 @@ def add_suggested(
         # Once per hold or review: an approval retried after a failed save finds its grant.
         for g in data["grants"]:
             if isinstance(g, dict) and g.get(source) == hold_id and not expired(g, now):
-                at = read_time(g.get("expires_at"))
                 return (
-                    f"Granted {g.get('id')}: {describe_grant(g, True)} ({g.get('scope', scope)}, expires "
-                    f"{_show(at) if at else '?'}).",
+                    f"Granted {g.get('id')}: {describe_grant(g, True)} ({g.get('scope', scope)}, {_life(g)}).",
                     {"op": "grant", "entry": g, "existing": True},
                 )
         taken = {g.get("id") for g in data["grants"] if isinstance(g, dict)}
@@ -782,13 +750,13 @@ def add_suggested(
             "scope": scope,
             **({"session_ref": session_ref} if session_ref else {}),
             "granted_at": _iso(now),
-            "expires_at": _iso(now + span),
+            **({"expires_at": _iso(now + SESSION_TTL)} if session_ref else {}),
             "set_by": by,
             source: hold_id,
         }
         data["grants"].append(entry)
         return (
-            f"Granted {gid}: {describe_grant(entry, True)} ({scope}, expires {_show(now + span)}).",
+            f"Granted {gid}: {describe_grant(entry, True)} ({scope}, {_life(entry)}).",
             {"op": "grant", "entry": entry},
         )
 

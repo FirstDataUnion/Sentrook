@@ -253,7 +253,7 @@ It deletes what is past its time when it starts and at most once an hour while i
 | `runs/`, `assistant/` | Per run: the request and what started it. Per session: the agent's last message | 7 days after the last change |
 | `session-keys/` | Which conversation each OpenClaw session key last ran, named by a salted hash of the key. Read before a note is posted into a session | 7 days after the last change |
 | `selfedit/` | With `skillReview: allow`: the redacted conversation of each background run that saves skills or memory | 7 days after the last change; the 100 most recent. All deleted with `review` |
-| `grants.json` | Grants and channel bindings set by command | A grant until it expires |
+| `grants.json` | Grants and channel bindings set by command | A grant until you revoke it, or until its end date |
 | `always-allows.json` | Always answers | 30 days each |
 | `folders/` | Per folder grant: each file's path and content digest | |
 | `trust.json`, `me.json`, `notify.json` | Set by command: trusted chats and users; your added addresses; the notice target | |

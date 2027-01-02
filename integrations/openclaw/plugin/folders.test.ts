@@ -83,7 +83,7 @@ function world(): World {
 }
 
 function addGrant(w: World, rest: string, now = NOW) {
-  return grants.addGrant(w.state, rest, null, BY, now, CMD, () => {}, w.home);
+  return grants.addGrant(w.state, rest, BY, now, CMD, () => {}, w.home);
 }
 
 function trust(w: World, pattern: string, follow?: string, now = NOW): string {
@@ -151,8 +151,8 @@ test("the state folder cannot be trusted", () => {
 
 t("--follow is for folder grants and git repositories", () => {
   const w = world();
-  assert.equal(grants.parseGrant("file ~/x --follow origin/main", CMD), "--follow applies to folder grants only.");
-  assert.match(grants.parseGrant("folder ~/x --follow main", CMD) as string, /branch/);
+  assert.equal(grants.parseGrant("file ~/x --follow origin/main"), "--follow applies to folder grants only.");
+  assert.match(grants.parseGrant("folder ~/x --follow main") as string, /branch/);
   const plain = path.join(w.home, "notes");
   mkdirSync(plain);
   let got = addGrant(w, `folder ${plain} --follow origin/main`);

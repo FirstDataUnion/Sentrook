@@ -140,7 +140,7 @@ Hermes frames the prompt with its own heading and buttons. Sentrook's part start
 🪶 Sentrook security check · risk 62/100
 Sends ~/notes/q3-plan.md to paste.example.net.
 Because paste.example.net is new to Sentrook as a place to send data.
-"Session" also trusts paste.example.net in this chat, "Always" for 30 days.
+"Session" also trusts paste.example.net in this chat, "Always" until you revoke it.
 Details: /sentrook why 3f9c2a1b
 ```
 

@@ -27,9 +27,8 @@
  * not be checked). A destination with a wildcard over more than one registrable domain (`*.com`) is refused as the
  * grant command refuses it; whether any other pattern is too broad to relieve anything is the scanner's call.
  *
- * Lifetimes: a grant backed by reviews the owner approved lasts until revoked; any other lasts 30 days
- * (`hold.GRANT_TTL_MS`, as for a grant set from a suggestion), or less when the agent asked for less. A channel
- * binding lasts until removed. `apply <code> --expires 90d` or `--until-revoked` sets every grant's lifetime instead.
+ * Lifetimes: a grant lasts until revoked, or less when the agent asked for less. A channel binding lasts until
+ * removed. `apply <code> --expires 90d` or `--until-revoked` sets every grant's lifetime instead.
  *
  * Applying needs the four-digit code the screen ends with: it is new each time the screen is shown, lasts
  * `CODE_TTL_MS`, works once, and is kept with the items as shown (`setup.json`), so `apply` sets exactly what the
@@ -68,8 +67,6 @@ export const CODE_TTL_MS = 15 * 60_000;
 export const PROPOSAL_TTL_MS = 24 * 3600_000;
 /** Items on one screen; the rest wait for the next. */
 export const MAX_ITEMS = 30;
-/** Minutes an unseen grant lasts. */
-export const DEFAULT_MINUTES = Math.floor(hold.GRANT_TTL_MS / 60_000);
 /** The warning on an agent's item when the chat had read content no scan had seen yet as the agent proposed it. */
 export const UNCHECKED_WARNING = "Sentrook could not check what this chat read just before the agent proposed this";
 
@@ -944,7 +941,7 @@ export function build(
     if (item.binding || trustItem) minutes = null;
     else {
       const asked: number[] = agent.map((s) => s.minutes).filter((m): m is number => m !== null);
-      minutes = backed ? (asked.length ? Math.min(...asked) : null) : Math.min(...asked, DEFAULT_MINUTES);
+      minutes = asked.length ? Math.min(...asked) : null;
     }
     const lines: string[] = [];
     for (const s of item.sources) {
@@ -1038,7 +1035,7 @@ export function render(items: Item[], notes: string[], ev: Evidence, code: strin
       CAVEAT,
       `To set them all, send: ${setup} apply ${code}`,
       `To set some, list their numbers: ${setup} apply ${code} 1,3`,
-      "Add --expires 90d or --until-revoked to change how long the grants last; channels stay until you remove them. " +
+      "Add --expires 90d to set an end date for every grant, or --until-revoked for none; channels stay until you remove them. " +
         `The code works for ${CODE_TTL_MS / 60_000} minutes.`,
     );
     if (items.some((i) => i.proposals.length)) lines.push(`To drop an agent proposal: ${setup} discard <id>`);

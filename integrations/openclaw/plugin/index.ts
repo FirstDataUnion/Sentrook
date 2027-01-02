@@ -1818,11 +1818,11 @@ const plugin = {
                     : "blocked";
           let grantId: string | null = null;
           if (decision === "allow-always" && remember && !onError) {
-            // Approved for good: the suggested grant, persistent for 30 days, once per review. A grant that cannot be
+            // Approved for good: the suggested grant, until the owner revokes it, once per review. A grant that cannot be
             // written is logged; the answer itself stands.
             const by = { basis: ["review_always"], platform: String(built.planir.trigger?.channel ?? "") };
             try {
-              const { reply, change } = grants.addSuggested(cfg.stateDir, remember, by, new Date(), hold.GRANT_TTL_MS, requestId, () => {}, "from_review");
+              const { reply, change } = grants.addSuggested(cfg.stateDir, remember, by, new Date(), requestId, () => {}, "from_review");
               if (change) {
                 grantId = String(change.entry.id);
                 if (!change.existing) traffic.write({ kind: "grants", ...change, by });

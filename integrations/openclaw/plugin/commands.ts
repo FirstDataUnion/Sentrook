@@ -11,8 +11,8 @@
  * and change the chats and people whose messages count as trusted, never as the owner's (trust.ts), `me` lists and
  * sets the addresses sent, hashed, as the owner's (ownerHint.ts), and `setup` shows what would stop
  * Sentrook asking about routine work and sets it with the screen's code (see `setup.ts`), so only the owner may run
- * them. `snooze` and a session `grant` cover the session the command was sent from; the
- * command line has none, so there a snooze needs `--all` and a session grant `--session`. OpenClaw tells a
+ * them. `snooze` covers the session the command was sent from; the command line has none, so there a snooze needs
+ * `--all`. OpenClaw tells a
  * command handler who the owner is only when the whole command requires a gateway scope, so `/sentrook` requires
  * one and only the owner runs any of it, as on Hermes (`/sentrook history`, `/sentrook grant`, ...). Each owner verb
  * runs through `ownerCommand`, which also refuses it in a group or channel room, where everyone would see the reply;
@@ -179,11 +179,11 @@ export const OWNER_SUBCOMMANDS: Record<string, OwnerSubcommand> = {
   grant: {
     args: "<kind> <pattern> [flags]",
     description:
-      "Add a grant: kind destination|file|provider|repo; flags --persistent (default: this session only, " +
-      "not cron jobs, subagents or other chats), --session <ref> (from history), --allows read,write (file only), --expires 12h",
+      "Add a grant: kind destination|file|provider|repo; it covers every chat, cron job and subagent and lasts " +
+      "until you revoke it; flags --allows read,write (file only), --expires 12h to set an end date",
     cliRest: true,
     run: (ctx, rest) =>
-      changed(ctx, "grant", (cfg, o) => grants.addGrant(cfg.stateDir, rest, refOf(ctx), o.by, new Date(), CMD, o.beforeWrite)),
+      changed(ctx, "grant", (cfg, o) => grants.addGrant(cfg.stateDir, rest, o.by, new Date(), CMD, o.beforeWrite)),
   },
   revoke: {
     args: "<id>",
@@ -441,7 +441,7 @@ export const HELP: ReadonlyArray<readonly [string, ReadonlyArray<readonly [strin
     "Allowing routine work yourself",
     [
       ["grants", "What Sentrook lets through without asking, with each one's id."],
-      ["grant <kind> <pattern>", "Let a website, file, tool provider or repo through in this chat (--persistent: everywhere)."],
+      ["grant <kind> <pattern>", "Let a website, file, tool provider or repo through, in every chat and job, until you revoke it."],
       ["revoke <id>", "Remove a grant."],
       ["bind add <channel>", "A chat channel your jobs normally post to."],
       ["snooze", "For an hour, let through calls that would ask you first in this chat (off: end it)."],

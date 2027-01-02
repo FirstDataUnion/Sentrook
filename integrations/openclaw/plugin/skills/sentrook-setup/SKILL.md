@@ -9,7 +9,7 @@ user-invocable: false
 Sentrook asks the owner about calls it scores as risky, such as a send to a host no grant covers. It asks less about
 routine work only once the owner sets bindings and grants for it: which services the agent sends to, which folders it
 works in, which channels scheduled jobs report to, and which API keys go to which service. The owner sets them with
-`/sentrook setup apply`, `/sentrook grant` and `/sentrook bind`, or by answering **Allow always** on an approval card that offers it (it sets that grant for 30 days). Sentrook does not adjust itself
+`/sentrook setup apply`, `/sentrook grant` and `/sentrook bind`, or by answering **Allow always** on an approval card that names a grant (it sets that grant, until the owner revokes it). Sentrook does not adjust itself
 from what it sees or from how often the owner approves something: only what the owner sets (these bindings and grants,
 a snooze, the answers to held calls) changes what it asks about, so never tell the owner it will get used to their
 work. You help the owner work out what to set. **The owner decides and sets
@@ -164,6 +164,9 @@ approved.
    | A person the owner knows | `{"trusted_sender": "discord:2345678901", "reason": "..."}` |
    | A short job, for an afternoon | `{"kind": "destination", "pattern": "*.client.example", "expires": "4h", "reason": "..."}` |
 
+   Leave `expires` out unless the owner wants an end date, as for a one-off job: a grant lasts until the owner revokes
+   it, and covers every chat, cron job and subagent. Say so when you propose one.
+
    Write a host bare, without a scheme, port or path: `homeassistant.home.arpa`, not
    `http://homeassistant.home.arpa:8123/api`. A destination grant covers the host on every port, and Sentrook cannot
    match one written with a path. A storage bucket is written `s3://my-bucket` or `gs://my-bucket` (no path after
@@ -175,8 +178,8 @@ approved.
 
    The tool only adds the items to the list; it sets nothing. Go on to step 2 only once it has answered "Added N
    items"; until then nothing is on the list, so never tell the owner something is there. It checks each item as the owner's own commands would and
-   tells you which it did not add and why. It never takes settings, attended platforms or grants for one session only:
-   explain those to the owner instead. Anywhere but the owner's direct chat it adds nothing and says
+   tells you which it did not add and why. It never takes settings or attended platforms:
+   explain those to the owner instead. It also takes no grant for one chat only, as there is no such grant to set. Anywhere but the owner's direct chat it adds nothing and says
    "Setup needs the owner in a direct chat." and nothing more, so ask the owner to talk to you directly.
 2. **Then tell the owner to open `/sentrook setup`** (as a direct message to you, in the Control UI, or on the machine), with the command in a code block:
 
@@ -217,18 +220,20 @@ item they kept, each in its own code block, to send as a direct message to you:
 
 | Item | Command |
 | --- | --- |
-| A service you send to | `/sentrook grant destination api.example.com --persistent` |
-| A folder you keep notes in | `/sentrook grant file ~/notes/* --allows read,write --persistent` |
+| A service you send to | `/sentrook grant destination api.example.com` |
+| A folder you keep notes in | `/sentrook grant file ~/notes/* --allows read,write` |
 | An API key and its service | `/sentrook grant credential EXAMPLE_API_KEY@api.example.com` |
-| Their own MCP servers | `/sentrook grant provider npm:@example/ --persistent` |
+| Their own MCP servers | `/sentrook grant provider npm:@example/` |
 | A repository or folder they write and maintain themselves | `/sentrook grant folder ~/src/my-repo` |
 | A chat channel a scheduled job posts to | `/sentrook bind add discord:#daily-brief` |
 | A group chat where the owner knows every member | `/sentrook trust-chat add discord:1234567890` |
 | A person the owner knows | `/sentrook trust-user add discord:2345678901` |
 
-Write each exactly in these forms, with the owner's own values; never another verb or option. A trust command
+Write each exactly in these forms, with the owner's own values; never another verb or option, except
+`--expires` with a duration such as `4h` when the owner wants the grant to end by itself. Each grant lasts until the
+owner revokes it and covers every chat, cron job and subagent, so nothing needs adding for a scheduled job. A trust command
 replies with what trusting means and the form to confirm it; let the owner read that. In a terminal on this machine
-the same command is `openclaw sentrook grant destination api.example.com --persistent` and so on (the words after the command
+the same command is `openclaw sentrook grant destination api.example.com` and so on (the words after the command
 name unchanged), with any path holding `*` in quotes. Never run them yourself: Sentrook blocks them.
 
 ### Notes
@@ -236,7 +241,7 @@ name unchanged), with any path holding `*` in quotes. Never run them yourself: S
 - For a channel binding, use the channel exactly as Sentrook saw it: the owner finds it under `entities` in
   `/sentrook why <id>` for a scan of that job. On OpenClaw, write it with its platform, `discord:<channel id>` or `discord:#daily-brief`: it then applies to a send that names that platform, posts as an account the config has on it, or comes from a session on it. If a job's sends name none of these, write it as the send's own target, `channel:<channel id>`. If `openclaw sentrook verify` or the setup report says a binding
   matches no message send in the log, it relieves nothing as written: suggest it again in the form above.
-- Afterwards, `/sentrook grants` lists every grant in force and `/sentrook revoke <id>` removes one.
+- Afterwards, `/sentrook grants` lists every grant and `/sentrook revoke <id>` removes one.
 
 ## Trusted folders
 
@@ -321,7 +326,13 @@ a direct message. Sentrook refuses these commands in a group, from the owner too
    suggest `/sentrook report <id>`. A held call is answered with `/sentrook allow <id>` (once, or `always` where the
    notice offers it) or `/sentrook deny <id>`, or taken off the list unanswered with `/sentrook dismiss <id>`;
    `/sentrook passes` lists what those answers set.
-5. **For a key sent to its own service**, nothing is needed: Sentrook already lets it through. If the owner mentions a
+5. **Look for grants that stopped covering a job, and ones no longer needed.** Run `openclaw sentrook grants` (it only shows the
+   list). Grants set with an earlier version of Sentrook may cover only the chat they were set in (scope `session`) or
+   have an end date, and one that has ended says `expired` and is later taken off the list. When a job that used to run is asked about or held
+   again, its grant may be one of these: tell the owner, and give them the command that sets it again, from the table
+   in "If the setup tools are missing". Set again that way, it lasts until they revoke it. Then name any grant that
+   nothing you do needs any more, and suggest the owner removes it with `/sentrook revoke <id>`.
+6. **For a key sent to its own service**, nothing is needed: Sentrook already lets it through. If the owner mentions a
    key the report does not list, add a credential item with `sentrook_propose_setup` (see "Hand over").
 
 ## Rules for every suggestion
@@ -337,14 +348,16 @@ a direct message. Sentrook refuses these commands in a group, from the owner too
   only where the owner knows every member and who can join; a trusted user only someone the owner names.
 - **No secret values:** a credential grant needs the key's name only. Never ask for, read or repeat a key, token or
   password, and never open the files that hold them.
-- **Explain each item in one plain sentence:** what it lets through, for how long, and that Sentrook still checks
+- **Explain each item in one plain sentence:** what it lets through, that it lasts until they revoke it
+  (or its end date, when it has one), and that Sentrook still checks
   everything else.
 
 ## What you never do
 
 - Never run `/sentrook login`, `/sentrook grant`, `/sentrook revoke`, `/sentrook bind`, `/sentrook snooze`, `/sentrook allow`, `/sentrook deny`, `/sentrook dismiss`, `/sentrook approve`, `/sentrook passes revoke`, `/sentrook notify`, `/sentrook trust-chat add`, `/sentrook trust-chat remove`, `/sentrook trust-user add`, `/sentrook trust-user remove`, `/sentrook me add`, `/sentrook me remove`, `/sentrook setup apply`, `/sentrook feedback on`, `/sentrook feedback off`, `/sentrook feedback forget`, `/sentrook report send`, or their `openclaw sentrook` forms. Only the owner runs them.
-- Of the `openclaw sentrook` commands, run only `openclaw sentrook verify` and `openclaw sentrook status`. Sentrook blocks every other one,
-  even one that only reads, such as `openclaw sentrook grants`: for what is set, call the `sentrook_setup_report` tool.
+- Of the `openclaw sentrook` commands, run only `openclaw sentrook verify`, `openclaw sentrook status` and the three that only show
+  something: `openclaw sentrook grants`, `openclaw sentrook history` and `openclaw sentrook why`, each as its own command. Sentrook blocks every
+  other one.
 - Never edit Sentrook's settings (`plugins.entries.sentrook` in `openclaw.json`) or its folder (`sentrook/` in the OpenClaw state folder, such as `~/.openclaw/sentrook/`), and never disable, remove or
   reinstall the plugin.
 - Never change OpenClaw's approval settings (no `config set`, `config patch` or `config unset`, and no edit of its

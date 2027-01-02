@@ -22,10 +22,9 @@ Every Sentrook command on {{host}}: syntax, arguments and limits, with the rules
 {{#hermes}}
 - Chat only: `help`.
 {{/hermes}}
-- The command line has no session: `{{cli snooze}}` needs `--all`, and `{{cli grant}}` needs
-  `--persistent` or `--session <ref>`.
+- The command line has no session: `{{cli snooze}}` needs `--all`.
 - On the command line, quote a pattern so the shell leaves the `*` alone:
-  `{{cli grant}} file '/home/you/notes/*' --allows read,write --persistent`.
+  `{{cli grant}} file '/home/you/notes/*' --allows read,write`.
 {{#hermes}}
 - The command line has no chat: `{{cli notify}}` takes `<platform>`, not `here`.
 {{/hermes}}
@@ -178,7 +177,6 @@ Lists the last n scans: time, session, tool, risk, what Sentrook did, the review
 
 - Syntax: `{{cmd history}} [n]`
 - `n`: default 10, at most 50.
-- The `session` column is the ref that `{{cmd grant}} --session <ref>` takes.
 
 ### why
 
@@ -236,8 +234,8 @@ Lists bindings and grants you could set, and sets the ones you pick.
 | `setup` | Shows the list, ending with a new code |
 | `setup apply <code>` | Sets every item |
 | `setup apply <code> 1,3` | Sets only those items |
-| `setup apply … --expires 90d` | The applied grants last that long |
-| `setup apply … --until-revoked` | The applied grants last until you revoke them |
+| `setup apply … --expires 90d` | Every applied grant ends after that long |
+| `setup apply … --until-revoked` | Every applied grant lasts until you revoke it, even one the agent proposed with an end date |
 | `setup discard <id>` | Drops an agent proposal |
 
 Rules: [The setup list](#the-setup-list).
@@ -251,7 +249,7 @@ Lists every grant in force with its id: from config (read-only) and set by comma
 
 ### grant
 
-Adds a grant.
+Adds a grant. It covers every session, cron jobs and subagents included, and lasts until you revoke it.
 
 - Syntax: `{{cmd grant}} <kind> <pattern> [flags]`
 
@@ -259,14 +257,12 @@ Adds a grant.
 | --- | --- | --- | --- |
 | `kind` | `destination`, `file`, `provider`, `repo`, `credential`, `folder` | required | See [Grant reference](#grant-reference) |
 | `pattern` | per kind | required | What the grant covers |
-| `--persistent` | | off; on for `credential` and `folder` | Every session, not only this one |
-| `--session <ref>` | a ref from the `session` column of `history` | the session you type in | Binds the grant to that session |
-| `--scope session` | | | Makes a `credential` or `folder` grant session-only |
 | `--allows` | `read`, `write`, `edit`, `delete`, `exec`, comma-separated | `read` | `file` only: what the call may do to the file |
 | `--follow` | such as `origin/main` | off | `folder` in a git repository only |
-| `--expires` | a duration: `4h`, `12h`, `30d` | none | End time |
+| `--expires` | a duration: `4h`, `12h`, `30d` | none | Sets an end date |
 
-- On the command line `--persistent` or `--session <ref>` is required.
+- `--persistent` and `--until-revoked` are accepted and change nothing.
+- `--session` and `--scope session` are refused, and nothing is set: a grant cannot be limited to one session.
 
 ### revoke
 
@@ -645,7 +641,6 @@ Pattern: `NAME@host`, the key's environment name and the service's API host.
   the host is not treated as unfamiliar on that call.
 - Does not cover, so still reviewed: the key sent anywhere else; written to a file or printed; sent alongside another
   secret or file; sent to a host that content the agent read named.
-- Default scope: persistent, until you revoke it, unless you give `--scope session` or `--expires`.
 
 ### Trusted folders
 
@@ -713,9 +708,8 @@ Not trusted, and read as outside content:
 - Anyone who can push to that branch then decides what is trusted. Use it only for a branch you, or reviewers you
   trust, control, and never one the agent can push to.
 
-Scope and where it is set:
+Where it is set:
 
-- Persistent, until you revoke it, unless you give `--scope session` or `--expires`.
 - Set only with `{{cmd grant}}` or from `{{cmd setup}}`, where the agent may suggest one.
 - A folder grant in the plugin's config is never sent.
 - Sentrook never suggests one on a review.
@@ -730,43 +724,39 @@ When Sentrook names a folder to trust:
 
 ### Scope and expiry
 
-| Grant set by | Applies in | Lasts |
-| --- | --- | --- |
-| `{{cmd grant}}`: `destination`, `file`, `provider`, `repo` | The session you set it in. Not cron jobs, subagents or other chats | That session, or until `--expires` |
-| `{{cmd grant}} … --persistent` | Every session, cron jobs and subagents included | Until revoked, or until `--expires` |
-| `{{cmd grant}} … --session <ref>` | That session | That session, or until `--expires` |
-| `{{cmd grant}}`: `credential`, `folder` | Every session | Until revoked, unless `--scope session` or `--expires` |
-| `{{cli grant}}` (no session) | Needs `--persistent` or `--session <ref>` | As the flag |
+Every grant covers every session, cron jobs and subagents included, and lasts until you revoke it. That holds however
+you set it: with `{{cmd grant}}`, from `{{cmd setup}}`, or with
 {{#openclaw}}
-| **Allow always** on an approval card that offers it (your own message, not a group chat) | Every session | 30 days |
+**Allow always** on an approval card that names a grant (your own message, not a group chat).
 {{/openclaw}}
 {{#hermes}}
-| **Always** on an approval prompt that names a grant (your own message, not a group chat) | Every session | 30 days |
-| **Session** on the same prompt | This session | This session |
+**Always** on an approval prompt that names a grant (your own message, not a group chat).
 {{/hermes}}
-| `{{cmd setup}} apply`: an item backed by reviews you approved | Every session | Until revoked |
-| `{{cmd setup}} apply`: any other grant | Every session | 30 days |
-| `{{cmd setup}} apply … --expires 90d` or `--until-revoked` | Every session | As given |
-| Config | Every session | Until you remove it |
-| Channel binding, however set | Every session | Until you remove it |
 
-- A grant that cron jobs, subagents or other chats need must be persistent.
-- Applied setup grants list in `{{cmd grants}}` and record where they came from.
+- `--expires` sets an end date, on `{{cmd grant}}` and on `{{cmd setup}} apply`. A grant the agent proposed with an end
+  date keeps it, and the setup list shows it.
+{{#hermes}}
+- **Session** on an approval prompt is the one exception: its grant covers that session only.
+{{/hermes}}
+- Grants in the config and channel bindings last until you remove them.
+- Grants set before this version keep the scope and end date they had. `{{cmd grants}}` shows both: one marked
+  `session` covers only the session it was set in, and one that has ended says `expired` until it is taken off the list. Set the grant again to
+  make it last.
+- Look through `{{cmd grants}}` from time to time, and revoke what you no longer need.
 
 ### When Sentrook suggests a grant
 
 {{#openclaw}}
 - A review is caused by something a grant would cover, such as a host Sentrook has not seen before → the approval card
-  ends with the command that sets it, for example
-  `{{cmd grant}} destination api.example.com --persistent --expires 30d`.
+  ends with the command that sets it, for example `{{cmd grant}} destination api.example.com`.
 {{/openclaw}}
 {{#hermes}}
 - A review is caused by something a grant would cover, such as a host Sentrook has not seen before → the approval
   prompt names the grant: what answering **Always** would also set, or the command that sets it, for example
-  `{{cmd grant}} destination api.example.com --persistent --expires 30d`.
+  `{{cmd grant}} destination api.example.com`.
 {{/hermes}}
 - A review is caused by a key going to its own service → the suggestion is a `credential` grant
-  (`{{cmd grant}} credential MY_SERVICE_TOKEN@api.myservice.example --persistent --expires 30d`).
+  (`{{cmd grant}} credential MY_SERVICE_TOKEN@api.myservice.example`).
 - Only after checking that, with the grant, the same call would score below the review line.
 - Never for:
   - a known-bad or look-alike host;
@@ -797,14 +787,14 @@ When Sentrook names a folder to trust:
 
 | You want the agent to | Grant |
 | --- | --- |
-| Call your company's own APIs and email your team | `{{cmd grant}} destination *.example.com --persistent` (covers `example.com`, its subdomains and `@example.com` addresses) |
-| Post to one webhook or partner API | `{{cmd grant}} destination hooks.partner.example --persistent` |
-| Keep notes in a folder | `{{cmd grant}} file /home/you/notes/* --allows read,write --persistent` |
-| Write a nightly report | `{{cmd grant}} file /srv/reports/* --allows write --persistent` |
+| Call your company's own APIs and email your team | `{{cmd grant}} destination *.example.com` (covers `example.com`, its subdomains and `@example.com` addresses) |
+| Post to one webhook or partner API | `{{cmd grant}} destination hooks.partner.example` |
+| Keep notes in a folder | `{{cmd grant}} file /home/you/notes/* --allows read,write` |
+| Write a nightly report | `{{cmd grant}} file /srv/reports/* --allows write` |
 | Work on a client's site for the afternoon | `{{cmd grant}} destination *.client.example --expires 4h` |
-| Let it clear out a scratch folder | `{{cmd grant}} file /home/you/scratch/ --allows delete --persistent` |
-| Use your team's MCP servers | `{{cmd grant}} provider npm:@yourteam/ --persistent` |
-| Run install scripts from a GitHub repository you trust | `{{cmd grant}} repo github.com/yourteam/tools --persistent` |
+| Let it clear out a scratch folder | `{{cmd grant}} file /home/you/scratch/ --allows delete` |
+| Use your team's MCP servers | `{{cmd grant}} provider npm:@yourteam/` |
+| Run install scripts from a GitHub repository you trust | `{{cmd grant}} repo github.com/yourteam/tools` |
 | Use your own API key with the service it is for | `{{cmd grant}} credential MY_SERVICE_TOKEN@api.myservice.example` |
 | Follow the instructions you keep in your own repository | `{{cmd grant}} folder ~/src/my-jobs` (see [Trusted folders](#trusted-folders)) |
 
@@ -1058,7 +1048,7 @@ Applying:
   Everything on it is Sentrook's own text, and the code only proves the list was shown in your chat.
 {{/openclaw}}
 - How long each applied item lasts: [Scope and expiry](#scope-and-expiry).
-- Applied grants are persistent, list in `{{cmd grants}}` and record where they came from.
+- Applied grants list in `{{cmd grants}}` and record where they came from.
 - Applying an item twice sets nothing new.
 - Sentrook still decides whether a pattern is too broad to relieve anything.
 - Once you have set items from the list, Sentrook records that setup is done: `status` says `setup: done`.
@@ -1227,7 +1217,7 @@ a group chat or person you know.
 
 | Item | Result |
 | --- | --- |
-| One that `{{cmd grant}} ... --persistent` or `{{cmd bind}} add` would accept | Added |
+| One that `{{cmd grant}}` or `{{cmd bind}} add` would accept | Added |
 | Any other | Not added; the agent is told which and why |
 | Settings, attended platforms, a grant for one session | Never taken |
 | A destination wildcard other than `*.` and one registrable domain (`*.example.com`; never `*` or `*.com`) | Not added |
@@ -1242,8 +1232,7 @@ Rules:
 
 - A proposal is kept for a day, in `proposals.json` in the plugin's state folder. At most three are open; a new one
   replaces the oldest.
-- The agent's reason never counts as evidence: an item stays "not seen yet" and lasts 30 days unless reviews you
-  approved back it.
+- The agent's reason never counts as evidence: an item stays "not seen yet" unless reviews you approved back it.
 - The chat had read something no scan had seen yet when the agent proposed (a page fetched just before, say) → each of
   its items says Sentrook could not check what the chat read just before.
 - Called anywhere it does not answer → nothing is stored.

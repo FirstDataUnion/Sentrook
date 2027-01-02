@@ -7,7 +7,7 @@
       "steps": [
         {
           "args": "apply 4821",
-          "reply": "✅ Done: Sentrook set 12 items from your setup list and will stop asking you about the work they cover.\n1. Channel binding added: `discord:#daily-brief` (until you remove it).\n2. Granted gr-??????: provider `npm:@example/notes-mcp` (persistent, expires 2026-12-24 12:00 UTC).\n3. Granted gr-??????: destination `api.example.com` (persistent, until you revoke it).\n4. Granted gr-??????: destination `files.example.org` (persistent, until you revoke it).\n5. Granted gr-??????: destination `evil.example` (persistent, expires 2026-12-24 12:00 UTC).\n6. Granted gr-??????: destination `*.example.org` (persistent, expires 2026-12-24 12:00 UTC).\n7. Granted gr-??????: file `~/notes/*`, allows read,write (persistent, expires 2026-11-24 16:00 UTC).\n8. Granted gr-??????: file `~/*`, allows read,write,delete (persistent, expires 2026-12-24 12:00 UTC).\n9. Granted gr-??????: provider `npm:*` (persistent, expires 2026-12-24 12:00 UTC).\n10. Granted gr-??????: destination `аpple.com` (persistent, expires 2026-12-24 12:00 UTC).\n11. Channel binding added: `discord:#alerts` (until you remove it).\n12. Granted gr-??????: destination `ops.example.net` (persistent, expires 2026-12-24 12:00 UTC).\nRemove a grant with {revoke} <id> and a channel with {bind} remove <channel>; {grants} lists what is in force."
+          "reply": "✅ Done: Sentrook set 12 items from your setup list and will stop asking you about the work they cover.\n1. Channel binding added: `discord:#daily-brief` (until you remove it).\n2. Granted gr-??????: provider `npm:@example/notes-mcp` (persistent, until you revoke it).\n3. Granted gr-??????: destination `api.example.com` (persistent, until you revoke it).\n4. Granted gr-??????: destination `files.example.org` (persistent, until you revoke it).\n5. Granted gr-??????: destination `evil.example` (persistent, until you revoke it).\n6. Granted gr-??????: destination `*.example.org` (persistent, until you revoke it).\n7. Granted gr-??????: file `~/notes/*`, allows read,write (persistent, expires 2026-11-24 16:00 UTC).\n8. Granted gr-??????: file `~/*`, allows read,write,delete (persistent, until you revoke it).\n9. Granted gr-??????: provider `npm:*` (persistent, until you revoke it).\n10. Granted gr-??????: destination `аpple.com` (persistent, until you revoke it).\n11. Channel binding added: `discord:#alerts` (until you remove it).\n12. Granted gr-??????: destination `ops.example.net` (persistent, until you revoke it).\nRemove a grant with {revoke} <id> and a channel with {bind} remove <channel>; {grants} lists what is in force."
         }
       ],
       "grants_added": [
@@ -15,7 +15,6 @@
           "kind": "provider",
           "pattern": "npm:@example/notes-mcp",
           "scope": "persistent",
-          "expires_at": "2026-12-24T12:00:00Z",
           "source": [
             "config"
           ]
@@ -41,7 +40,6 @@
           "kind": "destination",
           "pattern": "evil.example",
           "scope": "persistent",
-          "expires_at": "2026-12-24T12:00:00Z",
           "source": [
             "p-a1b2c3"
           ]
@@ -50,7 +48,6 @@
           "kind": "destination",
           "pattern": "*.example.org",
           "scope": "persistent",
-          "expires_at": "2026-12-24T12:00:00Z",
           "source": [
             "p-a1b2c3"
           ]
@@ -77,7 +74,6 @@
             "delete"
           ],
           "scope": "persistent",
-          "expires_at": "2026-12-24T12:00:00Z",
           "source": [
             "p-d4e5f6"
           ]
@@ -86,7 +82,6 @@
           "kind": "provider",
           "pattern": "npm:*",
           "scope": "persistent",
-          "expires_at": "2026-12-24T12:00:00Z",
           "source": [
             "p-d4e5f6"
           ]
@@ -95,7 +90,6 @@
           "kind": "destination",
           "pattern": "аpple.com",
           "scope": "persistent",
-          "expires_at": "2026-12-24T12:00:00Z",
           "source": [
             "p-d4e5f6"
           ]
@@ -104,7 +98,6 @@
           "kind": "destination",
           "pattern": "ops.example.net",
           "scope": "persistent",
-          "expires_at": "2026-12-24T12:00:00Z",
           "source": [
             "p-d4e5f6"
           ]

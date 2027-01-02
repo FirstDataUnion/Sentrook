@@ -401,8 +401,10 @@ def test_end_to_end_the_owner_reviews_and_applies_a_proposal(h):
     text = screen(h, now)
     assert "cron.example.com" not in text
     lines = text.splitlines()
-    first = lines.index("1. Send data to `api.example.com`, from any chat or job, for 30 days.")
-    # a reason claiming evidence changes nothing: still not seen yet, 30 days, no evidence line
+    first = lines.index(
+        "1. Send data to `api.example.com`, from any chat or job, until you revoke it."
+    )
+    # a reason claiming evidence changes nothing: still not seen yet, no evidence line
     assert lines[first + 1] == f"   Proposed by the agent ({pid}), not seen yet."
     assert not any("reviews you approved" in x for x in lines)
     # the reason is one neutralised line, in a code span, after the plugin's own lines
@@ -412,7 +414,7 @@ def test_end_to_end_the_owner_reviews_and_applies_a_proposal(h):
         assert markup not in note
     assert not any(x.lstrip().startswith("Sentrook:") for x in lines)
     assert "2. Send messages to the channel `discord:#daily-brief`" in text
-    # the owner applies with the screen's code: 30 days, persistent, from the proposal
+    # the owner applies with the screen's code: persistent, until revoked, from the proposal
     reply = apply(h, "4821", now)
     assert "Granted gr-" in reply and "Channel binding added: `discord:#daily-brief`" in reply
     data = json.loads((h.state / "grants.json").read_text())
@@ -423,8 +425,7 @@ def test_end_to_end_the_owner_reviews_and_applies_a_proposal(h):
         "persistent",
         [pid],
     )
-    expires = datetime.fromisoformat(g["expires_at"].replace("Z", "+00:00"))
-    assert expires - now.replace(microsecond=0) == timedelta(days=30)
+    assert "expires_at" not in g
     assert [b["pattern"] for b in data["bindings"]] == ["discord:#daily-brief"]
     # applied, the proposal is closed
     assert stored(h) == []

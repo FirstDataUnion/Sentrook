@@ -546,9 +546,9 @@ test("end to end: the owner reviews and applies a proposal; a cron run's never a
   const text = h.screen(now);
   assert.ok(!text.includes("cron.example.com"));
   const lines = text.split("\n");
-  const first = lines.indexOf("1. Send data to `api.example.com`, from any chat or job, for 30 days.");
+  const first = lines.indexOf("1. Send data to `api.example.com`, from any chat or job, until you revoke it.");
   assert.ok(first >= 0, text);
-  // a reason claiming evidence changes nothing: still not seen yet, 30 days, no evidence line
+  // a reason claiming evidence changes nothing: still not seen yet, no evidence line
   assert.equal(lines[first + 1], `   Proposed by the agent (${pid}), not seen yet.`);
   assert.ok(!lines.some((x) => x.includes("reviews you approved")));
   // the reason is one neutralised line, in a code span, after the plugin's own lines
@@ -557,14 +557,13 @@ test("end to end: the owner reviews and applies a proposal; a cron run's never a
   for (const markup of ["[", "](", "@everyone", "<@"]) assert.ok(!note.includes(markup), markup);
   assert.ok(!lines.some((x) => x.trimStart().startsWith("Sentrook:")));
   assert.ok(text.includes("2. Send messages to the channel `discord:#daily-brief`"));
-  // the owner applies with the screen's code: 30 days, persistent, from the proposal
+  // the owner applies with the screen's code: persistent, until revoked, from the proposal
   const reply = h.apply("4821", now);
   assert.ok(reply.includes("Granted gr-") && reply.includes("Channel binding added: `discord:#daily-brief`"), reply);
   const data = JSON.parse(readFileSync(path.join(h.state, "grants.json"), "utf8"));
   const [g] = data.grants;
   assert.deepEqual([g.kind, g.pattern, g.scope, g.source], ["destination", "api.example.com", "persistent", [pid]]);
-  const start = Math.floor(now.getTime() / 1000) * 1000;
-  assert.equal(new Date(g.expires_at).getTime() - start, 30 * 86_400_000);
+  assert.ok(!("expires_at" in g));
   assert.deepEqual(
     data.bindings.map((b: any) => b.pattern),
     ["discord:#daily-brief"],

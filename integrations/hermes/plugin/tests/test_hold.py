@@ -2,7 +2,7 @@
 
 The agent is told the call is held and must not be retried in this run; the owner gets one notice on
 a home channel and answers within 7 days (`test_holds_v2` covers what each answer sets). A hold from
-before version 2 is still answered as approve answered it: the suggested grant, persistent for 30 days.
+before version 2 is still answered as approve answered it: the suggested grant, until the owner revokes it.
 Blocks stay blocks, and attended runs still get a review prompt. The texts are shared with the
 OpenClaw plugin's tests (`integrations/fixtures/hold`).
 """
@@ -303,7 +303,7 @@ def test_owner_channel_picks_the_home_channel(h, monkeypatch):
 
 def test_a_hold_from_before_v2_is_approved_as_before_with_its_suggested_grant(h, monkeypatch):
     """Holds stored by an earlier version stay answerable as they were until they expire: approving sets the
-    suggested grant, persistent for 30 days."""
+    suggested grant, which lasts until the owner revokes it."""
     monkeypatch.setattr(hold, "grant_hint", lambda *_a: dict(HINT))
     owner_run(monkeypatch)
     turn(h, platform="cli")
@@ -314,8 +314,9 @@ def test_a_hold_from_before_v2_is_approved_as_before_with_its_suggested_grant(h,
     # The suggestion is for the owner's eyes: in `why`, never in the notice the agent may see.
     assert "discord:#ops-reports" not in h.sent[0]["args"]["message"].split("Tool:")[0]
     assert "grant" not in h.sent[0]["args"]["message"]
-    assert "suggested grant: destination `discord:#ops-reports` (persistent, 30 days)" in slash(
-        h, f"why {hid}"
+    assert (
+        "suggested grant: destination `discord:#ops-reports` (persistent, until you revoke it)"
+        in slash(h, f"why {hid}")
     )
     # Only allow (or approve) answers it: a standing pass or a denial needs what a v2 hold keeps.
     for answer in (f"deny {hid}", f"allow {hid} always"):
@@ -323,7 +324,9 @@ def test_a_hold_from_before_v2_is_approved_as_before_with_its_suggested_grant(h,
     assert [x["id"] for x in holds(h)] == [hid]
     reply = slash(h, f"approve {hid}")
     assert reply.startswith(f"Approved {hid}. Granted gr-")
-    assert "(persistent, expires " in reply and "The held call is not run again" in reply
+    assert (
+        "(persistent, until you revoke it)" in reply and "The held call is not run again" in reply
+    )
     [g] = grants.load(h.dir / "sentrook")["grants"]
     assert (g["kind"], g["pattern"], g["scope"], g["from_hold"]) == (
         "destination",
@@ -331,7 +334,7 @@ def test_a_hold_from_before_v2_is_approved_as_before_with_its_suggested_grant(h,
         "persistent",
         hid,
     )
-    assert read_time(g["expires_at"]) - read_time(g["granted_at"]) == timedelta(days=30)
+    assert "expires_at" not in g
     assert g["set_by"]["basis"] == ["local_terminal"]
     assert holds(h) == []
     [res] = resolutions(h)
@@ -354,7 +357,6 @@ def test_a_hold_from_before_v2_is_approved_as_before_with_its_suggested_grant(h,
             "pattern": "discord:#ops-reports",
             "scope": "persistent",
             "granted_at": g["granted_at"],
-            "expires_at": g["expires_at"],
         }
     ]
     # Answered: the id is gone.
@@ -373,7 +375,7 @@ def test_approve_is_allow_and_sets_a_one_use_pass_not_a_grant(h, monkeypatch):
     assert "answers: allow" in why
     assert (
         "suggested grant: destination `discord:#ops-reports`; to set it yourself: `/sentrook grant "
-        "destination discord:#ops-reports --persistent --expires 30d`"
+        "destination discord:#ops-reports`"
     ) in why
     reply = slash(h, f"approve {hid}")
     assert reply.startswith("The next identical call from an unattended run may go through once")

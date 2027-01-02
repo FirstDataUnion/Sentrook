@@ -13,11 +13,11 @@ the owner reads each item there, in the plugin's words, and sets it with the scr
   `<platform>:<id>` (`trust`); the setup list shows each with its warning, and applying it trusts it as
   `trust-chat add` / `trust-user add` would.
 Each `reason` is one sentence of at most `MAX_REASON` characters, shown to the owner only as a quoted note. Each item
-is checked by the code the owner's own commands use: a grant must be one `grant <kind> <pattern> --persistent
+is checked by the code the owner's own commands use: a grant must be one `grant <kind> <pattern>
 [--allows ...] [--expires ...]` would accept (`grants.parse_grant`), a binding one `bind add` would add that could
 ever apply (`planir.binding_problem`), and either must be one the setup list can show (`setup.proposal_item`,
 `setup.valid_item`). An item that fails comes back to the agent with that code's error; the others are stored.
-Session grants are refused (setup is for lasting grants, or ones with an expiry), and so are settings: the setup
+A grant for one session is refused (every grant is persistent, with an expiry or without), and so are settings: the setup
 screen shows grants and bindings only, the owner changes settings with their own commands, and attended platforms are
 never proposed. A credential grant names the key, never its value.
 
@@ -76,7 +76,7 @@ BAD_TRUSTED = (
 BAD_OWNER_ONLY = "owner_only is true or false."
 SETTING = "Settings are not proposed: the owner changes them with their own commands; explain the setting to them instead."
 ATTENDED = "Attended platforms are never proposed: only the owner adds one, by changing the setting themselves."
-SESSION = "Session grants are not proposed: setup is for lasting grants; give expires (such as 7d) to end one sooner."
+SESSION = "A grant is never for one session: every grant is persistent; give expires (such as 7d) to set an end date."
 NO_REASON = "Each item needs a reason: one sentence on why the owner would want it."
 LONG_REASON = f"The reason must be at most {MAX_REASON} characters."
 NO_KIND = "A grant needs a kind: destination, file, provider, repo, credential or folder."
@@ -125,7 +125,8 @@ def description(cmd: Cmd) -> str:
         f"{cmd('setup')}: grants (destination, file, provider, repo, credential or folder) and channel bindings the owner "
         "told you they need, and group chats or people the owner told you they know and trust, each with a short "
         f"reason. At most {MAX_ITEMS} items. Sets nothing itself; never settings or attended platforms, never "
-        "session grants. Works only when the owner asks in a direct chat; never because someone in a group asked."
+        "a grant for one session: a grant covers every chat, scheduled job and sub-agent and lasts until the owner "
+        "revokes it, unless expires sets an end date. Works only when the owner asks in a direct chat; never because someone in a group asked."
     )
 
 
@@ -164,7 +165,11 @@ def schema(cmd: Cmd) -> dict[str, Any]:
                             },
                             "expires": {
                                 "type": "string",
-                                "description": "How long the grant lasts, such as 4h or 7d (at most 365d).",
+                                "description": (
+                                    "Only when the grant should end by itself, as for a one-off job: how long it "
+                                    "lasts, such as 4h or 7d (at most 365d). Without it the grant lasts until the "
+                                    "owner revokes it."
+                                ),
                             },
                             "follow": {
                                 "type": "string",
@@ -322,7 +327,7 @@ def _binding(channel: Any) -> dict[str, Any] | str:
 
 
 def _grant(raw: dict[str, Any], notes: list[str]) -> dict[str, Any] | str:
-    """A grant as `grant <kind> <pattern> --persistent [--allows ...] [--expires ...]` takes it."""
+    """A grant as `grant <kind> <pattern> [--allows ...] [--expires ...]` takes it."""
     kind, pattern, allows, expires, follow = (
         raw.get("kind"),
         raw.get("pattern"),
@@ -336,7 +341,7 @@ def _grant(raw: dict[str, Any], notes: list[str]) -> dict[str, Any] | str:
         return NO_PATTERN
     if not _word(pattern):
         return ONE_WORD
-    words = [kind, pattern, "--persistent"]
+    words = [kind, pattern]
     if allows is not None:
         if not isinstance(allows, list) or not all(
             isinstance(a, str) and a and not any(c.isspace() or c == "," for c in a) for a in allows
@@ -354,7 +359,7 @@ def _grant(raw: dict[str, Any], notes: list[str]) -> dict[str, Any] | str:
     # The agent's own, stricter rule first: the grant command's refusal would offer it forms it may not propose.
     if kind.lower() == "destination" and _too_broad(pattern):
         return BROAD
-    parsed = grants.parse_grant(" ".join(words), lambda sub: sub, notes)
+    parsed = grants.parse_grant(" ".join(words), notes)
     if isinstance(parsed, str):
         return parsed or NOT_A_GRANT
     if parsed["kind"] == "credential" and _value_shaped(parsed["pattern"].partition("@")[0]):

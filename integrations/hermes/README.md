@@ -90,7 +90,7 @@ A check card says what the action does, why Sentrook is asking, and what your an
 
 Sends ~/notes/q3-plan.md to paste.example.net.
 Because paste.example.net is new to Sentrook as a place to send data.
-"Session" also trusts paste.example.net in this chat, "Always" for 30 days.
+"Session" also trusts paste.example.net in this chat, "Always" until you revoke it.
 Details: /sentrook why 3f9c2a1b
 ```
 

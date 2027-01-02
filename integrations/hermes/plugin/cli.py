@@ -184,8 +184,10 @@ def _login(settings: dict[str, Any], name: str | None) -> int:
 #: `login` is the command line's own sign-in (`LOCAL_COMMANDS`); `/sentrook login` is its chat form.
 CLI_COMMANDS = tuple(name for name in COMMANDS if name not in ("help", "login"))
 #: `grant`'s valued flags, declared to argparse so they may come before or after the positionals;
-#: the values themselves are checked by the shared parser.
+#: the values themselves are checked by the shared parser, which refuses a session grant.
 GRANT_FLAGS = ("scope", "session", "allows", "expires")
+#: `grant`'s flags with no value.
+GRANT_SWITCHES = ("persistent", "until-revoked")
 
 
 def _rest(cmd: str, args: argparse.Namespace) -> str:
@@ -193,8 +195,8 @@ def _rest(cmd: str, args: argparse.Namespace) -> str:
     arg = getattr(args, "sentrook_arg", "") or ""
     words = arg if isinstance(arg, list) else [arg]
     if cmd == "grant":
-        if args.persistent:
-            words.append("--persistent")
+        # taken and changing nothing: every grant is persistent and lasts until revoked
+        words += [f"--{f}" for f in GRANT_SWITCHES if getattr(args, f.replace("-", "_"))]
         words += [f"--{f}={getattr(args, f)}" for f in GRANT_FLAGS if getattr(args, f) is not None]
     if cmd == "snooze" and args.all:
         words.append("--all")
@@ -224,7 +226,8 @@ def register_cli(ctx: Any, settings: Callable[[], dict[str, Any]], gate: OwnerGa
             p = sub.add_parser(name, help=COMMANDS[name].summary)
             if name == "grant":
                 p.add_argument("sentrook_arg", nargs="*", metavar="<kind> <pattern>")
-                p.add_argument("--persistent", action="store_true")
+                for flag in GRANT_SWITCHES:
+                    p.add_argument(f"--{flag}", action="store_true")
                 for flag in GRANT_FLAGS:
                     p.add_argument(f"--{flag}")
             elif name == "report":

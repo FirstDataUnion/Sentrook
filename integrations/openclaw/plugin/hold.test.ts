@@ -4,7 +4,7 @@
  * The agent is told the call is held and must not be retried in this run; the owner gets one notice as a
  * direct message where they ran `/sentrook notify here`, and answers within 7 days (holdsV2.test.ts covers what
  * each answer sets). A hold from before version 2 is still answered as approve answered it: the suggested grant,
- * persistent for 30 days. Blocks stay blocks, and attended runs still get the host's approval prompt. The texts are
+ * which lasts until the owner revokes it. Blocks stay blocks, and attended runs still get the host's approval prompt. The texts are
  * shared with the Hermes plugin's tests (`integrations/fixtures/hold`).
  */
 
@@ -342,7 +342,7 @@ test("a notice the channel refuses is logged, and the call stays held", async ()
 
 // ---- approve -------------------------------------------------------------------------------------------
 
-test("a hold from before v2 is approved as before: the suggested grant, persistent for 30 days", async () => {
+test("a hold from before v2 is approved as before: the suggested grant, until the owner revokes it", async () => {
   const r = registered();
   await r.command("sentrook", "notify here");
   const { rec } = await r.send("cron");
@@ -354,10 +354,10 @@ test("a hold from before v2 is approved as before: the suggested grant, persiste
   }
   const answer = await r.command("sentrook", `approve ${id}`);
   assert.ok(answer.startsWith(`Approved ${id}. Granted gr-`), answer);
-  assert.ok(answer.includes("(persistent, expires ") && answer.includes("The held call is not run again"));
+  assert.ok(answer.includes("(persistent, until you revoke it)") && answer.includes("The held call is not run again"));
   const [g] = grantsFile();
   assert.deepEqual([g.kind, g.pattern, g.scope, g.from_hold], ["destination", "discord:#ops-reports", "persistent", id]);
-  assert.equal(readTime(g.expires_at)!.getTime() - readTime(g.granted_at)!.getTime(), 30 * 24 * HOUR);
+  assert.ok(!("expires_at" in g));
   assert.deepEqual(g.set_by.basis, ["sender_is_owner"]);
   assert.deepEqual(holds(), []);
   const [res] = r.records("resolution");
@@ -370,7 +370,7 @@ test("a hold from before v2 is approved as before: the suggested grant, persiste
   await r.send("cron", "cron-2", "c9");
   const sent = scans.at(-1).grants.filter((x: any) => x.pattern === "discord:#ops-reports");
   assert.deepEqual(sent, [
-    { grant_ref: "g_1", kind: "destination", pattern: "discord:#ops-reports", scope: "persistent", granted_at: g.granted_at, expires_at: g.expires_at },
+    { grant_ref: "g_1", kind: "destination", pattern: "discord:#ops-reports", scope: "persistent", granted_at: g.granted_at },
   ]);
   assert.ok((await r.command("sentrook", `approve ${id}`)).startsWith(`No held call ${id}`));
 });

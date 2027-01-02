@@ -38,9 +38,8 @@ other command works only for you, the owner, in one of these places:
 In a group chat or server channel they are refused, even from you, because the reply would show your recent
 actions, hosts and file paths to everyone there.
 
-Two things differ on the command line, because it has no chat session: `openclaw sentrook snooze` needs `--all`, and
-`openclaw sentrook grant` needs `--persistent` or `--session <ref>`. Put patterns in quotes so that the shell leaves `*`
-alone.
+The command line has no chat session, so `openclaw sentrook snooze` needs `--all` there. Put patterns in quotes so that the
+shell leaves `*` alone.
 
 **On Mattermost,** a message that starts with `/` is taken as one of Mattermost's own commands. Mention the bot
 first: `@yourbot /sentrook status`.
@@ -58,7 +57,7 @@ When an action scores 45 or more, Sentrook asks you before it runs. The check ca
 
 Sends ~/notes/q3-plan.md to paste.example.net.
 Because paste.example.net is new to Sentrook as a place to send data.
-"Always allow" also trusts paste.example.net for 30 days.
+"Always allow" also trusts paste.example.net until you revoke it.
 Details: /sentrook why 3f9c2a1b
 ```
 
@@ -76,7 +75,7 @@ Your answers:
 | Button | What it does |
 | --- | --- |
 | **Allow once** | Runs this action. |
-| **Allow always** | Runs it, and stops Sentrook asking about actions like it for 30 days. The card says exactly what it covers. |
+| **Allow always** | Runs it, and stops Sentrook asking about actions like it. The card says exactly what it covers and for how long. |
 | **Deny** | The action does not run. |
 
 **Allow always** appears only when you asked for the work yourself and there is something safe to remember: a grant
@@ -155,35 +154,37 @@ read can be applied. Run setup again whenever your routine changes.
 
 When a grant would cover the action on a card, the card names it. Answering
 **Allow always**
-sets it for 30 days. `/sentrook why <id>` shows the command for the same grant if you would rather set it by hand.
+sets it, and it lasts until you revoke it. `/sentrook why <id>` shows the command for the same grant if you would rather
+set it by hand.
 
 ### By hand
 
 ```text
-/sentrook grant <kind> <pattern> [--persistent] [--expires 4h]
+/sentrook grant <kind> <pattern> [--allows read,write] [--expires 4h]
 ```
 
 | You want the agent to | Grant |
 | --- | --- |
-| Call your company's APIs and email your team | `/sentrook grant destination *.example.com --persistent` |
-| Post to one webhook or partner API | `/sentrook grant destination hooks.partner.example --persistent` |
-| Keep notes in a folder | `/sentrook grant file ~/notes/* --allows read,write --persistent` |
+| Call your company's APIs and email your team | `/sentrook grant destination *.example.com` |
+| Post to one webhook or partner API | `/sentrook grant destination hooks.partner.example` |
+| Keep notes in a folder | `/sentrook grant file ~/notes/* --allows read,write` |
 | Work on a client's site for the afternoon | `/sentrook grant destination *.client.example --expires 4h` |
-| Use your team's MCP servers | `/sentrook grant provider npm:@yourteam/ --persistent` |
-| Run install scripts from a repository you trust | `/sentrook grant repo github.com/yourteam/tools --persistent` |
+| Use your team's MCP servers | `/sentrook grant provider npm:@yourteam/` |
+| Run install scripts from a repository you trust | `/sentrook grant repo github.com/yourteam/tools` |
 | Use your own API key with its service | `/sentrook grant credential MY_SERVICE_TOKEN@api.myservice.example` |
 | Follow instructions you keep in your own repository | `/sentrook grant folder ~/src/my-jobs` |
 
 What to know:
 
-- **Most grants cover only the current session unless you add `--persistent`.** Scheduled jobs, sub-agents and
-  other chats need `--persistent`. A `credential` or `folder` grant lasts until you revoke it.
-- **`--expires`** sets an end time, such as `4h` or `30d`.
+- **A grant lasts until you revoke it.** It covers every chat, scheduled job and sub-agent.
+- **`--expires`** sets an end date, such as `4h` or `30d`, for work that is over soon.
 - **A file grant allows reading only** unless `--allows` names more: `read`, `write`, `delete`. It never covers an
   action that also sends data off the machine.
 - **Sentrook refuses patterns that are too broad,** such as `*.com`, and says so.
 
-`/sentrook grants` lists every grant in force with its id, and `/sentrook revoke <id>` removes one. The
+`/sentrook grants` lists every grant with its id, and `/sentrook revoke <id>` removes one. Look through the list
+now and then and revoke what you no longer need. If a job that used to run is asked about again, check its grant
+there: one set with an earlier version may cover only the chat it was set in, or have ended. The
 [command reference](commands.md) has every kind, flag and pattern rule.
 
 ## Scheduled jobs and the channels they post to

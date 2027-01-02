@@ -472,7 +472,7 @@ test("the registered /sentrook setup reads OpenClaw's MCP servers and job store,
     assert.ok(screen.includes("From your config: MCP server `notes`."), screen);
     const code = /\/sentrook setup apply ([0-9]{4})\n/.exec(screen)![1];
     const reply = String((await def.handler(dm(`apply ${code} 2`))).text);
-    assert.match(reply, /^2\. Granted gr-[0-9a-f]{6}: provider `npm:@example\/notes-mcp` \(persistent, expires /m);
+    assert.match(reply, /^2\. Granted gr-[0-9a-f]{6}: provider `npm:@example\/notes-mcp` \(persistent, until you revoke it\)/m);
     const added = JSON.parse(readFileSync(path.join(s.state, "grants.json"), "utf8")).grants.at(-1);
     assert.deepEqual(added.set_by.basis, ["sender_is_owner"]);
     assert.equal(added.set_by.channel, "telegram");

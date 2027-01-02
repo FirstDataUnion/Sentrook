@@ -65,14 +65,18 @@ SUMMARIES: dict[str, tuple[str, str]] = {
         "sends the Sentrook team a scan it got wrong: shows the check with personal details stripped on this machine, "
         "exactly as it would be sent; `--drop` removes more; `send <code>` sends it, with the owner's consent",
     ),
-    "grants": ("", "every grant in force, from config (read-only) and set by command"),
+    "grants": (
+        "",
+        "every grant, from config (read-only) and set by command, with its id, whether it covers one session only, and "
+        "its end date if it has one",
+    ),
     "grant": (
         "<kind> <pattern> [flags]",
-        "adds a grant: destination, file, provider, repo, credential or folder; for this session only (not cron jobs, "
-        "subagents or other chats) unless `--persistent`; `--session <ref>` binds it to a session from history, "
-        "`--allows read,write` (files only), `--follow origin/main` (folders in a git repository), `--expires 12h`",
+        "adds a grant: destination, file, provider, repo, credential or folder; it covers every chat, cron job and "
+        "subagent and lasts until the owner revokes it; `--allows read,write` (files only), `--follow origin/main` "
+        "(folders in a git repository), `--expires 12h` for an owner who wants an end date",
     ),
-    "revoke": ("<id>", "removes a grant set by command"),
+    "revoke": ("<id>", "removes a grant set by command, such as one the owner no longer needs"),
     "bind": (
         "add|remove|list [channel]",
         "lists, adds or removes a channel binding: a channel this deployment normally delivers to",
@@ -246,13 +250,14 @@ HOSTS: dict[str, dict] = {
             "approval_choices": (
                 "Hermes shows its own buttons: **Once** runs this call; **Session** also lets the same action "
                 "through for the rest of this session; **Always** lets it through from now on; **Deny** stops it. "
-                "Where a grant would cover calls like this, the prompt says what Session and Always also set. On "
+                "Where a grant would cover calls like this, the prompt says what Session and Always also set: "
+                "Session's grant covers this chat only, Always's covers every chat and job until the owner revokes it. On "
                 "an MCP tool call the owner asked for, Always also covers that tool on that server for 30 days, at a "
                 "similar risk and with no new warning; `{{cmd grants}}` lists these and `{{cmd revoke}} <id>` "
                 "removes one."
             ),
             "always_answer": (
-                "answering **Always** on an approval prompt that names a grant (it sets that grant for 30 days)"
+                "answering **Always** on an approval prompt that names a grant (it sets that grant, until the owner revokes it)"
             ),
             "unattended_runs": "cron jobs, webhooks, the API server, subagents of those",
             "run_sources": "a subagent's parent session, a webhook's route",
@@ -431,13 +436,13 @@ HOSTS: dict[str, dict] = {
             "approval_choices": (
                 "OpenClaw shows its own buttons: **Allow once** runs this call; **Allow always** appears only when "
                 "the owner asked for the work and either a grant would cover calls like this (it also sets that "
-                "grant for 30 days) or the call is an MCP tool's (it also covers that tool on that server for 30 "
+                "grant, until the owner revokes it) or the call is an MCP tool's (it also covers that tool on that server for 30 "
                 "days, at a similar risk and with no new warning; `{{cmd grants}}` lists these and `{{cmd revoke}} "
                 "<id>` removes one); **Deny** stops it. Unanswered, a prompt in a chat denies the call after 5 "
                 "minutes."
             ),
             "always_answer": (
-                "answering **Allow always** on an approval card that offers it (it sets that grant for 30 days)"
+                "answering **Allow always** on an approval card that names a grant (it sets that grant, until the owner revokes it)"
             ),
             "unattended_runs": "cron jobs, heartbeats, subagents, webhooks",
             "run_sources": "a heartbeat's agent, a subagent's parent session",

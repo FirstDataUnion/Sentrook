@@ -25,8 +25,7 @@ the scanner flagged exposure (or the traffic log is off, so it could not be chec
 over more than one registrable domain (`*.com`) is refused as the grant command refuses it; whether any other
 pattern is too broad to relieve anything is the scanner's call.
 
-Lifetimes: a grant backed by reviews the owner approved lasts until revoked; any other lasts 30 days (`hold.GRANT_TTL`,
-as for a grant set from a suggestion), or less when the agent asked for less. A channel binding lasts until removed.
+Lifetimes: a grant lasts until revoked, or less when the agent asked for less. A channel binding lasts until removed.
 `apply <code> --expires 90d` or `--until-revoked` sets every grant's lifetime instead.
 
 Applying needs the four-digit code the screen ends with: it is new each time the screen is shown, lasts `CODE_TTL`,
@@ -68,8 +67,6 @@ MAX_ITEMS = 30
 UNCHECKED_WARNING = (
     "Sentrook could not check what this chat read just before the agent proposed this"
 )
-#: Minutes an unseen grant lasts.
-DEFAULT_MINUTES = int(hold.GRANT_TTL.total_seconds() // 60)
 
 PROPOSAL_ID = re.compile(r"p-[0-9a-f]{6}")
 _GRANT_ID = re.compile(r"gr-[0-9a-f]{6}")
@@ -955,10 +952,7 @@ def build(
             minutes = None
         else:
             asked = [s["minutes"] for s in agent if s["minutes"] is not None]
-            if backed:
-                minutes = min(asked) if asked else None
-            else:
-                minutes = min([*asked, DEFAULT_MINUTES])
+            minutes = min(asked) if asked else None
         lines = []
         for s in item["sources"]:
             if s["from"] == "cron":
@@ -1079,8 +1073,8 @@ def render(
             CAVEAT,
             f"To set them all, send: {setup} apply {code}",
             f"To set some, list their numbers: {setup} apply {code} 1,3",
-            "Add --expires 90d or --until-revoked to change how long the grants last; channels stay until you "
-            f"remove them. The code works for {int(CODE_TTL.total_seconds() // 60)} minutes.",
+            "Add --expires 90d to set an end date for every grant, or --until-revoked for none; channels stay until "
+            f"you remove them. The code works for {int(CODE_TTL.total_seconds() // 60)} minutes.",
         ]
         if any(item["proposals"] for item in items):
             lines.append(f"To drop an agent proposal: {setup} discard <id>")

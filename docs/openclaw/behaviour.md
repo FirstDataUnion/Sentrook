@@ -149,7 +149,7 @@ buttons:
 
 Sends ~/notes/q3-plan.md to paste.example.net.
 Because paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.
-"Always allow" also trusts paste.example.net for 30 days.
+"Always allow" also trusts paste.example.net until you revoke it.
 Details: /sentrook why 3f9c2a1b
 ```
 
@@ -167,7 +167,7 @@ Details: /sentrook why 3f9c2a1b
 | Answer | Shown when | Effect |
 | --- | --- | --- |
 | **Allow once** | Always | Runs this call. |
-| **Allow always** | A grant would cover calls like this, and you asked for the work yourself | Runs the call and sets that grant for 30 days. |
+| **Allow always** | A grant would cover calls like this, and you asked for the work yourself | Runs the call and sets that grant, which lasts until you revoke it. |
 | **Allow always** | The call is an MCP tool you asked for yourself, with no grant to set | Runs the call and covers that tool on that server for 30 days, in any session. |
 | **Deny** | Always | The call does not run. |
 
