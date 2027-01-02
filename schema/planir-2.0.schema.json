@@ -422,6 +422,14 @@
     "Host": {
       "additionalProperties": true,
       "properties": {
+        "agent_homes": {
+          "description": "Where the host keeps its own files when that is not the usual folder under `home` (Hermes: `HERMES_HOME`), as configured and as resolved. Read from the host's settings, never from the conversation",
+          "items": {
+            "type": "string"
+          },
+          "title": "Agent Homes",
+          "type": "array"
+        },
         "home": {
           "title": "Home",
           "type": "string"

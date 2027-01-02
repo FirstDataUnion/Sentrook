@@ -242,6 +242,11 @@ class Host(_Model):
     )
     workspace_root: str = Field(description="Needed to classify reach: scratch → workspace → host")
     home: str
+    agent_homes: list[str] = Field(
+        default_factory=list,
+        description="Where the host keeps its own files when that is not the usual folder under `home` (Hermes: "
+        "`HERMES_HOME`), as configured and as resolved. Read from the host's settings, never from the conversation",
+    )
     os: OS = OS.UNKNOWN
     policy: HostPolicy = Field(default_factory=HostPolicy)
 

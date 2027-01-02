@@ -4772,7 +4772,9 @@ def _tree_roots(
     for tree in trees:
         root = tree.root.replace("{home}", home)
         under = re.compile(r"(?:" + root + r")/(?P<rel>.+)\Z", flags)
-        out.append((tree, under, bool(ws) and under.match(ws) is not None))
+        # a profile's home is inside the host's folder but is a root of its own: it excludes nothing
+        is_root = re.fullmatch(root, ws, flags) is not None
+        out.append((tree, under, bool(ws) and not is_root and under.match(ws) is not None))
     return tuple(out)
 
 
