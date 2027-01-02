@@ -494,11 +494,12 @@ _EXPORT = re.compile(
 #: What newer versions write first.
 _MARK = re.compile(r"__hermes_\w+=\w*\n")
 #: Variables that decide what a script runs, loads or connects through.
-_DECIDES = re.compile(
-    r"PATH|HOME|CDPATH|IFS|BASH_ENV|ENV|SHELLOPTS|BASHOPTS|GLIBC_TUNABLES|(?:PYTHON|PERL|RUBY|NODE_|LD_|DYLD_|GIT_"
-    r"|SSL_|OPENSSL_|JAVA_|_JAVA_)\w*|\w+_(?:CA_BUNDLE|PROXY)|DEVELOPER_DIR|SDKROOT|TOOLCHAINS|GCONV_PATH",
-    re.I,
+_DECIDES = frozenset(
+    "PATH HOME CDPATH IFS BASH_ENV ENV SHELLOPTS BASHOPTS GLIBC_TUNABLES DEVELOPER_DIR SDKROOT TOOLCHAINS "
+    "GCONV_PATH".split()
 )
+_DECIDING_STARTS = tuple("PYTHON PERL RUBY NODE_ LD_ DYLD_ GIT_ SSL_ OPENSSL_ JAVA_ _JAVA_".split())
+_DECIDING_ENDS = ("_CA_BUNDLE", "_PROXY")
 _HARMLESS = frozenset(
     "PYTHONDONTWRITEBYTECODE PYTHONUNBUFFERED PYTHONIOENCODING PYTHONUTF8 PYTHONHASHSEED GIT_PAGER GIT_EDITOR".split()
 )
@@ -511,6 +512,13 @@ _SOURCED = re.compile(
 )
 
 
+def _decides(name: str) -> bool:
+    upper = name.upper()
+    return upper not in _HARMLESS and (
+        upper in _DECIDES or upper.startswith(_DECIDING_STARTS) or upper.endswith(_DECIDING_ENDS)
+    )
+
+
 def _exports(text: str) -> dict[str, str] | None:
     """The exported variables of a shell Hermes saved that decide what runs, each value as bash wrote it; None when
     the file cannot be read as that. Before a shell's first command the variables are followed by the functions and
@@ -521,7 +529,7 @@ def _exports(text: str) -> dict[str, str] | None:
     seen = False
     while m := _EXPORT.match(text, at):
         seen = True
-        if _DECIDES.fullmatch(m.group(1)) and m.group(1) not in _HARMLESS:
+        if _decides(m.group(1)):
             out[m.group(1)] = m.group(2) or ""
         at = m.end()
     return out if seen and not re.search(r"^declare -", text[at:], re.M) else None
