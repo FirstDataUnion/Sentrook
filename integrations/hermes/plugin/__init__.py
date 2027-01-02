@@ -3176,7 +3176,7 @@ def register(ctx: Any) -> None:
     if unsent := grants.unsent_summary(cfg):
         logger.warning(
             "sentrook config grants never sent: %s. A config grant has no session: drop its scope to "
-            "apply it in every session, or use /sentrook grant for one session; see /sentrook grants",
+            "apply it in every session, or set it with /sentrook grant; see /sentrook grants",
             unsent,
         )
 

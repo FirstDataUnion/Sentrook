@@ -2546,7 +2546,7 @@ const plugin = {
     if (unsent) {
       api.logger.warn(
         `${LOG} config grants never sent: ${unsent}. A config grant has no session: drop its scope to apply it in ` +
-          "every session, or use /sentrook grant for one session; see /sentrook grants",
+          "every session, or set it with /sentrook grant; see /sentrook grants",
       );
     }
   },
