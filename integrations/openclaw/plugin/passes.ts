@@ -22,7 +22,8 @@
  * A later call matches as the Hermes plugin's Session answer in a chat does, with the job as the scope and without
  * that answer's margin: a call of the same tool about the same parties (the entities its reasons and description
  * name), scoring no higher, with no warning the held call lacked (a rising consequence trend included), which the
- * scanner did not enforce, and on a complete scan (`passable`). A floor does not stop a pass: the floor raises the
+ * scanner did not enforce (`passable`). A scan where a check did not run, or one that could not see the script a
+ * call runs, can be let through once, by a pass set on a scan that was incomplete too. A floor does not stop a pass: the floor raises the
  * score, so the call is held, and the owner may still let it through. A pass also needs the scan's `owner_pass` at
  * or above its own level (`levelOf`): a call whose scan has since been enforced, or now allows only once, is not
  * passed. When the call names no party, or its approval fingerprint names nothing, the match also binds to the call's exact arguments
@@ -190,26 +191,32 @@ export function eligible(resp: ScanResponse | Entry): boolean {
 /**
  * How far the scanner lets the owner pass this call: `always`, `once`, or null (not at all). A response without the
  * field (a scanner that predates it), null or any value but the two is null: the scanner sends it on every scan, and
- * only the scanner decides that a call may be passed.
+ * only the scanner decides that a call may be passed. An incomplete scan is `once` at most.
  */
 export function levelOf(resp: ScanResponse | Entry): Level | null {
   const v = (resp as Entry).owner_pass;
-  return (LEVELS as readonly unknown[]).includes(v) ? (v as Level) : null;
+  if (!(LEVELS as readonly unknown[]).includes(v)) return null;
+  return complete(resp) ? (v as Level) : "once";
+}
+
+/** Whether every check ran and could see what it needed (status `ok`). */
+function complete(resp: ScanResponse | Entry): boolean {
+  return ((resp as Entry).status ?? "ok") === "ok";
 }
 
 /**
- * Whether a pass may cover this scan at all: it has a risk, the scanner did not enforce it, and it is complete. A
- * floor does not stop a pass: it raises the risk (so the call is held), but the owner may still let it through, as
+ * Whether a pass may cover this scan at all: it has a risk, the scanner did not enforce it, and it is complete or
+ * `degraded` (a check did not run, or the scan could not see the script the call runs). A floor does not stop a pass: it raises the risk (so the call is held), but the owner may still let it through, as
  * far as `owner_pass` allows.
  */
 export function passable(resp: ScanResponse | Entry): boolean {
   const r = resp as Entry;
-  return riskOf(r) !== null && (r.enforced === null || r.enforced === undefined) && (r.status ?? "ok") === "ok";
+  return riskOf(r) !== null && (r.enforced === null || r.enforced === undefined) && (complete(r) || r.status === "degraded");
 }
 
 /**
  * The level a hold of this scan offers (`levelOf`), or null when no pass could ever let it through: a scan the
- * scanner enforced or did not finish (`passable`). Such a hold offers only deny (or nothing, off a cron job). A
+ * scanner enforced or could not score (`passable`). Such a hold offers only deny (or nothing, off a cron job). A
  * floored scan offers what its `owner_pass` allows.
  */
 export function offeredLevel(resp: ScanResponse | Entry): Level | null {
@@ -305,6 +312,8 @@ export interface Match {
   named: boolean;
   risk: number | null;
   warnings: string[];
+  /** Every check ran on the scan. */
+  complete: boolean;
 }
 
 /**
@@ -318,12 +327,16 @@ export function matchOf(tool: string, resp: ScanResponse | Entry, args: unknown,
   let material = [tool, ...named.map(([k, d]) => `${k}\t${d}`)].join("\n");
   if (!bound) material += `\nargs:${createHash("sha256").update(canonical(args)).digest("hex")}`;
   const key = createHmac("sha256", `sentrook pass v1|${secret}`).update(material).digest("hex").slice(0, 24);
-  return { key, named: bound, risk: riskOf(resp), warnings: warnings(resp) };
+  return { key, named: bound, risk: riskOf(resp), warnings: warnings(resp), complete: complete(resp) };
 }
 
-/** Whether `later` is the same action as `held` at no higher risk and with no new warning. */
+/**
+ * Whether `later` is the same action as `held` at no higher risk and with no new warning. An incomplete scan may be
+ * missing one, so only an incomplete held scan covers it.
+ */
 export function covers(held: Entry | null | undefined, later: Match | Entry): boolean {
   if (!held || typeof held !== "object" || held.key !== later.key) return false;
+  if (later.complete === false && held.complete !== false) return false;
   const risk = later.risk;
   const heldRisk = held.risk;
   if (typeof risk !== "number" || typeof heldRisk !== "number") return false;

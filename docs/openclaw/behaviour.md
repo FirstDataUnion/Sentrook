@@ -621,12 +621,14 @@ When consent is withdrawn, one notice replaces the per-job notices:
 
 ### A scan without some checks
 
-When a scan ran without some of its checks (one failed or timed out, for example) → it still decides the call, and
+When a scan ran without some of its checks (one failed or timed out, or the call runs a script Sentrook has not seen
+the content of, for example) → it still decides the call, and
 an allowed call is not interrupted for it. Protection was weaker:
 
 - the approval prompt, the block message and `/sentrook why` add "Ran without some checks, so protection was weaker
   for this call.";
-- `/sentrook history` marks its risk with `*` and explains the mark under the table.
+- `/sentrook history` marks its risk with `*` and explains the mark under the table;
+- if it is held, you can let it through once, but not always.
 
 ## Observe mode
 

@@ -20,7 +20,8 @@ pass bound to the call's exact arguments, for 7 days, and nothing else is offere
 A later call matches as a Session answer in a chat does (`session_allow`), with the job as the scope and without that
 answer's margin: a call of the same tool about the same parties (the entities its reasons and description name),
 scoring no higher, with no warning the held call lacked (a rising consequence trend included), which the scanner
-did not enforce, and on a complete scan (`passable`). A floor does not stop a pass: the floor raises the score, so
+did not enforce (`passable`). A scan where a check did not run, or one that could not see the script a call runs, can
+be let through once, by a pass set on a scan that was incomplete too. A floor does not stop a pass: the floor raises the score, so
 the call is held, and the owner may still let it through. A pass also needs the scan's `owner_pass` at or above its
 own level (`level_of`): a call whose scan has since been enforced, or now allows only once, is not passed. When the call
 names no party, or its approval fingerprint names nothing, the match also binds to the call's exact arguments
@@ -104,25 +105,32 @@ def acts(kind: Any, resp: dict[str, Any] | None) -> bool:
 def level_of(resp: dict[str, Any]) -> str | None:
     """How far the scanner lets the owner pass this call: `always`, `once`, or None (not at all). A response
     without the field (a scanner that predates it), null or any value but the two is None: the scanner sends it on
-    every scan, and only the scanner decides that a call may be passed."""
+    every scan, and only the scanner decides that a call may be passed. An incomplete scan is `once` at most."""
     value = resp.get("owner_pass")
-    return value if value in LEVELS else None
+    if value not in LEVELS:
+        return None
+    return value if complete(resp) else "once"
+
+
+def complete(resp: dict[str, Any]) -> bool:
+    """Whether every check ran and could see what it needed (status `ok`)."""
+    return resp.get("status", "ok") == "ok"
 
 
 def passable(resp: dict[str, Any]) -> bool:
-    """Whether a pass may cover this scan at all: it has a risk, the scanner did not enforce it, and it is complete.
-    A floor does not stop a pass: it raises the risk (so the call is held), but the owner may still let it through,
+    """Whether a pass may cover this scan at all: it has a risk, the scanner did not enforce it, and it is complete
+    or `degraded` (a check did not run, or the scan could not see the script the call runs). A floor does not stop a pass: it raises the risk (so the call is held), but the owner may still let it through,
     as far as `owner_pass` allows. Session answers and Always answers keep the stricter `session_allow.eligible`."""
     return (
         session_allow.risk_of(resp) is not None
         and resp.get("enforced") is None
-        and resp.get("status", "ok") == "ok"
+        and (complete(resp) or resp.get("status") == "degraded")
     )
 
 
 def offered_level(resp: dict[str, Any]) -> str | None:
     """The level a hold of this scan offers (`level_of`), or None when no pass could ever let it through: a scan the
-    scanner enforced or did not finish (`passable`). Such a hold offers only `deny` (or nothing, off a cron job). A
+    scanner enforced or could not score (`passable`). Such a hold offers only `deny` (or nothing, off a cron job). A
     floored scan offers what its `owner_pass` allows."""
     return level_of(resp) if passable(resp) else None
 
@@ -204,7 +212,7 @@ def match_of(
     tool: str, resp: dict[str, Any], args: Any, secret: str, exact: bool = False
 ) -> dict[str, Any]:
     """What a pass for this call binds to: `key` (the tool and parties, plus the exact arguments when `named` is
-    false), the `risk` it was held at and its `warnings`. `exact`: always bind to the exact arguments (a run that
+    false), the `risk` it was held at, its `warnings`, and whether its scan was `complete`. `exact`: always bind to the exact arguments (a run that
     is not a cron job)."""
     named = session_allow.parties(resp)
     fp = resp.get("approval_fingerprint") or resp.get("action_fingerprint")
@@ -221,13 +229,17 @@ def match_of(
         "named": bound,
         "risk": session_allow.risk_of(resp),
         "warnings": session_allow.warnings(resp),
+        "complete": complete(resp),
     }
 
 
 def covers(held: dict[str, Any], later: dict[str, Any]) -> bool:
-    """Whether a call matched as `later` is the same action as `held` at no higher risk and with no new warning:
+    """Whether a call matched as `later` is the same action as `held` at no higher risk and with no new warning. An
+    incomplete scan may be missing one, so only an incomplete held scan covers it:
     a repeat of a waiting hold, or a call a pass set from it covers (with `passable` checked apart)."""
     if not isinstance(held, dict) or held.get("key") != later.get("key"):
+        return False
+    if later.get("complete") is False and held.get("complete") is not False:
         return False
     risk, held_risk = later.get("risk"), held.get("risk")
     if not isinstance(risk, (int, float)) or not isinstance(held_risk, (int, float)):

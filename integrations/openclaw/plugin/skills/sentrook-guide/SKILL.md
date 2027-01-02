@@ -41,7 +41,8 @@ observe mode Sentrook only scores and records, and never asks or blocks.
   you must not retry it in that run. The owner answers within 7 days, with only the answers the notice offers:
   `/sentrook allow <id>` runs the job again now and lets the same call through once in that run (`later`: on the job's
   next scheduled run instead; when the held run had already sent or written something, only `now` runs it again);
-  `/sentrook allow <id> always` lets the job make it for 30 days; `/sentrook deny <id>` refuses the job the same call for 30 days; `/sentrook dismiss <id>` (or `all`) only takes it off the list, as if it had expired, on any hold. Off a cron job, the answers bind to where the run came from (a heartbeat's agent, a subagent's parent session) and nothing is started; a run with no such source (a webhook) offers only `/sentrook allow`, for the exact call. "The same call" is the same tool
+  `/sentrook allow <id> always` lets the job make it for 30 days (not offered when the scan ran without some checks, as
+  when the call runs a script Sentrook has not seen the content of); `/sentrook deny <id>` refuses the job the same call for 30 days; `/sentrook dismiss <id>` (or `all`) only takes it off the list, as if it had expired, on any hold. Off a cron job, the answers bind to where the run came from (a heartbeat's agent, a subagent's parent session) and nothing is started; a run with no such source (a webhook) offers only `/sentrook allow`, for the exact call. "The same call" is the same tool
   about the same parties, scoring no higher; the held call itself never runs. Answering sets no grant:
   `/sentrook why <id>` shows the grant Sentrook suggests, and `/sentrook passes` lists what the answers set. A hold nobody
   answers expires after 7 days. A cron job's sub-agents belong to the job: their held calls are the job's, and the

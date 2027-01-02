@@ -273,17 +273,44 @@ def test_allow_always_is_refused_with_a_reason_unless_the_scanner_offers_it(h, r
 
 @pytest.mark.parametrize(
     "later",
-    [{"enforced": "review"}, {"status": "degraded"}],
-    ids=["enforced", "degraded"],
+    [
+        {"enforced": "review"},
+        {"enforced": "review", "status": "degraded", "owner_pass": "once"},
+        {"status": "degraded", "owner_pass": None},
+    ],
+    ids=["enforced", "enforced and degraded", "degraded, owner_pass null"],
 )
 def test_a_hold_no_pass_could_let_through_offers_only_deny(h, later):
-    """A scan the scanner enforces or did not finish is never passed, so allow is not offered for it. (A floor
+    """A scan the scanner enforces or could not score is never passed, so allow is not offered for it. (A floor
     alone does not stop a pass: `test_a_call_held_for_a_floor_may_be_allowed_once`.)"""
     h.reply = {**ALWAYS, **later}
     _out, rec = run(h, 1)
     assert rec["hold"]["offers"] == ["deny"]
     assert "allow" not in notices(h)[-1]["args"]["message"]
     assert "does not offer to let this call through" in slash(h, f"allow {rec['hold']['id']}")
+
+
+@pytest.mark.parametrize("level", ["once", "always"])
+def test_a_degraded_scan_may_be_allowed_once_never_for_good(h, level):
+    """A run of a script the scan could not read is degraded every time: the owner can still let it through."""
+    h.reply = {**ALWAYS, "status": "degraded", "risk": 55, "owner_pass": level}
+    _out, rec = run(h, 1)
+    hid = rec["hold"]["id"]
+    assert rec["hold"]["offers"] == ["allow", "allow later", "deny"]
+    assert slash(h, f"allow {hid} always").startswith("Not ") and stored_passes(h) == []
+    slash(h, f"allow {hid} later")
+    out, rec = run(h, 2)
+    assert out is None and rec["decision"] != "held"
+    out, _rec = run(h, 3)
+    assert out == HELD
+
+
+def test_a_pass_from_a_complete_scan_does_not_cover_a_degraded_one(h):
+    _out, rec = run(h, 1)
+    slash(h, f"allow {rec['hold']['id']} later")
+    h.reply = {**NAMED, "status": "degraded"}
+    out, _rec = run(h, 2)
+    assert out == HELD and len(stored_passes(h)) == 1
 
 
 def test_a_denied_call_counts_as_blocked_on_the_dashboard(h):

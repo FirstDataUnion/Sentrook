@@ -366,7 +366,8 @@ for (const [name, scan, why] of [
 // A floor alone does not stop a pass: "a call held for a floor may be allowed once".
 for (const [name, later] of [
   ["enforced", { enforced: "review" }],
-  ["degraded", { status: "degraded" }],
+  ["enforced and degraded", { enforced: "review", status: "degraded", owner_pass: "once" }],
+  ["degraded, owner_pass null", { status: "degraded", owner_pass: null }],
 ] as const) {
   test(`a hold no pass could let through offers only deny: ${name}`, async () => {
     reply = { ...ALWAYS, ...later };
@@ -377,6 +378,30 @@ for (const [name, later] of [
     assert.match(await r.command("sentrook", `allow ${rec.hold.id}`), /does not offer to let this call through/);
   });
 }
+
+// A run of a script the scan could not read is degraded every time: the owner can still let it through.
+for (const level of ["once", "always"]) {
+  test(`a degraded scan may be allowed once, never for good: owner_pass ${level}`, async () => {
+    reply = { ...ALWAYS, status: "degraded", risk: 55, owner_pass: level };
+    const r = await withNotify();
+    const { rec } = await r.run(1);
+    assert.deepEqual(rec.hold.offers, ["allow", "allow later", "deny"]);
+    assert.match(await r.command("sentrook", `allow ${rec.hold.id} always`), /^Not /);
+    assert.deepEqual(stored(), []);
+    await r.command("sentrook", `allow ${rec.hold.id} later`);
+    assert.equal((await r.run(2)).out, undefined);
+    assert.deepEqual((await r.run(3)).out, HELD);
+  });
+}
+
+test("a pass from a complete scan does not cover a degraded one", async () => {
+  const r = await withNotify();
+  const { rec } = await r.run(1);
+  await r.command("sentrook", `allow ${rec.hold.id} later`);
+  reply = { ...NAMED, status: "degraded" };
+  assert.deepEqual((await r.run(2)).out, HELD);
+  assert.equal(stored().length, 1);
+});
 
 test("a denied call counts as blocked on the dashboard", async () => {
   const { actionOf } = await import("./history.ts");
@@ -700,7 +725,7 @@ test("passes expire after 30 days", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "sentrook-passes-"));
   const t0 = new Date("2026-11-24T00:00:00Z");
   const ref = passes.jobRef("j");
-  const match: passes.Match = { key: "k", named: true, risk: 1, warnings: [] };
+  const match: passes.Match = { key: "k", named: true, risk: 1, warnings: [], complete: true };
   passes.add(dir, { kind: "deny", uses: "standing", level: null, hold: { id: "h-000000", job_id: "j", job_ref: ref, match }, by: {}, now: t0 });
   assert.ok(passes.check(dir, ref, match, { risk: 1 }, new Date(t0.getTime() + 29 * DAY)));
   assert.equal(passes.check(dir, ref, match, { risk: 1 }, new Date(t0.getTime() + 30 * DAY)), null);
