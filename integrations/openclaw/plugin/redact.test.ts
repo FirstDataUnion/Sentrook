@@ -242,16 +242,6 @@ test("code that reads a secret from an attribute or with arguments is not a secr
     "password = getpass.getpass(prompt='Password: ')",
     "token = vault.read(path='kv/app')",
     "token = base64.b64decode(os.environ['S'])",
-    "tok=json.load(open(os.path.expanduser('~/.app/google_token.json')))['access_token']",
-    "token = json.loads(open(os.path.join('/opt/data', 'token.json')).read())['token']",
-    "tok=json.loads((Path.home()/'.app'/'google_token.json').read_text())['access_token']",
-    "tok = json.loads((Path.home() / '.app' / 'token.json').read_text())['access_token']",
-    "token = open(Path.home()/'.app'/'token').read()",
-    "token = json.load(open(TOKEN_FILE))['access_token']",
-    "token = json.loads(open(path).read())['access_token']",
-    "tok=json.loads(p.read_text())['access_token']",
-    "token = json.loads(Path(TOKEN_FILE).read_text()).get('access_token')",
-    "token = open(TOKEN_FILE).read().strip()",
     "const token = process.env.TOKEN;",
     "access_token = resp.access_token",
     "this.apiKey = this.config.apiKey;",
@@ -283,10 +273,6 @@ test("code that reads a secret from an attribute or with arguments is not a secr
     [`token = ${pw}[1]`, pw],
     [`token = ${pw}(prompt='x')`, pw],
     [`token = f(${pw}[`, pw],
-    [`token = json.load(open(${pw}(`, pw],
-    [`token = json.loads((Path.home()/${pw}`, pw],
-    [`token = json.load(open(${pw}))[`, pw],
-    [`token = ${pw}.read_text()`, pw],
     ["password = Summer[2024]", "Summer"],
     ["password = qwerty[99]", "qwerty"],
     ["password = monkey(prompt='x')", "monkey"],
@@ -1153,5 +1139,19 @@ test("a secret next to letters outside ASCII is replaced; an ASCII letter or dig
   }
   for (const c of UNICODE_FIXTURE.stay) {
     for (const form of forms(fill(c.text))) assert.equal(r.string(form), form, c.name);
+  }
+});
+
+test("code that reads a token from a file is not a secret", () => {
+  // The cases are shared by both plugins and the scanner's second pass.
+  const cases = JSON.parse(
+    readFileSync(fileURLToPath(new URL("../../fixtures/redact-code/cases.json", import.meta.url)), "utf8"),
+  ) as { redact: { text: string; value: string }[]; stay: string[] };
+  for (const text of cases.stay) {
+    for (const form of [text, asResult(text)]) assert.equal(r.string(form), form);
+  }
+  for (const c of cases.redact) {
+    const [text, value] = [c.text, c.value].map((s) => s.replaceAll("{pw}", pw));
+    for (const form of [text, asResult(text)]) assert.ok(!r.string(form).includes(value), form);
   }
 });

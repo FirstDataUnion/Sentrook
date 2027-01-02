@@ -76,7 +76,7 @@ from ..state.token import (
 from . import own_store_files, scheduled_save, views
 from .code_reach import KernelEffects, kernel_effects, kernel_reads, tool_module_effects
 from .copies import CopyHistory, copy_history
-from .draft_save import carries_nothing, read_draft, with_opened
+from .draft_save import carries_nothing, read_draft
 from .entities import (
     Entity,
     EntityKind,
@@ -1850,7 +1850,7 @@ def mark_kernel_clear(
     for c in code:
         c.kernel_clear = clear(c, kernel_reads(c.command or ""))
         draft = read_draft(c.command or "")
-        if draft is not None and clear(c, kernel_reads(with_opened(c.command or ""))):
+        if draft is not None and clear(c, kernel_reads(draft.opened)):
             c.draft = draft
 
 
@@ -1967,11 +1967,7 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
     for c in siblings:
         c.draft = None
     if pending.draft is not None and not carries_nothing(
-        pending.draft,
-        pending,
-        [*siblings, *history],
-        state,
-        lambda path: normalise_path(path, home=home, workspace_root=ws),
+        pending.draft, pending, [*siblings, *history]
     ):
         pending.draft = None
     # An OpenClaw background run's exec comes with the run's `self_edit` block: a self-edit only when it is a plain

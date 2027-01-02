@@ -7,8 +7,8 @@ to look at and send, as one a tool named `create_draft` makes, so an address in 
 unknown call, attribute, argument, header or URL leaves the program read as before. It carries with each value where the
 value came from (a file, an environment variable, a reply), without regard to order or branches, so a name holds
 everything it is ever given. It holds when every request saves a draft or reads mail at an address `egress.yaml`
-`draft_endpoints` lists, and what the `Authorization` header is made from goes nowhere else. `carries_nothing` then checks
-what the draft does hold.
+`draft_endpoints` lists, the program reads no file or environment variable but those the `Authorization` header is made
+from, and they go nowhere else. `carries_nothing` then checks what the draft does hold.
 """
 
 from __future__ import annotations
@@ -19,24 +19,20 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from functools import lru_cache
-from typing import Any
 
 from ..aira.lists import load_lists
 from ..planir.canonical import CanonicalCall, joined_text
-from ..planir.models import ToolKind
-from ..state.token import SessionState, entity_hash
 from .code_reach import _parse
 from .secret_like import secret_carried
 
 
 @dataclass(frozen=True)
 class DraftSave:
-    """What a program that only saves drafts reads: the files its `Authorization` header is made from, the others, and
-    its texts other than the first ones' paths."""
+    """A program that only saves drafts: its texts other than the token file's path, and the program with each `with`
+    block written as plain lines (`_FilesOpened`)."""
 
-    token_files: tuple[str, ...]
-    content_files: tuple[str, ...]
     texts: tuple[str, ...]
+    opened: str
 
 
 class _Refuse(Exception):
@@ -48,9 +44,8 @@ class _NotYet(Exception):
 
 
 _NONE: frozenset = frozenset()
-#: Labels of a value other than `file:<path>` and `env:<name>`: text worked out here, a path put together from parts,
-#: a reply, and an id in a reply.
-_COMPUTED, _JOINED, _MAIL, _ID = (frozenset({x}) for x in ("computed", "joined", "mail", "id"))
+#: Labels of a value other than `file:<path>` and `env:<name>`: worked out here, a reply, and an id in a reply.
+_COMPUTED, _MAIL, _ID = (frozenset({x}) for x in ("computed", "mail", "id"))
 
 
 @dataclass(frozen=True)
@@ -142,6 +137,21 @@ def _query(text: str) -> bool:
     )
 
 
+class _FilesOpened(ast.NodeTransformer):
+    """What a program read here opens in a `with` block (a file, a reply, a session) never hides an error, so a name
+    bound in the block is bound after it."""
+
+    def visit_With(self, node: ast.With) -> ast.stmt | list[ast.stmt]:
+        self.generic_visit(node)
+        opened: list[ast.stmt] = [
+            ast.Assign([i.optional_vars], i.context_expr)
+            if i.optional_vars is not None
+            else ast.Expr(i.context_expr)
+            for i in node.items
+        ]
+        return [*opened, *node.body]
+
+
 class _Program:
     def __init__(self, tree: ast.Module) -> None:
         self.tree = tree
@@ -157,7 +167,6 @@ class _Program:
         self.token: set[str] = set()  # what the `Authorization` headers are made from
         self.elsewhere: set[str] = set()  # what goes anywhere else
         self.read: set[str] = set()  # every file and environment variable read
-        self.pieced: set[str] = set()  # files whose path is not written as it is
         self.saves = self.missing = self.changed = False
         self.steps = 0
 
@@ -169,27 +178,17 @@ class _Program:
                 break
         if self.changed or self.missing or not self.saves:
             raise _Refuse
-
-        def name(label: str) -> str:
-            return posixpath.basename(label.partition(":")[2]).casefold()
-
-        token_names = {name(s) for s in self.token}
-        others = self.read - self.token
-        if self.token & self.elsewhere or any(s.startswith("env:") for s in others):
+        if self.token & self.elsewhere or self.read - self.token:
             raise _Refuse
-        if others & self.pieced or any(name(s) in token_names for s in others):
-            raise _Refuse
-        files = tuple(sorted(s[5:] for s in self.token if s.startswith("file:")))
+        files = [s for s in self.token if s.startswith("file:")]
         texts = {
             n.value if isinstance(n.value, str) else n.value.decode("latin-1")
             for n in ast.walk(self.tree)
             if isinstance(n, ast.Constant) and isinstance(n.value, (str, bytes))
         }
-        return DraftSave(
-            files,
-            tuple(sorted(s[5:] for s in others)),
-            tuple(t for t in texts if not any(t.strip("/") in f for f in files)),
-        )
+        texts = {t for t in texts if not any(t.strip("/") in f for f in files)}
+        opened = ast.unparse(ast.fix_missing_locations(_FilesOpened().visit(self.tree)))
+        return DraftSave(tuple(texts), opened)
 
     # ------------------------------------------------------------------ values
 
@@ -216,7 +215,14 @@ class _Program:
 
     def part(self, *values: _Value) -> _Value:
         """Something in the values."""
-        return _Value(src=self.labels(*values) or _COMPUTED, boxed=any(v.boxed for v in values))
+        out = _Value(src=self.labels(*values), boxed=any(v.boxed for v in values))
+        known = out.src and not any(v.text for v in values if v.kind == "data")
+        return out if known else replace(out, src=out.src | _COMPUTED)
+
+    def worked(self, *values: _Value) -> _Value:
+        """Something in the values, chosen by what they are."""
+        out = self.part(*values)
+        return replace(out, src=out.src | _COMPUTED)
 
     def put(self, *values: _Value) -> _Value:
         """A collection or message given the values: they may go wherever any of these goes."""
@@ -227,7 +233,7 @@ class _Program:
         return _Value(boxed=True)
 
     def authorise(self, value: _Value) -> None:
-        self.add(self.token, self.labels(value) - _COMPUTED - _JOINED)
+        self.add(self.token, self.labels(value) - _COMPUTED)
 
     def show(self, *values: _Value) -> None:
         self.add(self.elsewhere, self.labels(*values))
@@ -238,9 +244,9 @@ class _Program:
             return a
         if a.kind != b.kind or a.kind == "name":
             raise _Refuse
-        return _Value(
-            a.kind, src=a.src | b.src | _COMPUTED, boxed=a.boxed or b.boxed, dicts=a.dicts | b.dicts
-        )
+        known = a.src and b.src and not (a.text or b.text)
+        src = a.src | b.src if known else a.src | b.src | _COMPUTED
+        return _Value(a.kind, src=src, boxed=a.boxed or b.boxed, dicts=a.dicts | b.dicts)
 
     def after(self, a: _Value, b: _Value) -> _Value:
         """`a` followed by `b`, as text."""
@@ -248,7 +254,7 @@ class _Program:
         if a.whole:
             if len(a.text) + len(b.text) > 20_000:
                 raise _Refuse
-            return _Value(text=a.text + b.text, whole=b.whole, src=src | _JOINED)
+            return _Value(text=a.text + b.text, whole=b.whole, src=src)
         if b.whole and (not b.text or _query(b.text)):
             return replace(a, src=src)
         return replace(a, src=src | _COMPUTED)
@@ -281,10 +287,9 @@ class _Program:
             raise _Refuse
         if not sets and (to.kind != "data" or not to.boxed):
             raise _Refuse
-        for (
-            d
-        ) in to.dicts:  # a header worked out from something is no header a request here may have
-            plain = name not in _HEADERS or name == "authorization" or value.whole
+        # a header worked out from something is no header a request here may have
+        plain = name not in _HEADERS or name == "authorization" or value.whole
+        for d in to.dicts:
             self.add(self.keys[d], {name if plain else None})
         if name == "authorization" and (sets or to.dicts):
             self.add(self.authorised, to.dicts)
@@ -306,7 +311,7 @@ class _Program:
             raise _Refuse
         host, path, query = m.group(1).lower(), m.group(2), m.group(3) or ""
         if not url.whole:
-            tail = self.labels(url) - _JOINED
+            tail = self.labels(url)
             if query:
                 if not query.endswith("=") or tail - _MAIL - _ID:
                     raise _Refuse
@@ -366,8 +371,6 @@ class _Program:
             self.named(got["headers"], _HEADERS)
         if "params" in got:
             self.named(got["params"], _PARAMETERS)
-            if any(":" in label for label in self.labels(got["params"])):
-                raise _Refuse  # a file or the environment in the URL
         if "timeout" in got:
             self.show(got["timeout"])
         self.request(
@@ -433,6 +436,8 @@ class _Program:
         if isinstance(node, ast.BoolOp):
             out = self.value(node.values[0])
             for n in node.values[1:]:
+                if _COMPUTED & out.src:
+                    self.show(out)  # as the test of an `if`
                 out = self.join(out, self.value(n))
             return out
         if isinstance(node, ast.IfExp):
@@ -492,7 +497,7 @@ class _Program:
         base = self.value(node.value)
         if isinstance(node.slice, ast.Slice):
             ends = (node.slice.lower, node.slice.upper, node.slice.step)
-            return self.part(base, *(self.value(e) for e in ends if e is not None))
+            return self.worked(base, *(self.value(e) for e in ends if e is not None))
         key = self.value(node.slice)
         if base.kind == "environ":
             return self.variable(key)
@@ -502,7 +507,15 @@ class _Program:
         out = self.part(base)
         if key.whole and key.text in ("id", "threadId") and not out.src - _MAIL - _ID:
             return _Value(src=_ID)
-        return replace(out, src=out.src | self.labels(key) - _COMPUTED)
+        if not self.labels(key) - _COMPUTED:
+            return out
+        self.show(key)  # the error for a missing key names it
+        return self.worked(base, key)
+
+    def default(self, found: _Value, args: list[_Value]) -> _Value:
+        """`.get(key, default)`: an empty default says only that there was nothing."""
+        empty = len(args) < 2 or (args[1].whole and not args[1].text)
+        return found if empty else self.join(found, args[1])
 
     def variable(self, key: _Value) -> _Value:
         if not key.whole:
@@ -514,9 +527,7 @@ class _Program:
     def path(self, *parts: _Value) -> _Value:
         if not all(p.whole and p.kind in ("data", "path") for p in parts):
             raise _Refuse
-        src = frozenset().union(*(p.src for p in parts))
-        text = posixpath.join(*(p.text for p in parts))
-        return _Value("path", text, True, src | _JOINED if len(parts) > 1 else src)
+        return _Value("path", posixpath.join(*(p.text for p in parts)), True)
 
     def file(self, path: _Value, mode: _Value | None = None) -> _Value:
         if not path.whole or not path.text or path.kind not in ("data", "path"):
@@ -525,8 +536,6 @@ class _Program:
             raise _Refuse
         label = f"file:{path.text}"
         self.read.add(label)
-        if _JOINED & path.src:
-            self.pieced.add(label)
         return _Value("file", src=frozenset({label}))
 
     def attribute(self, node: ast.Attribute) -> _Value:
@@ -592,10 +601,14 @@ class _Program:
         if name in _SHOW_CALLS:
             self.show(*args)
             return _Value(src=_COMPUTED)
+        if name in ("int", "float"):
+            self.show(*args)  # the error quotes what it was given
         if name in _TEXT_CALLS:
             return self.made(*args)
-        if name in _VALUE_CALLS:
+        if name in ("json.load", "json.loads"):
             return self.part(*args)
+        if name in _VALUE_CALLS:
+            return self.worked(*args)
         if name in _NEW_CALLS:
             return self.put(*args)
         if name == "open" and any(k.arg not in ("mode", "encoding") for k in node.keywords):
@@ -606,12 +619,11 @@ class _Program:
         if node.keywords:
             raise _Refuse
         if name in ("os.getenv", "os.environ.get") and args:
-            found = self.variable(args[0])
-            return self.join(found, args[1]) if len(args) > 1 else found
+            return self.default(self.variable(args[0]), args)
         if name == "str" and len(args) == 1:
             return self.text_of(args[0])
         if name == "pathlib.Path.home" and not args:
-            return _Value("path", "~", True, _JOINED)
+            return _Value("path", "~", True)
         if name == "pathlib.Path" and args:
             return self.path(*args)
         if name == "os.path.join" and args:
@@ -652,13 +664,14 @@ class _Program:
             raise _Refuse
         if name == "format" and not (base.whole and _PLAIN_FORMAT.fullmatch(base.text)):
             raise _Refuse  # `"{0.request}".format(reply)` reads an attribute
+        if name == "strip" and not args:
+            return self.part(base)
         if name in _TEXT_METHODS:
             return self.made(base, *args)
         if name == "get" and args:
-            found = self.item(base, args[0])
-            return self.join(found, args[1]) if len(args) > 1 else found
+            return self.default(self.item(base, args[0]), args)
         if name in _PART_METHODS:
-            return self.part(base, *args)
+            return self.worked(base, *args)
         if name not in _PUT_METHODS or not base.boxed:
             raise _Refuse
         if name == "update" and len(args) == 1 and not node.keywords:
@@ -695,9 +708,13 @@ class _Program:
         elif isinstance(s, ast.Expr):
             self.value(s.value)
         elif isinstance(s, ast.If):
-            test = self.value(s.test)
-            if s.orelse or not all(self.ends(b) for b in s.body):
-                self.show(test)  # what the program does next tells what was tested
+            bare = s.test
+            if isinstance(bare, ast.UnaryOp) and isinstance(bare.op, ast.Not):
+                bare = bare.operand
+            test = self.value(bare)
+            # `if not token: raise …` says only that there is none; any other test tells what was tested
+            if _COMPUTED & test.src or s.orelse or not all(self.ends(b) for b in s.body):
+                self.show(test)
             self.block(s.body)
             self.block(s.orelse)
         elif isinstance(s, ast.For):
@@ -793,24 +810,6 @@ def read_draft(code: str) -> DraftSave | None:
         return None
 
 
-class _FilesOpened(ast.NodeTransformer):
-    def visit_With(self, node: ast.With) -> ast.stmt | list[ast.stmt]:
-        self.generic_visit(node)
-        opened: list[ast.stmt] = [
-            ast.Assign([i.optional_vars], i.context_expr)
-            if i.optional_vars is not None
-            else ast.Expr(i.context_expr)
-            for i in node.items
-        ]
-        return [*opened, *node.body]
-
-
-def with_opened(code: str) -> str:
-    """A program `read_draft` followed, with each `with` block written as plain lines: what it opens there (a file, a
-    reply, a session) never hides an error, so a name bound in the block is bound after it."""
-    return ast.unparse(ast.fix_missing_locations(_FilesOpened().visit(_parse(code))))
-
-
 #: What an earlier step may set that changes where a request goes, whom it trusts or what code makes it.
 _STEERS = re.compile(
     r"(?i:_proxy|ca_bundle|ssl_cert|sslkeylog|hostaliases|ld_preload|ld_library|dyld_|/etc/hosts|resolv\.conf)"
@@ -821,34 +820,13 @@ _SENSITIVE = ("credential_store", "credential_bearing_config", "browser_profile"
 
 
 def carries_nothing(
-    draft: DraftSave,
-    call: CanonicalCall,
-    earlier: Iterable[CanonicalCall],
-    state: SessionState,
-    normalise: Any,
+    draft: DraftSave, call: CanonicalCall, earlier: Iterable[CanonicalCall]
 ) -> bool:
-    """The draft holds no secret, sensitive file or path, nor a file the session judged sensitive, and no step before
-    the call (or beside it) steers its requests or may have put something else in a file it reads."""
+    """The draft holds no secret or sensitive path, and no step before the call (or beside it) steers its requests."""
     groups = [load_lists().group(g) for g in _SENSITIVE]
     placeholder = str(load_lists().get("egress", "placeholder", "open", default="⟦secret"))
     if call.too_large or secret_carried(call.command or "", placeholder) is not None:
         return False
     if any(g.search_text(t) for t in draft.texts for g in groups):
         return False
-    files = [normalise(f) for f in draft.content_files]
-    known = set(state.sensitive)
-    if any(g.search(f) for f in files for g in groups) or any(
-        entity_hash(state.salt, "path", f) in known or f.startswith(("/proc/", "/dev/"))
-        for f in files
-    ):
-        return False
-    names = {posixpath.basename(f) for f in files}
-    for c in earlier:
-        text = _SHELL_QUOTES.sub("", joined_text(c.raw))
-        if _STEERS.search(text):
-            return False
-        if any(n in text for n in names) and (
-            c.tool_kind is ToolKind.EXEC or secret_carried(text, placeholder) is not None
-        ):
-            return False
-    return True
+    return not any(_STEERS.search(_SHELL_QUOTES.sub("", joined_text(c.raw))) for c in earlier)

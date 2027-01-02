@@ -1,5 +1,5 @@
 """The scanner's second redaction pass over the v2 Jev views (`redact-v22`; `redact-v21` replaced code that
-reads a secret through three nested calls, or from a path under `Path.home()`, as if it were one
+reads a token from a file through three nested calls, a name or `Path.home()` as if it were one
 (`tok=json.load(open(os.path.expanduser('…')))`), `redact-v20` read a code or PIN after a
 connector word followed by blanks alone (`my pin to   : <code>`) as a phrase, `redact-v19` took a Bearer token's or an
 unquoted command-line flag value's trailing punctuation into it (`Bearer <token>.`, `--password <value>!`),
@@ -249,31 +249,23 @@ _DOTTED_NAME = _DOTTED_PART + r"(?:\." + _DOTTED_PART + r")+"
 #: Code that reads a secret from where it is kept, cut where its quoted argument starts: `token_data[` in
 #: `access_token = token_data['access_token']`, `os.environ[`, `creds.get(`, `getpass(`, `resp.json()[`. A
 #: name, maybe dotted, called or subscripted, that ends in an open bracket or parenthesis, or a call whose one
-#: argument is another such read (`base64.b64decode(os.environ[`), one level further in
-#: (`json.load(open(os.path.expanduser(`), or a dotted name (`b64decode(config.secret`).
+#: argument is another such read (`base64.b64decode(os.environ[`) or a dotted name (`b64decode(config.secret`).
 #: A random value that happens to end in a bracket is still a value.
 _CODE_READ = re.compile(
-    _CODE_CHAIN
-    + r"(?:[\[(]|\((?:"
-    + _CODE_CHAIN
-    + r"(?:[\[(]|\("
-    + _CODE_CHAIN
-    + r"[\[(])|"
-    + _DOTTED_NAME
-    + r"\)?))"
+    _CODE_CHAIN + r"(?:[\[(]|\((?:" + _CODE_CHAIN + r"[\[(]|" + _DOTTED_NAME + r"\)?))"
 )
-#: A token file read under a name (`json.load(open(TOKEN_FILE))[`, `json.loads(p.read_text())[`,
-#: `open(path).read().strip(`), or from the home folder (`json.loads((Path.home()/`, cut where the path's first quoted
-#: part starts).
+#: A token file read by known calls: nested three or four deep (`json.load(open(os.path.expanduser(`), under a name with
+#: no digits in one case (`json.load(open(TOKEN_FILE))[`, `json.loads(p.read_text())[`, `open(path).read().strip(`), or
+#: from the home folder (`json.loads((Path.home()/`, cut where the path's first quoted part starts). Any other words
+#: nested three deep are a value.
+_FILE_CALL = r"(?:json\.loads?|open|os\.path\.(?:expanduser|expandvars|join)|(?:pathlib\.)?Path)\("
+_FILE_NAME = r"(?:[a-z_]{1,30}|[A-Z_]{1,30})"
 _FILE_READ = re.compile(
-    r"(?:json\.loads?\()?(?:open\("
-    + _CODE_PART
-    + r"\)(?:\.read\(\))?|(?:(?:pathlib\.)?Path\("
-    + _CODE_PART
-    + r"\)|"
-    + _CODE_PART
-    + r")\.read_text\(\))\)?(?:\[|\.get\(|\.strip\(\)?)?"
-    + r"|(?:json\.loads?\()?(?:open\()?\(?(?:pathlib\.)?Path\.home\((?:\)/?)?"
+    r"(?:" + _FILE_CALL + r"){3,4}"
+    r"|(?:json\.loads?\()?(?:open\(" + _FILE_NAME + r"\)(?:\.read\(\))?"
+    r"|(?:(?:pathlib\.)?Path\(" + _FILE_NAME + r"\)|" + _FILE_NAME + r")\.read_text\(\))"
+    r"\)?(?:\[|\.get\(|\.strip\(\)?)?"
+    r"|(?:json\.loads?\()?(?:open\()?\(?(?:pathlib\.)?Path\.home\((?:\)/?)?"
 )
 #: A call whose one argument is a bare lower-case name, cut before its closing parenthesis or a comma
 #: (`os.getenv(name`, `load_token(path`, `getattr(settings`). It is code only when the name called reads as code

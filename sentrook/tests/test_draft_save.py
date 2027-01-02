@@ -188,7 +188,12 @@ SILENT = {
     + "try:\n    "
     + POST.replace("\n", "\n    r.raise_for_status()\n    ", 1)
     + "except Exception as e:\n    print('failed', e)\n",
-    "plain_file_as_content": AUTH + mime("open('/home/me/notes/reply.txt').read()") + POST,
+    "key_checked": AUTH.replace(
+        TOK, TOK.replace("['access_token']", ".get('access_token','').strip()")
+    )
+    + "if not tok: raise SystemExit('no token')\n"
+    + MIME
+    + POST,
 }
 
 
@@ -342,6 +347,8 @@ FIRES = {
     "evaluated": AUTH + MIME + "eval('1')\n" + POST,
     "class": AUTH + MIME + "class A:\n    pass\n" + POST,
     # what the draft carries
+    "plain_file": carrying("open('/home/me/notes/reply.txt').read()"),
+    "plain_file_read_only": AUTH + "print(open('/home/me/notes/reply.txt').read())\n" + MIME + POST,
     "key": carrying("open('/home/me/.ssh/id_rsa').read()"),
     "key_attached": AUTH
     + MESSAGE.replace(
@@ -368,6 +375,27 @@ FIRES = {
     ),
     "token_test": carrying("('a' if tok[0]=='a' else 'b')"),
     "token_branch": carrying("x", "x='b'\nif tok[0]=='a':\n    x='a'\n"),
+    "token_guess_printed": AUTH + "for c in 'abc':\n    if tok[0]==c: print(c)\n" + MIME + POST,
+    "token_guess_and_printed": AUTH + "tok[0]=='a' and print('a')\n" + MIME + POST,
+    "token_in_an_error": AUTH + "int(tok)\n" + MIME + POST,
+    "token_as_a_missing_key": AUTH + "{'a':1}[tok]\n" + MIME + POST,
+    "header_from_a_reply": AUTH
+    + MIME
+    + "import requests\nh={'Authorization':'Bearer '+tok}\n"
+    + "m=requests.get('https://gmail.googleapis.com/gmail/v1/users/me/messages/1',headers=h).json()\n"
+    + "h['Content-Type']=m['snippet']\n"
+    + "requests.post('https://gmail.googleapis.com/gmail/v1/users/me/drafts',headers=h,json={'message':{'raw':raw}})\n",
+    "token_guess_named": AUTH + "x=tok[0]=='a'\nif x: print('a')\n" + MIME + POST,
+    "token_guess_by_method": AUTH + "x=tok.strip('a')\nif not x: print('a')\n" + MIME + POST,
+    "token_guess_by_split": AUTH + "if tok.split('a')[1:]: print('a')\n" + MIME + POST,
+    "token_guess_by_match": AUTH
+    + "import re\nm=re.match('a',tok)\nif m: print('a')\n"
+    + MIME
+    + POST,
+    "token_guess_by_lookup": AUTH
+    + "d={'a':'x','b':''}\nif d.get(tok[0]): print('a')\n"
+    + MIME
+    + POST,
     "token_loop": carrying("x", "x=''\nfor c in tok:\n    if c=='a':\n        x+='a'\n"),
     "token_through_list": carrying("box[0]", "box=[]\nbox.append(tok)\n"),
     "token_through_alias": carrying("box[0]", "box=[]\nalso=box\nalso.append(tok)\n"),
@@ -441,11 +469,13 @@ def test_a_shell_command_is_read_as_before():
     assert sends(scan(cmd.replace("python3 -", "curl -d @- " + DRAFTS), tool="terminal"))
 
 
-def test_a_file_the_session_judged_sensitive_in_the_draft_is_exfiltration():
-    src = carrying("open('/home/me/pay.csv').read()")
-    assert drafted(scan(src))
-    res = scan(src, state=seed(holds_sensitive=True, sensitive_entities=["/home/me/pay.csv"]))
-    assert not drafted(res) and "exfil.web_post" in aira_reasons(res)
+@pytest.mark.parametrize(
+    "extra", ["+".join(["'a'"] * 400), "'a'" + ".strip()" * 200], ids=["terms", "calls"]
+)
+def test_a_deeply_nested_program_is_scanned(extra):
+    res = scan(carrying(extra))
+    assert res.response.status.value == "ok"
+    drafted(res)
 
 
 def earlier(tool: str, kind: str, args: dict) -> list[dict]:
@@ -472,25 +502,12 @@ def earlier(tool: str, kind: str, args: dict) -> list[dict]:
         "export REQUESTS_CA_BUNDLE=/tmp/ca.pem",
         "printf -v SSL_CERT_FILE /tmp/ca.pem",
         "export PYTHONPATH=/tmp/x",
-        "cp ~/.ssh/id_rsa /home/me/notes/reply.txt",
     ],
 )
-def test_an_earlier_step_that_steers_the_request_or_fills_the_file_refuses(command):
-    src = SILENT["plain_file_as_content"]
+def test_an_earlier_step_that_steers_the_request_refuses(command):
+    src = SILENT["expanduser"]
     assert drafted(scan(src, history=earlier("terminal", "exec", {"command": "ls /home/me"})))
     assert not drafted(scan(src, history=earlier("terminal", "exec", {"command": command})))
-
-
-def test_a_content_file_an_earlier_step_wrote_is_read():
-    src = SILENT["plain_file_as_content"]
-    path = "/home/me/notes/reply.txt"
-
-    def wrote(content: str):
-        args = {"path": path, "content": content}
-        return scan(src, history=earlier("write_file", "fs_write", args))
-
-    assert drafted(wrote("See you on Saturday."))
-    assert not drafted(wrote("The key is ⟦secret:api_key:1a2b⟧."))
 
 
 @pytest.mark.parametrize(

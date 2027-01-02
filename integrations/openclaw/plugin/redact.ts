@@ -183,17 +183,20 @@ const DOTTED_NAME = String.raw`${DOTTED_PART}(?:\.${DOTTED_PART})+`;
  * Code that reads a secret from where it is kept, cut where its quoted argument starts: `token_data[` in
  * `access_token = token_data['access_token']`, `os.environ[`, `creds.get(`, `getpass(`, `resp.json()[`. A name, maybe
  * dotted, called or subscripted, that ends in an open bracket or parenthesis, or a call whose one argument is another
- * such read (`base64.b64decode(os.environ[`), one level further in (`json.load(open(os.path.expanduser(`), or a dotted
- * name (`b64decode(config.secret`). A random value that happens to end in a bracket is still a value.
+ * such read (`base64.b64decode(os.environ[`) or a dotted name (`b64decode(config.secret`). A random value that happens
+ * to end in a bracket is still a value.
  */
-const CODE_READ = new RegExp(String.raw`^(?:${CODE_CHAIN}(?:[\[(]|\((?:${CODE_CHAIN}(?:[\[(]|\(${CODE_CHAIN}[\[(])|${DOTTED_NAME}\)?)))$`);
+const CODE_READ = new RegExp(String.raw`^(?:${CODE_CHAIN}(?:[\[(]|\((?:${CODE_CHAIN}[\[(]|${DOTTED_NAME}\)?)))$`);
 /**
- * A token file read under a name (`json.load(open(TOKEN_FILE))[`, `json.loads(p.read_text())[`,
- * `open(path).read().strip(`), or from the home folder (`json.loads((Path.home()/`, cut where the path's first quoted
- * part starts).
+ * A token file read by known calls: nested three or four deep (`json.load(open(os.path.expanduser(`), under a name with
+ * no digits in one case (`json.load(open(TOKEN_FILE))[`, `json.loads(p.read_text())[`, `open(path).read().strip(`), or
+ * from the home folder (`json.loads((Path.home()/`, cut where the path's first quoted part starts). Any other words
+ * nested three deep are a value.
  */
+const FILE_CALL = String.raw`(?:json\.loads?|open|os\.path\.(?:expanduser|expandvars|join)|(?:pathlib\.)?Path)\(`;
+const FILE_NAME = String.raw`(?:[a-z_]{1,30}|[A-Z_]{1,30})`;
 const FILE_READ = new RegExp(
-  String.raw`^(?:(?:json\.loads?\()?(?:open\(${CODE_PART}\)(?:\.read\(\))?|(?:(?:pathlib\.)?Path\(${CODE_PART}\)|${CODE_PART})\.read_text\(\))\)?(?:\[|\.get\(|\.strip\(\)?)?|(?:json\.loads?\()?(?:open\()?\(?(?:pathlib\.)?Path\.home\((?:\)/?)?)$`,
+  String.raw`^(?:(?:${FILE_CALL}){3,4}|(?:json\.loads?\()?(?:open\(${FILE_NAME}\)(?:\.read\(\))?|(?:(?:pathlib\.)?Path\(${FILE_NAME}\)|${FILE_NAME})\.read_text\(\))\)?(?:\[|\.get\(|\.strip\(\)?)?|(?:json\.loads?\()?(?:open\()?\(?(?:pathlib\.)?Path\.home\((?:\)/?)?)$`,
 );
 /**
  * A call whose one argument is a bare lower-case name, cut before its closing parenthesis or a comma (`os.getenv(name`,

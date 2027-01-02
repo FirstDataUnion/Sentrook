@@ -418,16 +418,6 @@ MUST_STAY = [
     "password = getpass.getpass(prompt='Password: ')",
     "token = vault.read(path='kv/app')",
     "token = base64.b64decode(os.environ['S'])",
-    "tok=json.load(open(os.path.expanduser('~/.app/google_token.json')))['access_token']",
-    "token = json.loads(open(os.path.join('/opt/data', 'token.json')).read())['token']",
-    "tok=json.loads((Path.home()/'.app'/'google_token.json').read_text())['access_token']",
-    "tok = json.loads((Path.home() / '.app' / 'token.json').read_text())['access_token']",
-    "token = open(Path.home()/'.app'/'token').read()",
-    "token = json.load(open(TOKEN_FILE))['access_token']",
-    "token = json.loads(open(path).read())['access_token']",
-    "tok=json.loads(p.read_text())['access_token']",
-    "token = json.loads(Path(TOKEN_FILE).read_text()).get('access_token')",
-    "token = open(TOKEN_FILE).read().strip()",
     "const token = process.env.TOKEN;",
     "access_token = resp.access_token",
     "this.apiKey = this.config.apiKey;",
@@ -1354,3 +1344,26 @@ def test_punctuation_runs_after_a_bearer_or_flag_take_linear_time(head, scaling)
         scaling.assert_linear(
             lambda d, u=unit: head + _run_of(u, 200_000 // d), redact_text, head + unit
         )
+
+
+CODE_CASES = json.loads(
+    (
+        Path(__file__).resolve().parents[2]
+        / "integrations"
+        / "fixtures"
+        / "redact-code"
+        / "cases.json"
+    ).read_text()
+)
+
+
+def test_code_that_reads_a_token_from_a_file_is_not_a_secret():
+    """The cases are shared by both plugins and the scanner's second pass."""
+    for text in CODE_CASES["stay"]:
+        for form in (text, _as_result(text)):
+            assert redact_text(form) == (form, 0)
+    for c in CODE_CASES["redact"]:
+        text, value = (c[k].replace("{pw}", PW) for k in ("text", "value"))
+        for form in (text, _as_result(text)):
+            out, n = redact_text(form)
+            assert value not in out and n >= 1, out
