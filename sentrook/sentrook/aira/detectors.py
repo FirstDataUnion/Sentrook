@@ -1846,6 +1846,8 @@ def _secret_in_call(a: CallAnalysis, ctx: Context) -> str | None:
 
 def detect_exfil(a: CallAnalysis, ctx: Context) -> list[Finding]:
     """C2: a sensitive source reaching a sink is exfiltration; a sink alone is a send."""
+    if a.call.draft is not None:
+        return []  # a program that only saves a mail draft, with nothing sensitive in it (`prepare.draft_save`)
     sinks = _sinks(a, ctx)
     draft = None if sinks else _draft_sink(a, ctx)
     if not sinks and draft is None:

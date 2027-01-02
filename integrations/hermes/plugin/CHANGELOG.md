@@ -4,6 +4,12 @@ Each release has an entry here, newest first, under a `## <version>` heading tha
 `plugin.yaml`. The release workflow refuses to run without one, and the catalog pull request quotes the entries
 since the version the catalog pins.
 
+## Unreleased
+
+- Code that reads a token from a file (`token = json.load(open(os.path.expanduser('…')))`,
+  `json.loads(p.read_text())['…']`) is no longer replaced as if it were a secret, so Sentrook sees what the program
+  does.
+
 ## 0.3.0
 
 - Usage statistics are now off until you turn them on with `/sentrook feedback on`. Nothing is counted, looked up or

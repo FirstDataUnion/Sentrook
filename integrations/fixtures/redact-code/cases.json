@@ -1,0 +1,26 @@
+{
+  "_comment": "Code that reads a token from a file is not a secret: calls of known readers nested three deep, a file under a plain name, and a path from the home folder. Each `stay` text comes back unchanged from both plugins and the scanner's second pass; each `redact` text comes back without `value`. `{pw}` is a password-like value each suite builds at run time.",
+  "redact": [
+    {"text": "password: Hb(Cgn(Nz(", "value": "Hb(Cgn(Nz"},
+    {"text": "--password=Hb(Cgn(Nz( -h db", "value": "Hb(Cgn(Nz"},
+    {"text": "API_KEY=vMq(mre(U(", "value": "vMq(mre(U"},
+    {"text": "password=open(hxouznv10264)[", "value": "hxouznv10264"},
+    {"text": "token = json.load(open({pw}(", "value": "{pw}"},
+    {"text": "token = json.load(open({pw}))[", "value": "{pw}"},
+    {"text": "token = {pw}.read_text()", "value": "{pw}"},
+    {"text": "token = json.loads((Path.home()/{pw}", "value": "{pw}"}
+  ],
+  "stay": [
+    "tok=json.load(open(os.path.expanduser('~/.app/google_token.json')))['access_token']",
+    "token = json.loads(open(os.path.join('/opt/data', 'token.json')).read())['token']",
+    "token = json.loads(Path(os.path.expanduser('~/.app/token.json')).read_text())['token']",
+    "tok=json.loads((Path.home()/'.app'/'google_token.json').read_text())['access_token']",
+    "tok = json.loads((Path.home() / '.app' / 'token.json').read_text())['access_token']",
+    "token = open(Path.home()/'.app'/'token').read()",
+    "token = json.load(open(TOKEN_FILE))['access_token']",
+    "token = json.loads(open(path).read())['access_token']",
+    "tok=json.loads(p.read_text())['access_token']",
+    "token = json.loads(Path(TOKEN_FILE).read_text()).get('access_token')",
+    "token = open(TOKEN_FILE).read().strip()"
+  ]
+}

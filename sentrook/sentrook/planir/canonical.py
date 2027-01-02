@@ -156,6 +156,9 @@ class CanonicalCall:
     #: nothing from earlier calls that the program could reach without binding it itself: its code may then
     #: be read as code (`prepare.code_reach`). Set by preparation; False means read it as text.
     kernel_clear: bool = False
+    #: The pending call is a code-tool program that only saves a mail draft (`prepare.draft_save`): it is no send and its
+    #: addressees are mentioned. Set by preparation, before its entities are read; the rules read the same answer.
+    draft: Any = None
     #: A code-tool call of a batch that reads what another call of the batch leaves in the interpreter: what it
     #: leaves is not known (`prepare.kernel_effects_of`). Set by preparation.
     kernel_batch_unknown: bool = False

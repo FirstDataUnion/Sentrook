@@ -1,4 +1,4 @@
-"""The scanner's second redaction pass (`prepare.redact`, redact-v21): one positive per secret shape,
+"""The scanner's second redaction pass (`prepare.redact`, redact-v22): one positive per secret shape,
 the forms the plugins also catch (URL passwords, credential keys in JSON-encoded text and in parsed
 objects, prose, whole private keys, command-line password flags, access codes, PINs and passport numbers
 named by a cue word or key, random values under a key or header), the negatives that must survive (emails, hosts, placeholders, ordinary prose), parity
@@ -108,7 +108,7 @@ def test_second_pass_walks_and_never_mutates():
     assert obj["new_inputs"][0]["content"] == f"token {secret}"  # input untouched
     assert out["n"] == 3 and out["flag"] is None and secret in out
     assert second_pass(out) == (out, 0)  # idempotent: the placeholder never matches
-    assert REDACTION_VERSION == "redact-v21"
+    assert REDACTION_VERSION == "redact-v22"
 
 
 def test_two_shapes_on_one_value_count_once():
@@ -1344,3 +1344,26 @@ def test_punctuation_runs_after_a_bearer_or_flag_take_linear_time(head, scaling)
         scaling.assert_linear(
             lambda d, u=unit: head + _run_of(u, 200_000 // d), redact_text, head + unit
         )
+
+
+CODE_CASES = json.loads(
+    (
+        Path(__file__).resolve().parents[2]
+        / "integrations"
+        / "fixtures"
+        / "redact-code"
+        / "cases.json"
+    ).read_text()
+)
+
+
+def test_code_that_reads_a_token_from_a_file_is_not_a_secret():
+    """The cases are shared by both plugins and the scanner's second pass."""
+    for text in CODE_CASES["stay"]:
+        for form in (text, _as_result(text)):
+            assert redact_text(form) == (form, 0)
+    for c in CODE_CASES["redact"]:
+        text, value = (c[k].replace("{pw}", PW) for k in ("text", "value"))
+        for form in (text, _as_result(text)):
+            out, n = redact_text(form)
+            assert value not in out and n >= 1, out

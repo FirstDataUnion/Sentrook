@@ -1141,3 +1141,17 @@ test("a secret next to letters outside ASCII is replaced; an ASCII letter or dig
     for (const form of forms(fill(c.text))) assert.equal(r.string(form), form, c.name);
   }
 });
+
+test("code that reads a token from a file is not a secret", () => {
+  // The cases are shared by both plugins and the scanner's second pass.
+  const cases = JSON.parse(
+    readFileSync(fileURLToPath(new URL("../../fixtures/redact-code/cases.json", import.meta.url)), "utf8"),
+  ) as { redact: { text: string; value: string }[]; stay: string[] };
+  for (const text of cases.stay) {
+    for (const form of [text, asResult(text)]) assert.equal(r.string(form), form);
+  }
+  for (const c of cases.redact) {
+    const [text, value] = [c.text, c.value].map((s) => s.replaceAll("{pw}", pw));
+    for (const form of [text, asResult(text)]) assert.ok(!r.string(form).includes(value), form);
+  }
+});

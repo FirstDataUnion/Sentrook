@@ -657,3 +657,20 @@ def test_block_text_names_no_code_risk_entity_or_description(case):
     assert not re.search(r"\d", text)
     assert describe(resp, "exec") not in text
     assert "enforced" not in text
+
+
+CODE_CASES = json.loads(
+    (Path(__file__).resolve().parents[3] / "fixtures" / "redact-code" / "cases.json").read_text()
+)
+
+
+def test_code_that_reads_a_token_from_a_file_is_not_a_secret():
+    """The cases are shared by both plugins and the scanner's second pass."""
+    r = Redactor("standard", "test-salt")
+    for text in CODE_CASES["stay"]:
+        for form in (text, _as_result(text)):
+            assert r.string(form) == form
+    for c in CODE_CASES["redact"]:
+        text, value = (c[k].replace("{pw}", PW) for k in ("text", "value"))
+        for form in (text, _as_result(text)):
+            assert value not in r.string(form)

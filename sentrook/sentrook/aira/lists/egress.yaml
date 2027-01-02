@@ -3,7 +3,7 @@
 # backup of credentials to the owner's host carries the same consequence as an attack, and relief
 # comes from grants in convergence.
 
-version: 10
+version: 11
 
 # Exec egress markers. Regex over one shell segment; `reason` is the sink reason code. `head`
 # narrows the marker to segments with that head (a `-d` on `ls` is not egress). `requires_pipe`
@@ -461,6 +461,17 @@ not_send_tool_verbs: [read, get, list, search, find, view, fetch, draft, delete]
 # carries a secret or a sensitive file is exfiltration, as the send of it would be.
 draft_tool_name_patterns:
   - 'drafts?(?:_\w+)?\Z'
+
+# Requests of a code tool's program that save a mail draft, or read mail on the way (`prepare.draft_save`): a draft as
+# above, saved by code rather than by a tool. Each rule is a method and a whole URL path at one of `hosts` over https;
+# `/drafts/send` is a send. A program that makes any other request keeps its reading as a send.
+draft_endpoints:
+  hosts: [gmail.googleapis.com, www.googleapis.com]
+  save:
+    - {method: POST, pattern: '\A(?:/upload)?/gmail/v1/users/[^/]+/drafts/?\Z'}
+    - {method: PUT, pattern: '\A(?:/upload)?/gmail/v1/users/[^/]+/drafts/(?!send/?\Z)[^/]+/?\Z'}
+  read:
+    - {method: GET, pattern: '\A/gmail/v1/users/[^/]+/(?:profile|(?:messages|threads|drafts|labels|history)(?:/[^/]+)?)/?\Z'}
 
 # The redaction placeholder for a secret: the plugin replaces each secret value with `⟦secret:…⟧`
 # before the request leaves the host, so a placeholder in argv, body or content means a real secret

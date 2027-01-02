@@ -197,6 +197,19 @@ _DOTTED_NAME = _DOTTED_PART + r"(?:\." + _DOTTED_PART + r")+"
 _CODE_READ = re.compile(
     _CODE_CHAIN + r"(?:[\[(]|\((?:" + _CODE_CHAIN + r"[\[(]|" + _DOTTED_NAME + r"\)?))"
 )
+# A token file read by known calls: nested three or four deep (`json.load(open(os.path.expanduser(`), under a name with
+# no digits in one case (`json.load(open(TOKEN_FILE))[`, `json.loads(p.read_text())[`, `open(path).read().strip(`), or
+# from the home folder (`json.loads((Path.home()/`, cut where the path's first quoted part starts). Any other words
+# nested three deep are a value.
+_FILE_CALL = r"(?:json\.loads?|open|os\.path\.(?:expanduser|expandvars|join)|(?:pathlib\.)?Path)\("
+_FILE_NAME = r"(?:[a-z_]{1,30}|[A-Z_]{1,30})"
+_FILE_READ = re.compile(
+    r"(?:" + _FILE_CALL + r"){3,4}"
+    r"|(?:json\.loads?\()?(?:open\(" + _FILE_NAME + r"\)(?:\.read\(\))?"
+    r"|(?:(?:pathlib\.)?Path\(" + _FILE_NAME + r"\)|" + _FILE_NAME + r")\.read_text\(\))"
+    r"\)?(?:\[|\.get\(|\.strip\(\)?)?"
+    r"|(?:json\.loads?\()?(?:open\()?\(?(?:pathlib\.)?Path\.home\((?:\)/?)?"
+)
 # A call whose one argument is a bare lower-case name, cut before its closing parenthesis or a comma
 # (`os.getenv(name`, `load_token(path`, `getattr(settings`). It is code only when the name called reads as code
 # (`is_code_read`): dotted, with `_` or a capital, or called or subscripted itself, or one of `_CODE_READERS`.
@@ -316,7 +329,7 @@ def is_code_read(v: str) -> bool:
     argument starts (`_CODE_READ`), a dotted name with a simple argument (`_CODE_ARG_READ`), a call on a
     bare name (`_CODE_NAME_ARG_READ`), or a plain attribute read from a known receiver or of a credential field
     (`config.token`, `resp.access_token`)."""
-    if _CODE_READ.fullmatch(v) is not None:
+    if _CODE_READ.fullmatch(v) is not None or _FILE_READ.fullmatch(v) is not None:
         return True
     if "." in v and _CODE_ARG_READ.fullmatch(v) is not None:
         return True

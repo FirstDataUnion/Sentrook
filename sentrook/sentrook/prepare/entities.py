@@ -4053,6 +4053,12 @@ def _extract_call(
                     code_cell=call.code_cell,
                 )
             )
+        if call.draft is not None:
+            # a saved mail draft is sent to nobody: its addresses are text until the owner sends it
+            found = [
+                replace(f, role=Role.MENTIONED) if f.kind is EntityKind.RECIPIENT else f
+                for f in found
+            ]
         if cwd:
             norm = normalise_path(cwd, home=home, workspace_root=workspace_root)
             found.append(Found(EntityKind.PATH, norm, display_path(norm, home), Role.MENTIONED))

@@ -70,6 +70,7 @@ TEXT_CACHES = (
     "sentrook.prepare.code_reach.python_reach",
     "sentrook.prepare.credential_home._plain_link_hosts",
     "sentrook.prepare.credential_home._string_values",
+    "sentrook.prepare.draft_save.read_draft",
     "sentrook.prepare.entities._segments_of",
     "sentrook.prepare.entities._parsed_segments",
     "sentrook.prepare.entities._shell_marks",

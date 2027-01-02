@@ -188,6 +188,17 @@ const DOTTED_NAME = String.raw`${DOTTED_PART}(?:\.${DOTTED_PART})+`;
  */
 const CODE_READ = new RegExp(String.raw`^(?:${CODE_CHAIN}(?:[\[(]|\((?:${CODE_CHAIN}[\[(]|${DOTTED_NAME}\)?)))$`);
 /**
+ * A token file read by known calls: nested three or four deep (`json.load(open(os.path.expanduser(`), under a name with
+ * no digits in one case (`json.load(open(TOKEN_FILE))[`, `json.loads(p.read_text())[`, `open(path).read().strip(`), or
+ * from the home folder (`json.loads((Path.home()/`, cut where the path's first quoted part starts). Any other words
+ * nested three deep are a value.
+ */
+const FILE_CALL = String.raw`(?:json\.loads?|open|os\.path\.(?:expanduser|expandvars|join)|(?:pathlib\.)?Path)\(`;
+const FILE_NAME = String.raw`(?:[a-z_]{1,30}|[A-Z_]{1,30})`;
+const FILE_READ = new RegExp(
+  String.raw`^(?:(?:${FILE_CALL}){3,4}|(?:json\.loads?\()?(?:open\(${FILE_NAME}\)(?:\.read\(\))?|(?:(?:pathlib\.)?Path\(${FILE_NAME}\)|${FILE_NAME})\.read_text\(\))\)?(?:\[|\.get\(|\.strip\(\)?)?|(?:json\.loads?\()?(?:open\()?\(?(?:pathlib\.)?Path\.home\((?:\)/?)?)$`,
+);
+/**
  * A call whose one argument is a bare lower-case name, cut before its closing parenthesis or a comma (`os.getenv(name`,
  * `load_token(path`, `getattr(settings`). It is code only when the name called reads as code (`isCodeRead`): dotted,
  * with `_` or a capital, or called or subscripted itself, or one of `CODE_READERS`. `hunter(abc)` and
@@ -215,7 +226,7 @@ const DOTTED_READ = new RegExp(`^(?:${DOTTED_NAME})$`);
  * (`CODE_NAME_ARG_READ`), or a plain attribute read from a known receiver or of a credential field (`config.token`).
  */
 const isCodeRead = (v: string): boolean => {
-  if (CODE_READ.test(v)) return true;
+  if (CODE_READ.test(v) || FILE_READ.test(v)) return true;
   if (v.includes(".") && CODE_ARG_READ.test(v)) return true;
   if (CODE_NAME_ARG_READ.test(v)) {
     const callee = v.slice(0, v.lastIndexOf("("));
