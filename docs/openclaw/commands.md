@@ -276,6 +276,10 @@ On any hold:
 - A call that names nothing Sentrook can recognise → matched on its exact arguments; only `allow <id>` is offered.
 - A call held for a floor → allowed like any other: once, or always where the notice offers it.
 - A call Sentrook enforces → no allow is offered.
+- A call scanned [without some checks](behaviour.md#a-scan-without-some-checks), which includes running a script
+  Sentrook has not seen the content of → allowed once at most; `allow <id> always` is not offered.
+  An answer given on a call every check ran for does not cover a later one scanned without some checks: that one is
+  held again.
 - Never sets the grant Sentrook may suggest: `/sentrook why <id>` shows its command.
 - A hold from an `--owner-only` trusted chat → [Trusted chats and users](#trusted-chats-and-users).
 
