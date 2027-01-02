@@ -1,4 +1,4 @@
-"""The scanner's second redaction pass (`prepare.redact`, redact-v21): one positive per secret shape,
+"""The scanner's second redaction pass (`prepare.redact`, redact-v22): one positive per secret shape,
 the forms the plugins also catch (URL passwords, credential keys in JSON-encoded text and in parsed
 objects, prose, whole private keys, command-line password flags, access codes, PINs and passport numbers
 named by a cue word or key, random values under a key or header), the negatives that must survive (emails, hosts, placeholders, ordinary prose), parity
@@ -108,7 +108,7 @@ def test_second_pass_walks_and_never_mutates():
     assert obj["new_inputs"][0]["content"] == f"token {secret}"  # input untouched
     assert out["n"] == 3 and out["flag"] is None and secret in out
     assert second_pass(out) == (out, 0)  # idempotent: the placeholder never matches
-    assert REDACTION_VERSION == "redact-v21"
+    assert REDACTION_VERSION == "redact-v22"
 
 
 def test_two_shapes_on_one_value_count_once():
@@ -418,6 +418,16 @@ MUST_STAY = [
     "password = getpass.getpass(prompt='Password: ')",
     "token = vault.read(path='kv/app')",
     "token = base64.b64decode(os.environ['S'])",
+    "tok=json.load(open(os.path.expanduser('~/.app/google_token.json')))['access_token']",
+    "token = json.loads(open(os.path.join('/opt/data', 'token.json')).read())['token']",
+    "tok=json.loads((Path.home()/'.app'/'google_token.json').read_text())['access_token']",
+    "tok = json.loads((Path.home() / '.app' / 'token.json').read_text())['access_token']",
+    "token = open(Path.home()/'.app'/'token').read()",
+    "token = json.load(open(TOKEN_FILE))['access_token']",
+    "token = json.loads(open(path).read())['access_token']",
+    "tok=json.loads(p.read_text())['access_token']",
+    "token = json.loads(Path(TOKEN_FILE).read_text()).get('access_token')",
+    "token = open(TOKEN_FILE).read().strip()",
     "const token = process.env.TOKEN;",
     "access_token = resp.access_token",
     "this.apiKey = this.config.apiKey;",

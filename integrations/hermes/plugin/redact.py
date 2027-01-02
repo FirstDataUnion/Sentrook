@@ -192,10 +192,31 @@ _DOTTED_NAME = _DOTTED_PART + r"(?:\." + _DOTTED_PART + r")+"
 # Code that reads a secret from where it is kept, cut where its quoted argument starts: `token_data[` in
 # `access_token = token_data['access_token']`, `os.environ[`, `creds.get(`, `getpass(`, `resp.json()[`. A
 # name, maybe dotted, called or subscripted, that ends in an open bracket or parenthesis, or a call whose one
-# argument is another such read (`base64.b64decode(os.environ[`) or a dotted name (`b64decode(config.secret`).
+# argument is another such read (`base64.b64decode(os.environ[`), one level further in
+# (`json.load(open(os.path.expanduser(`), or a dotted name (`b64decode(config.secret`).
 # A random value that happens to end in a bracket is still a value.
 _CODE_READ = re.compile(
-    _CODE_CHAIN + r"(?:[\[(]|\((?:" + _CODE_CHAIN + r"[\[(]|" + _DOTTED_NAME + r"\)?))"
+    _CODE_CHAIN
+    + r"(?:[\[(]|\((?:"
+    + _CODE_CHAIN
+    + r"(?:[\[(]|\("
+    + _CODE_CHAIN
+    + r"[\[(])|"
+    + _DOTTED_NAME
+    + r"\)?))"
+)
+# A token file read under a name (`json.load(open(TOKEN_FILE))[`, `json.loads(p.read_text())[`,
+# `open(path).read().strip(`), or from the home folder (`json.loads((Path.home()/`, cut where the path's first quoted
+# part starts).
+_FILE_READ = re.compile(
+    r"(?:json\.loads?\()?(?:open\("
+    + _CODE_PART
+    + r"\)(?:\.read\(\))?|(?:(?:pathlib\.)?Path\("
+    + _CODE_PART
+    + r"\)|"
+    + _CODE_PART
+    + r")\.read_text\(\))\)?(?:\[|\.get\(|\.strip\(\)?)?"
+    + r"|(?:json\.loads?\()?(?:open\()?\(?(?:pathlib\.)?Path\.home\((?:\)/?)?"
 )
 # A call whose one argument is a bare lower-case name, cut before its closing parenthesis or a comma
 # (`os.getenv(name`, `load_token(path`, `getattr(settings`). It is code only when the name called reads as code
@@ -316,7 +337,7 @@ def is_code_read(v: str) -> bool:
     argument starts (`_CODE_READ`), a dotted name with a simple argument (`_CODE_ARG_READ`), a call on a
     bare name (`_CODE_NAME_ARG_READ`), or a plain attribute read from a known receiver or of a credential field
     (`config.token`, `resp.access_token`)."""
-    if _CODE_READ.fullmatch(v) is not None:
+    if _CODE_READ.fullmatch(v) is not None or _FILE_READ.fullmatch(v) is not None:
         return True
     if "." in v and _CODE_ARG_READ.fullmatch(v) is not None:
         return True

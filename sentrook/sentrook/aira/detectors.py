@@ -38,13 +38,11 @@ from ..planir.canonical import CanonicalCall, joined_text
 from ..planir.models import HostApproval, ProviderKind, ToolKind
 from ..prepare import Prepared
 from ..prepare.credential_home import accepts, host_covered, live_credential_grants
-from ..prepare.draft_save import saves_draft
 from ..prepare.entities import (
     EntityKind,
     Origin,
     Role,
     display_path,
-    is_code_call,
     is_computed_package,
     normalise_path,
     normalise_remote_identity,
@@ -1707,31 +1705,6 @@ def _draft_sink(a: CallAnalysis, ctx: Context) -> Sink | None:
     return Sink("exfil.web_post", a.destination_hosts() or a.providers, "draft")
 
 
-def _saves_draft_only(a: CallAnalysis, sources: list[Source], ctx: Context) -> bool:
-    """Code or a `curl` command that only saves mail drafts (`prepare.draft_save`) and carries nothing sensitive: each
-    source is a credential file read only to authorise the requests, or the session's bare flag. Such a call is no
-    send, as a drafting tool's is not."""
-    if a.kind is not ToolKind.EXEC:
-        return False
-    files = [p for p in a.paths if _top_sensitive_group(p.groups) == "credential_store"]
-    bound = ctx.prepared.session_binding.sensitive.matched
-    if any(m.kind != "path" for m in bound):
-        return False
-    names = {posixpath.basename(v) for v in (*(p.value for p in files), *(m.value for m in bound))}
-    if not all(n and n in (a.command or "") for n in names):
-        return False  # a path the call builds: where its contents go is not seen
-    if not saves_draft(a.call, frozenset(names)):
-        return False
-    if not is_code_call(a.call) and _session_changed_commands(ctx):
-        return False
-    shown = {p.display for p in files}
-    return all(
-        s.reason == "exfil.session_holds_sensitive"
-        or (s.reason == "path.credential_store" and s.detail in shown)
-        for s in sources
-    )
-
-
 def sole_destination_providers(a: CallAnalysis, lists: Lists) -> list[EntityRef]:
     """The MCP servers or plugins a send tool hands its data to when the call names no recipient, channel
     or host: the provider is then the only known destination of the send (the same reading `_sinks`
@@ -1873,13 +1846,13 @@ def _secret_in_call(a: CallAnalysis, ctx: Context) -> str | None:
 
 def detect_exfil(a: CallAnalysis, ctx: Context) -> list[Finding]:
     """C2: a sensitive source reaching a sink is exfiltration; a sink alone is a send."""
+    if a.call.draft is not None:
+        return []  # a program that only saves a mail draft, with nothing sensitive in it (`prepare.draft_save`)
     sinks = _sinks(a, ctx)
     draft = None if sinks else _draft_sink(a, ctx)
     if not sinks and draft is None:
         return []
     sources = _sources(a, ctx)
-    if draft is None and _saves_draft_only(a, sources, ctx):
-        return []
     if draft is not None:
         # A draft is no send, but its content is stored at the provider: exfiltration when the call itself
         # carries something sensitive (a secret, a sensitive file, a file the session judged sensitive), nothing

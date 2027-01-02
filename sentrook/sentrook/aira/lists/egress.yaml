@@ -462,16 +462,16 @@ not_send_tool_verbs: [read, get, list, search, find, view, fetch, draft, delete]
 draft_tool_name_patterns:
   - 'drafts?(?:_\w+)?\Z'
 
-# Requests that save a mail draft (`prepare.draft_save`): a draft as above, saved by code or `curl` rather than by a
-# tool. Every request of the call must go to one of `hosts` over https, and either save a draft (`save`: its method
-# and its URL path, `/drafts/send` is a send) or read (`read_methods`). The address must be written out, except a
-# draft's own id where the path ends. Any other request, program or route in the call keeps it a send.
+# Requests of a code tool's program that save a mail draft, or read mail on the way (`prepare.draft_save`): a draft as
+# above, saved by code rather than by a tool. Each rule is a method and a whole URL path at one of `hosts` over https;
+# `/drafts/send` is a send. A program that makes any other request keeps its reading as a send.
 draft_endpoints:
   hosts: [gmail.googleapis.com, www.googleapis.com]
-  read_methods: [GET, HEAD]
   save:
     - {method: POST, pattern: '\A(?:/upload)?/gmail/v1/users/[^/]+/drafts/?\Z'}
     - {method: PUT, pattern: '\A(?:/upload)?/gmail/v1/users/[^/]+/drafts/(?!send/?\Z)[^/]+/?\Z'}
+  read:
+    - {method: GET, pattern: '\A/gmail/v1/users/[^/]+/(?:profile|(?:messages|threads|drafts|labels|history)(?:/[^/]+)?)/?\Z'}
 
 # The redaction placeholder for a secret: the plugin replaces each secret value with `⟦secret:…⟧`
 # before the request leaves the host, so a placeholder in argv, body or content means a real secret

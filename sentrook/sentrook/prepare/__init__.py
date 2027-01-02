@@ -74,15 +74,9 @@ from ..state.token import (
     settle_pending,
 )
 from . import own_store_files, scheduled_save, views
-from .code_reach import (
-    KernelEffects,
-    kernel_effects,
-    kernel_reads,
-    tool_module_effects,
-    with_files_opened,
-)
+from .code_reach import KernelEffects, kernel_effects, kernel_reads, tool_module_effects
 from .copies import CopyHistory, copy_history
-from .draft_save import is_draft_program
+from .draft_save import carries_nothing, read_draft, with_opened
 from .entities import (
     Entity,
     EntityKind,
@@ -1836,32 +1830,28 @@ def mark_kernel_clear(
         written.append(
             (c, set() if precise else _module_files(_SHELL_QUOTES.sub("", c.text or "")))
         )
-    for c in code:
-        reads = kernel_reads(c.command or "")
-        if reads is None and is_draft_program(c.command or ""):
-            # the draft check alone also reads on past a `with open(…)` block
-            reads, opened = kernel_reads(with_files_opened(c.command or "")), True
-        else:
-            opened = False
+
+    def clear(c: CanonicalCall, reads: frozenset[str] | None) -> bool:
         if unknown or reads is None:
-            continue
+            return False
         others = set(tracked)
-        batch_unknown = False
         for o in calls:  # another tool in the batch may write a module file too
             eff = effects[id(o)]
             if o is c or eff is None:
                 continue
+            if eff.unknown:
+                return False
             others |= kernel_hashes(state, eff.names)
-            batch_unknown = batch_unknown or eff.unknown
-        if batch_unknown or kernel_hashes(state, reads) & others:
-            continue
+        if kernel_hashes(state, reads) & others:
+            return False
         module_files = set().union(*(names for o, names in written if o is not c))
-        if any(r.startswith("m:") and r[2:] in module_files for r in reads):
-            continue
-        if opened:
-            c.kernel_clear_opened = True
-        else:
-            c.kernel_clear = True
+        return not any(r.startswith("m:") and r[2:] in module_files for r in reads)
+
+    for c in code:
+        c.kernel_clear = clear(c, kernel_reads(c.command or ""))
+        draft = read_draft(c.command or "")
+        if draft is not None and clear(c, kernel_reads(with_opened(c.command or ""))):
+            c.draft = draft
 
 
 def _outputs_showing_nothing(planir: PlanIR) -> dict[str, frozenset[str]]:
@@ -1974,6 +1964,16 @@ def prepare(raw: dict[str, Any], options: PrepareOptions) -> Prepared:
     ]
     history = [canonical_history(platform, h) for h in planir.history]
     mark_kernel_clear(state, [pending, *siblings], history)
+    for c in siblings:
+        c.draft = None
+    if pending.draft is not None and not carries_nothing(
+        pending.draft,
+        pending,
+        [*siblings, *history],
+        state,
+        lambda path: normalise_path(path, home=home, workspace_root=ws),
+    ):
+        pending.draft = None
     # An OpenClaw background run's exec comes with the run's `self_edit` block: a self-edit only when it is a plain
     # save into the declared store (`own_store.exec_store_writes`). Otherwise the block is dropped here, before
     # anything reads it, and the command is scored as the ordinary command it is.

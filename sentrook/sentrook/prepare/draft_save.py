@@ -1,580 +1,854 @@
-"""A mail draft saved by code or `curl`: a request nobody receives.
+"""A mail draft saved by a program of the host's code tool: a request nobody receives.
 
-An agent that has no drafts tool saves a reply by calling the mail API itself. The request goes to the mail provider
-and stays there for the owner to look at and send, so it is a draft, as a tool named `create_draft` makes, and an
-address in it is someone the text mentions, not someone it is sent to.
+An agent with no drafts tool saves a reply by calling the mail API itself. The draft stays at the provider for the owner
+to look at and send, as one a tool named `create_draft` makes, so an address in it is someone the text mentions.
 
-`saves_draft` holds only when the whole call can be read and does nothing else off the machine:
-
-- it is a Python program of a code tool, the same program given to Python in a quoted heredoc, or a shell command of
-  `curl` and local text tools;
-- every request it makes is listed in `egress.yaml` `draft_endpoints`: it saves a draft or reads, at the mail
-  provider, at an address written out in the call;
-- what authorises the request goes nowhere else: a credential the call names, a file the caller says is one
-  (`secrets`) and whatever the `Authorization` header is made from appear in no body, URL, file, output or other
-  header.
-
-Anything else keeps its reading as a send.
+`read_draft` follows the program with a small set of steps it knows, and gives up at the first one it does not: an
+unknown call, attribute, argument, header or URL leaves the program read as before. It carries with each value where the
+value came from (a file, an environment variable, a reply), without regard to order or branches, so a name holds
+everything it is ever given. It holds when every request saves a draft or reads mail at an address `egress.yaml`
+`draft_endpoints` lists, and what the `Authorization` header is made from goes nowhere else. `carries_nothing` then checks
+what the draft does hold.
 """
 
 from __future__ import annotations
 
 import ast
+import posixpath
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Any
 
-from ..aira.client_words import client_words
-from ..aira.lists import Lists, load_lists
-from ..planir.canonical import CanonicalCall
+from ..aira.lists import load_lists
+from ..planir.canonical import CanonicalCall, joined_text
 from ..planir.models import ToolKind
-from .code_reach import _REQUEST_CALLS, _call_name, _parse, python_reach, with_files_opened
-from .credential_home import CREDENTIAL_NAME_RE
+from ..state.token import SessionState, entity_hash
+from .code_reach import _parse
+from .secret_like import secret_carried
 
-#: A URL as it must be written: https, a plain host, no port, userinfo, escape, backslash or climbing path.
-_URL = re.compile(r"https://([A-Za-z0-9.-]+)(/[^?#]*)(\?[^#]*)?")
-_ODD_PATH = re.compile(r"\.\.|%")
-_ODD_URL = re.compile(r"[\\{}\[\]\s]")
-#: A header or field that makes the server read the request as another method, or for another site.
-_OTHER_REQUEST = re.compile(r"method-override|http-method|\$?httpmethod|\b_method\b", re.IGNORECASE)
-#: The process's whole environment as a file.
-_PROC = re.compile(r"/proc/")
-#: The whole command is one Python program in a heredoc the shell does not change.
-_HEREDOC = re.compile(
-    r"\s*python3?(?:\.\d+)?(?:[ \t]+-)?[ \t]*<<[ \t]*(['\"])(\w+)\1[ \t]*\n(.*\n)\2\s*", re.DOTALL
+
+@dataclass(frozen=True)
+class DraftSave:
+    """What a program that only saves drafts reads: the files its `Authorization` header is made from, the others, and
+    its texts other than the first ones' paths."""
+
+    token_files: tuple[str, ...]
+    content_files: tuple[str, ...]
+    texts: tuple[str, ...]
+
+
+class _Refuse(Exception):
+    """The program does something this reading does not know."""
+
+
+class _NotYet(Exception):
+    """A name read before anything is known of it."""
+
+
+_NONE: frozenset = frozenset()
+#: Labels of a value other than `file:<path>` and `env:<name>`: text worked out here, a path put together from parts,
+#: a reply, and an id in a reply.
+_COMPUTED, _JOINED, _MAIL, _ID = (frozenset({x}) for x in ("computed", "joined", "mail", "id"))
+
+
+@dataclass(frozen=True)
+class _Value:
+    kind: str = "data"
+    text: str = ""  # what is written of it; for a `name`, the dotted name
+    whole: bool = False  # `text` is all of it
+    src: frozenset[str] = _NONE
+    boxed: bool = False  # a collection or message made here, or something out of one
+    dicts: frozenset[int] = _NONE  # the dicts written here it may be
+
+
+_VERBS = frozenset({"get", "head", "post", "put", "patch", "delete", "request"})
+_CLIENTS = ("requests", "httpx")
+#: Calls that work out text from their arguments, and calls that give something in them.
+_TEXT_CALLS = frozenset(
+    "json.dumps base64.urlsafe_b64encode base64.b64encode base64.urlsafe_b64decode base64.b64decode repr bytes"
+    " len int float bool email.utils.formatdate email.utils.make_msgid email.utils.formataddr html.escape html.unescape textwrap.dedent"
+    " time.time time.strftime os.path.exists os.path.isfile os.path.basename re.sub datetime.date.today"
+    " datetime.datetime.now datetime.datetime.utcnow datetime.timedelta".split()
 )
-
-
-def is_draft_program(text: str) -> bool:
-    """`text` names a drafts endpoint at all: what else the check reads is read only for such a call."""
-    return "/drafts" in text
-
-
-def saves_draft(call: CanonicalCall, secrets: frozenset[str] = frozenset()) -> bool:
-    """The call only saves mail drafts (and reads at the same provider). `secrets`: names of files whose contents may
-    go in the `Authorization` header and nowhere else."""
-    from .entities import is_code_call
-
-    command = call.command or ""
-    if call.tool_kind is not ToolKind.EXEC or not is_draft_program(command):
-        return False
-    if _OTHER_REQUEST.search(command) or _PROC.search(command):
-        return False
-    lists = load_lists()
-    if is_code_call(call):
-        # what earlier programs left in the interpreter must not reach this one
-        clear = call.kernel_clear or call.kernel_clear_opened
-        return clear and _code_saves(command, lists, secrets)
-    if call.get("interpreter") or call.code_cell:
-        return False
-    program = _HEREDOC.fullmatch(command)
-    if program is None:
-        return _shell_saves(command, secrets)
-    body, tag = program.group(3), program.group(2)
-    if any(line.strip() == tag for line in body.splitlines()):
-        return False  # the shell may end the program there
-    return _code_saves(body, lists, secrets)
-
-
-def _request_kind(method: str, url: str, exact: bool, lists: Lists) -> str | None:
-    """`save`, `read` or None for a request the list does not name. `exact` False: only the start of the URL is
-    written."""
-    m = _URL.fullmatch(url)
-    hosts = lists.strings("egress", "draft_endpoints", "hosts")
-    if m is None or m.group(1).lower() not in hosts:
-        return None
-    if _ODD_URL.search(url) or _ODD_PATH.search(m.group(2)):
-        return None
-    if method in lists.strings("egress", "draft_endpoints", "read_methods"):
-        return "read"
-    path = m.group(2)
-    if not exact and m.group(3) is None:
-        if not path.endswith("/drafts/"):
-            return None
-        path += "id"  # the draft's id, which the call fills in
-    for rule in lists.rules("egress", "draft_endpoints", "save"):
-        if rule.get("method") == method and rule.regex.search(path):
-            return "save"
-    return None
-
-
-def _only_drafts(requests: list[tuple[str, str, bool]], lists: Lists) -> bool:
-    kinds = {_request_kind(*r, lists) for r in requests}
-    return "save" in kinds and None not in kinds
-
-
-# --------------------------------------------------------------------------- Python
-
-
-def _code_saves(code: str, lists: Lists, secrets: frozenset[str]) -> bool:
-    reach = python_reach(with_files_opened(code), mail=True)
-    if reach is None or not reach.targets:
-        return False
-    if not reach.targets <= set(lists.strings("egress", "draft_endpoints", "hosts")):
-        return False
-    if not _only_drafts(list(reach.requests), lists):
-        return False
-    return _code_only_authorises(code, secrets)
-
-
-#: Calls a secret may be passed to on its way to the header: they read a file or a value and keep it nowhere.
-_READS_ARGUMENT = frozenset(
-    "open load loads getenv expanduser expandvars join Path str next read_file format isfile exists"
-    " startswith split".split()
+_VALUE_CALLS = frozenset(
+    "json.loads json.load email.utils.parseaddr email.utils.getaddresses re.findall re.search re.match sorted"
+    " enumerate zip reversed next iter min max any all range".split()
 )
-#: Methods of a secret value that only read it.
-_READS_ITSELF = frozenset(
-    "read read_text readline readlines get strip lstrip rstrip split splitlines partition startswith format"
-    " expanduser joinpath resolve exists is_file decode items join".split()
+#: Calls that make a collection or a message.
+_NEW_CALLS = frozenset(
+    "list tuple set email.message.EmailMessage email.mime.text.MIMEText email.mime.multipart.MIMEMultipart"
+    " email.mime.application.MIMEApplication email.mime.base.MIMEBase".split()
 )
-#: Expressions a secret may be part of; what they make is as secret.
-_PARTS = (
-    ast.Attribute,
-    ast.Subscript,
-    ast.BinOp,
-    ast.BoolOp,
-    ast.UnaryOp,
-    ast.Compare,
-    ast.IfExp,
-    ast.JoinedStr,
-    ast.FormattedValue,
-    ast.ListComp,
-    ast.GeneratorExp,
-    ast.DictComp,
-    ast.comprehension,
-    ast.NamedExpr,
+#: Calls that show their arguments to the agent or end the program.
+_SHOW_CALLS = frozenset(
+    "print exit quit sys.exit SystemExit Exception RuntimeError ValueError".split()
 )
-#: Statements a secret may end in: the name it is given to is a secret too (`_Secrets._bindings`).
-_ENDS = (ast.Expr, ast.If, ast.While, ast.For)
-#: Attributes that hand back the headers of a request.
-_HEADER_READS = frozenset({"headers", "header_items", "get_header", "unredirected_hdrs"})
-#: How many nodes the check looks at before it gives up: a program is a send until shown otherwise.
-_MAX_STEPS = 200_000
-
-
-class _TooLong(Exception):
-    pass
-
-
-@lru_cache(maxsize=256)
-def _code_only_authorises(code: str, secrets: frozenset[str]) -> bool:
-    """Every secret of the program goes only into an `Authorization` header of its requests."""
-    try:
-        return _Secrets(_parse(code), secrets).only_authorise()
-    except (SyntaxError, ValueError, RecursionError, MemoryError, _TooLong):
-        return False
-
-
-class _Secrets:
-    """Names are read without scopes or order: one that ever holds a secret is a secret everywhere."""
-
-    def __init__(self, tree: ast.Module, files: frozenset[str]) -> None:
-        self.tree = tree
-        self.marks = set(files)  # text that names a secret file
-        self.names: set[str] = set()  # names that hold a secret
-        self.headers: set[str] = set()  # names of header dicts that hold one under `Authorization`
-        self.steps = 0
-        self.parents: dict[ast.AST, ast.AST] = {}
-        self.defined: set[str] = set()  # names the program gives a meaning of its own
-        for node in self._walk(tree):
-            for child in ast.iter_child_nodes(node):
-                self.parents[child] = node
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                self.defined.add(node.name)
-            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-                self.defined.add(node.id)
-            elif isinstance(node, ast.alias) and node.asname:
-                self.defined.add(node.asname)
-        self.bound = list(self._bindings())
-
-    def _walk(self, node: ast.AST) -> Iterator[ast.AST]:
-        for n in ast.walk(node):
-            self.steps += 1
-            if self.steps > _MAX_STEPS:
-                raise _TooLong
-            yield n
-
-    def _function(self, node: ast.AST) -> str:
-        at: ast.AST | None = node
-        while at is not None and not isinstance(at, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            at = self.parents.get(at)
-        return at.name if at is not None else ""
-
-    def _bindings(self) -> Iterator[tuple[ast.AST, ast.AST]]:
-        """Each (target, value) of the program; a `return` gives its value to the function's name."""
-        for node in self._walk(self.tree):
-            if isinstance(node, ast.Assign):
-                yield from ((t, node.value) for t in node.targets)
-            elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and node.value:
-                yield node.target, node.value
-            elif isinstance(node, (ast.For, ast.comprehension)):
-                yield node.target, node.iter
-            elif isinstance(node, ast.withitem) and node.optional_vars is not None:
-                yield node.optional_vars, node.context_expr
-            elif isinstance(node, ast.Return) and node.value is not None:
-                yield ast.Name(id=self._function(node), ctx=ast.Store()), node.value
-
-    # ------------------------------------------------------------------ what is secret
-
-    @staticmethod
-    def _names_header(node: ast.AST | None) -> bool:
-        return (
-            isinstance(node, ast.Constant)
-            and isinstance(node.value, str)
-            and node.value.strip().lower() == "authorization"
-        )
-
-    def _header_value(self, node: ast.AST) -> bool:
-        """`node` is the value written under `Authorization`, in a dict or by `h["Authorization"] = …`."""
-        parent = self.parents.get(node)
-        if isinstance(parent, ast.Dict):
-            return any(
-                v is node and self._names_header(k)
-                for k, v in zip(parent.keys, parent.values, strict=True)
-            )
-        return (
-            isinstance(parent, ast.Assign)
-            and parent.value is node
-            and self._sets_header(parent.targets[0])
-        )
-
-    def _sets_header(self, target: ast.AST) -> bool:
-        return (
-            isinstance(target, ast.Subscript)
-            and isinstance(target.value, ast.Name)
-            and self._names_header(target.slice)
-        )
-
-    def _secret(self, node: ast.AST) -> bool:
-        if isinstance(node, ast.Name):
-            return isinstance(node.ctx, ast.Load) and node.id in self.names
-        if not isinstance(node, ast.Constant) or not isinstance(node.value, (str, bytes)):
-            return False
-        text = node.value.decode("latin-1") if isinstance(node.value, bytes) else node.value
-        name = CREDENTIAL_NAME_RE.search(text)
-        # a credential's name written alone (`"MAIL_TOKEN"`, `"MAIL_TOKEN="`), not one a sentence mentions
-        alone = name is not None and not re.search(
-            r"\w", text[: name.start()].replace("export", "") + text[name.end() :]
-        )
-        return alone or any(m in text for m in self.marks)
-
-    def _outside_headers(self, value: ast.AST) -> Iterator[ast.AST]:
-        """The nodes of `value`, less what it writes under `Authorization`."""
-        stack = [value]
-        while stack:
-            node = stack.pop()
-            self.steps += 1
-            if self.steps > _MAX_STEPS:
-                raise _TooLong
-            yield node
-            stack.extend(c for c in ast.iter_child_nodes(node) if not self._header_value(c))
-
-    def _gather(self) -> None:
-        """What the headers are made from, back to the files it is read from, then everything made from a secret."""
-        values: dict[str, list[ast.AST]] = {}
-        for target, value in self.bound:
-            for n in ast.walk(target):
-                if isinstance(n, ast.Name):
-                    values.setdefault(n.id, []).append(value)
-        todo = [n for n in self._walk(self.tree) if self._header_value(n)]
-        while todo:
-            for n in self._walk(todo.pop()):
-                if isinstance(n, ast.Name) and n.id in values and n.id not in self.names:
-                    self.names.add(n.id)
-                    todo.extend(values[n.id])
-                elif isinstance(n, ast.Constant) and isinstance(n.value, str):
-                    if "/" in n.value.strip("/") or re.search(r"\w\.\w+\Z", n.value):
-                        self.marks.add(n.value)
-        made: dict[str, set[str]] = {}  # each name, and the names given something made from it
-        found = set(self.names)
-        for target, value in self.bound:
-            if self._sets_header(target):
-                continue
-            to = {n.id for n in ast.walk(target) if isinstance(n, ast.Name)}
-            for n in self._outside_headers(value):
-                if isinstance(n, ast.Name):
-                    made.setdefault(n.id, set()).update(to)
-                elif self._secret(n):
-                    found |= to
-        pending = list(found)
-        self.names = found
-        while pending:
-            new = made.get(pending.pop(), set()) - self.names
-            self.names |= new
-            pending.extend(new)
-
-    # ------------------------------------------------------------------ where it goes
-
-    def only_authorise(self) -> bool:
-        self._gather()
-        for target, value in self.bound:
-            if not self._sets_header(target) and not isinstance(target, (ast.Name, ast.Tuple)):
-                if any(self._secret(n) for n in self._outside_headers(value)):
-                    return False  # `d["k"] = token`, `o.token = token`
-        for node in self._walk(self.tree):
-            if isinstance(node, ast.Attribute) and node.attr in _HEADER_READS:
-                return False
-            if self._secret(node) and not self._goes_to_header(node):
-                return False
-        # Each header dict that holds one is used only as a request's headers, under every name it is given.
-        uses: dict[str, list[ast.Name]] = {}
-        for node in self._walk(self.tree):
-            if isinstance(node, ast.Name):
-                uses.setdefault(node.id, []).append(node)
-            if isinstance(node, ast.Dict) and any(self._names_header(k) for k in node.keys):
-                if not self._used_as_headers(node):
-                    return False
-            elif isinstance(node, ast.Subscript) and self._sets_header(node):
-                if not isinstance(node.ctx, ast.Store):
-                    return False
-                self.headers.add(node.value.id)  # type: ignore[attr-defined]
-        done: set[str] = set()
-        while self.headers:
-            name = self.headers.pop()
-            if name in done:
-                continue
-            done.add(name)
-            if not all(self._header_name(node) for node in uses.get(name, ())):
-                return False
-        return True
-
-    def _goes_to_header(self, node: ast.AST) -> bool:
-        """From a secret up to the header entry or the statement that names it, through reads only."""
-        while True:
-            self.steps += 1
-            if self.steps > _MAX_STEPS:
-                raise _TooLong
-            if self._header_value(node):
-                return True
-            parent = self.parents.get(node)
-            if isinstance(parent, ast.Call):
-                name = _call_name(parent.func)
-                if parent.func is node:
-                    if isinstance(node, ast.Attribute):
-                        if name not in _READS_ITSELF:
-                            return False
-                    elif name not in self.names:
-                        return False
-                elif name in self.defined or not (
-                    name in _READS_ARGUMENT or self._environ_get(parent)
-                ):
-                    return False
-            elif isinstance(parent, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Return)):
-                return True  # the name it is given to is checked in turn
-            elif isinstance(parent, ast.withitem) or isinstance(parent, _ENDS):
-                return True
-            elif not isinstance(parent, _PARTS):
-                return False
-            node = parent
-
-    @staticmethod
-    def _environ_get(call: ast.Call) -> bool:
-        func = call.func
-        return (
-            isinstance(func, ast.Attribute)
-            and func.attr == "get"
-            and _call_name(func.value) == "environ"
-        )
-
-    def _used_as_headers(self, node: ast.AST) -> bool:
-        """A header dict (or a name or call that gives one) is passed as a request's headers, or named."""
-        parent = self.parents.get(node)
-        if isinstance(parent, ast.keyword):
-            return parent.arg == "headers" and self._requests(self.parents.get(parent))
-        if isinstance(parent, ast.Call):
-            if parent.func is node:
-                return self._used_as_headers(parent)  # `headers()`
-            return (
-                self._requests(parent)
-                and _call_name(parent.func) == "Request"
-                and len(parent.args) > 2
-                and parent.args[2] is node
-            )
-        if isinstance(parent, ast.Dict):  # `{**headers, "X": "y"}`
-            unpacked = any(
-                v is node and k is None for k, v in zip(parent.keys, parent.values, strict=True)
-            )
-            return unpacked and self._used_as_headers(parent)
-        if isinstance(parent, ast.Return):
-            self.headers.add(self._function(parent))
-            return True
-        if isinstance(parent, ast.Assign) and all(isinstance(t, ast.Name) for t in parent.targets):
-            self.headers |= {t.id for t in parent.targets if isinstance(t, ast.Name)}
-            return True
-        return False
-
-    def _requests(self, call: ast.AST | None) -> bool:
-        if not isinstance(call, ast.Call):
-            return False
-        name = _call_name(call.func)
-        return name in _REQUEST_CALLS and name not in self.defined
-
-    def _header_name(self, node: ast.Name) -> bool:
-        if not isinstance(node.ctx, ast.Load):
-            return True
-        parent = self.parents.get(node)
-        if isinstance(parent, ast.Subscript) and parent.value is node:
-            return isinstance(parent.ctx, ast.Store)  # `headers["Content-Type"] = …`
-        return self._used_as_headers(node)
-
-
-# --------------------------------------------------------------------------- shell
-
-#: The one header that may hold an expansion: a variable, or one command substitution.
-_AUTH_HEADER = re.compile(
-    r"""["']?Authorization:\s*(?:Bearer|OAuth)\s+(?:\$\{?(\w+)\}?|\$\([^()`]*\)|[^"'$`\s]*)["']?""",
-    re.IGNORECASE,
+_OTHER_CALLS = frozenset(
+    "str open os.getenv os.environ.get os.path.expanduser os.path.join pathlib.Path pathlib.Path.home"
+    " urllib.request.Request urllib.request.urlopen requests.Session requests.session".split()
 )
-#: What the value of the authorising variable must be: one command substitution that keeps no copy.
-_READ_VALUE = re.compile(r"""["']?\$\([^()`]*\)["']?""")
-_KEEPS_COPY = re.compile(r"\btee\b|>(?!\s*/dev/null\b)")
-#: Variables that change where a request goes or which programs run.
-_STEERING_NAME = re.compile(
-    r"\A(?:.*proxy|PATH|HOME|IFS|ENV|BASH_ENV|CURL_\w+|XDG_\w+|LD_\w+|DYLD_\w+)\Z", re.IGNORECASE
+_CALLS = (
+    _TEXT_CALLS
+    | _VALUE_CALLS
+    | _NEW_CALLS
+    | _SHOW_CALLS
+    | _OTHER_CALLS
+    | {f"{c}.{v}" for c in _CLIENTS for v in _VERBS}
 )
-#: What the command is not read past: a socket path, an indirect expansion, `$'…'` and backticks.
-_UNREAD_SHELL = re.compile(r"/dev/(?:tcp|udp)/|\$\{!|\$'|`")
-#: `local_heads` that can print every variable.
-_NOT_LOCAL = frozenset({"export"})
-_WORD = re.compile(r"\w+")
-#: A path outside a longer word with quotes or a backslash inside it, or a glob.
-_SPLIT_PATH = re.compile(r"""(?<![\w/"'])[~/][\w./~-]*(?:''|""|\\|[*?\[]|['"]\w)""")
+#: Names a program may read without calling them.
+_CONSTANTS = frozenset({"os.environ", "datetime.timezone.utc", "email.policy.default", "__name__"})
+#: Every name on the way to one of them (`os`, `os.path`), which an import may bind.
+_NAMES = frozenset(
+    n.rsplit(".", i)[0] for n in _CALLS | _CONSTANTS for i in range(n.count(".") + 1)
+)
+_BUILTINS = frozenset(n for n in _CALLS | _CONSTANTS if "." not in n)
+#: Methods of plain values, messages and collections: those that give text, those that give a part, and those that put
+#: their arguments into the collection.
+_TEXT_METHODS = frozenset(
+    "encode decode strip lstrip rstrip lower upper title replace join format startswith endswith isoformat strftime"
+    " as_bytes as_string".split()
+)
+_PART_METHODS = frozenset(
+    "get items keys values copy split splitlines group groups get_payload".split()
+)
+_PUT_METHODS = frozenset(
+    "append extend insert update set_content attach add_attachment add_alternative add_header set_payload".split()
+)
+_REPLY_ATTRS = frozenset({"status_code", "status", "ok", "reason", "text", "content"})
+_REPLY_METHODS = frozenset({"json", "read", "getcode", "raise_for_status", "close"})
+_FILE_METHODS = frozenset({"read", "readline", "readlines", "close"})
+#: What may be read as content: anything else (a request, the whole environment, a session) has no value of its own.
+_CONTENT = frozenset({"data", "path", "file", "reply"})
+#: Headers a request may have. Another one may change its method or what it is for.
+_HEADERS = frozenset({"authorization", "content-type", "accept", "user-agent"})
+#: Query parameters a request may have.
+_PARAMETERS = frozenset(
+    "q format maxresults pagetoken labelids includespamtrash metadataheaders fields alt uploadtype".split()
+)
+_URL = re.compile(r"https://([A-Za-z0-9.-]+)(/[A-Za-z0-9_@+.~/-]*)(\?[^#\s\\]*)?")
+_QUERY = re.compile(r"(?:\?|&)([^=&;]*)=[^&;]*")
+_PLAIN_FORMAT = re.compile(r"(?:[^{}]|\{\w*\})*")
+_MAX_STEPS = 400_000
+_MAX_PASSES = 6
 
 
-@lru_cache(maxsize=256)
-def _shell_saves(command: str, secrets: frozenset[str]) -> bool:
-    from ..aira.exec_shape import derive_exec_shape
-
-    if _UNREAD_SHELL.search(command):
-        return False
-    lists = load_lists()
-    shape = derive_exec_shape(command, lists.path_groups)
-    if not shape.parse_ok:
-        return False
-    curls = [s for s in shape.segments if s.head == "curl"]
-    requests: list[tuple[str, str, bool]] = []
-    for seg in curls:
-        read = _curl_requests(seg.argv, lists)
-        if read is None:
-            return False
-        requests += read
-    return _only_drafts(requests, lists) and _shell_only_authorises(
-        command, len(curls), lists, secrets
+def _query(text: str) -> bool:
+    """A written query (`?format=full&q=…`) with only known parameters."""
+    found = [m for m in _QUERY.finditer(text)]
+    return sum(len(m.group(0)) for m in found) == len(text) and all(
+        m.group(1).lower() in _PARAMETERS for m in found
     )
 
 
-def _curl_requests(argv: list[str], lists: Lists) -> list[tuple[str, str, bool]] | None:
-    """The requests of a `curl` command with only the options a plain request uses, or None."""
-    read = ("egress", "read_shaped")
-    data_options = set(lists.strings(*read, "data_options"))
-    allowed = {*lists.strings(*read, "literal_options", "curl"), *data_options}
-    allowed -= {"-v", "--verbose"}  # prints the headers it sends
-    values = {*data_options, *lists.strings(*read, "value_options"), "--request"}
-    letters = str(lists.get(*read, "short_value_options", "curl") or "")
-    method, sends = None, False
-    urls: list[str] = []
-    for name, value, word in client_words(argv, short_values=letters, long_values=values):
-        if name is None:
-            urls.append(word)
-            continue
-        if name not in allowed:
-            return None
-        if name == "--url":
-            urls.append(value or "")
-        elif name in ("-X", "--request"):
-            method = value or ""
-        elif name in data_options:
-            sends = True
-        elif name in ("-H", "--header"):
-            header = (value or "").strip()
-            if header.startswith("@") or header.lower().startswith("host"):
-                return None
-            if "$" in header and not _AUTH_HEADER.fullmatch(header):
-                return None
-        elif "$" in (value or ""):
-            return None
-    method = method or ("POST" if sends else "GET")
-    # the URL up to the first variable in it
-    return [(method, u.split("$", 1)[0], "$" not in u) for u in urls] or None
+class _Program:
+    def __init__(self, tree: ast.Module) -> None:
+        self.tree = tree
+        self.env: dict[str, _Value] = {}
+        self.functions: dict[str, ast.FunctionDef] = {}
+        self.within = ""  # the function whose body is read
+        #: What the program puts in its collections and messages, all of them together.
+        self.pool: set[str] = set()
+        #: Each written dict's keys, those with an `Authorization` entry, and those put in another collection.
+        self.keys: dict[int, set[str | None]] = {}
+        self.authorised: set[int] = set()
+        self.nested: set[int] = set()
+        self.token: set[str] = set()  # what the `Authorization` headers are made from
+        self.elsewhere: set[str] = set()  # what goes anywhere else
+        self.read: set[str] = set()  # every file and environment variable read
+        self.pieced: set[str] = set()  # files whose path is not written as it is
+        self.saves = self.missing = self.changed = False
+        self.steps = 0
+
+    def run(self) -> DraftSave:
+        for _ in range(_MAX_PASSES):
+            self.missing = self.changed = False
+            self.block(self.tree.body)
+            if not self.changed:
+                break
+        if self.changed or self.missing or not self.saves:
+            raise _Refuse
+
+        def name(label: str) -> str:
+            return posixpath.basename(label.partition(":")[2]).casefold()
+
+        token_names = {name(s) for s in self.token}
+        others = self.read - self.token
+        if self.token & self.elsewhere or any(s.startswith("env:") for s in others):
+            raise _Refuse
+        if others & self.pieced or any(name(s) in token_names for s in others):
+            raise _Refuse
+        files = tuple(sorted(s[5:] for s in self.token if s.startswith("file:")))
+        texts = {
+            n.value if isinstance(n.value, str) else n.value.decode("latin-1")
+            for n in ast.walk(self.tree)
+            if isinstance(n, ast.Constant) and isinstance(n.value, (str, bytes))
+        }
+        return DraftSave(
+            files,
+            tuple(sorted(s[5:] for s in others)),
+            tuple(t for t in texts if not any(t.strip("/") in f for f in files)),
+        )
+
+    # ------------------------------------------------------------------ values
+
+    def step(self, n: int = 1) -> None:
+        self.steps += n
+        if self.steps > _MAX_STEPS:
+            raise _Refuse
+
+    def add(self, to: set, more: Iterable) -> None:
+        before = len(to)
+        to.update(more)
+        self.changed |= len(to) != before
+
+    def labels(self, *values: _Value) -> frozenset[str]:
+        """Everything the values are made from. A dict with an `Authorization` entry has no such reading."""
+        if any(v.kind not in _CONTENT or v.dicts & self.authorised for v in values):
+            raise _Refuse
+        pool = self.pool if any(v.boxed for v in values) else _NONE
+        return frozenset(pool.union(*(v.src for v in values)))
+
+    def made(self, *values: _Value) -> _Value:
+        """Text worked out from the values."""
+        return _Value(src=self.labels(*values) | _COMPUTED)
+
+    def part(self, *values: _Value) -> _Value:
+        """Something in the values."""
+        return _Value(src=self.labels(*values) or _COMPUTED, boxed=any(v.boxed for v in values))
+
+    def put(self, *values: _Value) -> _Value:
+        """A collection or message given the values: they may go wherever any of these goes."""
+        self.show(*values)
+        for v in values:
+            self.add(self.nested, v.dicts)
+        self.add(self.pool, self.labels(*values) | _COMPUTED)
+        return _Value(boxed=True)
+
+    def authorise(self, value: _Value) -> None:
+        self.add(self.token, self.labels(value) - _COMPUTED - _JOINED)
+
+    def show(self, *values: _Value) -> None:
+        self.add(self.elsewhere, self.labels(*values))
+
+    def join(self, a: _Value, b: _Value) -> _Value:
+        """Either value."""
+        if a == b:
+            return a
+        if a.kind != b.kind or a.kind == "name":
+            raise _Refuse
+        return _Value(
+            a.kind, src=a.src | b.src | _COMPUTED, boxed=a.boxed or b.boxed, dicts=a.dicts | b.dicts
+        )
+
+    def after(self, a: _Value, b: _Value) -> _Value:
+        """`a` followed by `b`, as text."""
+        src = a.src | b.src
+        if a.whole:
+            if len(a.text) + len(b.text) > 20_000:
+                raise _Refuse
+            return _Value(text=a.text + b.text, whole=b.whole, src=src | _JOINED)
+        if b.whole and (not b.text or _query(b.text)):
+            return replace(a, src=src)
+        return replace(a, src=src | _COMPUTED)
+
+    def bind(self, name: str, value: _Value) -> None:
+        if name in _BUILTINS or name in self.functions:
+            raise _Refuse
+        old = self.env.get(name)
+        new = value if old is None else self.join(old, value)
+        if new != old:
+            self.env[name] = new
+            self.changed = True
+
+    def assign(self, target: ast.AST, value: _Value) -> None:
+        if isinstance(target, ast.Name):
+            self.bind(target.id, value)
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            for t in target.elts:
+                self.assign(t, self.part(value))
+        elif isinstance(target, ast.Subscript):
+            self.entry(self.value(target.value), self.value(target.slice), value)
+        else:
+            raise _Refuse
+
+    def entry(self, to: _Value, key: _Value, value: _Value) -> None:
+        """`to[key] = value`, or a header set on a request or a session."""
+        name = key.text.lower() if key.whole else None
+        sets = to.kind in ("request", "headers")
+        if sets and (name not in _HEADERS or (name != "authorization" and not value.whole)):
+            raise _Refuse
+        if not sets and (to.kind != "data" or not to.boxed):
+            raise _Refuse
+        for (
+            d
+        ) in to.dicts:  # a header worked out from something is no header a request here may have
+            plain = name not in _HEADERS or name == "authorization" or value.whole
+            self.add(self.keys[d], {name if plain else None})
+        if name == "authorization" and (sets or to.dicts):
+            self.add(self.authorised, to.dicts)
+            self.authorise(value)
+        elif not sets:
+            self.put(key, value)
+
+    def named(self, value: _Value, known: frozenset[str]) -> None:
+        """A dict given as headers or a query has only `known` keys, and nothing else can change it."""
+        if value.kind != "data" or value.src or not value.dicts or value.dicts & self.nested:
+            raise _Refuse
+        if any(k not in known for d in value.dicts for k in self.keys[d]):
+            raise _Refuse
+
+    def request(self, method: str, url: _Value, body: list[_Value]) -> None:
+        """Gives up unless the lists name the request: it saves a draft, or reads mail and sends no body."""
+        m = _URL.fullmatch(url.text)
+        if url.kind != "data" or m is None:
+            raise _Refuse
+        host, path, query = m.group(1).lower(), m.group(2), m.group(3) or ""
+        if not url.whole:
+            tail = self.labels(url) - _JOINED
+            if query:
+                if not query.endswith("=") or tail - _MAIL - _ID:
+                    raise _Refuse
+            elif tail != _ID or not path.endswith("/") or host != "gmail.googleapis.com":
+                raise _Refuse
+            else:
+                path += "id"
+        if ".." in path or (query and not _query(query)):
+            raise _Refuse
+        lists = load_lists()
+        if host not in lists.strings("egress", "draft_endpoints", "hosts"):
+            raise _Refuse
+
+        def listed(name: str) -> bool:
+            rules = lists.rules("egress", "draft_endpoints", name)
+            return any(r.get("method") == method and r.regex.search(path) for r in rules)
+
+        if listed("save"):
+            self.saves = True
+            self.show(*body)
+        elif body or not listed("read"):
+            raise _Refuse
+
+    def arguments(self, call: ast.Call, names: str) -> dict[str, ast.expr]:
+        """The call's arguments by name; gives up on any it does not know."""
+        known = names.split()
+        out: dict[str, ast.expr] = {}
+        positional = [n for n in known if not n.startswith("*")]
+        if len(call.args) > len(positional) or any(isinstance(a, ast.Starred) for a in call.args):
+            raise _Refuse
+        out.update(zip(positional, call.args, strict=False))
+        for k in call.keywords:
+            if k.arg is None or k.arg in out or k.arg not in {n.lstrip("*") for n in known}:
+                raise _Refuse
+            out[k.arg] = k.value
+        return {
+            n: v for n, v in out.items() if not (isinstance(v, ast.Constant) and v.value is None)
+        }
+
+    def client_call(self, call: ast.Call, verb: str) -> _Value:
+        """`requests.post(…)`, or the same on a session."""
+        names = {
+            "request": "method url",
+            "get": "url params",
+            "post": "url data json",
+            "put": "url data",
+            "patch": "url data",
+        }.get(verb, "url")
+        given = self.arguments(call, names + " *headers *json *data *params *timeout")
+        if "url" not in given:
+            raise _Refuse
+        got = {n: self.value(v) for n, v in given.items()}
+        method = got.get("method", _Value(text=verb, whole=verb != "request"))
+        if not method.whole:
+            raise _Refuse
+        if "headers" in got:
+            self.named(got["headers"], _HEADERS)
+        if "params" in got:
+            self.named(got["params"], _PARAMETERS)
+            if any(":" in label for label in self.labels(got["params"])):
+                raise _Refuse  # a file or the environment in the URL
+        if "timeout" in got:
+            self.show(got["timeout"])
+        self.request(
+            method.text.upper(), got["url"], [got[n] for n in ("data", "json") if n in got]
+        )
+        return _Value("reply", src=_MAIL)
+
+    def urllib_call(self, call: ast.Call, opens: bool) -> _Value:
+        names = "url *timeout" if opens else "url data headers *method"
+        given = {n: self.value(v) for n, v in self.arguments(call, names).items()}
+        if "url" not in given:
+            raise _Refuse
+        if opens and given["url"].kind == "request":
+            return _Value("reply", src=_MAIL)
+        method = given.get("method", _Value(text="POST" if "data" in given else "GET", whole=True))
+        if not method.whole:
+            raise _Refuse
+        if "headers" in given:
+            self.named(given["headers"], _HEADERS)
+        self.request(method.text, given["url"], [given["data"]] if "data" in given else [])
+        return _Value("reply", src=_MAIL) if opens else _Value("request")
+
+    # ------------------------------------------------------------------ expressions
+
+    def value(self, node: ast.expr | None) -> _Value:
+        self.step()
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, str):
+                return _Value(text=node.value, whole=True)
+            return _Value(src=_COMPUTED)
+        if isinstance(node, ast.Name):
+            if node.id == "__name__":
+                return _Value(src=_COMPUTED)
+            if node.id in _BUILTINS:
+                return _Value("name", node.id)
+            if node.id not in self.env:
+                raise _NotYet
+            return self.env[node.id]
+        if isinstance(node, ast.Attribute):
+            return self.attribute(node)
+        if isinstance(node, ast.Call):
+            return self.call(node)
+        if isinstance(node, ast.JoinedStr):
+            text = _Value(whole=True)
+            for p in node.values:
+                v = self.value(p.value if isinstance(p, ast.FormattedValue) else p)
+                if not isinstance(p, ast.FormattedValue):
+                    text = self.after(text, v)
+                elif p.conversion == -1 and p.format_spec is None:
+                    text = self.after(text, self.text_of(v))
+                else:
+                    spec = [self.value(p.format_spec)] if p.format_spec else []
+                    text = self.after(text, self.made(v, *spec))
+            return text
+        if isinstance(node, ast.BinOp):
+            left, right = self.value(node.left), self.value(node.right)
+            if isinstance(node.op, ast.Div) and left.kind == "path":
+                return self.path(left, right)
+            if not isinstance(node.op, ast.Add) or "path" in (left.kind, right.kind):
+                return self.made(left, right)
+            self.labels(left, right)
+            return replace(self.after(left, right), kind="data", boxed=left.boxed or right.boxed)
+        if isinstance(node, ast.BoolOp):
+            out = self.value(node.values[0])
+            for n in node.values[1:]:
+                out = self.join(out, self.value(n))
+            return out
+        if isinstance(node, ast.IfExp):
+            self.show(self.value(node.test))
+            return self.join(self.value(node.body), self.value(node.orelse))
+        if isinstance(node, ast.Compare):
+            return self.made(self.value(node.left), *(self.value(c) for c in node.comparators))
+        if isinstance(node, ast.UnaryOp):
+            return self.made(self.value(node.operand))
+        if isinstance(node, ast.Subscript):
+            return self.subscript(node)
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+            return self.put(*(self.value(e) for e in node.elts))
+        if isinstance(node, ast.Dict):
+            return self.dictionary(node)
+        if isinstance(node, (ast.ListComp, ast.GeneratorExp, ast.SetComp, ast.DictComp)):
+            for g in node.generators:
+                self.loop(g.target, g.iter)
+                for test in g.ifs:
+                    self.show(self.value(test))
+            parts = (node.key, node.value) if isinstance(node, ast.DictComp) else (node.elt,)
+            return self.put(*(self.value(e) for e in parts))
+        raise _Refuse
+
+    def loop(self, target: ast.AST, over: ast.expr) -> None:
+        value = self.value(over)
+        self.show(value)
+        self.assign(target, self.part(value))
+
+    def text_of(self, v: _Value) -> _Value:
+        """`str(v)`."""
+        if v.boxed or v.kind not in ("data", "path"):
+            return self.made(v)
+        return replace(v, kind="data")
+
+    def dictionary(self, node: ast.Dict) -> _Value:
+        out = _Value(boxed=True, dicts=frozenset({id(node)}))
+        self.keys.setdefault(id(node), set())
+        for k, v in zip(node.keys, node.values, strict=True):
+            if k is None:
+                self.copy_into(out, self.value(v))
+            else:
+                self.entry(out, self.value(k), self.value(v))
+        return out
+
+    def copy_into(self, to: _Value, value: _Value) -> None:
+        """`{**value}` or `.update(value)`: headers stay headers."""
+        if not to.dicts or not value.dicts or value.src:
+            raise _Refuse
+        for d in to.dicts:
+            for other in value.dicts:
+                self.add(self.keys[d], self.keys[other])
+                if other in self.authorised:
+                    self.add(self.authorised, {d})
+
+    def subscript(self, node: ast.Subscript) -> _Value:
+        base = self.value(node.value)
+        if isinstance(node.slice, ast.Slice):
+            ends = (node.slice.lower, node.slice.upper, node.slice.step)
+            return self.part(base, *(self.value(e) for e in ends if e is not None))
+        key = self.value(node.slice)
+        if base.kind == "environ":
+            return self.variable(key)
+        return self.item(base, key)
+
+    def item(self, base: _Value, key: _Value) -> _Value:
+        out = self.part(base)
+        if key.whole and key.text in ("id", "threadId") and not out.src - _MAIL - _ID:
+            return _Value(src=_ID)
+        return replace(out, src=out.src | self.labels(key) - _COMPUTED)
+
+    def variable(self, key: _Value) -> _Value:
+        if not key.whole:
+            raise _Refuse
+        label = frozenset({f"env:{key.text}"})
+        self.read |= label
+        return _Value(src=label)
+
+    def path(self, *parts: _Value) -> _Value:
+        if not all(p.whole and p.kind in ("data", "path") for p in parts):
+            raise _Refuse
+        src = frozenset().union(*(p.src for p in parts))
+        text = posixpath.join(*(p.text for p in parts))
+        return _Value("path", text, True, src | _JOINED if len(parts) > 1 else src)
+
+    def file(self, path: _Value, mode: _Value | None = None) -> _Value:
+        if not path.whole or not path.text or path.kind not in ("data", "path"):
+            raise _Refuse
+        if mode is not None and not (mode.whole and mode.text in ("r", "rb", "rt")):
+            raise _Refuse
+        label = f"file:{path.text}"
+        self.read.add(label)
+        if _JOINED & path.src:
+            self.pieced.add(label)
+        return _Value("file", src=frozenset({label}))
+
+    def attribute(self, node: ast.Attribute) -> _Value:
+        base = self.value(node.value)
+        if base.kind == "name":
+            name = f"{base.text}.{node.attr}"
+            if name == "os.environ":
+                return _Value("environ")
+            if name not in _NAMES:
+                raise _Refuse
+            return _Value(src=_COMPUTED) if name in _CONSTANTS else _Value("name", name)
+        if base.kind == "reply" and node.attr in _REPLY_ATTRS:
+            return _Value(src=base.src)
+        if base.kind == "session" and node.attr == "headers":
+            return _Value("headers")
+        raise _Refuse
+
+    # ------------------------------------------------------------------ calls
+
+    def call(self, node: ast.Call) -> _Value:
+        func = node.func
+        if isinstance(func, ast.Name) and func.id in self.functions:
+            return self.own_call(node, self.functions[func.id])
+        if isinstance(func, ast.Attribute):
+            base = self.value(func.value)
+            if base.kind == "environ" and func.attr == "get":
+                return self.named_call(node, "os.environ.get")
+            if base.kind != "name":
+                return self.method(node, base, func.attr)
+        target = self.value(func)
+        if target.kind != "name" or target.text not in _CALLS:
+            raise _Refuse
+        return self.named_call(node, target.text)
+
+    def own_call(self, node: ast.Call, func: ast.FunctionDef) -> _Value:
+        args = func.args
+        given = self.arguments(node, " ".join(a.arg for a in args.args))
+        for name, v in given.items():
+            self.bind(name, self.value(v))
+        if len(given) != len(node.args) + len(node.keywords):
+            raise _Refuse  # a None among them
+        result = self.env.get(f"return {func.name}")
+        if result is None:
+            if any(isinstance(n, ast.Return) and n.value is not None for n in ast.walk(func)):
+                raise _NotYet
+            return _Value(src=_COMPUTED)
+        return result
+
+    def all_arguments(self, node: ast.Call) -> list[_Value]:
+        if any(k.arg is None for k in node.keywords):
+            raise _Refuse
+        return [self.value(a) for a in (*node.args, *(k.value for k in node.keywords))]
+
+    def named_call(self, node: ast.Call, name: str) -> _Value:
+        client, _, verb = name.rpartition(".")
+        if client in _CLIENTS and verb in _VERBS:
+            return self.client_call(node, verb)
+        if name in ("urllib.request.Request", "urllib.request.urlopen"):
+            return self.urllib_call(node, opens=name.endswith("urlopen"))
+        if name == "print" and any(k.arg not in ("sep", "end", "flush") for k in node.keywords):
+            raise _Refuse
+        args = self.all_arguments(node)
+        if name in _SHOW_CALLS:
+            self.show(*args)
+            return _Value(src=_COMPUTED)
+        if name in _TEXT_CALLS:
+            return self.made(*args)
+        if name in _VALUE_CALLS:
+            return self.part(*args)
+        if name in _NEW_CALLS:
+            return self.put(*args)
+        if name == "open" and any(k.arg not in ("mode", "encoding") for k in node.keywords):
+            raise _Refuse
+        if name == "open" and args:
+            mode = [k.value for k in node.keywords if k.arg == "mode"] + node.args[1:2]
+            return self.file(args[0], self.value(mode[0]) if mode else None)
+        if node.keywords:
+            raise _Refuse
+        if name in ("os.getenv", "os.environ.get") and args:
+            found = self.variable(args[0])
+            return self.join(found, args[1]) if len(args) > 1 else found
+        if name == "str" and len(args) == 1:
+            return self.text_of(args[0])
+        if name == "pathlib.Path.home" and not args:
+            return _Value("path", "~", True, _JOINED)
+        if name == "pathlib.Path" and args:
+            return self.path(*args)
+        if name == "os.path.join" and args:
+            return replace(self.path(*args), kind="data")
+        if name == "os.path.expanduser" and len(args) == 1 and args[0].whole:
+            return args[0]
+        if name in ("requests.Session", "requests.session") and not args:
+            return _Value("session")
+        raise _Refuse
+
+    def method(self, node: ast.Call, base: _Value, name: str) -> _Value:
+        if base.kind == "session" and name in _VERBS:
+            return self.client_call(node, name)
+        if base.kind == "path" and name == "read_text" and not node.args:
+            self.all_arguments(node)
+            return replace(self.file(base), kind="data")
+        args = self.all_arguments(node)
+        if base.kind == "request" and name == "add_header" and len(args) == 2:
+            self.entry(base, args[0], args[1])
+            return _Value(src=_COMPUTED)
+        if base.kind == "headers" and name == "update" and len(args) == 1 and not node.keywords:
+            self.named(args[0], _HEADERS)
+            return _Value(src=_COMPUTED)
+        if base.kind == "path":
+            if args:
+                raise _Refuse
+            if name == "expanduser":
+                return base
+            if name in ("exists", "is_file"):
+                return _Value(src=_COMPUTED)
+            if name in ("read_bytes", "open"):
+                return replace(self.file(base), kind="file" if name == "open" else "data")
+        if base.kind == "reply" and name in _REPLY_METHODS and not args:
+            return _Value(src=base.src)
+        if base.kind == "file" and name in _FILE_METHODS and not args:
+            return _Value(src=base.src)
+        if base.kind != "data":
+            raise _Refuse
+        if name == "format" and not (base.whole and _PLAIN_FORMAT.fullmatch(base.text)):
+            raise _Refuse  # `"{0.request}".format(reply)` reads an attribute
+        if name in _TEXT_METHODS:
+            return self.made(base, *args)
+        if name == "get" and args:
+            found = self.item(base, args[0])
+            return self.join(found, args[1]) if len(args) > 1 else found
+        if name in _PART_METHODS:
+            return self.part(base, *args)
+        if name not in _PUT_METHODS or not base.boxed:
+            raise _Refuse
+        if name == "update" and len(args) == 1 and not node.keywords:
+            self.copy_into(base, args[0])
+        elif base.dicts:
+            raise _Refuse
+        else:
+            self.put(*args)
+        return _Value(src=_COMPUTED)
+
+    # ------------------------------------------------------------------ statements
+
+    def block(self, body: list[ast.stmt]) -> None:
+        for stmt in body:
+            try:
+                self.statement(stmt)
+            except _NotYet:
+                self.missing = True
+
+    def statement(self, s: ast.stmt) -> None:
+        self.step()
+        if isinstance(s, (ast.Import, ast.ImportFrom)):
+            self.imports(s)
+        elif isinstance(s, ast.Assign):
+            value = self.value(s.value)
+            for t in s.targets:
+                self.assign(t, value)
+        elif isinstance(s, ast.AugAssign) and isinstance(s.target, ast.Name):
+            old = ast.Name(s.target.id, ast.Load())
+            value = self.value(ast.BinOp(old, s.op, s.value))
+            if value.boxed:
+                raise _Refuse  # `a += [x]` changes the list every other name of it holds
+            self.bind(s.target.id, value)
+        elif isinstance(s, ast.Expr):
+            self.value(s.value)
+        elif isinstance(s, ast.If):
+            test = self.value(s.test)
+            if s.orelse or not all(self.ends(b) for b in s.body):
+                self.show(test)  # what the program does next tells what was tested
+            self.block(s.body)
+            self.block(s.orelse)
+        elif isinstance(s, ast.For):
+            self.loop(s.target, s.iter)
+            self.block([*s.body, *s.orelse])
+        elif isinstance(s, ast.With):
+            for item in s.items:
+                value = self.value(item.context_expr)
+                if value.kind not in ("file", "reply", "session"):
+                    raise _Refuse
+                if item.optional_vars is not None:
+                    self.assign(item.optional_vars, value)
+            self.block(s.body)
+        elif isinstance(s, ast.Try):
+            for h in s.handlers:
+                self.type_name(h.type)
+                if not all(isinstance(b, ast.Pass) or self.ends(b) for b in h.body):
+                    raise _Refuse  # what failed would tell what was read
+                if h.name:
+                    self.bind(h.name, _Value(src=_COMPUTED))
+                self.block(h.body)
+            self.block([*s.body, *s.orelse, *s.finalbody])
+        elif isinstance(s, ast.FunctionDef):
+            self.function(s)
+        elif isinstance(s, ast.Return) and self.within:
+            if s.value is not None:
+                self.bind(f"return {self.within}", self.value(s.value))
+        elif isinstance(s, ast.Raise) and s.cause is None:
+            if s.exc is not None:
+                self.value(s.exc)
+        elif not isinstance(s, (ast.Pass, ast.Break, ast.Continue)):
+            raise _Refuse
+
+    def ends(self, s: ast.stmt) -> bool:
+        """A statement that only stops the program, or says something first."""
+        if isinstance(s, ast.Raise):
+            return s.exc is None or isinstance(s.exc, ast.Name) or self.shows(s.exc)
+        return isinstance(s, ast.Expr) and self.shows(s.value)
+
+    def shows(self, call: ast.expr) -> bool:
+        return isinstance(call, ast.Call) and ast.unparse(call.func) in _SHOW_CALLS
+
+    def type_name(self, node: ast.expr | None) -> None:
+        """An annotation or an exception's type: names only, since nothing else here reads it."""
+        known = (ast.Name, ast.Attribute, ast.Subscript, ast.Tuple, ast.Constant, ast.Load)
+        if node is not None and not all(isinstance(n, known) for n in ast.walk(node)):
+            raise _Refuse
+
+    def imports(self, s: ast.Import | ast.ImportFrom) -> None:
+        for a in s.names:
+            if isinstance(s, ast.Import):
+                full, bound = (a.name, a.asname) if a.asname else (a.name.split(".")[0],) * 2
+                if a.name not in _NAMES and a.name not in _IMPORTS:
+                    raise _Refuse
+            else:
+                full, bound = f"{s.module}.{a.name}", a.asname or a.name
+                if s.level or full not in _NAMES:
+                    raise _Refuse
+            self.bind(bound, _Value("environ") if full == "os.environ" else _Value("name", full))
+
+    def function(self, s: ast.FunctionDef) -> None:
+        a = s.args
+        if s.decorator_list or a.posonlyargs or a.vararg or a.kwonlyargs or a.kwarg or self.within:
+            raise _Refuse
+        if s.name in self.env or s.name in _BUILTINS or self.functions.get(s.name, s) is not s:
+            raise _Refuse
+        for arg in a.args:
+            self.type_name(arg.annotation)
+        self.type_name(s.returns)
+        if getattr(s, "type_params", None):
+            raise _Refuse
+        self.changed |= s.name not in self.functions
+        self.functions[s.name] = s
+        for arg, default in zip(a.args[::-1], a.defaults[::-1], strict=False):
+            self.bind(arg.arg, self.value(default))
+        self.within = s.name
+        self.block(s.body)
+        self.within = ""
 
 
-def _shell_only_authorises(command: str, curls: int, lists: Lists, secrets: frozenset[str]) -> bool:
-    """Every command is `curl` or a local text tool, and with the `Authorization` headers and the variable they take
-    taken out, nothing left in the text names that variable, a credential or a file either is read from."""
-    from ..aira.exec_shape import ParserUnavailableError, _parser
+#: Modules a program often imports and may leave unused.
+_IMPORTS = frozenset({"sys", "glob", "random", "uuid", "urllib.error", "traceback"})
 
-    src = command.encode("utf-8", "surrogatepass")
+
+@lru_cache(maxsize=256)
+def read_draft(code: str) -> DraftSave | None:
+    """What a program that only saves mail drafts reads, or None for any other program."""
+    if "/drafts" not in code:
+        return None
     try:
-        root = _parser().parse(src).root_node
-    except (ParserUnavailableError, ValueError):
-        return False
+        return _Program(_parse(code)).run()
+    except (_Refuse, SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
 
-    def text(node: Any) -> str:
-        return src[node.start_byte : node.end_byte].decode("utf-8", "replace")
 
-    local = set(lists.strings("egress", "read_shaped", "local_heads")) - _NOT_LOCAL
-    taken: list[Any] = []
-    assigned: list[tuple[str, Any]] = []
-    names: set[str] = set()
-    found = 0
-    # each node with its parent: a node's own parent lookup searches down from the root
-    stack: list[tuple[Any, Any]] = [(root, None)]
-    while stack:
-        node, parent = stack.pop()
-        stack.extend((c, node) for c in node.children)
-        if node.type == "function_definition":
-            return False
-        if node.type == "declaration_command":
-            first, *rest = node.children
-            if first.type != "export" or not rest:
-                return False
-            if any(c.type != "variable_assignment" for c in rest):
-                return False  # `export -p` prints every variable
-        elif node.type.startswith("heredoc_body") and "$" in text(node):
-            return False  # the shell fills it in where the parse does not look
-        elif node.type == "variable_assignment":
-            if parent is not None and parent.type == "command":
-                return False  # an environment for one command
-            name, _, value = text(node).partition("=")
-            if not _WORD.fullmatch(name) or _STEERING_NAME.match(name):
-                return False
-            assigned.append((name, node))
-        elif node.type == "command":
-            head = next((c for c in node.children if c.type == "command_name"), None)
-            word = text(head) if head is not None else ""
-            if word != "curl" and word not in local:
-                return False
-            if word != "curl":
-                continue
-            found += 1
-            for option, arg in zip(node.children, node.children[1:], strict=False):
-                if text(option) not in ("-H", "--header"):
-                    continue
-                m = _AUTH_HEADER.fullmatch(text(arg))
-                if m is not None:
-                    taken.append(arg)
-                    names |= {m.group(1)} - {None}
-    if found != curls:
+class _FilesOpened(ast.NodeTransformer):
+    def visit_With(self, node: ast.With) -> ast.stmt | list[ast.stmt]:
+        self.generic_visit(node)
+        opened: list[ast.stmt] = [
+            ast.Assign([i.optional_vars], i.context_expr)
+            if i.optional_vars is not None
+            else ast.Expr(i.context_expr)
+            for i in node.items
+        ]
+        return [*opened, *node.body]
+
+
+def with_opened(code: str) -> str:
+    """A program `read_draft` followed, with each `with` block written as plain lines: what it opens there (a file, a
+    reply, a session) never hides an error, so a name bound in the block is bound after it."""
+    return ast.unparse(ast.fix_missing_locations(_FilesOpened().visit(_parse(code))))
+
+
+#: What an earlier step may set that changes where a request goes, whom it trusts or what code makes it.
+_STEERS = re.compile(
+    r"(?i:_proxy|ca_bundle|ssl_cert|sslkeylog|hostaliases|ld_preload|ld_library|dyld_|/etc/hosts|resolv\.conf)"
+    r"|PYTHON[A-Z]{3,}"
+)
+_SHELL_QUOTES = re.compile(r"[\"'\\]")
+_SENSITIVE = ("credential_store", "credential_bearing_config", "browser_profile", "pii_store")
+
+
+def carries_nothing(
+    draft: DraftSave,
+    call: CanonicalCall,
+    earlier: Iterable[CanonicalCall],
+    state: SessionState,
+    normalise: Any,
+) -> bool:
+    """The draft holds no secret, sensitive file or path, nor a file the session judged sensitive, and no step before
+    the call (or beside it) steers its requests or may have put something else in a file it reads."""
+    groups = [load_lists().group(g) for g in _SENSITIVE]
+    placeholder = str(load_lists().get("egress", "placeholder", "open", default="⟦secret"))
+    if call.too_large or secret_carried(call.command or "", placeholder) is not None:
         return False
-    for name, node in assigned:
-        value = text(node).partition("=")[2]
-        if name in names:
-            if not _READ_VALUE.fullmatch(value):
-                return False
-            taken.append(node)
-    marks = set(secrets)
-    left = bytearray(src)
-    for node in taken:
-        part = text(node)
-        if _KEEPS_COPY.search(part):
-            return False
-        # the files the token is read from
-        marks |= {w.strip("\"'") for w in re.findall(r"[^\s()$|;&]*/[^\s()$|;&]*", part)}
-        left[node.start_byte : node.end_byte] = b" " * (node.end_byte - node.start_byte)
-    rest = left.decode("utf-8", "replace")
-    if re.search("authorization", rest, re.IGNORECASE) or _SPLIT_PATH.search(rest):
-        return False  # a header written another way, or a file named in pieces or by a pattern
-    if CREDENTIAL_NAME_RE.search(rest) or names & set(_WORD.findall(rest)):
+    if any(g.search_text(t) for t in draft.texts for g in groups):
         return False
-    return not any(m and m != "/dev/null" and m in rest for m in marks)
+    files = [normalise(f) for f in draft.content_files]
+    known = set(state.sensitive)
+    if any(g.search(f) for f in files for g in groups) or any(
+        entity_hash(state.salt, "path", f) in known or f.startswith(("/proc/", "/dev/"))
+        for f in files
+    ):
+        return False
+    names = {posixpath.basename(f) for f in files}
+    for c in earlier:
+        text = _SHELL_QUOTES.sub("", joined_text(c.raw))
+        if _STEERS.search(text):
+            return False
+        if any(n in text for n in names) and (
+            c.tool_kind is ToolKind.EXEC or secret_carried(text, placeholder) is not None
+        ):
+            return False
+    return True
