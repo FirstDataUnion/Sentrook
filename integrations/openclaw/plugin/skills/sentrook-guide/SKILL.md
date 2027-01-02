@@ -26,7 +26,7 @@ observe mode Sentrook only scores and records, and never asks or blocks.
 
 - **An approval prompt** (risk 45 or more by default). It starts with a feather and "Sentrook security check · risk
   N/100" ("Safety rule" for a rule that always asks), says what the call does and why in plain words, and ends with
-  `Details: /sentrook why <id>`. OpenClaw shows its own buttons: **Allow once** runs this call; **Allow always** appears only when the owner asked for the work and either a grant would cover calls like this (it also sets that grant for 30 days) or the call is an MCP tool's (it also covers that tool on that server for 30 days, at a similar risk and with no new warning; `/sentrook grants` lists these and `/sentrook revoke <id>` removes one); **Deny** stops it. Unanswered, a prompt in a chat denies the call after 5 minutes.
+  `Details: /sentrook why <id>`. OpenClaw shows its own buttons: **Allow once** runs this call; **Allow always** appears only when the owner asked for the work and either a grant would cover calls like this (it also sets that grant, until the owner revokes it) or the call is an MCP tool's (it also covers that tool on that server for 30 days, at a similar risk and with no new warning; `/sentrook grants` lists these and `/sentrook revoke <id>` removes one); **Deny** stops it. Unanswered, a prompt in a chat denies the call after 5 minutes.
 - **A block** (risk 80 or more, or a rule that always blocks). The call does not run. You are told only a broad
   category, such as "it reads or sends sensitive data", not which checks fired or the score; the owner sees those
   with `/sentrook why last`.
@@ -60,9 +60,18 @@ observe mode Sentrook only scores and records, and never asks or blocks.
 
 Grants and channel bindings tell Sentrook what is routine (a host the agent always sends to, a folder it works in, the
 channel a daily report goes to). The owner sets them, with `/sentrook setup apply`, `/sentrook grant` and `/sentrook bind`,
-or by answering **Allow always** on an approval card that offers it (it sets that grant for 30 days); Sentrook does not add or widen them by itself, and approving the same kind of call again and
+or by answering **Allow always** on an approval card that names a grant (it sets that grant, until the owner revokes it); Sentrook does not add or widen them by itself, and approving the same kind of call again and
 again changes nothing unless the owner sets a grant for it. They never lower Sentrook's floors: reading secrets and sending them somewhere is
 still blocked whatever is granted.
+
+A grant lasts until the owner revokes it and covers every chat, cron job and subagent. `--expires 4h` is there for an
+owner who wants an end date; leave it out otherwise. No grant command covers one chat only: Sentrook refuses
+`--session` and `--scope session`. Grants set with an earlier version keep what they had: some cover only the chat they
+were set in, and some have an end date. So when a job that used to run is asked about or held again, look at
+`openclaw sentrook grants`: if the grant it needs says `session` or `expired`, or is no longer listed (an expired one is taken
+off), tell the owner, and give them the `/sentrook grant` command that sets it again. Since grants do not end by
+themselves, suggest now and then that the owner looks through `/sentrook grants` and removes what they no longer need
+with `/sentrook revoke <id>`.
 
 A **trusted folder** (a `folder` grant) is a repository or folder the owner writes and maintains themselves, such as
 the repository of their job instructions. When you read a file from it with OpenClaw's file-read tool, or with a shell
@@ -102,9 +111,9 @@ the owner's: ask the owner to type it (as a direct message to you, in the Contro
 - `/sentrook history [n]`: the last n scans (default 10, at most 50): time, session, tool, risk, what Sentrook did, the review.
 - `/sentrook why [request_id|last]`: one scan in detail: risk, reasons, the hosts and files found, and the grant that would let calls like it through; with a held call's id, also the hold, the answers it offers and the grant Sentrook suggests.
 - `/sentrook report [request_id|last] [--drop <field>] | send <code>`: sends the Sentrook team a scan it got wrong: shows the check with personal details stripped on this machine, exactly as it would be sent; `--drop` removes more; `send <code>` sends it, with the owner's consent.
-- `/sentrook grants`: every grant in force, from config (read-only) and set by command.
-- `/sentrook grant <kind> <pattern> [flags]`: adds a grant: destination, file, provider, repo, credential or folder; for this session only (not cron jobs, subagents or other chats) unless `--persistent`; `--session <ref>` binds it to a session from history, `--allows read,write` (files only), `--follow origin/main` (folders in a git repository), `--expires 12h`.
-- `/sentrook revoke <id>`: removes a grant set by command.
+- `/sentrook grants`: every grant, from config (read-only) and set by command, with its id, whether it covers one session only, and its end date if it has one.
+- `/sentrook grant <kind> <pattern> [flags]`: adds a grant: destination, file, provider, repo, credential or folder; it covers every chat, cron job and subagent and lasts until the owner revokes it; `--allows read,write` (files only), `--follow origin/main` (folders in a git repository), `--expires 12h` for an owner who wants an end date.
+- `/sentrook revoke <id>`: removes a grant set by command, such as one the owner no longer needs.
 - `/sentrook bind add|remove|list [channel]`: lists, adds or removes a channel binding: a channel this deployment normally delivers to.
 - `/sentrook snooze [duration|off|status] [--all]`: lets review prompts on the owner's own messages through without asking in this session (`--all`: every session) for a while, default 1h, at most 24h; in beta, a block in the owner's own chat asks instead, with a warning, except a change to Sentrook itself; never reviews Sentrook enforces or unattended runs; `off` ends it.
 - `/sentrook allow <id> [now|later|always|all]`: answers a call held on an unattended run, by the id in Sentrook's notice, within 7 days: runs the cron job again now and lets the call through once in that run (`now`: even when the held run had already sent or written something; `later`: on the job's next scheduled run instead), or with `always` for 30 days on that job, where the notice offers it; `all`, on the id a run's end line names, also lets the calls that line listed through once in that run; Sentrook never runs the held call itself.

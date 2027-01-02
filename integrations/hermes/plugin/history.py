@@ -553,6 +553,6 @@ def format_why(
     # The grants the scanner found would each let the call through next time, as the owner sets them.
     suggested = grants.response_hints(resp)
     if suggested:
-        lines.append("grants that would allow it next time (30 days):")
+        lines.append("grants that would allow it next time:")
         lines += [f"  {grants.grant_command(g, '/sentrook {}'.format)}" for g in suggested]
     return "\n".join(lines)

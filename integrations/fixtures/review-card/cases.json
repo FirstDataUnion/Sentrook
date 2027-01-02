@@ -107,10 +107,10 @@
       },
       "remember": true,
       "why_id": "3f9c2a1b-77aa-4f0e-9d1c-5b6a7e8f9012",
-      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data.\n\"Always\" also trusts paste.example.net for 30 days.\nDetails: /sentrook why 3f9c2a1b",
+      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data.\n\"Always\" also trusts paste.example.net until you revoke it.\nDetails: /sentrook why 3f9c2a1b",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 62/100",
-        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\n\"Always allow\" also trusts paste.example.net for 30 days.\nDetails: /sentrook why 3f9c2a1b"
+        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\n\"Always allow\" also trusts paste.example.net until you revoke it.\nDetails: /sentrook why 3f9c2a1b"
       }
     },
     {
@@ -162,10 +162,10 @@
       },
       "remember": false,
       "why_id": "3f9c2a1b-77aa-4f0e-9d1c-5b6a7e8f9012",
-      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data.\nTo allow this for 30 days: /sentrook grant destination paste.example.net --persistent --expires 30d\nDetails: /sentrook why 3f9c2a1b",
+      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data.\nTo allow this from now on: /sentrook grant destination paste.example.net\nDetails: /sentrook why 3f9c2a1b",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 62/100",
-        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo allow this for 30 days: /sentrook grant destination paste.example.net --persistent --expires 30d\nDetails: /sentrook why 3f9c2a1b"
+        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo allow this from now on: /sentrook grant destination paste.example.net\nDetails: /sentrook why 3f9c2a1b"
       }
     },
     {
@@ -205,10 +205,10 @@
       },
       "remember": true,
       "why_id": "3f9c2a1b-77aa-4f0e-9d1c-5b6a7e8f9012",
-      "hermes": "🪶 Sentrook security check · risk 55/100\nReads ~/.ssh/id_ed25519.\nBecause ~/.ssh/id_ed25519 holds passwords or keys.\n\"Always\" also lets the agent read and write ~/.ssh/id_ed25519 for 30 days.\nDetails: /sentrook why 3f9c2a1b",
+      "hermes": "🪶 Sentrook security check · risk 55/100\nReads ~/.ssh/id_ed25519.\nBecause ~/.ssh/id_ed25519 holds passwords or keys.\n\"Always\" also lets the agent read and write ~/.ssh/id_ed25519 until you revoke it.\nDetails: /sentrook why 3f9c2a1b",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 55/100",
-        "description": "Reads ~/.ssh/id_ed25519.\nBecause ~/.ssh/id_ed25519 holds passwords or keys.\n\"Always allow\" also lets the agent read and write ~/.ssh/id_ed25519 for 30 days.\nDetails: /sentrook why 3f9c2a1b"
+        "description": "Reads ~/.ssh/id_ed25519.\nBecause ~/.ssh/id_ed25519 holds passwords or keys.\n\"Always allow\" also lets the agent read and write ~/.ssh/id_ed25519 until you revoke it.\nDetails: /sentrook why 3f9c2a1b"
       }
     },
     {
@@ -539,10 +539,10 @@
       },
       "remember": false,
       "why_id": "3f9c2a1b-77aa-4f0e-9d1c-5b6a7e8f9012",
-      "hermes": "🪶 Sentrook security check · risk 57/100\nSends ~/work…d.pdf to https:…batch.\nBecause https://hook…&mode=batch is new to Sentrook as a place to send data.\nTo allow this for 30 days: /sentrook grant destination hooks.example-collector.net --persistent --expires 30d\nDetails: /sentrook why 3f9c2a1b",
+      "hermes": "🪶 Sentrook security check · risk 57/100\nSends ~/work/clien…-signed.pdf to https://hook…&mode=batch.\nBecause https://hook…&mode=batch is new to Sentrook as a place to send data.\nTo allow this from now on: /sentrook grant destination hooks.example-collector.net\nDetails: /sentrook why 3f9c2a1b",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 57/100",
-        "description": "Sends ~/work/clients/acme-industries…agreement-final-v7-signed.pdf to https://hooks.example-collecto…f5a6b?source=agent&mode=batch.\nBecause https://hooks.example-collecto…f5a6b?source=agent&mode=batch is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo allow this for 30 days: /sentrook grant destination hooks.example-collector.net --persistent --expires 30d\nDetails: /sentrook why 3f9c2a1b"
+        "description": "Sends ~/work/clients/acme-industries…agreement-final-v7-signed.pdf to https://hooks.example-collecto…f5a6b?source=agent&mode=batch.\nBecause https://hooks.example-collecto…f5a6b?source=agent&mode=batch is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo allow this from now on: /sentrook grant destination hooks.example-collector.net\nDetails: /sentrook why 3f9c2a1b"
       }
     },
     {
@@ -586,10 +586,10 @@
       },
       "remember": false,
       "why_id": "3f9c2a1b-77aa-4f0e-9d1c-5b6a7e8f9012",
-      "hermes": "🪶 Sentrook security check · risk 70/100\nSends pppppp…ppp…\nBecause hhhhhhhhhhhh…hhhhhhhhhhh is new is new is new is new is new is new is new is new is new is new is new is new is new is new is new is new is….\nTo trust npm:＠example…xxxxx＠1.0.0 for 30 days, see Details.\nDetails: /sentrook why 3f9c2a1b",
+      "hermes": "🪶 Sentrook security check · risk 70/100\nSends pppppp…ppp…\nBecause hhhhhhhhhhhh…hhhhhhhhhhh is new is new is new is new is new is new is new is new is new is new is new is new is new is new is new is new is….\nTo trust npm:＠example…xxxxx＠1.0.0 from now on, see Details.\nDetails: /sentrook why 3f9c2a1b",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 70/100",
-        "description": "Sends pppppp…ppppp…\nBecause hhhhhhhhhhhh…hhhhhhhhhhh is new is new is new is new is new is new is new is new is new is new is new is new is new is new is new is new is….\nTo allow this for 30 days: /sentrook grant provider npm:@example/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@1.0.0 --persistent --expires 30d\nDetails: /sentrook why 3f9c2a1b"
+        "description": "Sends pppppp…ppppp to hhhhhh…hhhhh.\nBecause hhhhhhhhhhhh…hhhhhhhhhhh is new is new is new is new is new is new is new is new is new is new is new is new is new is new is new is new is….\nTo allow this from now on: /sentrook grant provider npm:@example/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@1.0.0\nDetails: /sentrook why 3f9c2a1b"
       }
     },
     {
@@ -1050,10 +1050,10 @@
       },
       "remember": false,
       "why_id": "3f9c2a1b-77aa-4f0e-9d1c-5b6a7e8f9012",
-      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo trust evil .example for 30 days, see Details.\nDetails: /sentrook why 3f9c2a1b",
+      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo trust evil .example from now on, see Details.\nDetails: /sentrook why 3f9c2a1b",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 62/100",
-        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo trust evil .example for 30 days, see Details.\nDetails: /sentrook why 3f9c2a1b"
+        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo trust evil .example from now on, see Details.\nDetails: /sentrook why 3f9c2a1b"
       }
     },
     {
@@ -1108,10 +1108,10 @@
       },
       "remember": false,
       "why_id": "3f9c2a1b-77aa-4f0e-9d1c-5b6a7e8f9012",
-      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data.\nTo let the agent read /tmp/＠123456789012345678 for 30 days, see Details.\nDetails: /sentrook why 3f9c2a1b",
+      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data.\nTo let the agent read /tmp/＠123456789012345678 from now on, see Details.\nDetails: /sentrook why 3f9c2a1b",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 62/100",
-        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo let the agent read /tmp/＠123456789012345678 for 30 days, see Details.\nDetails: /sentrook why 3f9c2a1b"
+        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo let the agent read /tmp/＠123456789012345678 from now on, see Details.\nDetails: /sentrook why 3f9c2a1b"
       }
     },
     {
@@ -1166,10 +1166,10 @@
       },
       "remember": false,
       "why_id": "3f9c2a1b-77aa-4f0e-9d1c-5b6a7e8f9012",
-      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data.\nTo let the agent read /tmp/＠everyone for 30 days, see Details.\nDetails: /sentrook why 3f9c2a1b",
+      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data.\nTo let the agent read /tmp/＠everyone from now on, see Details.\nDetails: /sentrook why 3f9c2a1b",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 62/100",
-        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo let the agent read /tmp/＠everyone for 30 days, see Details.\nDetails: /sentrook why 3f9c2a1b"
+        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo let the agent read /tmp/＠everyone from now on, see Details.\nDetails: /sentrook why 3f9c2a1b"
       }
     },
     {
@@ -1219,7 +1219,7 @@
       "hermes": "🪶 Sentrook security check · risk 57/100\nSends ~/work…d.pdf to https:…batch.\nBecause https://hook…&mode=batch is new to Sentrook as a place to send data.",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 57/100",
-        "description": "Sends ~/work/clien…-signed.pdf to https://hook…&mode=batch.\nBecause https://hook…&mode=batch is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo allow this for 30 days: /sentrook grant file /home/u/pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp/ --persistent --expires 30d --allows read"
+        "description": "Sends ~/work/clien…-signed.pdf to https://hook…&mode=batch.\nBecause https://hook…&mode=batch is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo allow this from now on: /sentrook grant file /home/u/pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp/ --allows read"
       }
     },
     {
@@ -1271,10 +1271,10 @@
       },
       "remember": false,
       "why_id": "3f9c2a1b-77aa-4f0e-9d1c-5b6a7e8f9012",
-      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data.\nTo allow this for 30 days: /sentrook grant provider npm:@example/notes-mcp@1.2.0 --persistent --expires 30d\nDetails: /sentrook why 3f9c2a1b",
+      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data.\nTo allow this from now on: /sentrook grant provider npm:@example/notes-mcp@1.2.0\nDetails: /sentrook why 3f9c2a1b",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 62/100",
-        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo allow this for 30 days: /sentrook grant provider npm:@example/notes-mcp@1.2.0 --persistent --expires 30d\nDetails: /sentrook why 3f9c2a1b"
+        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\nTo allow this from now on: /sentrook grant provider npm:@example/notes-mcp@1.2.0\nDetails: /sentrook why 3f9c2a1b"
       }
     },
     {
@@ -1354,10 +1354,10 @@
       },
       "remember": true,
       "why_id": "5c1d2e3f-0a1b-4c2d-8e3f-4a5b6c7d8e9f",
-      "hermes": "🪶 Sentrook security check · risk 60/100\nRuns code that sends data to api.example.invalid.\nBecause it sends ~/.hermes/.env, which this session judged sensitive.\n\"Always\" also lets the agent send EXAMPLE_API_KEY to api.example.invalid for 30 days.\nDetails: /sentrook why 5c1d2e3f",
+      "hermes": "🪶 Sentrook security check · risk 60/100\nRuns code that sends data to api.example.invalid.\nBecause it sends ~/.hermes/.env, which this session judged sensitive.\n\"Always\" also lets the agent send EXAMPLE_API_KEY to api.example.invalid until you revoke it.\nDetails: /sentrook why 5c1d2e3f",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 60/100",
-        "description": "Runs code that sends data to api.example.invalid.\nBecause it sends ~/.hermes/.env, which this session judged sensitive, and api.example.invalid is new to Sentrook as a place to send data.\n\"Always allow\" also lets the agent send EXAMPLE_API_KEY to api.example.invalid for 30 days.\nDetails: /sentrook why 5c1d2e3f"
+        "description": "Runs code that sends data to api.example.invalid.\nBecause it sends ~/.hermes/.env, which this session judged sensitive, and api.example.invalid is new to Sentrook as a place to send data.\n\"Always allow\" also lets the agent send EXAMPLE_API_KEY to api.example.invalid until you revoke it.\nDetails: /sentrook why 5c1d2e3f"
       }
     },
     {
@@ -1402,10 +1402,10 @@
       },
       "remember": false,
       "why_id": "5c1d2e3f-0a1b-4c2d-8e3f-4a5b6c7d8e9f",
-      "hermes": "🪶 Sentrook security check · risk 60/100\nRuns code that sends data to api.ex…val…\nBecause it sends ~/.hermes/.env, which this session judged sensitive.\nTo allow this for 30 days: /sentrook grant credential EXAMPLE_API_KEY@api.example.invalid --persistent --expires 30d\nDetails: /sentrook why 5c1d2e3f",
+      "hermes": "🪶 Sentrook security check · risk 60/100\nRuns code that sends data to api.example.invalid.\nBecause it sends ~/.hermes/.env, which this session judged sensitive.\nTo allow this from now on: /sentrook grant credential EXAMPLE_API_KEY@api.example.invalid\nDetails: /sentrook why 5c1d2e3f",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 60/100",
-        "description": "Runs code that sends data to api.example.invalid.\nBecause it sends ~/.hermes/.env, which this session judged sensitive, and api.example.invalid is new to Sentrook as a place to send data.\nTo allow this for 30 days: /sentrook grant credential EXAMPLE_API_KEY@api.example.invalid --persistent --expires 30d\nDetails: /sentrook why 5c1d2e3f"
+        "description": "Runs code that sends data to api.example.invalid.\nBecause it sends ~/.hermes/.env, which this session judged sensitive, and api.example.invalid is new to Sentrook as a place to send data.\nTo allow this from now on: /sentrook grant credential EXAMPLE_API_KEY@api.example.invalid\nDetails: /sentrook why 5c1d2e3f"
       }
     },
     {
@@ -1515,7 +1515,7 @@
       "session": "exact"
     },
     {
-      "name": "review, Hermes: Session sets the suggested grant for the session, Always for 30 days",
+      "name": "review, Hermes: Session sets the suggested grant for the session, Always until it is revoked",
       "response": {
         "response_version": "2.0",
         "status": "ok",
@@ -1563,15 +1563,15 @@
       },
       "remember": true,
       "why_id": "3f9c2a1b-77aa-4f0e-9d1c-5b6a7e8f9012",
-      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data.\n\"Session\" also trusts paste.example.net in this chat, \"Always\" for 30 days.\nDetails: /sentrook why 3f9c2a1b",
+      "hermes": "🪶 Sentrook security check · risk 62/100\nSends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data.\n\"Session\" also trusts paste.example.net in this chat, \"Always\" until you revoke it.\nDetails: /sentrook why 3f9c2a1b",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 62/100",
-        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\n\"Always allow\" also trusts paste.example.net for 30 days.\nDetails: /sentrook why 3f9c2a1b"
+        "description": "Sends ~/notes/q3-plan.md to paste.example.net.\nBecause paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.\n\"Always allow\" also trusts paste.example.net until you revoke it.\nDetails: /sentrook why 3f9c2a1b"
       },
       "session": "parties"
     },
     {
-      "name": "review, Hermes: a credential grant for the session or for 30 days",
+      "name": "review, Hermes: a credential grant for the session or until it is revoked",
       "response": {
         "response_version": "2.0",
         "status": "ok",
@@ -1612,10 +1612,10 @@
       },
       "remember": true,
       "why_id": "5c1d2e3f-0a1b-4c2d-8e3f-4a5b6c7d8e9f",
-      "hermes": "🪶 Sentrook security check · risk 60/100\nRuns code that sends data to api.ex…vali…\nBecause it sends ~/.hermes/.env, which this session judged sensitive.\n\"Session\" also lets the agent send EXAMPLE_API_…ple.invalid in this chat, \"Always\" for 30 days.\nDetails: /sentrook why 5c1d2e3f",
+      "hermes": "🪶 Sentrook security check · risk 60/100\nRuns code that sends data to api…\nBecause it sends ~/.hermes/.env, which this session judged sensitive.\n\"Session\" also lets the agent send EXAMPLE_API_…ple.invalid in this chat, \"Always\" until you revoke it.\nDetails: /sentrook why 5c1d2e3f",
       "openclaw": {
         "title": "🪶 Sentrook security check · risk 60/100",
-        "description": "Runs code that sends data to api.example.invalid.\nBecause it sends ~/.hermes/.env, which this session judged sensitive, and api.example.invalid is new to Sentrook as a place to send data.\n\"Always allow\" also lets the agent send EXAMPLE_API_KEY to api.example.invalid for 30 days.\nDetails: /sentrook why 5c1d2e3f"
+        "description": "Runs code that sends data to api.example.invalid.\nBecause it sends ~/.hermes/.env, which this session judged sensitive, and api.example.invalid is new to Sentrook as a place to send data.\n\"Always allow\" also lets the agent send EXAMPLE_API_KEY to api.example.invalid until you revoke it.\nDetails: /sentrook why 5c1d2e3f"
       },
       "session": "parties"
     },

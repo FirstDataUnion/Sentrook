@@ -94,7 +94,6 @@ import { type HoldsFile, type NotifyTarget, readTime, Store, withFileLock } from
 export { LockTimeoutError } from "./store.ts";
 
 export const HOLD_TTL_MS = 7 * 24 * 3600_000;
-export const GRANT_TTL_MS = 30 * 24 * 3600_000;
 const MAX_HOLDS = 200;
 /** The held calls a repeated hold remembers, for setting their history once it is answered. */
 const MAX_HELD = 20;
@@ -849,7 +848,7 @@ function approveV1(
   let change: grants.Change | null = null;
   if (grant) {
     try {
-      ({ reply, change } = grants.addSuggested(stateDir, grant, by, now, GRANT_TTL_MS, id, beforeWrite));
+      ({ reply, change } = grants.addSuggested(stateDir, grant, by, now, id, beforeWrite));
     } catch (err) {
       if (err instanceof OwnerRefused) throw err;
       reply = `The grants file could not be written (${clean(String(err), 160)}).`;
@@ -1364,7 +1363,7 @@ export function whyText(
     const grant = grants.hintGrant(waiting.hint);
     const trig = (found[0] as Entry)?.planir?.trigger ?? {};
     if (waiting.v !== 2) {
-      lines.push(`suggested grant: ${grant ? `${grants.describeGrant(grant, true)} (persistent, 30 days)` : "none"}`);
+      lines.push(`suggested grant: ${grant ? `${grants.describeGrant(grant, true)} (persistent, until you revoke it)` : "none"}`);
     } else {
       const offered: string[] = Array.isArray(waiting.offers) ? waiting.offers : [];
       lines.push(`answers: ${offered.length ? offered.join(", ") : "none offered"}`);

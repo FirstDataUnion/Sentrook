@@ -913,7 +913,7 @@ test("grants, passes and snooze sections explain the commands, in this host's co
   const sections = root.byClass("srk-howto");
   assert.equal(sections.length, 3);
   assert.equal(sections[0]!.getAttribute("open"), null);
-  assert.match(sections[0]!.textContent, /\/sentrook grant destination api\.example\.com --persistent --expires 30d/);
+  assert.match(sections[0]!.textContent, /\/sentrook grant destination api\.example\.com/);
   assert.match(sections[1]!.textContent, /^Passes and denials/);
   assert.match(sections[1]!.textContent, /\/sentrook passes revoke <id>/);
   assert.match(sections[2]!.textContent, /\/sentrook snooze 2h --all/);

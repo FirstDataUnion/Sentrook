@@ -38,7 +38,6 @@ const CMD = chatCommand;
 const TEST_SALT = "golden-salt";
 const S1 = sessionRef("S1", TEST_SALT);
 const S2 = sessionRef("S2", TEST_SALT);
-const NOTE = " Cron jobs, subagents and other chats need a --persistent grant (add --expires to end it).";
 const golden = (name: string) =>
   readFileSync(path.join(FIXTURES, name), "utf8").replace(/\n+$/, "").replaceAll("{bind}", "/sentrook bind");
 
@@ -200,6 +199,14 @@ function fixtureFile() {
   copyFileSync(path.join(FIXTURES, "grants.json"), file);
 }
 
+/** A session grant as the file holds one set by command before every grant was persistent. */
+function storeSessionGrant(more: Record<string, unknown> = {}) {
+  const entry = { id: "gr-000001", kind: "destination", pattern: "#ops", scope: "session", session_ref: S1, granted_at: "2026-10-29T09:00:00Z", ...more };
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(file, JSON.stringify({ grants: [entry] }));
+  return entry;
+}
+
 test("the fixture renders", () => {
   fixtureFile();
   const cfg = resolveConfig(fixtureConfig(), process.env);
@@ -217,15 +224,15 @@ test("a grant round-trips through the file and into scans", async () => {
   const r = await registered();
   const out = await run(r, "sentrook", "grant destination #ops");
   const [g] = stored().grants;
-  assert.equal(out, `Granted ${g.id}: destination \`#ops\` (this session only).${NOTE}`);
+  assert.equal(out, `Granted ${g.id}: destination \`#ops\` (persistent, until you revoke it).`);
   assert.match(g.id, /^gr-[0-9a-f]{6}$/);
-  assert.deepEqual([g.kind, g.pattern, g.scope, g.session_ref], ["destination", "#ops", "session", S1]);
-  assert.ok(!("allows" in g) && !("expires_at" in g));
+  assert.deepEqual([g.kind, g.pattern, g.scope], ["destination", "#ops", "persistent"]);
+  assert.ok(!("session_ref" in g) && !("allows" in g) && !("expires_at" in g));
   assert.deepEqual(g.set_by, { basis: ["operator.admin"], channel: "webchat", sender_ref: null });
   assert.ok(new Date(g.granted_at).getTime() <= Date.now());
-  assert.ok((await run(r, "sentrook", "grants")).includes(`${g.id}  destination  session  \`#ops\`   this session; set `));
+  assert.ok((await run(r, "sentrook", "grants")).includes(`${g.id}  destination  persistent  \`#ops\`   set `));
   assert.deepEqual(await r.scan("post to #ops"), [
-    { grant_ref: "g_1", kind: "destination", pattern: "#ops", scope: "session", granted_at: g.granted_at, session_ref: g.session_ref },
+    { grant_ref: "g_1", kind: "destination", pattern: "#ops", scope: "persistent", granted_at: g.granted_at },
   ]);
   assert.equal(await run(r, "sentrook", `revoke ${g.id}`), `Revoked ${g.id}: destination \`#ops\`.`);
   assert.deepEqual(stored().grants, []);
@@ -237,7 +244,7 @@ test("a credential grant is persistent and reaches scans that use its key or hos
   const out = await run(r, "sentrook", "grant credential EXAMPLE_API_KEY@API.Example.Invalid");
   const [g] = stored().grants;
   // the host is read as Sentrook reads it; a key's home rarely changes, so it lasts until revoked
-  assert.equal(out, `Granted ${g.id}: credential \`EXAMPLE_API_KEY@api.example.invalid\` (persistent).`);
+  assert.equal(out, `Granted ${g.id}: credential \`EXAMPLE_API_KEY@api.example.invalid\` (persistent, until you revoke it).`);
   assert.deepEqual([g.kind, g.pattern, g.scope], ["credential", "EXAMPLE_API_KEY@api.example.invalid", "persistent"]);
   assert.ok(!("session_ref" in g));
   const sent = await r.scan("curl -H 'Authorization: Bearer x' https://api.example.invalid/v1/me");
@@ -247,27 +254,24 @@ test("a credential grant is persistent and reaches scans that use its key or hos
   );
   // an exec call may run a script that holds both, which Sentrook reads too: the grant goes on every one
   assert.deepEqual((await r.scan("python3 sync.py")).map((x: any) => x.kind), ["credential"]);
-  // still a session grant when the owner asks for one
-  await run(r, "sentrook", "grant credential EXAMPLE_TOKEN@api.example.invalid --scope session");
-  assert.equal(stored().grants[1].scope, "session");
 });
 
 test("scans send the expiry and bind session grants", async () => {
   const r = await registered();
-  await run(r, "sentrook", "grant file /srv/reports/* --persistent --allows write --expires 12h");
-  await run(r, "sentrook", "grant destination #ops");
-  const [persistent, session] = stored().grants;
+  const session = storeSessionGrant();
+  await run(r, "sentrook", "grant file /srv/reports/* --allows write --expires 12h");
+  const persistent = stored().grants[1];
   const sent = await r.scan("cp a /srv/reports/today.md && post to #ops");
   assert.deepEqual(
     sent.map((g: any) => [g.pattern, g.expires_at, g.session_ref]),
     [
-      ["/srv/reports/*", persistent.expires_at, undefined],
       ["#ops", undefined, session.session_ref],
+      ["/srv/reports/*", persistent.expires_at, undefined],
     ],
   );
 });
 
-test("options: scope, allows and expiry", async () => {
+test("options: allows and expiry", async () => {
   const r = await registered();
   const before = Date.now();
   const out = await run(r, "sentrook", "grant file /srv/reports/* --persistent --allows=read,write --expires 12h");
@@ -276,17 +280,74 @@ test("options: scope, allows and expiry", async () => {
   const span = new Date(g.expires_at).getTime() - before;
   assert.ok(span > 11.98 * 3600_000 && span <= 12 * 3600_000 + 5000, String(span));
   assert.ok(out.startsWith(`Granted ${g.id}: file \`/srv/reports/*\` (persistent, allows read,write, expires `), out);
-  await run(r, "sentrook", "grant provider npm:left-pad --scope persistent");
-  assert.equal(stored().grants[1].scope, "persistent");
-  await run(r, "sentrook", "grant destination #ops --scope session");
-  assert.equal(stored().grants[2].scope, "session");
-  await run(r, "sentrook", "grant repo github.com/kestrelwade/yard-helper --persistent");
-  assert.deepEqual([stored().grants[3].kind, stored().grants[3].pattern], ["repo", "github.com/kestrelwade/yard-helper"]);
+  // past its end it is not sent
+  const cfg = resolveConfig({}, {});
+  assert.equal(grants.effective(cfg, stored(), new Date(before), S2)[0]!.pattern, "/srv/reports/*");
+  assert.deepEqual(grants.effective(cfg, stored(), new Date(before + 13 * 3600_000), S2), []);
 });
 
+for (const option of ["", " --persistent", " --scope persistent", " --scope=persistent", " --until-revoked"]) {
+  test(`an option that says what every grant is changes nothing:${option || " none"}`, async () => {
+    const r = await registered();
+    const out = await run(r, "sentrook", `grant repo github.com/kestrelwade/yard-helper${option}`);
+    const [g] = stored().grants;
+    assert.deepEqual([g.kind, g.pattern, g.scope], ["repo", "github.com/kestrelwade/yard-helper", "persistent"]);
+    assert.ok(!("expires_at" in g) && !("session_ref" in g));
+    assert.ok(out.endsWith("(persistent, until you revoke it)."), out);
+  });
+}
+
+for (const [grant, call] of [
+  ["destination status.example.invalid", "curl https://status.example.invalid/v1"],
+  ["file /srv/reports/*", "cat /srv/reports/today.md"],
+  ["provider npm:left-pad", null], // sent with the MCP server's own calls only
+  ["repo github.com/kestrelwade/yard-helper", "git clone github.com/kestrelwade/yard-helper"],
+] as const) {
+  test(`a grant with no options reaches every session: ${grant}`, async () => {
+    // Typed in one chat, it is sent from another, from a cron job and from a subagent.
+    const r = await registered();
+    const [kind, pattern] = grant.split(" ");
+    await run(r, "sentrook", `grant ${grant}`);
+    assert.deepEqual(
+      grants.effective(resolveConfig({}, {}), stored(), new Date(), S2).map((g) => [g.kind, g.pattern, g.scope]),
+      [[kind, pattern, "persistent"]],
+    );
+    if (call === null) return;
+    for (const [sid, extra] of [
+      ["S2", {}],
+      ["cron-run-1", { sessionKey: "agent:main:cron:daily", trigger: "cron" }],
+      ["sub-1", { sessionKey: "agent:main:subagent:sub-1" }],
+    ] as const) {
+      assert.deepEqual(patterns(await r.scan(call, sid, extra)), [pattern], sid);
+    }
+  });
+}
+
+for (const kind of ["destination #ops", "credential EXAMPLE_API_KEY@api.example.invalid"]) {
+  for (const option of [
+    "--session s_0123456789ab",
+    "--session=s_0123456789ab",
+    "--session",
+    "--scope session",
+    "--scope=session",
+    "--persistent --scope session",
+    "--scope session --persistent",
+    "--expires 4h --session s_0123456789ab",
+  ]) {
+    test(`a grant for one session is refused and sets nothing: ${kind} ${option}`, async () => {
+      const r = await registered();
+      const out = await run(r, "sentrook", `grant ${kind} ${option}`);
+      assert.equal(out, `${grants.NO_SESSION_GRANTS}\n${grants.grantUsage(CMD)}`);
+      assert.match(out.split("\n")[0]!, /grants are persistent.*--expires/);
+      assert.ok(!existsSync(file));
+      assert.deepEqual(records("grants"), []);
+    });
+  }
+}
+
 for (const [args, reply] of [
-  ["destination #ops --scope persistant", 'Unknown scope "persistant": use session or persistent.'],
-  ["destination #ops --scope=Persistent", 'Unknown scope "Persistent": use session or persistent.'],
+  ["destination #ops --scope persistant", 'Unknown scope "persistant": grants are persistent, so leave --scope out.'],
+  ["destination #ops --scope=Persistent", 'Unknown scope "Persistent": grants are persistent, so leave --scope out.'],
   ["destination #ops --persistant", "Unknown option --persistant."],
   ["destinaton #ops", 'Unknown grant kind "destinaton": use destination, file, provider, repo, credential or folder.'],
   ["credential EXAMPLE_API_KEY", '`EXAMPLE_API_KEY` is not a credential pattern: use `NAME@host`, such as `MY_SERVICE_TOKEN@api.myservice.example` (`NAME` may end in `*` after three or more characters, host may be `*.example.com`).'],
@@ -299,9 +360,6 @@ for (const [args, reply] of [
   ["destination #ops --expires 2w", 'Unknown expiry "2w": use a number with m, h or d, from 1m to 365d.'],
   ["destination #ops --expires 366d", 'Unknown expiry "366d": use a number with m, h or d, from 1m to 365d.'],
   ["destination #ops --expires", "--expires needs a value."],
-  ["destination #ops --session S2", 'Unknown session "S2": use a session ref (s_ and 12 hex digits) from /sentrook history.'],
-  ["destination #ops --persistent --session s_0123456789ab", "--session applies to session grants only."],
-  ["destination #ops --session", "--session needs a value."],
   ["destination", ""],
   ["destination #ops extra", ""],
   [`destination ${"x".repeat(257)}`, "The pattern must be at most 256 printable characters."],
@@ -480,7 +538,7 @@ test("a grant that expired while the plugin runs can still be revoked", async ()
 test("an over-broad pattern of another kind is stored as typed: whether it relieves is the scanner's call", async () => {
   const r = await registered();
   const out = await run(r, "sentrook", "grant provider *");
-  assert.ok(out.startsWith("Granted ") && out.endsWith(`: provider \`*\` (this session only).${NOTE}`), out);
+  assert.ok(out.startsWith("Granted ") && out.endsWith(`: provider \`*\` (persistent, until you revoke it).`), out);
   assert.equal(stored().grants[0].pattern, "*");
 });
 
@@ -493,7 +551,7 @@ for (const c of DESTINATION_PATTERNS.cases) {
   test(`destination pattern: ${c.typed}`, () => {
     // A scanner-only case is taken as typed; `@domain` is stored as `*@domain`.
     const ok = c.ok || c.scanner_only === true;
-    const parsed = grants.parseGrant(`destination ${c.typed} --persistent`, CMD);
+    const parsed = grants.parseGrant(`destination ${c.typed} --persistent`);
     if (ok) assert.deepEqual(parsed, { kind: "destination", pattern: c.stored ?? c.typed, scope: "persistent" });
     else assert.equal(parsed, DESTINATION_PATTERNS.refusal.replace("{pattern}", c.typed));
     const cfg = resolveConfig({ grants: [{ kind: "destination", pattern: c.typed }] }, {});
@@ -570,7 +628,7 @@ test("grant replies put patterns in code spans, so a chat that renders Markdown 
   assert.ok(!outsideCode(credential).includes("*"), credential);
 
   const granted = await run(r, "sentrook", "grant file ~/notes/* --persistent");
-  const id = /^Granted (gr-[0-9a-f]{6}): file `~\/notes\/\*` \(persistent\)\.$/.exec(granted)?.[1];
+  const id = /^Granted (gr-[0-9a-f]{6}): file `~\/notes\/\*` \(persistent, until you revoke it\)\.$/.exec(granted)?.[1];
   assert.ok(id, granted);
   await run(r, "sentrook", "grant destination *.example.com --persistent");
   const listed = await run(r, "sentrook", "grants");
@@ -626,7 +684,7 @@ const PROVIDER_PATTERNS = JSON.parse(readFileSync(path.join(FIXTURES, "provider-
 for (const c of PROVIDER_PATTERNS.cases) {
   test(`provider pattern: ${c.typed}`, () => {
     // A remote server's host may use a wildcard only as a destination's host may.
-    const parsed = grants.parseGrant(`provider ${c.typed} --persistent`, CMD);
+    const parsed = grants.parseGrant(`provider ${c.typed} --persistent`);
     if (c.ok) assert.deepEqual(parsed, { kind: "provider", pattern: c.typed, scope: "persistent" });
     else assert.equal(parsed, PROVIDER_PATTERNS.refusal.replace("{pattern}", c.typed));
     const cfg = resolveConfig({ grants: [{ kind: "provider", pattern: c.typed }] }, {});
@@ -647,8 +705,8 @@ for (const c of HOST_FORMS.cases) {
     // Sentrook reads a call's host without its scheme or port, so the grant command stores the host alone and says
     // so, or refuses a pattern whose host alone would cover more than was written.
     const rest = `${c.kind} ${c.typed} --persistent`;
-    const parsed = grants.parseGrant(rest, CMD);
-    const { reply, change } = grants.addGrant(stateDir, rest, S1, {}, NOW, CMD, () => {});
+    const parsed = grants.parseGrant(rest);
+    const { reply, change } = grants.addGrant(stateDir, rest, {}, NOW, CMD, () => {});
     if (c.refusal) {
       assert.equal(parsed, hostFormRefusal(c));
       assert.ok(reply.startsWith(`${hostFormRefusal(c)}\n`), reply);
@@ -659,7 +717,7 @@ for (const c of HOST_FORMS.cases) {
     assert.deepEqual(parsed, { kind: c.kind, pattern: want, scope: "persistent" });
     assert.equal((change as any).entry.pattern, want);
     const note = HOST_FORMS.notes[c.note ?? c.kind].replace("{stored}", `\`${want}\``);
-    assert.ok(reply.endsWith(c.stored ? `(persistent). ${note}` : "(persistent)."), reply);
+    assert.ok(reply.endsWith(c.stored ? `(persistent, until you revoke it). ${note}` : "(persistent, until you revoke it)."), reply);
   });
 
   test(`a ${c.kind} grant already set as ${c.typed} is sent as its host`, () => {
@@ -779,15 +837,23 @@ test("the CLI forms match the chat forms and are audited as the local terminal",
   assert.equal(await cli(r, "sentrook bind [args...]", ["list"]), await run(r, "sentrook", "bind list"));
   const out = await cli(r, "sentrook grant [args...]", ["file", "/srv/x/*", "--allows", "read", "--persistent"]);
   const id = out.split(" ")[1]!.replace(/:$/, "");
-  assert.equal(out, `Granted ${id}: file \`/srv/x/*\` (persistent, allows read).`);
+  assert.equal(out, `Granted ${id}: file \`/srv/x/*\` (persistent, allows read, until you revoke it).`);
   assert.deepEqual(stored().grants.at(-1).set_by, { basis: ["local_terminal"], channel: null, sender_ref: null });
   assert.ok((await cli(r, "sentrook grant [args...]", ["file", "/x", "--scope", "persistant"])).startsWith('Unknown scope "persistant"'));
-  const bound = await cli(r, "sentrook grant [args...]", ["destination", "#z", "--session", S2]);
-  assert.ok(bound.endsWith(`: destination \`#z\` (session ${S2} only).${NOTE}`), bound);
+  for (const option of [["--session", S2], ["--scope", "session"]]) {
+    const refused = await cli(r, "sentrook grant [args...]", ["destination", "#z", ...option]);
+    assert.ok(refused.startsWith(grants.NO_SESSION_GRANTS), refused);
+  }
+  assert.ok(!stored().grants.some((g: any) => g.pattern === "#z"));
+  // no session and no option are needed there
+  for (const option of [[], ["--until-revoked"]]) {
+    const plain = await cli(r, "sentrook grant [args...]", ["destination", "#w", ...option]);
+    assert.ok(plain.endsWith(": destination `#w` (persistent, until you revoke it)."), plain);
+  }
   assert.equal(await cli(r, "sentrook revoke [args...]", [id]), `Revoked ${id}: file \`/srv/x/*\`.`);
   assert.equal(await cli(r, "sentrook bind [args...]", ["add", "discord:5"]), "Channel binding added: `discord:5`.");
   const cliRecords = records("command").filter((c) => c.basis[0] === "local_terminal");
-  assert.equal(cliRecords.length, 7);
+  assert.equal(cliRecords.length, 10);
 });
 
 test("status counts grants from both sources", async () => {
@@ -808,20 +874,27 @@ test("the grant commands are owner commands and listed in help", async () => {
   assert.match(help, /^ {2}\/sentrook bind add <channel> +A chat channel/m);
 });
 
-// ---- session grants: bound to the session they were set in -------------------------------------------
+// ---- session grants stored before every grant was persistent: bound to their session -----------------
 
 const patterns = (sent: any[]) => sent.map((g) => g.pattern);
 
 test("a session grant relieves only in its own session", async () => {
   // Must relieve in session A; must stay silent in session B, a cron run and a subagent.
   const r = await registered();
-  await run(r, "sentrook", "grant destination #ops");
+  const g = storeSessionGrant();
   assert.deepEqual(patterns(await r.scan("post to #ops")), ["#ops"]);
   assert.deepEqual(await r.scan("post to #ops", "S2"), []);
   assert.deepEqual(await r.scan("post to #ops", "cron-run-1", { sessionKey: "agent:main:cron:daily", trigger: "cron" }), []);
   assert.deepEqual(await r.scan("post to #ops", "sub-1", { sessionKey: "agent:main:subagent:sub-1" }), []);
   assert.deepEqual(patterns(await r.scan("post to #ops")), ["#ops"]);
-  assert.equal(stored().grants[0].session_ref, S1);
+  // another grant set since leaves it as it is
+  await run(r, "sentrook", "grant destination #daily");
+  assert.deepEqual(stored().grants[0], g);
+  assert.deepEqual(await r.scan("post to #ops", "S2"), []);
+  const listing = await run(r, "sentrook", "grants");
+  assert.ok(listing.includes("gr-000001  destination  session     `#ops`    this session; set "), listing);
+  const fromS2 = await run(r, "sentrook", "grants", { sessionKey: "agent:main:S2", sessionId: "S2" });
+  assert.ok(fromS2.includes(`\`#ops\`    session ${S1}; set `), fromS2);
 });
 
 // ---- config grants: a session scope names no session, so they are never sent ---------------------------
@@ -899,62 +972,15 @@ test("startup warns about config grants never sent", async () => {
   assert.deepEqual((await registered({ grants: UNSENT_CONFIG.slice(3) })).warnings, []);
 });
 
-test("the command and the scan name a session alike", async () => {
-  // The session_ref stored at command time is the one a scan of that session sends.
-  const r = await registered();
-  const sid = "7b0e6c1e-2f4a-4c55-9d1e-0a1b2c3d4e5f";
-  await run(r, "sentrook", "grant destination #ops", { sessionKey: "agent:main:telegram:dm:42", sessionId: sid });
-  const [g] = stored().grants;
-  await r.scan("post to #ops", sid, { sessionKey: "agent:main:telegram:dm:42" });
-  assert.equal(g.session_ref, scans.at(-1).session.session_ref);
-  assert.deepEqual(patterns(scans.at(-1).grants), ["#ops"]);
-  // A command context with only a session key is keyed on it, as a scan with only a session key is.
-  await run(r, "sentrook", "grant destination #key", { sessionKey: "agent:main:key-only", sessionId: undefined });
-  await r.scan("post to #key", "unused", { sessionKey: "agent:main:key-only", sessionId: undefined });
-  assert.equal(stored().grants[1].session_ref, scans.at(-1).session.session_ref);
-  assert.deepEqual(patterns(scans.at(-1).grants), ["#key"]);
-});
-
-test("a session grant needs a session", async () => {
-  // The CLI, or a command context with no session, must name one with --session or use --persistent.
-  const refusal =
-    "There is no current session here, so a session grant cannot be bound to one; give " +
-    "--session <ref> (from /sentrook history) or --persistent (with --expires to end it).";
-  const r = await registered();
-  assert.equal(await cli(r, "sentrook grant [args...]", ["destination", "#ops"]), refusal);
-  assert.equal(await run(r, "sentrook", "grant destination #ops", { sessionId: undefined, sessionKey: undefined }), refusal);
-  assert.equal(await run(r, "sentrook", "grant destination #ops", { sessionId: "", sessionKey: "" }), refusal);
-  assert.ok(!existsSync(file));
-  assert.deepEqual(records("grants"), []);
-  const out = await cli(r, "sentrook grant [args...]", ["destination", "#ops", "--session", S2]);
-  assert.ok(out.endsWith(`: destination \`#ops\` (session ${S2} only).${NOTE}`), out);
-  assert.deepEqual(patterns(await r.scan("post to #ops", "S2")), ["#ops"]);
-  assert.deepEqual(await r.scan("post to #ops"), []);
-  const persistent = await cli(r, "sentrook grant [args...]", ["destination", "#all", "--persistent", "--expires", "1h"]);
-  assert.ok(persistent.includes(": destination `#all` (persistent, expires "), persistent);
-});
-
-test("a chat command can bind another session", async () => {
-  const r = await registered();
-  const out = await run(r, "sentrook", `grant destination #ops --session ${S2}`);
-  assert.ok(out.endsWith(`: destination \`#ops\` (session ${S2} only).${NOTE}`), out);
-  assert.deepEqual(await r.scan("post to #ops"), []);
-  assert.deepEqual(patterns(await r.scan("post to #ops", "S2")), ["#ops"]);
-  const id = stored().grants[0].id;
-  assert.ok((await run(r, "sentrook", "grants")).includes(`${id}  destination  session  \`#ops\`   session ${S2}; set `));
-  const fromS2 = await run(r, "sentrook", "grants", { sessionKey: "agent:main:S2", sessionId: "S2" });
-  assert.ok(fromS2.includes(`${id}  destination  session  \`#ops\`   this session; set `), fromS2);
-});
-
-test("a session grant still expires", async () => {
-  mkdirSync(stateDir, { recursive: true });
-  const live = { id: "gr-000001", kind: "destination", pattern: "#ops", scope: "session", session_ref: S1, expires_at: "2099-01-01T00:00:00Z" };
-  writeFileSync(file, JSON.stringify({ grants: [live] }));
-  const r = await registered();
-  assert.deepEqual(patterns(await r.scan("post to #ops")), ["#ops"]);
-  writeFileSync(file, JSON.stringify({ grants: [{ ...live, expires_at: "2026-01-01T00:00:00Z" }] }));
-  assert.deepEqual(await r.scan("post to #ops"), []);
-});
+for (const scope of [{}, { scope: "persistent", session_ref: undefined }]) {
+  test(`a stored expiry still applies: ${scope.scope ?? "session"}`, async () => {
+    storeSessionGrant({ ...scope, expires_at: "2099-01-01T00:00:00Z" });
+    const r = await registered();
+    assert.deepEqual(patterns(await r.scan("post to #ops")), ["#ops"]);
+    storeSessionGrant({ ...scope, expires_at: "2026-01-01T00:00:00Z" });
+    assert.deepEqual(await r.scan("post to #ops"), []);
+  });
+}
 
 test("a session grant stored without a session is never sent", async () => {
   mkdirSync(stateDir, { recursive: true });
@@ -969,8 +995,7 @@ test("a session grant stored without a session is never sent", async () => {
 
 test("persistent and config grants are sent in every session", async () => {
   const r = await registered({ grants: [{ kind: "destination", pattern: "#cfg" }] });
-  const out = await run(r, "sentrook", "grant destination #ops --persistent");
-  assert.ok(out.endsWith(": destination `#ops` (persistent)."), out);
+  await run(r, "sentrook", "grant destination #ops");
   assert.ok(!("session_ref" in stored().grants[0]));
   for (const [sid, extra] of [
     ["S1", {}],
@@ -1013,7 +1038,7 @@ for (const c of RELEVANCE.cases) {
 const CREDENTIAL_PATTERNS = JSON.parse(readFileSync(path.join(FIXTURES, "credential-patterns.json"), "utf8"));
 for (const c of CREDENTIAL_PATTERNS.cases) {
   test(`credential pattern: ${c.typed}`, () => {
-    const parsed = grants.parseGrant(`credential ${c.typed}`, CMD);
+    const parsed = grants.parseGrant(`credential ${c.typed}`);
     if (c.pattern === null) {
       assert.ok(typeof parsed === "string" && parsed.includes("is not a credential pattern"), String(parsed));
     } else {
@@ -1030,8 +1055,8 @@ for (const c of CLOUD_APEX.refused) {
     // already set is left as it is.
     const want = CLOUD_APEX.refusal.replace("{pattern}", `\`${c.typed}\``).replace("{apex}", `\`${c.apex}\``);
     const rest = `credential ${c.typed}`;
-    assert.equal(grants.parseGrant(rest, CMD), want);
-    const { reply, change } = grants.addGrant(stateDir, rest, S1, {}, NOW, CMD, () => {});
+    assert.equal(grants.parseGrant(rest), want);
+    const { reply, change } = grants.addGrant(stateDir, rest, {}, NOW, CMD, () => {});
     assert.ok(reply.startsWith(`${want}\n`), reply);
     assert.equal(change, null);
     assert.equal(proposals.checkItem({ kind: "credential", pattern: c.typed, reason: "x" }), want);
@@ -1043,7 +1068,7 @@ for (const c of CLOUD_APEX.refused) {
 }
 for (const c of CLOUD_APEX.taken) {
   test(`a credential grant on an API host is taken: ${c.typed}`, () => {
-    assert.deepEqual(grants.parseGrant(`credential ${c.typed}`, CMD), { kind: "credential", pattern: c.pattern, scope: "persistent" });
+    assert.deepEqual(grants.parseGrant(`credential ${c.typed}`), { kind: "credential", pattern: c.pattern, scope: "persistent" });
   });
 }
 
@@ -1053,12 +1078,6 @@ test("the shared-domain lists are the ones the scanner and the Hermes plugin kee
   const shared = JSON.parse(readFileSync(path.join(FIXTURES, "shared-domains.json"), "utf8"));
   assert.deepEqual([...SHARED_HOSTING].sort(), [...shared.shared_hosting].sort());
   assert.deepEqual([...CLOUD_APEXES].sort(), [...CLOUD_APEX.apexes].sort());
-});
-
-test("naming a session makes a credential grant a session grant", () => {
-  const parsed = grants.parseGrant("credential EXAMPLE_API_KEY@api.example.invalid --session s_0123456789ab", CMD);
-  assert.ok(typeof parsed !== "string");
-  assert.deepEqual([parsed.scope, parsed.session_ref], ["session", "s_0123456789ab"]);
 });
 
 /** Shared with the Hermes plugin's tests: both hosts say the same about a binding that can never apply. */

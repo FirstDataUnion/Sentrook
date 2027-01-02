@@ -1,7 +1,7 @@
 """Grant hints: a review names the grant that would let the call through next time.
 
-The review prompt ends with the command that sets the first suggested grant. Approving always sets it (persistent,
-30 days) when the owner's own message asked for the work, and approving for the session sets it for that session
+The review prompt ends with the command that sets the first suggested grant. Approving always sets it (until the
+owner revokes it) when the owner's own message asked for the work, and approving for the session sets it for that session
 only (`test_session_approval`); elsewhere the prompt only shows the command. A held call
 approved with `/sentrook approve` sets it too, and `why` lists every suggestion. The texts are shared with the
 OpenClaw plugin's tests (`integrations/fixtures/grant-hints`).
@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 import plugin
-from plugin import commands, grants, hold
+from plugin import card, commands, grants, hold
 
 from .test_hold import h as h  # noqa: F401 - the held-call harness, used by name
 from .test_hold import holds, send
@@ -51,15 +51,15 @@ def test_the_command_is_the_one_the_owner_would_type(case):
     grant = grants.hint_grant(case["hint"])
     command = grants.grant_command(grant, commands.CMD)
     assert command == case["command"].format(grant="/sentrook grant")
-    # and the grant command accepts it as typed, setting the same grant for 30 days
-    parsed = grants.parse_grant(command.removeprefix("/sentrook grant "), commands.CMD)
+    # and the grant command accepts it as typed, setting the same grant with no end date
+    parsed = grants.parse_grant(command.removeprefix("/sentrook grant "))
     assert isinstance(parsed, dict)
     assert {k: parsed[k] for k in ("kind", "pattern", "scope")} == {
         "kind": case["hint"]["kind"],
         "pattern": case["hint"]["pattern"],
         "scope": "persistent",
     }
-    assert parsed["expires_in"].days == CASES["grant_days"]
+    assert "expires_in" not in parsed
     assert parsed.get("allows") == case["hint"].get("allows")
 
 
@@ -143,15 +143,14 @@ def test_the_review_prompt_names_the_grant_and_always_sets_it(owner):
     out = _call(h, "c1")
     assert out["action"] == "approve"
     assert (
-        f'"Session" also trusts {HOST} in this chat, "Always" for 30 days.'
+        f'"Session" also trusts {HOST} in this chat, "Always" until you revoke it.'
         in out["message"].splitlines()
     )
     _answer(h, out, "always")
     [g] = _file_grants(h)
     assert (g["kind"], g["pattern"], g["scope"]) == ("destination", HOST, "persistent")
     assert g["from_review"] == h.scans[0]["request_id"]
-    span = plugin.store.read_time(g["expires_at"]) - plugin.store.read_time(g["granted_at"])
-    assert span.days == CASES["grant_days"]
+    assert "expires_at" not in g and "session_ref" not in g  # until the owner revokes it
     log = h.traffic()
     assert [r["op"] for r in log if r["kind"] == "grants"] == ["grant"]
     [res] = [r for r in log if r["kind"] == "resolution"]
@@ -276,7 +275,10 @@ def test_a_long_pattern_keeps_the_card_within_its_budget(owner):
     out = _call(h, "c1")
     assert len(html.escape(out["message"]).encode("utf-16-le")) // 2 <= 300
     [line] = [x for x in out["message"].splitlines() if x.startswith('"Session" also trusts ')]
-    assert line.endswith('.example.invalid in this chat, "Always" for 30 days.') and "…" in line
+    assert (
+        line.endswith('.example.invalid in this chat, "Always" until you revoke it.')
+        and "…" in line
+    )
 
 
 def test_why_lists_every_hint(owner):
@@ -288,8 +290,8 @@ def test_why_lists_every_hint(owner):
     lines = why.splitlines()
     i = lines.index(CASES["why_header"])
     assert lines[i + 1 :] == [
-        f"  /sentrook grant destination {HOST} --persistent --expires 30d",
-        "  /sentrook grant destination mail.example.invalid --persistent --expires 30d",
+        f"  /sentrook grant destination {HOST}",
+        "  /sentrook grant destination mail.example.invalid",
     ]
 
 
@@ -312,10 +314,10 @@ def test_a_held_calls_hint_is_shown_by_why_and_never_set_by_an_answer(h, monkeyp
     assert "grant" not in h.sent[0]["args"]["message"]  # the notice stays minimal
     why = h.ctx.commands["sentrook"]["handler"](f"why {hid}", session_id="")
     assert (
-        "suggested grant: destination `discord:#ops-reports`; to set it yourself: `/sentrook grant destination discord:#ops-reports --persistent --expires 30d`"
+        "suggested grant: destination `discord:#ops-reports`; to set it yourself: `/sentrook grant destination discord:#ops-reports`"
         in why
     )
-    assert "  /sentrook grant destination discord:#ops-reports --persistent --expires 30d" in why
+    assert "  /sentrook grant destination discord:#ops-reports" in why
     reply = h.ctx.commands["sentrook"]["handler"](f"approve {hid}", session_id="")
     assert "may go through once" in reply
     assert grants.load(h.dir / "sentrook")["grants"] == []
@@ -344,7 +346,7 @@ def test_a_cron_jobs_held_call_keeps_its_hint_and_why_says_where_it_came_from(h)
     why = h.ctx.commands["sentrook"]["handler"](f"why {hid}", session_id="")
     lines = why.splitlines()
     i = lines.index(
-        "suggested grant: destination `discord:#ops-reports`; to set it yourself: `/sentrook grant destination discord:#ops-reports --persistent --expires 30d`"
+        "suggested grant: destination `discord:#ops-reports`; to set it yourself: `/sentrook grant destination discord:#ops-reports`"
     )
     context = CASES["hold_context"].format(kind="scheduled", where=holds(h)[0]["where"])
     assert lines[i + 1] == context
@@ -407,3 +409,26 @@ def test_why_names_the_folder_whose_instruction_file_tainted_the_held_calls_sess
     )
     h.ctx.commands["sentrook"]["handler"](f"approve {hid}", session_id="")
     assert not [g for g in grants.load(state)["grants"] if g.get("kind") == "folder"]
+
+
+def test_no_card_command_or_why_line_gives_a_suggested_grant_30_days():
+    cards = json.loads(
+        (
+            Path(__file__).resolve().parents[3] / "fixtures" / "review-card" / "cases.json"
+        ).read_text()
+    )["cases"]
+    hinted = [c for c in cards if c["hint"]]
+    assert hinted
+    for c in hinted:
+        for remember in (True, False):
+            for session in (None, "parties"):
+                text = card.hermes_message(
+                    c["response"],
+                    c["tool"],
+                    hint=c["hint"],
+                    remember=remember,
+                    why_id=c["why_id"],
+                    session=session,
+                )
+                assert "30 days" not in text and "--expires" not in text
+    assert "30" not in CASES["why_header"]

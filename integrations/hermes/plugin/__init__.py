@@ -2667,7 +2667,7 @@ def _remember(
     session_key: str,
     session: str | None = None,
 ) -> dict[str, Any] | None:
-    """Sets the suggested grant of a review approved always, as a persistent grant ending in 30 days, or approved
+    """Sets the suggested grant of a review approved always, as a persistent grant that lasts until revoked, or approved
     for the session, as a grant bound to that session (`session`, its `session_ref`), once per review, when the
     answer came from the chat the review was asked in (`session_key`, as the approval hook reports it). Returns the
     grants change, or None when there was nothing to set or it could not be written (logged: the answer itself
@@ -2685,7 +2685,6 @@ def _remember(
             grant,
             by,
             datetime.now(UTC),
-            hold.GRANT_TTL,
             str(review["request_id"]),
             source="from_review",
             session_ref=session,
@@ -3177,7 +3176,7 @@ def register(ctx: Any) -> None:
     if unsent := grants.unsent_summary(cfg):
         logger.warning(
             "sentrook config grants never sent: %s. A config grant has no session: drop its scope to "
-            "apply it in every session, or use /sentrook grant for one session; see /sentrook grants",
+            "apply it in every session, or set it with /sentrook grant; see /sentrook grants",
             unsent,
         )
 

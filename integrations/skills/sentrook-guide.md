@@ -64,6 +64,15 @@ or by {{always_answer}}; Sentrook does not add or widen them by itself, and appr
 again changes nothing unless the owner sets a grant for it. They never lower Sentrook's floors: reading secrets and sending them somewhere is
 still blocked whatever is granted.
 
+A grant lasts until the owner revokes it and covers every chat, cron job and subagent. `--expires 4h` is there for an
+owner who wants an end date; leave it out otherwise. No grant command covers one chat only: Sentrook refuses
+`--session` and `--scope session`. Grants set with an earlier version keep what they had: some cover only the chat they
+were set in, and some have an end date. So when a job that used to run is asked about or held again, look at
+`{{cli grants}}`: if the grant it needs says `session` or `expired`, or is no longer listed (an expired one is taken
+off), tell the owner, and give them the `{{cmd grant}}` command that sets it again. Since grants do not end by
+themselves, suggest now and then that the owner looks through `{{cmd grants}}` and removes what they no longer need
+with `{{cmd revoke}} <id>`.
+
 A **trusted folder** (a `folder` grant) is a repository or folder the owner writes and maintains themselves, such as
 the repository of their job instructions. When you read a file from it with {{host}}'s file-read tool, or with a shell
 command that only reads that file (`cat F`, `head F`, `sed -n '1,60p' F`), and the file is unchanged since the owner

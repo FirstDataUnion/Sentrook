@@ -63,7 +63,7 @@
     review: "How the approval prompt was answered, if there was one.",
     id: "The scan's id. The why command with this id shows the same scan as text, with any grant that would allow it next time.",
     time: "When the call was scanned, in this browser's time zone.",
-    session: "The session the call ran in. A grant can be bound to this session with --session and this ref.",
+    session: "The session the call ran in.",
     step: "Which tool call in the session this was.",
     mode: "enforce: the plugin acts on the result. observe: it only scores and logs.",
     entity: "Something the call touches (a host, file, channel or tool), as the scanner names it in its reasons.",
@@ -821,7 +821,7 @@
           ? "Answer within 7 days of the hold. Sentrook never runs the held call itself: allow runs the job again. " + cmd("passes") + " lists what your answers set."
           : "Sentrook offers no way to let this call through. Leave it and it expires, or dismiss it; the call never runs."
         : h.grant
-          ? "Approving sets this grant for 30 days, so the next run is allowed: " + h.grant + ". The held call itself does not run again."
+          ? "Approving sets this grant until you revoke it, so the next run is allowed: " + h.grant + ". The held call itself does not run again."
           : "There is no suggested grant: approving records your answer and sets nothing.";
       items.push(el("div", { class: "srk-pending-item" }, [
         el("div", { class: "srk-pending-title", text: "Held for your answer: " + (h.tool || "unknown tool") }),
@@ -923,13 +923,13 @@
     var state = model.state || {};
     return howto("Grants", firstLine(state.grants), [
       el("p", { text: "A grant tells Sentrook something is normal for you: a host, email domain or channel the agent may send to (destination), files it may read, write or delete (file), or an MCP server or plugin it may use (provider). It lowers the matching signals; it never lowers a floor, and a file grant never covers a call that also sends data off the machine." }),
-      el("p", { text: "A grant set in chat covers only that session unless you add --persistent. Cron jobs, subagents and other chats need --persistent. --expires sets an end (m, h or d)." }),
+      el("p", { text: "A grant covers every chat, cron job and subagent and lasts until you revoke it. --expires sets an end date (m, h or d)." }),
       el("pre", { class: "srk-pre", text: state.grants || "–" }),
       el("div", { class: "srk-cmds" }, [
         command(cmd("grants"), "List the grants in force."),
-        command(cmd("grant") + " destination api.example.com --persistent --expires 30d", "Let the agent send to one host, in every session, for 30 days."),
-        command(cmd("grant") + " destination *.example.com --persistent", "Your own domain: example.com, its subdomains and @example.com addresses."),
-        command(cmd("grant") + " file /home/you/notes/* --allows read,write --persistent", "Let the agent read and write one folder."),
+        command(cmd("grant") + " destination api.example.com", "Let the agent send to one host."),
+        command(cmd("grant") + " destination *.example.com", "Your own domain: example.com, its subdomains and @example.com addresses."),
+        command(cmd("grant") + " file /home/you/notes/* --allows read,write", "Let the agent read and write one folder."),
         command(cmd("revoke") + " <id>", "Remove a grant set by command, by the id the grants list shows."),
         command(cmd("why") + " <scan id>", "For a reviewed scan: the grant that would let calls like it through next time."),
       ]),

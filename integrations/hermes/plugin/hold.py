@@ -127,7 +127,6 @@ logger = logging.getLogger("sentrook")
 HOLD_TTL = timedelta(days=7)
 #: How long a hold from before version 2 could be answered.
 V1_HOLD_TTL = timedelta(hours=24)
-GRANT_TTL = timedelta(days=30)
 #: The held calls a repeated hold remembers, for setting their history once it is answered.
 MAX_HELD = 20
 MAX_HOLDS = 200
@@ -683,7 +682,7 @@ def _approve_v1(
     grant = grants.hint_grant(found.get("hint"))
     if grant is not None:
         try:
-            reply, change = grants.add_suggested(state_dir, grant, who, now, GRANT_TTL, hid)
+            reply, change = grants.add_suggested(state_dir, grant, who, now, hid)
         except Exception as exc:  # noqa: BLE001 - reported, and the hold is kept
             reply, change = f"The grants file could not be written ({_clean(exc, 160)}).", None
         if change is None:
@@ -1497,7 +1496,7 @@ def why_text(
             lines.append(
                 "suggested grant: "
                 + (
-                    f"{grants.describe_grant(grant, True)} (persistent, 30 days)"
+                    f"{grants.describe_grant(grant, True)} (persistent, until you revoke it)"
                     if grant
                     else "none"
                 )

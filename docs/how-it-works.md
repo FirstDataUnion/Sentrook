@@ -109,7 +109,7 @@ Setup happens in your chat with the agent, in one of three ways:
    suggestions drawn from your configuration and from checks you have already approved. Nothing is set until you
    send the command that applies the ones you want. 
 2. **Your answer on a card.** When a grant would cover an action you asked for, the card offers an "always" answer
-   that sets it for 30 days.
+   that sets it until you revoke it.
 3. **By hand.** You can add a grant or a binding yourself with a command, in the chat or on the command line.
 
 Grants never lower the safety rules, and you can view and remove them at any time.

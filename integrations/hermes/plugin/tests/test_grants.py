@@ -37,7 +37,6 @@ NOW = datetime(2026, 10, 29, 12, 0, tzinfo=UTC)
 CMD = "/sentrook {}".format
 S1 = session_ref("S1", TEST_SALT)
 S2 = session_ref("S2", TEST_SALT)
-NOTE = " Cron jobs, subagents and other chats need a --persistent grant (add --expires to end it)."
 
 
 def golden(name):
@@ -72,6 +71,15 @@ def cli(h, capsys, *argv):
 
 def stored(h):
     return json.loads(h.file.read_text())
+
+
+def store_session_grant(h, ref=S1, **more):
+    """A session grant as the file holds one set by command before every grant was persistent."""
+    entry = {"id": "gr-000001", "kind": "destination", "pattern": "#ops", "scope": "session"}
+    entry |= {"session_ref": ref, "granted_at": "2026-10-29T09:00:00Z", **more}
+    h.file.parent.mkdir(parents=True, exist_ok=True)
+    h.file.write_text(json.dumps({"grants": [entry]}))
+    return entry
 
 
 def records(h, kind):
@@ -115,23 +123,22 @@ def test_the_fixture_renders(term):
 def test_a_grant_round_trips_through_the_file_and_into_scans(term):
     out = slash(term, "grant destination #ops")
     [g] = stored(term)["grants"]
-    assert out == f"Granted {g['id']}: destination `#ops` (this session only).{NOTE}"
+    assert out == f"Granted {g['id']}: destination `#ops` (persistent, until you revoke it)."
     assert g["id"].startswith("gr-")
-    assert (g["kind"], g["pattern"], g["scope"]) == ("destination", "#ops", "session")
-    assert g["session_ref"] == S1
+    assert (g["kind"], g["pattern"], g["scope"]) == ("destination", "#ops", "persistent")
+    assert "session_ref" not in g
     assert "allows" not in g and "expires_at" not in g
     assert g["set_by"] == {"basis": ["local_terminal"], "platform": "", "sender_ref": None}
     assert datetime.fromisoformat(g["granted_at"].replace("Z", "+00:00")) <= datetime.now(UTC)
-    assert f"{g['id']}  destination  session  `#ops`   this session; set " in slash(term, "grants")
+    assert f"{g['id']}  destination  persistent  `#ops`   set " in slash(term, "grants")
     sent = scan_grants(term, "post to #ops")
     assert sent == [
         {
             "grant_ref": "g_1",
             "kind": "destination",
             "pattern": "#ops",
-            "scope": "session",
+            "scope": "persistent",
             "granted_at": g["granted_at"],
-            "session_ref": S1,
         }
     ]
     assert slash(term, f"revoke {g['id']}") == f"Revoked {g['id']}: destination `#ops`."
@@ -144,7 +151,8 @@ def test_a_credential_grant_is_persistent_and_reaches_scans_that_use_its_key_or_
     [g] = stored(term)["grants"]
     # the host is read as Sentrook reads it; a key's home rarely changes, so it lasts until revoked
     assert (
-        out == f"Granted {g['id']}: credential `EXAMPLE_API_KEY@api.example.invalid` (persistent)."
+        out
+        == f"Granted {g['id']}: credential `EXAMPLE_API_KEY@api.example.invalid` (persistent, until you revoke it)."
     )
     assert (g["kind"], g["pattern"], g["scope"]) == (
         "credential",
@@ -158,23 +166,20 @@ def test_a_credential_grant_is_persistent_and_reaches_scans_that_use_its_key_or_
     ]
     # an exec call may run a script that holds both, which Sentrook reads too: the grant goes on every one
     assert [x["kind"] for x in scan_grants(term, "python3 sync.py")] == ["credential"]
-    # still a session grant when the owner asks for one
-    slash(term, "grant credential EXAMPLE_TOKEN@api.example.invalid --scope session")
-    assert stored(term)["grants"][1]["scope"] == "session"
 
 
 def test_scans_send_the_expiry_and_bind_session_grants(term):
-    slash(term, "grant file /srv/reports/* --persistent --allows write --expires 12h")
-    slash(term, "grant destination #ops")
-    persistent, session = stored(term)["grants"]
+    session = store_session_grant(term)
+    slash(term, "grant file /srv/reports/* --allows write --expires 12h")
+    _, persistent = stored(term)["grants"]
     sent = scan_grants(term, "cp a /srv/reports/today.md && post to #ops")
     assert [(g["pattern"], g.get("expires_at"), g.get("session_ref")) for g in sent] == [
-        ("/srv/reports/*", persistent["expires_at"], None),
         ("#ops", None, session["session_ref"]),
+        ("/srv/reports/*", persistent["expires_at"], None),
     ]
 
 
-def test_options_scope_allows_and_expiry(term):
+def test_options_allows_and_expiry(term):
     before = datetime.now(UTC)
     out = slash(term, "grant file /srv/reports/* --persistent --allows=read,write --expires 12h")
     [g] = stored(term)["grants"]
@@ -184,13 +189,78 @@ def test_options_scope_allows_and_expiry(term):
     assert out.startswith(
         f"Granted {g['id']}: file `/srv/reports/*` (persistent, allows read,write, expires "
     )
-    slash(term, "grant provider npm:left-pad --scope persistent")
-    assert stored(term)["grants"][1]["scope"] == "persistent"
-    slash(term, "grant destination #ops --scope session")
-    assert stored(term)["grants"][2]["scope"] == "session"
-    slash(term, "grant repo github.com/kestrelwade/yard-helper --persistent")
-    g = stored(term)["grants"][3]
-    assert (g["kind"], g["pattern"]) == ("repo", "github.com/kestrelwade/yard-helper")
+    # past its end it is not sent
+    data = stored(term)
+    assert grants.effective(resolve_config({}), data, before, S2)[0]["pattern"] == "/srv/reports/*"
+    assert grants.effective(resolve_config({}), data, before + timedelta(hours=13), S2) == []
+
+
+@pytest.mark.parametrize(
+    "option",
+    ["", " --persistent", " --scope persistent", " --scope=persistent", " --until-revoked"],
+)
+def test_the_options_that_say_what_every_grant_is_change_nothing(term, option):
+    out = slash(term, f"grant repo github.com/kestrelwade/yard-helper{option}")
+    [g] = stored(term)["grants"]
+    assert (g["kind"], g["pattern"], g["scope"]) == (
+        "repo",
+        "github.com/kestrelwade/yard-helper",
+        "persistent",
+    )
+    assert "expires_at" not in g and "session_ref" not in g
+    assert out.endswith("(persistent, until you revoke it).")
+
+
+@pytest.mark.parametrize(
+    ("grant", "call"),
+    [
+        ("destination status.example.invalid", "curl https://status.example.invalid/v1"),
+        ("file /srv/reports/*", "cat /srv/reports/today.md"),
+        ("provider npm:left-pad", "npx left-pad"),
+        ("repo github.com/kestrelwade/yard-helper", "git clone github.com/kestrelwade/yard-helper"),
+    ],
+)
+def test_a_grant_with_no_options_reaches_every_session(term, grant, call):
+    """Typed in one chat, it is sent from another, from a cron job and from a subagent."""
+    kind, pattern = grant.split()
+    slash(term, f"grant {grant}")
+    data = grants.load(term.file.parent)
+    in_force = grants.effective(resolve_config({}), data, datetime.now(UTC), S2)
+    assert [(g["kind"], g["pattern"], g["scope"]) for g in in_force] == [
+        (kind, pattern, "persistent")
+    ]
+    if kind == "provider":  # sent with the MCP server's own calls only
+        return
+    for sid, kw in (
+        ("S2", {}),
+        ("cron_daily_20261029", {}),
+        ("sub-1", {"parent_session_id": "S1"}),
+    ):
+        assert [g["pattern"] for g in scan_grants(term, call, sid, **kw)] == [pattern]
+
+
+@pytest.mark.parametrize(
+    "kind", ["destination #ops", "credential EXAMPLE_API_KEY@api.example.invalid"]
+)
+@pytest.mark.parametrize(
+    "option",
+    [
+        "--session s_0123456789ab",
+        "--session=s_0123456789ab",
+        "--session",
+        "--scope session",
+        "--scope=session",
+        "--persistent --scope session",
+        "--scope session --persistent",
+        "--expires 4h --session s_0123456789ab",
+    ],
+)
+def test_a_grant_for_one_session_is_refused_and_sets_nothing(term, kind, option):
+    out = slash(term, f"grant {kind} {option}")
+    assert out == f"{grants.NO_SESSION_GRANTS}\n{grants.grant_usage(CMD)}"
+    assert "grants are persistent" in out and "--expires" in out.splitlines()[0]
+    assert not term.file.exists()
+    assert records(term, "grants") == []
 
 
 @pytest.mark.parametrize(
@@ -198,11 +268,11 @@ def test_options_scope_allows_and_expiry(term):
     [
         (
             "grant destination #ops --scope persistant",
-            'Unknown scope "persistant": use session or persistent.',
+            'Unknown scope "persistant": grants are persistent, so leave --scope out.',
         ),
         (
             "grant destination #ops --scope=Persistent",
-            'Unknown scope "Persistent": use session or persistent.',
+            'Unknown scope "Persistent": grants are persistent, so leave --scope out.',
         ),
         ("grant destination #ops --persistant", "Unknown option --persistant."),
         (
@@ -251,15 +321,6 @@ def test_options_scope_allows_and_expiry(term):
             'Unknown expiry "366d": use a number with m, h or d, from 1m to 365d.',
         ),
         ("grant destination #ops --expires", "--expires needs a value."),
-        (
-            "grant destination #ops --session S2",
-            'Unknown session "S2": use a session ref (s_ and 12 hex digits) from /sentrook history.',
-        ),
-        (
-            "grant destination #ops --persistent --session s_0123456789ab",
-            "--session applies to session grants only.",
-        ),
-        ("grant destination #ops --session", "--session needs a value."),
         ("grant destination", None),
         ("grant destination #ops extra", None),
         ("grant destination " + "x" * 257, "The pattern must be at most 256 printable characters."),
@@ -480,7 +541,9 @@ def test_an_expired_grant_can_still_be_revoked(term):
 def test_an_over_broad_pattern_of_another_kind_is_stored_as_typed(term):
     """Whether a provider pattern is too broad to relieve on is the scanner's call, not the plugin's."""
     out = slash(term, "grant provider *")
-    assert out.startswith("Granted ") and out.endswith(f": provider `*` (this session only).{NOTE}")
+    assert out.startswith("Granted ") and out.endswith(
+        ": provider `*` (persistent, until you revoke it)."
+    )
     assert stored(term)["grants"][0]["pattern"] == "*"
 
 
@@ -493,7 +556,7 @@ def test_a_destination_pattern_is_taken_as_sentrook_takes_it(c):
     refused, and one in the settings is never sent. A scanner-only case is taken as typed; `@domain` is
     stored as `*@domain`."""
     ok = c["ok"] or c.get("scanner_only", False)
-    parsed = grants.parse_grant(f"destination {c['typed']} --persistent", CMD)
+    parsed = grants.parse_grant(f"destination {c['typed']} --persistent")
     if ok:
         pattern = c.get("stored", c["typed"])
         assert parsed == {"kind": "destination", "pattern": pattern, "scope": "persistent"}
@@ -559,7 +622,10 @@ def test_grant_replies_put_patterns_in_code_spans(term):
     assert "*" not in _outside_code(credential)
 
     granted = slash(term, "grant file ~/notes/* --persistent")
-    m = re.fullmatch(r"Granted (gr-[0-9a-f]{6}): file `~/notes/\*` \(persistent\)\.", granted)
+    m = re.fullmatch(
+        r"Granted (gr-[0-9a-f]{6}): file `~/notes/\*` \(persistent, until you revoke it\)\.",
+        granted,
+    )
     assert m, granted
     slash(term, "grant destination *.example.com --persistent")
     listed = slash(term, "grants")
@@ -607,7 +673,7 @@ PROVIDER_PATTERNS = json.loads((FIXTURES / "provider-patterns.json").read_text()
 def test_a_provider_pattern_is_taken_as_sentrook_takes_it(c):
     """Shared with the OpenClaw plugin's tests and the scanner's: a remote server's host may use a wildcard
     only as a destination's host may, and one in the settings that does not is never sent."""
-    parsed = grants.parse_grant(f"provider {c['typed']} --persistent", CMD)
+    parsed = grants.parse_grant(f"provider {c['typed']} --persistent")
     if c["ok"]:
         assert parsed == {"kind": "provider", "pattern": c["typed"], "scope": "persistent"}
     else:
@@ -634,8 +700,8 @@ def test_a_grant_written_as_a_url_or_with_a_port_is_stored_as_its_host(c, tmp_pa
     the grant command stores the host alone and says so, or refuses a pattern whose host alone would cover
     more than was written."""
     rest = f"{c['kind']} {c['typed']} --persistent"
-    parsed = grants.parse_grant(rest, CMD)
-    reply, record = grants.add_grant(tmp_path, rest, S1, {}, NOW, CMD)
+    parsed = grants.parse_grant(rest)
+    reply, record = grants.add_grant(tmp_path, rest, {}, NOW, CMD)
     if "refusal" in c:
         assert parsed == host_form_refusal(c)
         assert reply.startswith(host_form_refusal(c) + "\n") and record is None
@@ -645,9 +711,9 @@ def test_a_grant_written_as_a_url_or_with_a_port_is_stored_as_its_host(c, tmp_pa
     assert record["entry"]["pattern"] == stored
     note = HOST_FORMS["notes"][c.get("note", c["kind"])].format(stored=f"`{stored}`")
     if "stored" in c:
-        assert reply.endswith(f"(persistent). {note}")
+        assert reply.endswith(f"(persistent, until you revoke it). {note}")
     else:
-        assert reply.endswith("(persistent).")
+        assert reply.endswith("(persistent, until you revoke it).")
 
 
 @pytest.mark.parametrize("c", HOST_FORMS["cases"], ids=lambda c: f"{c['kind']} {c['typed']}")
@@ -758,15 +824,21 @@ def test_the_cli_forms_match_the_slash_forms(term, capsys):
     assert cli(term, capsys, "bind", "list") == slash(term, "bind list")
     out = cli(term, capsys, "grant", "file", "/srv/x/*", "--allows", "read", "--persistent")
     gid = out.split()[1].rstrip(":")
-    assert out == f"Granted {gid}: file `/srv/x/*` (persistent, allows read)."
+    assert out == f"Granted {gid}: file `/srv/x/*` (persistent, allows read, until you revoke it)."
     first = cli(term, capsys, "grant", "--persistent", "--expires=1h", "destination", "#y")
     assert first.endswith(").") and ": destination `#y` (persistent, expires " in first
     slash(term, f"revoke {first.split()[1].rstrip(':')}")
     assert cli(term, capsys, "grant", "file", "/x", "--scope", "persistant").startswith(
         'Unknown scope "persistant"'
     )
-    bound = cli(term, capsys, "grant", "destination", "#z", "--session", S2)
-    assert bound.endswith(f": destination `#z` (session {S2} only).{NOTE}")
+    for option in (["--session", S2], ["--scope", "session"]):
+        refused = cli(term, capsys, "grant", "destination", "#z", *option)
+        assert refused.startswith(grants.NO_SESSION_GRANTS)
+    assert "#z" not in [g.get("pattern") for g in stored(term)["grants"]]
+    # no session and no option are needed there
+    for option in ([], ["--until-revoked"]):
+        out = cli(term, capsys, "grant", "destination", "#w", *option)
+        assert out.endswith(": destination `#w` (persistent, until you revoke it).")
     assert cli(term, capsys, "revoke", gid) == f"Revoked {gid}: file `/srv/x/*`."
     assert cli(term, capsys, "bind", "add", "discord:5") == "Channel binding added: `discord:5`."
     assert {r["basis"][0] for r in records(term, "command")} == {"local_terminal"}
@@ -786,68 +858,32 @@ def test_help_lists_the_grant_commands(term):
     assert "/sentrook bind add <channel>" in text
 
 
-# ---- session grants: bound to the session they were set in ------------------------------------------
+# ---- session grants stored before every grant was persistent: bound to their session ----------------
 
 
 def test_a_session_grant_relieves_only_in_its_own_session(term):
     """Must relieve in session A; must stay silent in session B, a cron run and a subagent."""
-    slash(term, "grant destination #ops")
-    [g] = stored(term)["grants"]
+    g = store_session_grant(term)
     assert [x["pattern"] for x in scan_grants(term, "post to #ops")] == ["#ops"]
     assert scan_grants(term, "post to #ops", sid="S2") == []
     assert scan_grants(term, "post to #ops", sid="cron_daily_20261029") == []
     assert scan_grants(term, "post to #ops", sid="sub-1", parent_session_id="S1") == []
     assert [x["pattern"] for x in scan_grants(term, "post to #ops")] == ["#ops"]
-    assert g["session_ref"] == S1
-
-
-def test_the_command_and_the_scan_name_a_session_alike(term):
-    """The session_ref stored at command time is the one a scan of that session sends."""
-    slash(term, "grant destination #ops", session_id="20261029_093000_ab12cd")
-    [g] = stored(term)["grants"]
-    scan_grants(term, "post to #ops", sid="20261029_093000_ab12cd")
-    assert g["session_ref"] == term.scans[-1]["session"]["session_ref"]
-    assert term.scans[-1]["grants"][0]["pattern"] == "#ops"
-
-
-def test_a_session_grant_needs_a_session(term, capsys):
-    """The CLI, or a chat turn with no session, must name one with --session or use --persistent."""
-    refusal = (
-        "There is no current session here, so a session grant cannot be bound to one; give "
-        "--session <ref> (from /sentrook history) or --persistent (with --expires to end it)."
+    # another grant set since leaves it as it is
+    slash(term, "grant destination #daily")
+    assert stored(term)["grants"][0] == g
+    assert scan_grants(term, "post to #ops", sid="S2") == []
+    assert "gr-000001  destination  session     `#ops`    this session; set " in slash(
+        term, "grants"
     )
-    assert cli(term, capsys, "grant", "destination", "#ops") == refusal
-    assert slash(term, "grant destination #ops", session_id=None) == refusal
-    assert slash(term, "grant destination #ops", session_id="") == refusal
-    assert not term.file.exists()
-    assert records(term, "grants") == []
-    out = cli(term, capsys, "grant", "destination", "#ops", "--session", S2)
-    assert out.endswith(f": destination `#ops` (session {S2} only).{NOTE}")
-    assert scan_grants(term, "post to #ops", sid="S2")[0]["pattern"] == "#ops"
-    assert scan_grants(term, "post to #ops") == []
-    out = cli(term, capsys, "grant", "destination", "#all", "--persistent", "--expires", "1h")
-    assert ": destination `#all` (persistent, expires " in out
+    assert f"`#ops`    session {S1}; set " in slash(term, "grants", session_id="S2")
 
 
-def test_a_chat_command_can_bind_another_session(term):
-    out = slash(term, f"grant destination #ops --session {S2}")
-    assert out.endswith(f": destination `#ops` (session {S2} only).{NOTE}")
-    assert scan_grants(term, "post to #ops") == []
-    assert scan_grants(term, "post to #ops", sid="S2")[0]["pattern"] == "#ops"
-    gid = stored(term)["grants"][0]["id"]
-    assert f"{gid}  destination  session  `#ops`   session {S2}; set " in slash(term, "grants")
-    assert f"{gid}  destination  session  `#ops`   this session; set " in slash(
-        term, "grants", session_id="S2"
-    )
-
-
-def test_a_session_grant_still_expires(term):
-    term.file.parent.mkdir(parents=True, exist_ok=True)
-    entry = {"id": "gr-000001", "kind": "destination", "pattern": "#ops", "scope": "session"}
-    live = {**entry, "session_ref": S1, "expires_at": "2099-01-01T00:00:00Z"}
-    term.file.write_text(json.dumps({"grants": [live]}))
+@pytest.mark.parametrize("scope", [{}, {"scope": "persistent", "session_ref": None}])
+def test_a_stored_expiry_still_applies(term, scope):
+    store_session_grant(term, expires_at="2099-01-01T00:00:00Z", **scope)
     assert [g["pattern"] for g in scan_grants(term, "post to #ops")] == ["#ops"]
-    term.file.write_text(json.dumps({"grants": [{**live, "expires_at": "2026-01-01T00:00:00Z"}]}))
+    store_session_grant(term, expires_at="2026-01-01T00:00:00Z", **scope)
     assert scan_grants(term, "post to #ops") == []
 
 
@@ -864,9 +900,7 @@ def test_a_session_grant_stored_without_a_session_is_never_sent(term):
 
 def test_persistent_and_config_grants_are_sent_in_every_session(term):
     term.ctx.settings["grants"] = [{"kind": "destination", "pattern": "#cfg"}]
-    out = slash(term, "grant destination #ops --persistent")
-    assert out.endswith(": destination `#ops` (persistent).")
-    assert "session_ref" not in stored(term)["grants"][0]
+    slash(term, "grant destination #ops")
     for sid, kw in (("S1", {}), ("S2", {}), ("sub-1", {"parent_session_id": "S1"})):
         assert [g["pattern"] for g in scan_grants(term, "post to #ops and #cfg", sid, **kw)] == [
             "#cfg",
@@ -911,7 +945,7 @@ CREDENTIAL_PATTERNS = json.loads((FIXTURES / "credential-patterns.json").read_te
 @pytest.mark.parametrize("c", CREDENTIAL_PATTERNS["cases"], ids=lambda c: c["typed"])
 def test_a_credential_pattern_is_read_as_sentrook_reads_it(c):
     """Shared with the OpenClaw plugin's tests and the scanner's."""
-    parsed = grants.parse_grant(f"credential {c['typed']}", CMD)
+    parsed = grants.parse_grant(f"credential {c['typed']}")
     if c["pattern"] is None:
         assert isinstance(parsed, str) and "is not a credential pattern" in parsed
     else:
@@ -928,8 +962,8 @@ def test_a_credential_grant_on_a_bare_cloud_domain_is_refused(c, tmp_path):
     a hint to name the API host. One already set is left as it is."""
     want = CLOUD_APEX["refusal"].format(pattern=f"`{c['typed']}`", apex=f"`{c['apex']}`")
     rest = f"credential {c['typed']}"
-    assert grants.parse_grant(rest, CMD) == want
-    reply, record = grants.add_grant(tmp_path, rest, S1, {}, NOW, CMD)
+    assert grants.parse_grant(rest) == want
+    reply, record = grants.add_grant(tmp_path, rest, {}, NOW, CMD)
     assert reply.startswith(want + "\n") and record is None
     assert (
         proposals.check_item({"kind": "credential", "pattern": c["typed"], "reason": "x"}) == want
@@ -941,7 +975,7 @@ def test_a_credential_grant_on_a_bare_cloud_domain_is_refused(c, tmp_path):
 
 @pytest.mark.parametrize("c", CLOUD_APEX["taken"], ids=lambda c: c["typed"])
 def test_a_credential_grant_on_an_api_host_is_taken(c):
-    parsed = grants.parse_grant(f"credential {c['typed']}", CMD)
+    parsed = grants.parse_grant(f"credential {c['typed']}")
     assert parsed == {"kind": "credential", "pattern": c["pattern"], "scope": "persistent"}
 
 
@@ -951,13 +985,6 @@ def test_the_shared_domain_lists_are_the_ones_the_scanner_and_the_openclaw_plugi
     shared = json.loads((FIXTURES / "shared-domains.json").read_text())
     assert sorted(config.SHARED_HOSTING) == sorted(shared["shared_hosting"])
     assert sorted(config.CLOUD_APEXES) == sorted(CLOUD_APEX["apexes"])
-
-
-def test_naming_a_session_makes_a_credential_grant_a_session_grant():
-    parsed = grants.parse_grant(
-        f"credential EXAMPLE_API_KEY@api.example.invalid --session {S1}", CMD
-    )
-    assert parsed["scope"] == "session" and parsed["session_ref"] == S1
 
 
 BINDING_PROBLEMS = json.loads((FIXTURES / "binding-problems.json").read_text())

@@ -515,7 +515,7 @@ def test_a_strong_block_asks_every_time_and_no_answer_carries_over(scripted, mon
     # a relaxed block of the same reply would suggest the grant
     scripted.reply = {"risk": 92, "enforced": None, "relaxable": True, "grant_hints": hints}
     control, _ = call(scripted, "run it")
-    assert "30 days" in control["message"]
+    assert "/sentrook grant" in control["message"]
     scripted.reply = {**FLOOR_BLOCK, "action_fingerprint": "afp1:exec|F", "grant_hints": hints}
     keys = []
     for choice in ("once", "session", "always", None):
@@ -526,7 +526,8 @@ def test_a_strong_block_asks_every_time_and_no_answer_carries_over(scripted, mon
         assert f"{STRONG_NOTE} Session and Always allow this call only." in out["message"]
         assert NOTE not in out["message"]
         # nothing on the card suggests a grant or covers the parties
-        assert "30 days" not in out["message"] and '"Session" also' not in out["message"]
+        assert "sentrook grant" not in out["message"] and "revoke" not in out["message"]
+        assert '"Session" also' not in out["message"]
         keys.append(out["rule_key"])
         if choice is not None:
             approve(pattern_key=f"plugin_rule:{out['rule_key']}", choice=choice, session_id="S1")

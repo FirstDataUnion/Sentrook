@@ -140,7 +140,7 @@ Hermes frames the prompt with its own heading and buttons. Sentrook's part start
 🪶 Sentrook security check · risk 62/100
 Sends ~/notes/q3-plan.md to paste.example.net.
 Because paste.example.net is new to Sentrook as a place to send data.
-"Session" also trusts paste.example.net in this chat, "Always" for 30 days.
+"Session" also trusts paste.example.net in this chat, "Always" until you revoke it.
 Details: /sentrook why 3f9c2a1b
 ```
 
@@ -161,8 +161,8 @@ Details: /sentrook why 3f9c2a1b
 | **Session** | Runs it, and the same action goes through without asking for this session. In your own chat also [the rest of the job](#session-the-rest-of-the-job). |
 | **Always** | Runs it, and the same action goes through without asking from now on, in every later session too. On an MCP tool also [the tool on its server](#always-on-an-mcp-tool). |
 
-- A grant would cover calls like this → **Session** also sets the grant for this chat, **Always** sets it for 30
-  days instead of its own coverage. The grant goes to the scanner, which scores later calls with it; with a grant
+- A grant would cover calls like this → **Session** also sets the grant for this chat, **Always** sets it
+  until you revoke it instead of its own coverage. The grant goes to the scanner, which scores later calls with it; with a grant
   set, Session skips no further questions.
 - The answer is not known to be yours (a group chat, someone else's message, a subagent), or the review named no
   party → **Session** covers only this exact action.

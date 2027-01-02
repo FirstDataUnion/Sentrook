@@ -314,6 +314,8 @@ def test_a_session_answer_sets_the_suggested_grant_for_this_session_only(owner):
     [g] = _file_grants(h)
     assert (g["kind"], g["pattern"], g["scope"]) == ("destination", HOST, "session")
     assert g["session_ref"] == session_ref("S1", TEST_SALT)
+    span = plugin.store.read_time(g["expires_at"]) - plugin.store.read_time(g["granted_at"])
+    assert span == grants.SESSION_TTL  # it never outlasts this, however long the chat goes on
     assert g["from_review"] == h.scans[0]["request_id"]
     assert g["set_by"]["basis"] == ["review_session"]
     [rec] = [r for r in h.traffic() if r["kind"] == "grants"]
@@ -341,7 +343,7 @@ def test_a_session_answer_that_sets_a_grant_keeps_no_allowance(owner):
 
 
 def test_always_keeps_no_allowance(owner):
-    """Always is unchanged: Hermes's exact key, and the 30-day grant where there is one."""
+    """Always is unchanged: Hermes's exact key, and the grant where there is one."""
     h = owner
     _turn(h)
     _answer(h, _code(h, "c1"), "always")
@@ -607,7 +609,7 @@ def test_with_a_suggested_grant_the_card_names_it_for_session_and_always(owner):
     _turn(h)
     out = _code(h, "c1")
     lines = out["message"].splitlines()
-    assert f'"Session" also trusts {HOST} in this chat, "Always" for 30 days.' in lines
+    assert f'"Session" also trusts {HOST} in this chat, "Always" until you revoke it.' in lines
     assert not any("same parties" in line for line in lines)
     assert len(out["message"]) <= 300
 

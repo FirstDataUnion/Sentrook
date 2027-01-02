@@ -83,7 +83,7 @@ function world(): World {
 }
 
 function addGrant(w: World, rest: string, now = NOW) {
-  return grants.addGrant(w.state, rest, null, BY, now, CMD, () => {}, w.home);
+  return grants.addGrant(w.state, rest, BY, now, CMD, () => {}, w.home);
 }
 
 function trust(w: World, pattern: string, follow?: string, now = NOW): string {
@@ -151,8 +151,8 @@ test("the state folder cannot be trusted", () => {
 
 t("--follow is for folder grants and git repositories", () => {
   const w = world();
-  assert.equal(grants.parseGrant("file ~/x --follow origin/main", CMD), "--follow applies to folder grants only.");
-  assert.match(grants.parseGrant("folder ~/x --follow main", CMD) as string, /branch/);
+  assert.equal(grants.parseGrant("file ~/x --follow origin/main"), "--follow applies to folder grants only.");
+  assert.match(grants.parseGrant("folder ~/x --follow main") as string, /branch/);
   const plain = path.join(w.home, "notes");
   mkdirSync(plain);
   let got = addGrant(w, `folder ${plain} --follow origin/main`);
@@ -673,6 +673,25 @@ t("a folder proposal is checked and named as it will be recorded", () => {
     proposals.checkItem({ kind: "folder", pattern: "~/notes", follow: "origin/main", reason: "x" }) as string,
     /needs a git repository/,
   );
+});
+
+t("a folder set again from the setup list for a shorter time says the grant it replaces lasted longer", () => {
+  const w = world();
+  const pattern = `${real(w.repo)}/`;
+  const item = { kind: "folder", pattern, reason: "x" };
+  const cfg = resolveConfig({ stateDir: w.state }, { HOME: w.home });
+  const proposal = { id: "p-a1b2c3", session_ref: "s_000000000001", created_at: NOW.toISOString(), expires_at: new Date(NOW.getTime() + 3600_000).toISOString(), items: [item] };
+  const apply = (args: string) => {
+    writeFileSync(path.join(w.state, "proposals.json"), JSON.stringify({ version: 1, proposals: [proposal] }));
+    const run = (rest: string) =>
+      setup.run(cfg, rest, BY, NOW, CMD, () => {}, () => {}, { openclawDir: w.home, hostConfig: {}, code: () => "4821" });
+    run("");
+    return run(`apply 4821 1${args}`);
+  };
+  const first = /Trusted (gr-[0-9a-f]{6})/.exec(apply(""))![1];
+  const again = apply("");
+  assert.ok(again.includes(`until you revoke it, replaces ${first}).`), again);
+  assert.match(apply(" --expires 4h"), /expires 20\S+ \S+ UTC, replaces gr-[0-9a-f]{6}, which lasted longer: until you revoke it\)\./);
 });
 
 test("a folder item on the setup list warns and says what it does", () => {

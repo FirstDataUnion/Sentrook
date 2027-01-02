@@ -102,7 +102,8 @@ The plugin makes no other connections.
 | --- | --- |
 | The traffic log: each check and its verdict, with secrets replaced. Readable only by your user, never uploaded | 30 days |
 | Copies of recent conversations (for background saves) and session state | 7 days |
-| Grants and "Always" answers | Until they expire, then deleted |
+| Grants | Until you revoke them, or until their end date if they have one, then deleted |
+| "Always" answers on tools from an MCP server | 30 days, then deleted |
 | A report you have prepared but not sent | 7 days |
 
 ## Usage statistics

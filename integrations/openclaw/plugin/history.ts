@@ -433,7 +433,7 @@ export function formatWhy(scan: Rec, resolution: Rec | null, showCall = false, h
   // The grants the scanner found would each let the call through next time, as the owner sets them.
   const suggested = grants.responseHints(r);
   if (suggested.length) {
-    lines.push("grants that would allow it next time (30 days):", ...suggested.map((g) => `  ${grants.grantCommand(g, chatCommand)}`));
+    lines.push("grants that would allow it next time:", ...suggested.map((g) => `  ${grants.grantCommand(g, chatCommand)}`));
   }
   return lines.join("\n");
 }

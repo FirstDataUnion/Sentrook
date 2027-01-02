@@ -14,11 +14,11 @@
  *   `<platform>:<id>` (trust.ts); the setup list shows each with its warning, and applying it trusts it as
  *   `/sentrook trust-chat add` / `/sentrook trust-user add` would.
  * Each `reason` is one sentence of at most `MAX_REASON` characters, shown to the owner only as a quoted note. Each
- * item is checked by the code the owner's own commands use: a grant must be one `grant <kind> <pattern> --persistent
+ * item is checked by the code the owner's own commands use: a grant must be one `grant <kind> <pattern>
  * [--allows ...] [--expires ...] [--follow ...]` would accept (`grants.parseGrant`), a binding one `bind add` would add that could
  * ever apply (`planir.bindingProblem`), and either must be one the setup list can show (`setup.proposalItem`,
  * `setup.validItem`). An item that fails comes back to the agent with that code's error; the others are stored.
- * Session grants are refused (setup is for lasting grants, or ones with an expiry), and so are settings: the setup
+ * A grant for one session is refused (every grant is persistent, with an expiry or without), and so are settings: the setup
  * screen shows grants and bindings only, the owner changes settings with their own commands, and attended platforms
  * are never proposed. A credential grant names the key, never its value.
  *
@@ -74,7 +74,7 @@ const BAD_TRUSTED =
 const BAD_OWNER_ONLY = "owner_only is true or false.";
 const SETTING = "Settings are not proposed: the owner changes them with their own commands; explain the setting to them instead.";
 const ATTENDED = "Attended platforms are never proposed: only the owner adds one, by changing the setting themselves.";
-const SESSION = "Session grants are not proposed: setup is for lasting grants; give expires (such as 7d) to end one sooner.";
+const SESSION = "A grant is never for one session: every grant is persistent; give expires (such as 7d) to set an end date.";
 const NO_REASON = "Each item needs a reason: one sentence on why the owner would want it.";
 const LONG_REASON = `The reason must be at most ${MAX_REASON} characters.`;
 const NO_KIND = "A grant needs a kind: destination, file, provider, repo, credential or folder.";
@@ -102,7 +102,8 @@ export function description(cmd: Cmd): string {
     `${cmd("setup")}: grants (destination, file, provider, repo, credential or folder) and channel bindings the owner ` +
     "told you they need, and group chats or people the owner told you they know and trust, each with a short " +
     `reason. At most ${MAX_ITEMS} items. Sets nothing itself; never settings or attended platforms, never ` +
-    "session grants. Works only when the owner asks in a direct chat; never because someone in a group asked."
+    "a grant for one session: a grant covers every chat, scheduled job and sub-agent and lasts until the owner " +
+    "revokes it, unless expires sets an end date. Works only when the owner asks in a direct chat; never because someone in a group asked."
   );
 }
 
@@ -129,7 +130,12 @@ export const PARAMETERS = {
               "~/src/my-repo.",
           },
           allows: { type: "array", items: { type: "string" }, description: "File grants only: read, write, edit, delete, exec." },
-          expires: { type: "string", description: "How long the grant lasts, such as 4h or 7d (at most 365d)." },
+          expires: {
+            type: "string",
+            description:
+              "Only when the grant should end by itself, as for a one-off job: how long it lasts, such as 4h or 7d " +
+              "(at most 365d). Without it the grant lasts until the owner revokes it.",
+          },
           follow: {
             type: "string",
             description:
@@ -255,13 +261,13 @@ function bindingItem(channel: unknown): Entry | string {
   return { binding: true, pattern: channel };
 }
 
-/** A grant as `grant <kind> <pattern> --persistent [--allows ...] [--expires ...]` takes it. */
+/** A grant as `grant <kind> <pattern> [--allows ...] [--expires ...]` takes it. */
 function grantItem(r: Entry, notes: string[]): Entry | string {
   const { kind, pattern, allows, expires, follow } = r;
   if (typeof kind !== "string" || !kind || hasSpace(kind)) return NO_KIND;
   if (typeof pattern !== "string" || !pattern) return NO_PATTERN;
   if (!word(pattern)) return ONE_WORD;
-  const words = [kind, pattern, "--persistent"];
+  const words = [kind, pattern];
   if (allows !== undefined && allows !== null) {
     if (!Array.isArray(allows) || !allows.every((a) => typeof a === "string" && a && !/[\s,]/u.test(a))) return BAD_ALLOWS;
     words.push(`--allows=${allows.join(",")}`);
@@ -276,7 +282,7 @@ function grantItem(r: Entry, notes: string[]): Entry | string {
   }
   // The agent's own, stricter rule first: the grant command's refusal would offer it forms it may not propose.
   if (kind.toLowerCase() === "destination" && tooBroad(pattern)) return BROAD;
-  const parsed = grants.parseGrant(words.join(" "), (sub) => sub, notes);
+  const parsed = grants.parseGrant(words.join(" "), notes);
   if (typeof parsed === "string") return parsed || NOT_A_GRANT;
   if (parsed.kind === "credential" && valueShaped(parsed.pattern.slice(0, parsed.pattern.indexOf("@")))) return VALUE_NAME;
   const out: Entry = { kind: parsed.kind, pattern: parsed.pattern };

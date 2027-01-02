@@ -555,7 +555,7 @@ test("a strong block asks every time, Allow once and Deny only, and suggests no 
   // a relaxed block of the same reply would suggest the grant
   override = { risk: 92, relaxable: true, grant_hints: [{ kind: "destination", pattern: "paste.example.net", risk: 20 }] };
   const control = await r.scan("run it", "S1", "user", OWNER);
-  assert.ok(control.out.requireApproval.description.includes("30 days"), control.out.requireApproval.description);
+  assert.ok(control.out.requireApproval.description.includes("/sentrook grant"), control.out.requireApproval.description);
   override = {
     ...FLOOR_BLOCK,
     grant_hints: [{ kind: "destination", pattern: "paste.example.net", risk: 20 }],
@@ -568,7 +568,7 @@ test("a strong block asks every time, Allow once and Deny only, and suggests no 
     assert.equal(ask.severity, "critical");
     assert.deepEqual(ask.allowedDecisions, ["allow-once", "deny"]);
     assert.ok(ask.description.split("\n").includes(STRONG_NOTE));
-    assert.ok(!ask.description.includes("/sentrook grant") && !ask.description.includes("30 days"), ask.description);
+    assert.ok(!ask.description.includes("/sentrook grant") && !ask.description.includes("revoke"), ask.description);
     assert.deepEqual([rec.verdict, rec.relaxed, rec.relaxed_strong, rec.response.risk], ["review", true, true, 92]);
     // the owner allows this call once; the next identical call asks again
     await ask.onResolution("allow-once");

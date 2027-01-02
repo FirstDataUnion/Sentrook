@@ -73,7 +73,7 @@
         ],
         [
           "grant <kind> <pattern>",
-          "Let a website, file, tool provider or repo through in this chat (--persistent: everywhere)."
+          "Let a website, file, tool provider or repo through, in every chat and job, until you revoke it."
         ],
         [
           "revoke <id>",

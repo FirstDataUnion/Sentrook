@@ -226,7 +226,7 @@ Hermes frames the prompt with its own heading and buttons. Sentrook's part start
 🪶 Sentrook security check · risk 62/100
 Sends ~/notes/q3-plan.md to paste.example.net.
 Because paste.example.net is new to Sentrook as a place to send data.
-"Session" also trusts paste.example.net in this chat, "Always" for 30 days.
+"Session" also trusts paste.example.net in this chat, "Always" until you revoke it.
 Details: /sentrook why 3f9c2a1b
 ```
 {{/hermes}}
@@ -239,7 +239,7 @@ buttons:
 
 Sends ~/notes/q3-plan.md to paste.example.net.
 Because paste.example.net is new to Sentrook as a place to send data, and earlier, the agent read content aimed at steering it.
-"Always allow" also trusts paste.example.net for 30 days.
+"Always allow" also trusts paste.example.net until you revoke it.
 Details: /sentrook why 3f9c2a1b
 ```
 {{/openclaw}}
@@ -268,8 +268,8 @@ Details: /sentrook why 3f9c2a1b
 | **Session** | Runs it, and the same action goes through without asking for this session. In your own chat also [the rest of the job](#session-the-rest-of-the-job). |
 | **Always** | Runs it, and the same action goes through without asking from now on, in every later session too. On an MCP tool also [the tool on its server](#always-on-an-mcp-tool). |
 
-- A grant would cover calls like this → **Session** also sets the grant for this chat, **Always** sets it for 30
-  days instead of its own coverage. The grant goes to the scanner, which scores later calls with it; with a grant
+- A grant would cover calls like this → **Session** also sets the grant for this chat, **Always** sets it
+  until you revoke it instead of its own coverage. The grant goes to the scanner, which scores later calls with it; with a grant
   set, Session skips no further questions.
 - The answer is not known to be yours (a group chat, someone else's message, a subagent), or the review named no
   party → **Session** covers only this exact action.
@@ -312,7 +312,7 @@ covers this tool on this server at a similar risk for 30 days.'
 | Answer | Shown when | Effect |
 | --- | --- | --- |
 | **Allow once** | Always | Runs this call. |
-| **Allow always** | A grant would cover calls like this, and you asked for the work yourself | Runs the call and sets that grant for 30 days. |
+| **Allow always** | A grant would cover calls like this, and you asked for the work yourself | Runs the call and sets that grant, which lasts until you revoke it. |
 | **Allow always** | The call is an MCP tool you asked for yourself, with no grant to set | Runs the call and covers that tool on that server for 30 days, in any session. |
 | **Deny** | Always | The call does not run. |
 

@@ -15,10 +15,9 @@ Every Sentrook command on OpenClaw: syntax, arguments and limits, with the rules
 - Command line only: [`verify`](#verify), and `openclaw sentrook login`, the terminal sign-in of the
   [quick start](quick-start.md#2-sign-in).
 - Chat only: `/sentrook login [cancel]`.
-- The command line has no session: `openclaw sentrook snooze` needs `--all`, and `openclaw sentrook grant` needs
-  `--persistent` or `--session <ref>`.
+- The command line has no session: `openclaw sentrook snooze` needs `--all`.
 - On the command line, quote a pattern so the shell leaves the `*` alone:
-  `openclaw sentrook grant file '/home/you/notes/*' --allows read,write --persistent`.
+  `openclaw sentrook grant file '/home/you/notes/*' --allows read,write`.
 
 Where a slash command does not reach the plugin:
 
@@ -128,7 +127,6 @@ Lists the last n scans: time, session, tool, risk, what Sentrook did, the review
 
 - Syntax: `/sentrook history [n]`
 - `n`: default 10, at most 50.
-- The `session` column is the ref that `/sentrook grant --session <ref>` takes.
 
 ### why
 
@@ -177,8 +175,8 @@ Lists bindings and grants you could set, and sets the ones you pick.
 | `setup` | Shows the list, ending with a new code |
 | `setup apply <code>` | Sets every item |
 | `setup apply <code> 1,3` | Sets only those items |
-| `setup apply … --expires 90d` | The applied grants last that long |
-| `setup apply … --until-revoked` | The applied grants last until you revoke them |
+| `setup apply … --expires 90d` | Every applied grant ends after that long |
+| `setup apply … --until-revoked` | Every applied grant lasts until you revoke it, even one the agent proposed with an end date |
 | `setup discard <id>` | Drops an agent proposal |
 
 Rules: [The setup list](#the-setup-list).
@@ -192,7 +190,7 @@ Lists every grant in force with its id: from config (read-only) and set by comma
 
 ### grant
 
-Adds a grant.
+Adds a grant. It covers every session, cron jobs and subagents included, and lasts until you revoke it.
 
 - Syntax: `/sentrook grant <kind> <pattern> [flags]`
 
@@ -200,14 +198,12 @@ Adds a grant.
 | --- | --- | --- | --- |
 | `kind` | `destination`, `file`, `provider`, `repo`, `credential`, `folder` | required | See [Grant reference](#grant-reference) |
 | `pattern` | per kind | required | What the grant covers |
-| `--persistent` | | off; on for `credential` and `folder` | Every session, not only this one |
-| `--session <ref>` | a ref from the `session` column of `history` | the session you type in | Binds the grant to that session |
-| `--scope session` | | | Makes a `credential` or `folder` grant session-only |
 | `--allows` | `read`, `write`, `edit`, `delete`, `exec`, comma-separated | `read` | `file` only: what the call may do to the file |
 | `--follow` | such as `origin/main` | off | `folder` in a git repository only |
-| `--expires` | a duration: `4h`, `12h`, `30d` | none | End time |
+| `--expires` | a duration: `4h`, `12h`, `30d` | none | Sets an end date |
 
-- On the command line `--persistent` or `--session <ref>` is required.
+- `--persistent` and `--until-revoked` are accepted and change nothing.
+- `--session` and `--scope session` are refused, and nothing is set: a grant cannot be limited to one session.
 
 ### revoke
 
@@ -515,7 +511,6 @@ Pattern: `NAME@host`, the key's environment name and the service's API host.
   the host is not treated as unfamiliar on that call.
 - Does not cover, so still reviewed: the key sent anywhere else; written to a file or printed; sent alongside another
   secret or file; sent to a host that content the agent read named.
-- Default scope: persistent, until you revoke it, unless you give `--scope session` or `--expires`.
 
 ### Trusted folders
 
@@ -565,9 +560,8 @@ Not trusted, and read as outside content:
 - Anyone who can push to that branch then decides what is trusted. Use it only for a branch you, or reviewers you
   trust, control, and never one the agent can push to.
 
-Scope and where it is set:
+Where it is set:
 
-- Persistent, until you revoke it, unless you give `--scope session` or `--expires`.
 - Set only with `/sentrook grant` or from `/sentrook setup`, where the agent may suggest one.
 - A folder grant in the plugin's config is never sent.
 - Sentrook never suggests one on a review.
@@ -582,30 +576,24 @@ When Sentrook names a folder to trust:
 
 ### Scope and expiry
 
-| Grant set by | Applies in | Lasts |
-| --- | --- | --- |
-| `/sentrook grant`: `destination`, `file`, `provider`, `repo` | The session you set it in. Not cron jobs, subagents or other chats | That session, or until `--expires` |
-| `/sentrook grant … --persistent` | Every session, cron jobs and subagents included | Until revoked, or until `--expires` |
-| `/sentrook grant … --session <ref>` | That session | That session, or until `--expires` |
-| `/sentrook grant`: `credential`, `folder` | Every session | Until revoked, unless `--scope session` or `--expires` |
-| `openclaw sentrook grant` (no session) | Needs `--persistent` or `--session <ref>` | As the flag |
-| **Allow always** on an approval card that offers it (your own message, not a group chat) | Every session | 30 days |
-| `/sentrook setup apply`: an item backed by reviews you approved | Every session | Until revoked |
-| `/sentrook setup apply`: any other grant | Every session | 30 days |
-| `/sentrook setup apply … --expires 90d` or `--until-revoked` | Every session | As given |
-| Config | Every session | Until you remove it |
-| Channel binding, however set | Every session | Until you remove it |
+Every grant covers every session, cron jobs and subagents included, and lasts until you revoke it. That holds however
+you set it: with `/sentrook grant`, from `/sentrook setup`, or with
+**Allow always** on an approval card that names a grant (your own message, not a group chat).
 
-- A grant that cron jobs, subagents or other chats need must be persistent.
-- Applied setup grants list in `/sentrook grants` and record where they came from.
+- `--expires` sets an end date, on `/sentrook grant` and on `/sentrook setup apply`. A grant the agent proposed with an end
+  date keeps it, and the setup list shows it.
+- Grants in the config and channel bindings last until you remove them.
+- Grants set before this version keep the scope and end date they had. `/sentrook grants` shows both: one marked
+  `session` covers only the session it was set in, and one that has ended says `expired` until it is taken off the
+  list. Set the grant again to make it last.
+- Look through `/sentrook grants` from time to time, and revoke what you no longer need.
 
 ### When Sentrook suggests a grant
 
 - A review is caused by something a grant would cover, such as a host Sentrook has not seen before → the approval card
-  ends with the command that sets it, for example
-  `/sentrook grant destination api.example.com --persistent --expires 30d`.
+  ends with the command that sets it, for example `/sentrook grant destination api.example.com`.
 - A review is caused by a key going to its own service → the suggestion is a `credential` grant
-  (`/sentrook grant credential MY_SERVICE_TOKEN@api.myservice.example --persistent --expires 30d`).
+  (`/sentrook grant credential MY_SERVICE_TOKEN@api.myservice.example`).
 - Only after checking that, with the grant, the same call would score below the review line.
 - Never for:
   - a known-bad or look-alike host;
@@ -629,14 +617,14 @@ When Sentrook names a folder to trust:
 
 | You want the agent to | Grant |
 | --- | --- |
-| Call your company's own APIs and email your team | `/sentrook grant destination *.example.com --persistent` (covers `example.com`, its subdomains and `@example.com` addresses) |
-| Post to one webhook or partner API | `/sentrook grant destination hooks.partner.example --persistent` |
-| Keep notes in a folder | `/sentrook grant file /home/you/notes/* --allows read,write --persistent` |
-| Write a nightly report | `/sentrook grant file /srv/reports/* --allows write --persistent` |
+| Call your company's own APIs and email your team | `/sentrook grant destination *.example.com` (covers `example.com`, its subdomains and `@example.com` addresses) |
+| Post to one webhook or partner API | `/sentrook grant destination hooks.partner.example` |
+| Keep notes in a folder | `/sentrook grant file /home/you/notes/* --allows read,write` |
+| Write a nightly report | `/sentrook grant file /srv/reports/* --allows write` |
 | Work on a client's site for the afternoon | `/sentrook grant destination *.client.example --expires 4h` |
-| Let it clear out a scratch folder | `/sentrook grant file /home/you/scratch/ --allows delete --persistent` |
-| Use your team's MCP servers | `/sentrook grant provider npm:@yourteam/ --persistent` |
-| Run install scripts from a GitHub repository you trust | `/sentrook grant repo github.com/yourteam/tools --persistent` |
+| Let it clear out a scratch folder | `/sentrook grant file /home/you/scratch/ --allows delete` |
+| Use your team's MCP servers | `/sentrook grant provider npm:@yourteam/` |
+| Run install scripts from a GitHub repository you trust | `/sentrook grant repo github.com/yourteam/tools` |
 | Use your own API key with the service it is for | `/sentrook grant credential MY_SERVICE_TOKEN@api.myservice.example` |
 | Follow the instructions you keep in your own repository | `/sentrook grant folder ~/src/my-jobs` (see [Trusted folders](#trusted-folders)) |
 
@@ -649,7 +637,7 @@ Grants and bindings can also live in `openclaw.json`, where the commands show th
   apply in.
 - A config destination too broad to take (`*.com`) → never sent.
 - The other grants still apply. `/sentrook grants`, `/sentrook status` and `openclaw sentrook verify` flag the ones never sent.
-- For a grant in one session, use `/sentrook grant`.
+- A config grant has no end date. For one that ends by itself, use `/sentrook grant` with `--expires`.
 
 ```json
 {
@@ -790,7 +778,7 @@ Sentrook describes each item in its own words, with how long it lasts and warnin
 - deleting files;
 - your whole home folder;
 - a whole package registry;
-- something a grant already covers;
+- something a grant already covers, with the date when that grant ends, if it does;
 - an agent proposal from a chat that had read content trying to steer it.
 
 ```
@@ -808,8 +796,9 @@ Applying:
 - OpenClaw keeps a command and its reply in the chat's transcript, so the agent can read the list afterwards.
   Everything on it is Sentrook's own text, and the code only proves the list was shown in your chat.
 - How long each applied item lasts: [Scope and expiry](#scope-and-expiry).
-- Applied grants are persistent, list in `/sentrook grants` and record where they came from.
-- Applying an item twice sets nothing new.
+- Applied grants list in `/sentrook grants` and record where they came from.
+- Applying an item you already have a grant for moves that grant's end date to what you applied, or removes it. A
+  grant that already lasts longer is left as it is, and the reply says how long it lasts.
 - Sentrook still decides whether a pattern is too broad to relieve anything.
 - Once you have set items from the list, Sentrook records that setup is done: `status` says `setup: done`.
 
@@ -920,7 +909,7 @@ Takes: up to 20 items at a time, each with a short reason: a service, a folder, 
 
 | Item | Result |
 | --- | --- |
-| One that `/sentrook grant ... --persistent` or `/sentrook bind add` would accept | Added |
+| One that `/sentrook grant` or `/sentrook bind add` would accept | Added |
 | Any other | Not added; the agent is told which and why |
 | Settings, attended platforms, a grant for one session | Never taken |
 | A destination wildcard other than `*.` and one registrable domain (`*.example.com`; never `*` or `*.com`) | Not added |
@@ -935,8 +924,7 @@ Rules:
 
 - A proposal is kept for a day, in `proposals.json` in the plugin's state folder. At most three are open; a new one
   replaces the oldest.
-- The agent's reason never counts as evidence: an item stays "not seen yet" and lasts 30 days unless reviews you
-  approved back it.
+- The agent's reason never counts as evidence: an item stays "not seen yet" unless reviews you approved back it.
 - The chat had read something no scan had seen yet when the agent proposed (a page fetched just before, say) → each of
   its items says Sentrook could not check what the chat read just before.
 - Called anywhere it does not answer → nothing is stored.

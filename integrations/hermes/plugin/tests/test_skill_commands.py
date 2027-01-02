@@ -26,7 +26,7 @@ def test_the_fallback_table_names_the_commands_the_plugin_accepts(tmp_path):
         _slash, verb, *words = line.split(" ")
         rest = " ".join(words)
         if verb == "grant":
-            parsed = grants.parse_grant(rest, CMD)
+            parsed = grants.parse_grant(rest)
             assert isinstance(parsed, dict), f"{line}: {parsed}"
         elif verb == "bind":
             reply, change = grants.bind(

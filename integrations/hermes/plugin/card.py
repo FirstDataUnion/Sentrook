@@ -45,7 +45,8 @@ from .decision import BLOCK_CATEGORIES, DEGRADED_LINE, block_category, degraded
 from .redact import Redactor
 
 MARK = "🪶 Sentrook"
-GRANT_DAYS = 30
+#: Days an Always answer covers an MCP tool on its server (`always_allow`). A grant has no end date.
+ALWAYS_DAYS = 30
 
 #: Per host: the budget, how commands are typed, and the host's word for the approve-always button.
 HOSTS: dict[str, dict[str, Any]] = {
@@ -75,7 +76,7 @@ SESSION_LINES = {
 #: What Hermes's Always answer also covers on a review of an MCP tool call it keeps a standing allowance for
 #: (`always_allow`): later calls of that tool on that server, at a similar risk and with no new warning.
 ALWAYS_LINE = (
-    f'"Always" also covers this tool on this server at a similar risk for {GRANT_DAYS} days.'
+    f'"Always" also covers this tool on this server at a similar risk for {ALWAYS_DAYS} days.'
 )
 
 #: Shown when the scanner's leading reasons say that only content the agent read asked for the call.
@@ -299,27 +300,25 @@ def _answer(
     h = HOSTS[host]
     lines: list[str] = []
     if hint is not None and remember and session is not None:
-        # Session sets the grant for this session, Always for 30 days: one line says both.
+        # Session sets the grant for this session, Always until it is revoked: one line says both.
         lines.append(
             f'"Session" also {_grant_phrase(hint, True, cap)} in this chat, '
-            f"{h['always']} for {GRANT_DAYS} days."
+            f"{h['always']} until you revoke it."
         )
         return lines
     if hint is not None:
         if remember:
             lines.append(
-                f"{h['always']} also {_grant_phrase(hint, True, cap)} for {GRANT_DAYS} days."
+                f"{h['always']} also {_grant_phrase(hint, True, cap)} until you revoke it."
             )
         elif short or not command_shown(hint):
             # `why` lists the command, and the details line names it. Without `why` (the traffic log is off) the
             # line is left out rather than cut: a cut command would set a different grant.
             if why_id:
-                lines.append(
-                    f"To {_grant_phrase(hint, False, cap)} for {GRANT_DAYS} days, see Details."
-                )
+                lines.append(f"To {_grant_phrase(hint, False, cap)} from now on, see Details.")
         else:
             lines.append(
-                f"To allow this for {GRANT_DAYS} days: {grants.grant_command(hint, h['cmd'].format)}"
+                f"To allow this from now on: {grants.grant_command(hint, h['cmd'].format)}"
             )
     if session in SESSION_LINES and not relaxed:
         lines.append(SESSION_LINES[session])

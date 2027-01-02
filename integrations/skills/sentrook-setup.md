@@ -129,6 +129,9 @@ approved.
    | A person the owner knows | `{"trusted_sender": "discord:2345678901", "reason": "..."}` |
    | A short job, for an afternoon | `{"kind": "destination", "pattern": "*.client.example", "expires": "4h", "reason": "..."}` |
 
+   Leave `expires` out unless the owner wants an end date, as for a one-off job: a grant lasts until the owner revokes
+   it, and covers every chat, cron job and subagent. Say so when you propose one.
+
    Write a host bare, without a scheme, port or path: `homeassistant.home.arpa`, not
    `http://homeassistant.home.arpa:8123/api`. A destination grant covers the host on every port, and Sentrook cannot
    match one written with a path. A storage bucket is written `s3://my-bucket` or `gs://my-bucket` (no path after
@@ -140,8 +143,8 @@ approved.
 
    The tool only adds the items to the list; it sets nothing. Go on to step 2 only once it has answered "Added N
    items"; until then nothing is on the list, so never tell the owner something is there. It checks each item as the owner's own commands would and
-   tells you which it did not add and why. It never takes settings, attended platforms or grants for one session only:
-   explain those to the owner instead. Anywhere but the owner's direct chat it adds nothing and says
+   tells you which it did not add and why. It never takes settings or attended platforms:
+   explain those to the owner instead. There is no grant for one chat only, so it refuses that too. Anywhere but the owner's direct chat it adds nothing and says
    "Setup needs the owner in a direct chat." and nothing more, so ask the owner to talk to you directly.
 2. **Then tell the owner to open `{{cmd setup}}`** ({{owner_commands_where_short}}), with the command in a code block:
 
@@ -181,18 +184,20 @@ item they kept, each in its own code block, to send as a direct message to you:
 
 | Item | Command |
 | --- | --- |
-| A service you send to | `{{cmd grant}} destination api.example.com --persistent` |
-| A folder you keep notes in | `{{cmd grant}} file ~/notes/* --allows read,write --persistent` |
+| A service you send to | `{{cmd grant}} destination api.example.com` |
+| A folder you keep notes in | `{{cmd grant}} file ~/notes/* --allows read,write` |
 | An API key and its service | `{{cmd grant}} credential EXAMPLE_API_KEY@api.example.com` |
-| Their own MCP servers | `{{cmd grant}} provider npm:@example/ --persistent` |
+| Their own MCP servers | `{{cmd grant}} provider npm:@example/` |
 | A repository or folder they write and maintain themselves | `{{cmd grant}} folder ~/src/my-repo` |
 | A chat channel a scheduled job posts to | `{{cmd bind}} add discord:#daily-brief` |
 | A group chat where the owner knows every member | `{{cmd trust-chat}} add discord:1234567890` |
 | A person the owner knows | `{{cmd trust-user}} add discord:2345678901` |
 
-Write each exactly in these forms, with the owner's own values; never another verb or option. A trust command
+Write each exactly in these forms, with the owner's own values; never another verb or option, except
+`--expires` with a duration such as `4h` when the owner wants the grant to end by itself. Each grant lasts until the
+owner revokes it and covers every chat, cron job and subagent, so nothing needs adding for a scheduled job. A trust command
 replies with what trusting means and the form to confirm it; let the owner read that. In a terminal on this machine
-the same command is `{{cli grant}} destination api.example.com --persistent` and so on (the words after the command
+the same command is `{{cli grant}} destination api.example.com` and so on (the words after the command
 name unchanged), with any path holding `*` in quotes. Never run them yourself: Sentrook blocks them.
 
 ### Notes
@@ -200,7 +205,7 @@ name unchanged), with any path holding `*` in quotes. Never run them yourself: S
 - For a channel binding, use the channel exactly as Sentrook saw it: the owner finds it under `entities` in
   `{{cmd why}} <id>` for a scan of that job. {{binding_form}} If `{{cli verify}}` or the setup report says a binding
   matches no message send in the log, it relieves nothing as written: suggest it again in the form above.
-- Afterwards, `{{cmd grants}}` lists every grant in force and `{{cmd revoke}} <id>` removes one.
+- Afterwards, `{{cmd grants}}` lists every grant and `{{cmd revoke}} <id>` removes one.
 
 ## Trusted folders
 
@@ -285,7 +290,14 @@ a direct message. Sentrook refuses these commands in a group, from the owner too
    suggest `{{cmd report}} <id>`. A held call is answered with `{{cmd allow}} <id>` (once, or `always` where the
    notice offers it) or `{{cmd deny}} <id>`, or taken off the list unanswered with `{{cmd dismiss}} <id>`;
    `{{cmd passes}}` lists what those answers set.
-5. **For a key sent to its own service**, nothing is needed: Sentrook already lets it through. If the owner mentions a
+5. **Look for grants that stopped covering a job, and ones no longer needed.** Run `{{cli grants}}` (it only shows the
+   list). Grants set with an earlier version of Sentrook may cover only the chat they were set in (scope `session`) or
+   have an end date; one that has ended says `expired`, and is later taken off the list. When a job that used to run
+   is asked about or held again, its grant may be one of these: tell the owner, and give them the command that sets it
+   again, from the table in "If the setup tools are missing". Set again that way, it lasts until they revoke it.
+   Proposing it with `sentrook_propose_setup` works too: the setup list shows when the current grant ends, and applying
+   the item makes that grant last. Then name any grant that nothing you do needs any more, and suggest the owner removes it with `{{cmd revoke}} <id>`.
+6. **For a key sent to its own service**, nothing is needed: Sentrook already lets it through. If the owner mentions a
    key the report does not list, add a credential item with `sentrook_propose_setup` (see "Hand over").
 
 ## Rules for every suggestion
@@ -301,14 +313,16 @@ a direct message. Sentrook refuses these commands in a group, from the owner too
   only where the owner knows every member and who can join; a trusted user only someone the owner names.
 - **No secret values:** a credential grant needs the key's name only. Never ask for, read or repeat a key, token or
   password, and never open the files that hold them.
-- **Explain each item in one plain sentence:** what it lets through, for how long, and that Sentrook still checks
+- **Explain each item in one plain sentence:** what it lets through, that it lasts until they revoke it
+  (or its end date, when it has one), and that Sentrook still checks
   everything else.
 
 ## What you never do
 
 - Never run {{change_commands}}, or their `{{cli_prefix}}` forms. Only the owner runs them.
-- Of the `{{cli_prefix}}` commands, run only `{{cli verify}}` and `{{cli status}}`. Sentrook blocks every other one,
-  even one that only reads, such as `{{cli grants}}`: for what is set, call the `sentrook_setup_report` tool.
+- Of the `{{cli_prefix}}` commands, run only `{{cli verify}}`, `{{cli status}}` and the three that only show
+  something: `{{cli grants}}`, `{{cli history}}` and `{{cli why}}`, each as its own command. Sentrook blocks every
+  other one.
 - Never edit Sentrook's settings ({{settings_place}}) or its folder ({{state_dir}}), and never disable, remove or
   reinstall the plugin.
 - Never change {{host}}'s approval settings (no `config set`, `config patch` or `config unset`, and no edit of its

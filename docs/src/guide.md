@@ -43,9 +43,8 @@ other command works only for you, the owner, in one of these places:
 In a group chat or server channel they are refused, even from you, because the reply would show your recent
 actions, hosts and file paths to everyone there.
 
-Two things differ on the command line, because it has no chat session: `{{cli snooze}}` needs `--all`, and
-`{{cli grant}}` needs `--persistent` or `--session <ref>`. Put patterns in quotes so that the shell leaves `*`
-alone.
+The command line has no chat session, so `{{cli snooze}}` needs `--all` there. Put patterns in quotes so that the
+shell leaves `*` alone.
 
 **On Mattermost,** a message that starts with `/` is taken as one of Mattermost's own commands. Mention the bot
 first: `@yourbot {{cmd status}}`.
@@ -87,7 +86,7 @@ Your answers:
 | Button | What it does |
 | --- | --- |
 | **Allow once** | Runs this action. |
-| **Allow always** | Runs it, and stops Sentrook asking about actions like it for 30 days. The card says exactly what it covers. |
+| **Allow always** | Runs it, and stops Sentrook asking about actions like it. The card says exactly what it covers and for how long. |
 | **Deny** | The action does not run. |
 
 **Allow always** appears only when you asked for the work yourself and there is something safe to remember: a grant
@@ -107,8 +106,8 @@ what:
 
 - **Session** also covers the rest of the job in that chat for 12 hours: the same tool, about the same hosts and
   files, at a similar risk.
-- **Always** also sets a grant for 30 days when a grant would cover the action, or covers that tool on that MCP
-  server for 30 days.
+- **Always** also sets a grant, which lasts until you revoke it, when one would cover the action. Otherwise it
+  covers that tool on that MCP server for 30 days.
 
 If nobody answers a card, the action does not run.
 {{/hermes}}
@@ -199,35 +198,37 @@ When a grant would cover the action on a card, the card names it. Answering
 {{#hermes}}
 **Always**
 {{/hermes}}
-sets it for 30 days. `{{cmd why}} <id>` shows the command for the same grant if you would rather set it by hand.
+sets it, and it lasts until you revoke it. `{{cmd why}} <id>` shows the command for the same grant if you would rather
+set it by hand.
 
 ### By hand
 
 ```text
-{{cmd grant}} <kind> <pattern> [--persistent] [--expires 4h]
+{{cmd grant}} <kind> <pattern> [--allows read,write] [--expires 4h]
 ```
 
 | You want the agent to | Grant |
 | --- | --- |
-| Call your company's APIs and email your team | `{{cmd grant}} destination *.example.com --persistent` |
-| Post to one webhook or partner API | `{{cmd grant}} destination hooks.partner.example --persistent` |
-| Keep notes in a folder | `{{cmd grant}} file ~/notes/* --allows read,write --persistent` |
+| Call your company's APIs and email your team | `{{cmd grant}} destination *.example.com` |
+| Post to one webhook or partner API | `{{cmd grant}} destination hooks.partner.example` |
+| Keep notes in a folder | `{{cmd grant}} file ~/notes/* --allows read,write` |
 | Work on a client's site for the afternoon | `{{cmd grant}} destination *.client.example --expires 4h` |
-| Use your team's MCP servers | `{{cmd grant}} provider npm:@yourteam/ --persistent` |
-| Run install scripts from a repository you trust | `{{cmd grant}} repo github.com/yourteam/tools --persistent` |
+| Use your team's MCP servers | `{{cmd grant}} provider npm:@yourteam/` |
+| Run install scripts from a repository you trust | `{{cmd grant}} repo github.com/yourteam/tools` |
 | Use your own API key with its service | `{{cmd grant}} credential MY_SERVICE_TOKEN@api.myservice.example` |
 | Follow instructions you keep in your own repository | `{{cmd grant}} folder ~/src/my-jobs` |
 
 What to know:
 
-- **Most grants cover only the current session unless you add `--persistent`.** Scheduled jobs, sub-agents and
-  other chats need `--persistent`. A `credential` or `folder` grant lasts until you revoke it.
-- **`--expires`** sets an end time, such as `4h` or `30d`.
+- **A grant lasts until you revoke it.** It covers every chat, scheduled job and sub-agent.
+- **`--expires`** sets an end date, such as `4h` or `30d`, for work that is over soon.
 - **A file grant allows reading only** unless `--allows` names more: `read`, `write`, `delete`. It never covers an
   action that also sends data off the machine.
 - **Sentrook refuses patterns that are too broad,** such as `*.com`, and says so.
 
-`{{cmd grants}}` lists every grant in force with its id, and `{{cmd revoke}} <id>` removes one. The
+`{{cmd grants}}` lists every grant with its id, and `{{cmd revoke}} <id>` removes one. Look through the list
+now and then and revoke what you no longer need. If a job that used to run is asked about again, check its grant
+there: one set with an earlier version may cover only the chat it was set in, or have ended. The
 [command reference](commands.md) has every kind, flag and pattern rule.
 
 ## Scheduled jobs and the channels they post to

@@ -27,9 +27,10 @@
  * not be checked). A destination with a wildcard over more than one registrable domain (`*.com`) is refused as the
  * grant command refuses it; whether any other pattern is too broad to relieve anything is the scanner's call.
  *
- * Lifetimes: a grant backed by reviews the owner approved lasts until revoked; any other lasts 30 days
- * (`hold.GRANT_TTL_MS`, as for a grant set from a suggestion), or less when the agent asked for less. A channel
- * binding lasts until removed. `apply <code> --expires 90d` or `--until-revoked` sets every grant's lifetime instead.
+ * Lifetimes: a grant lasts until revoked, or less when the agent asked for less. A channel binding lasts until
+ * removed. `apply <code> --expires 90d` or `--until-revoked` sets every grant's lifetime instead. An item let through
+ * only by a grant with an end date is still listed, with that date, and applying it moves the end date of the grant
+ * already set for it; an end date is never brought forward.
  *
  * Applying needs the four-digit code the screen ends with: it is new each time the screen is shown, lasts
  * `CODE_TTL_MS`, works once, and is kept with the items as shown (`setup.json`), so `apply` sets exactly what the
@@ -68,8 +69,6 @@ export const CODE_TTL_MS = 15 * 60_000;
 export const PROPOSAL_TTL_MS = 24 * 3600_000;
 /** Items on one screen; the rest wait for the next. */
 export const MAX_ITEMS = 30;
-/** Minutes an unseen grant lasts. */
-export const DEFAULT_MINUTES = Math.floor(hold.GRANT_TTL_MS / 60_000);
 /** The warning on an agent's item when the chat had read content no scan had seen yet as the agent proposed it. */
 export const UNCHECKED_WARNING = "Sentrook could not check what this chat read just before the agent proposed this";
 
@@ -538,7 +537,8 @@ export function loadProposals(stateDir: string, now: Date): Proposal[] | null {
 
 /**
  * [label, grant] for each grant in force everywhere: persistent config and file grants that have not expired, and
- * every channel binding as a destination grant. A destination Sentrook ignores as too broad is not in force.
+ * every channel binding as a destination grant. A grant with an end date carries it as `expires_at`. A destination
+ * Sentrook ignores as too broad is not in force.
  */
 export function inForce(cfg: PluginConfig, data: GrantsFile | null, now: Date): Array<[string, Entry]> {
   const out: Array<[string, Entry]> = [];
@@ -549,11 +549,26 @@ export function inForce(cfg: PluginConfig, data: GrantsFile | null, now: Date): 
   for (const [raw, g] of grants.fileGrants(data)) {
     // An id the plugin made is shown as it is; anything else someone wrote into the file, in a code span.
     if (g.scope === "persistent" && !grants.expired(raw, now)) {
-      out.push([grantLabel(raw.id), g]);
+      out.push([grantLabel(raw.id), "expires_at" in raw ? { ...g, expires_at: raw.expires_at } : g]);
     }
   }
   for (const b of grants.fileBindings(data)) out.push(["a channel binding", { kind: "destination", pattern: b.pattern.trim() }]);
   return out.filter(([, g]) => !grantTooBroad(g.kind, g.pattern));
+}
+
+/**
+ * The label of a grant in force with no end date that covers `cand`, or else the label and end date of the one that
+ * covers it longest; null for each when there is none.
+ */
+function coveringGrant(force: Array<[string, Entry]>, cand: Entry): { covering: string | null; ending: [string, Date] | null } {
+  let ending: [string, Date] | null = null;
+  for (const [label, g] of force) {
+    if (!covers(g, cand)) continue;
+    const end = readTime(g.expires_at);
+    if (!end) return { covering: label, ending: null };
+    if (!ending || end > ending[1]) ending = [label, end];
+  }
+  return { covering: null, ending };
 }
 
 /**
@@ -936,7 +951,7 @@ export function build(
   for (const item of items.values()) {
     const trustItem = TRUST_KINDS.has(item.kind);
     const cand = item.binding ? { kind: "destination", pattern: item.pattern } : item;
-    const covering = trustItem ? trustedAlready(trusted, item) : (force.find(([, g]) => covers(g, cand))?.[0] ?? null);
+    const { covering, ending } = trustItem ? { covering: trustedAlready(trusted, item), ending: null } : coveringGrant(force, cand);
     const agent: Entry[] = item.sources.filter((s: Entry) => s.from === "proposal");
     if (covering !== null && !agent.length) continue;
     const backed = trustItem ? null : ev.backing(item);
@@ -944,7 +959,7 @@ export function build(
     if (item.binding || trustItem) minutes = null;
     else {
       const asked: number[] = agent.map((s) => s.minutes).filter((m): m is number => m !== null);
-      minutes = backed ? (asked.length ? Math.min(...asked) : null) : Math.min(...asked, DEFAULT_MINUTES);
+      minutes = asked.length ? Math.min(...asked) : null;
     }
     const lines: string[] = [];
     for (const s of item.sources) {
@@ -967,6 +982,7 @@ export function build(
         );
       }
     }
+    if (ending) lines.push(`A grant already covers this until ${show(ending[1])} (${ending[0]}).`);
     const warnings = itemWarnings(item);
     if (covering !== null) {
       warnings.push(trustItem ? `this is already trusted (${covering})` : `a grant in force already covers this (${covering})`);
@@ -1038,7 +1054,7 @@ export function render(items: Item[], notes: string[], ev: Evidence, code: strin
       CAVEAT,
       `To set them all, send: ${setup} apply ${code}`,
       `To set some, list their numbers: ${setup} apply ${code} 1,3`,
-      "Add --expires 90d or --until-revoked to change how long the grants last; channels stay until you remove them. " +
+      "Add --expires 90d to set an end date for every grant, or --until-revoked for none; channels stay until you remove them. " +
         `The code works for ${CODE_TTL_MS / 60_000} minutes.`,
     );
     if (items.some((i) => i.proposals.length)) lines.push(`To drop an agent proposal: ${setup} discard <id>`);
@@ -1412,7 +1428,7 @@ function applyOne(
   if (item.kind === "folder") return applyFolder(cfg, data, item, tags, parsed, by, now, n);
   const sorted = (a: unknown) => (Array.isArray(a) && a.length ? JSON.stringify([...a].sort()) : "null");
   const want = sorted(item.allows);
-  const existing = data.grants.find((g) => {
+  const same = data.grants.filter((g) => {
     const e = g as Entry;
     return (
       e &&
@@ -1423,9 +1439,9 @@ function applyOne(
       e.scope === "persistent" &&
       !grants.expired(e, now)
     );
-  }) as Entry | undefined;
-  if (existing) return [`${n}. Already set: ${item.kind} \`${p}\` (${hold.inert(existing.id, 20)}).`, null];
-  const minutes = parsed.untilRevoked ? null : (parsed.minutes ?? item.minutes);
+  }) as Entry[];
+  const end = endOf(parsed, item, now);
+  if (same.length) return extend(same.reduce((a, b) => (ends(b) > ends(a) ? b : a)), end, n);
   const taken = new Set(data.grants.map((g) => (g as Entry)?.id));
   let id = `gr-${randomBytes(3).toString("hex")}`;
   while (taken.has(id)) id = `gr-${randomBytes(3).toString("hex")}`;
@@ -1433,14 +1449,43 @@ function applyOne(
   if (Array.isArray(item.allows) && item.allows.length) entry.allows = [...item.allows];
   entry.scope = "persistent";
   entry.granted_at = iso(now);
-  const until = minutes === null ? null : new Date(now.getTime() + minutes * 60_000);
-  if (until) entry.expires_at = iso(until);
+  if (end) entry.expires_at = iso(end);
   entry.set_by = by;
   entry.source = tags;
   data.grants.push(entry);
-  const allows = entry.allows ? `, allows ${entry.allows.join(",")}` : "";
-  const life = until ? `expires ${show(until)}` : "until you revoke it";
-  return [`${n}. Granted ${id}: ${item.kind} \`${p}\`${allows} (persistent, ${life}).`, { op: "grant", entry }];
+  return [`${n}. Granted ${id}: ${item.kind} \`${p}\`${allowsText(entry)} (persistent, ${grants.life(entry)}).`, { op: "grant", entry }];
+}
+
+const allowsText = (entry: Entry) => (Array.isArray(entry.allows) && entry.allows.length ? `, allows ${entry.allows.join(",")}` : "");
+
+/**
+ * When a grant applied now ends, to the second as it is stored: as the apply says, or else as the screen showed it;
+ * null for until revoked.
+ */
+function endOf(parsed: ApplyArgs, item: Entry, now: Date): Date | null {
+  const minutes = parsed.untilRevoked ? null : (parsed.minutes ?? item.minutes);
+  return minutes === null ? null : readTime(iso(new Date(now.getTime() + minutes * 60_000)));
+}
+
+/** When a live grant ends, for comparing; Infinity for until revoked. */
+const ends = (entry: Entry) => readTime(entry.expires_at)?.getTime() ?? Infinity;
+
+/** Moves the end date of a stored grant to `end` (null: until revoked), unless it already lasts that long. */
+function extend(entry: Entry, end: Date | null, n: number): [string, Entry | null] {
+  const id = hold.inert(entry.id, 20);
+  const what = `${entry.kind} \`${entry.pattern}\``;
+  const had = ends(entry);
+  const want = end?.getTime() ?? Infinity;
+  if (had >= want) {
+    const longer = had > want ? " It lasts longer than what you applied, so it was left as it is." : "";
+    return [`${n}. Already set: ${what} (${id}, ${grants.life(entry)}).${longer}`, null];
+  }
+  if (end) entry.expires_at = iso(end);
+  else delete entry.expires_at;
+  return [
+    `${n}. Updated ${id}: ${what}${allowsText(entry)} (persistent, ${grants.life(entry)}; it was to end ${show(new Date(had))}).`,
+    { op: "extend", entry },
+  ];
 }
 
 /**
@@ -1482,7 +1527,7 @@ function applyFolder(
   if (typeof got === "string") return [`${n}. ${got}`, null];
   const [pattern, manifest] = got;
   const gone = grants.dropFolder(data, pattern);
-  const minutes = parsed.untilRevoked ? null : (parsed.minutes ?? item.minutes);
+  const end = endOf(parsed, item, now);
   const taken = new Set([...data.grants.map((g) => (g as Entry)?.id), ...gone.map((g) => g.id)]);
   let id = `gr-${randomBytes(3).toString("hex")}`;
   while (taken.has(id)) id = `gr-${randomBytes(3).toString("hex")}`;
@@ -1492,14 +1537,16 @@ function applyFolder(
   if (item.follow) entry.follow = item.follow;
   entry.scope = "persistent";
   entry.granted_at = iso(now);
-  const until = minutes === null ? null : new Date(now.getTime() + minutes * 60_000);
-  if (until) entry.expires_at = iso(until);
+  if (end) entry.expires_at = iso(end);
   entry.set_by = by;
   entry.source = tags;
   data.grants.push(entry);
-  const life = until ? `expires ${show(until)}` : "until you revoke it";
-  const replaced = gone.length ? `, replaces ${gone.map((g) => String(g.id)).join(", ")}` : "";
-  return [`${n}. Trusted ${id}: folder \`${pattern}\` (${folders.describe(manifest)}, ${life}${replaced}).`, { op: "grant", entry }];
+  let replaced = gone.length ? `, replaces ${gone.map((g) => String(g.id)).join(", ")}` : "";
+  const lasted = gone.filter((g) => g.scope === "persistent" && !grants.expired(g, now));
+  const longest = lasted.length ? lasted.reduce((a, b) => (ends(b) > ends(a) ? b : a)) : null;
+  // what the folder holds now is trusted only as long as applied, and the owner is told it is shorter
+  if (longest && ends(longest) > ends(entry)) replaced += `, which lasted longer: ${grants.life(longest)}`;
+  return [`${n}. Trusted ${id}: folder \`${pattern}\` (${folders.describe(manifest)}, ${grants.life(entry)}${replaced}).`, { op: "grant", entry }];
 }
 
 /**

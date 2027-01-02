@@ -1,0 +1,530 @@
+{
+  "_comment": "What the setup list does with an item a stored grant already lets through for a while. Each case: the grants file holds `grants` and no bindings; the agent proposed `items` (none when empty) in proposal p-a1b2c3; the host's config has `mcp_servers`, if given, and no cron jobs; the traffic log is empty. At the scenario's `now`, `screen` is the list's only item as the screen shows it, without the warnings that the proposing chat could not be checked (null: nothing to set up). Then `args` replies with the item line `reply`, and the grants file holds `grants_after` (granted_at, set_by and source left out, a new id as gr-??????). An entry that is updated or kept is otherwise unchanged.",
+  "cases": [
+    {
+      "name": "a grant with an end date is made to last until revoked",
+      "grants": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent",
+          "granted_at": "2026-11-01T09:00:00Z",
+          "expires_at": "2026-11-26T12:00:00Z"
+        }
+      ],
+      "items": [
+        {
+          "kind": "destination",
+          "pattern": "api.example.com"
+        }
+      ],
+      "screen": [
+        "1. Send data to `api.example.com`, from any chat or job, until you revoke it.",
+        "   Proposed by the agent (p-a1b2c3), not seen yet.",
+        "   A grant already covers this until 2026-11-26 12:00 UTC (gr-0a0a0a)."
+      ],
+      "args": "apply 4821",
+      "reply": "1. Updated gr-0a0a0a: destination `api.example.com` (persistent, until you revoke it; it was to end 2026-11-26 12:00 UTC).",
+      "grants_after": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent"
+        }
+      ]
+    },
+    {
+      "name": "the same with --until-revoked",
+      "grants": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent",
+          "granted_at": "2026-11-01T09:00:00Z",
+          "expires_at": "2026-11-26T12:00:00Z"
+        }
+      ],
+      "items": [
+        {
+          "kind": "destination",
+          "pattern": "api.example.com"
+        }
+      ],
+      "screen": [
+        "1. Send data to `api.example.com`, from any chat or job, until you revoke it.",
+        "   Proposed by the agent (p-a1b2c3), not seen yet.",
+        "   A grant already covers this until 2026-11-26 12:00 UTC (gr-0a0a0a)."
+      ],
+      "args": "apply 4821 --until-revoked",
+      "reply": "1. Updated gr-0a0a0a: destination `api.example.com` (persistent, until you revoke it; it was to end 2026-11-26 12:00 UTC).",
+      "grants_after": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent"
+        }
+      ]
+    },
+    {
+      "name": "--expires gives it a later end date",
+      "grants": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent",
+          "granted_at": "2026-11-01T09:00:00Z",
+          "expires_at": "2026-11-26T12:00:00Z"
+        }
+      ],
+      "items": [
+        {
+          "kind": "destination",
+          "pattern": "api.example.com"
+        }
+      ],
+      "screen": [
+        "1. Send data to `api.example.com`, from any chat or job, until you revoke it.",
+        "   Proposed by the agent (p-a1b2c3), not seen yet.",
+        "   A grant already covers this until 2026-11-26 12:00 UTC (gr-0a0a0a)."
+      ],
+      "args": "apply 4821 --expires 90d",
+      "reply": "1. Updated gr-0a0a0a: destination `api.example.com` (persistent, expires 2027-02-22 12:00 UTC; it was to end 2026-11-26 12:00 UTC).",
+      "grants_after": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent",
+          "expires_at": "2027-02-22T12:00:00Z"
+        }
+      ]
+    },
+    {
+      "name": "the lifetime the agent proposed gives it a later end date",
+      "grants": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent",
+          "granted_at": "2026-11-01T09:00:00Z",
+          "expires_at": "2026-11-26T12:00:00Z"
+        }
+      ],
+      "items": [
+        {
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "expires": "7d"
+        }
+      ],
+      "screen": [
+        "1. Send data to `api.example.com`, from any chat or job, for 7 days.",
+        "   Proposed by the agent (p-a1b2c3), not seen yet.",
+        "   A grant already covers this until 2026-11-26 12:00 UTC (gr-0a0a0a)."
+      ],
+      "args": "apply 4821",
+      "reply": "1. Updated gr-0a0a0a: destination `api.example.com` (persistent, expires 2026-12-01 12:00 UTC; it was to end 2026-11-26 12:00 UTC).",
+      "grants_after": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent",
+          "expires_at": "2026-12-01T12:00:00Z"
+        }
+      ]
+    },
+    {
+      "name": "a grant that lasts longer than --expires keeps its end date",
+      "grants": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent",
+          "granted_at": "2026-11-01T09:00:00Z",
+          "expires_at": "2027-06-01T09:00:00Z"
+        }
+      ],
+      "items": [
+        {
+          "kind": "destination",
+          "pattern": "api.example.com"
+        }
+      ],
+      "screen": [
+        "1. Send data to `api.example.com`, from any chat or job, until you revoke it.",
+        "   Proposed by the agent (p-a1b2c3), not seen yet.",
+        "   A grant already covers this until 2027-06-01 09:00 UTC (gr-0a0a0a)."
+      ],
+      "args": "apply 4821 --expires 4h",
+      "reply": "1. Already set: destination `api.example.com` (gr-0a0a0a, expires 2027-06-01 09:00 UTC). It lasts longer than what you applied, so it was left as it is.",
+      "grants_after": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent",
+          "expires_at": "2027-06-01T09:00:00Z"
+        }
+      ]
+    },
+    {
+      "name": "a grant that lasts longer than the agent proposed keeps its end date",
+      "grants": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent",
+          "granted_at": "2026-11-01T09:00:00Z",
+          "expires_at": "2026-11-26T12:00:00Z"
+        }
+      ],
+      "items": [
+        {
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "expires": "4h"
+        }
+      ],
+      "screen": [
+        "1. Send data to `api.example.com`, from any chat or job, for 4 hours.",
+        "   Proposed by the agent (p-a1b2c3), not seen yet.",
+        "   A grant already covers this until 2026-11-26 12:00 UTC (gr-0a0a0a)."
+      ],
+      "args": "apply 4821",
+      "reply": "1. Already set: destination `api.example.com` (gr-0a0a0a, expires 2026-11-26 12:00 UTC). It lasts longer than what you applied, so it was left as it is.",
+      "grants_after": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent",
+          "expires_at": "2026-11-26T12:00:00Z"
+        }
+      ]
+    },
+    {
+      "name": "a grant with no end date is never given one",
+      "grants": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent",
+          "granted_at": "2026-11-01T09:00:00Z"
+        }
+      ],
+      "items": [
+        {
+          "kind": "destination",
+          "pattern": "api.example.com"
+        }
+      ],
+      "screen": [
+        "1. Send data to `api.example.com`, from any chat or job, until you revoke it.",
+        "   Proposed by the agent (p-a1b2c3), not seen yet.",
+        "   Warning: a grant in force already covers this (gr-0a0a0a)."
+      ],
+      "args": "apply 4821 --expires 90d",
+      "reply": "1. Already set: destination `api.example.com` (gr-0a0a0a, until you revoke it). It lasts longer than what you applied, so it was left as it is.",
+      "grants_after": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent"
+        }
+      ]
+    },
+    {
+      "name": "a grant with no end date is already set",
+      "grants": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent",
+          "granted_at": "2026-11-01T09:00:00Z"
+        }
+      ],
+      "items": [
+        {
+          "kind": "destination",
+          "pattern": "api.example.com"
+        }
+      ],
+      "screen": [
+        "1. Send data to `api.example.com`, from any chat or job, until you revoke it.",
+        "   Proposed by the agent (p-a1b2c3), not seen yet.",
+        "   Warning: a grant in force already covers this (gr-0a0a0a)."
+      ],
+      "args": "apply 4821",
+      "reply": "1. Already set: destination `api.example.com` (gr-0a0a0a, until you revoke it).",
+      "grants_after": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent"
+        }
+      ]
+    },
+    {
+      "name": "of two grants for the same thing the longest counts",
+      "grants": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent",
+          "granted_at": "2026-11-01T09:00:00Z",
+          "expires_at": "2026-11-26T12:00:00Z"
+        },
+        {
+          "id": "gr-0c0c0c",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent",
+          "granted_at": "2026-11-01T09:00:00Z",
+          "expires_at": "2027-06-01T09:00:00Z"
+        }
+      ],
+      "items": [
+        {
+          "kind": "destination",
+          "pattern": "api.example.com"
+        }
+      ],
+      "screen": [
+        "1. Send data to `api.example.com`, from any chat or job, until you revoke it.",
+        "   Proposed by the agent (p-a1b2c3), not seen yet.",
+        "   A grant already covers this until 2027-06-01 09:00 UTC (gr-0c0c0c)."
+      ],
+      "args": "apply 4821",
+      "reply": "1. Updated gr-0c0c0c: destination `api.example.com` (persistent, until you revoke it; it was to end 2027-06-01 09:00 UTC).",
+      "grants_after": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent",
+          "expires_at": "2026-11-26T12:00:00Z"
+        },
+        {
+          "id": "gr-0c0c0c",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent"
+        }
+      ]
+    },
+    {
+      "name": "a session grant is left alone and a new grant is set",
+      "grants": [
+        {
+          "id": "gr-0b0b0b",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "session",
+          "granted_at": "2026-11-01T09:00:00Z",
+          "session_ref": "s_0000000000a5"
+        }
+      ],
+      "items": [
+        {
+          "kind": "destination",
+          "pattern": "api.example.com"
+        }
+      ],
+      "screen": [
+        "1. Send data to `api.example.com`, from any chat or job, until you revoke it.",
+        "   Proposed by the agent (p-a1b2c3), not seen yet."
+      ],
+      "args": "apply 4821",
+      "reply": "1. Granted gr-??????: destination `api.example.com` (persistent, until you revoke it).",
+      "grants_after": [
+        {
+          "id": "gr-0b0b0b",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "session",
+          "session_ref": "s_0000000000a5"
+        },
+        {
+          "id": "gr-??????",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent"
+        }
+      ]
+    },
+    {
+      "name": "a broader grant with an end date is left alone and a new grant is set",
+      "grants": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "*.example.com",
+          "scope": "persistent",
+          "granted_at": "2026-11-01T09:00:00Z",
+          "expires_at": "2026-11-26T12:00:00Z"
+        }
+      ],
+      "items": [
+        {
+          "kind": "destination",
+          "pattern": "api.example.com"
+        }
+      ],
+      "screen": [
+        "1. Send data to `api.example.com`, from any chat or job, until you revoke it.",
+        "   Proposed by the agent (p-a1b2c3), not seen yet.",
+        "   A grant already covers this until 2026-11-26 12:00 UTC (gr-0a0a0a)."
+      ],
+      "args": "apply 4821",
+      "reply": "1. Granted gr-??????: destination `api.example.com` (persistent, until you revoke it).",
+      "grants_after": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "*.example.com",
+          "scope": "persistent",
+          "expires_at": "2026-11-26T12:00:00Z"
+        },
+        {
+          "id": "gr-??????",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent"
+        }
+      ]
+    },
+    {
+      "name": "a config item covered only until an end date is listed",
+      "grants": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "provider",
+          "pattern": "npm:@example/notes-mcp",
+          "scope": "persistent",
+          "granted_at": "2026-11-01T09:00:00Z",
+          "expires_at": "2026-11-26T12:00:00Z"
+        }
+      ],
+      "items": [],
+      "mcp_servers": {
+        "notes": {
+          "command": "npx",
+          "args": [
+            "-y",
+            "@example/notes-mcp"
+          ]
+        }
+      },
+      "screen": [
+        "1. Use tools from the provider `npm:@example/notes-mcp`, from any chat or job, until you revoke it.",
+        "   From your config: MCP server `notes`.",
+        "   A grant already covers this until 2026-11-26 12:00 UTC (gr-0a0a0a).",
+        "   Warning: MCP servers in the config can be changed by the agent; check that you added this one."
+      ],
+      "args": "apply 4821",
+      "reply": "1. Updated gr-0a0a0a: provider `npm:@example/notes-mcp` (persistent, until you revoke it; it was to end 2026-11-26 12:00 UTC).",
+      "grants_after": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "provider",
+          "pattern": "npm:@example/notes-mcp",
+          "scope": "persistent"
+        }
+      ]
+    },
+    {
+      "name": "a config item a grant covers for good is not listed",
+      "grants": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "provider",
+          "pattern": "npm:@example/notes-mcp",
+          "scope": "persistent",
+          "granted_at": "2026-11-01T09:00:00Z"
+        }
+      ],
+      "items": [],
+      "mcp_servers": {
+        "notes": {
+          "command": "npx",
+          "args": [
+            "-y",
+            "@example/notes-mcp"
+          ]
+        }
+      },
+      "screen": null,
+      "args": null,
+      "reply": null,
+      "grants_after": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "provider",
+          "pattern": "npm:@example/notes-mcp",
+          "scope": "persistent"
+        }
+      ]
+    },
+    {
+      "name": "a broader grant with no end date still covers, next to one with an end date",
+      "grants": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent",
+          "granted_at": "2026-11-01T09:00:00Z",
+          "expires_at": "2026-11-26T12:00:00Z"
+        },
+        {
+          "id": "gr-0d0d0d",
+          "kind": "destination",
+          "pattern": "*.example.com",
+          "scope": "persistent",
+          "granted_at": "2026-11-01T09:00:00Z"
+        }
+      ],
+      "items": [
+        {
+          "kind": "destination",
+          "pattern": "api.example.com"
+        }
+      ],
+      "screen": [
+        "1. Send data to `api.example.com`, from any chat or job, until you revoke it.",
+        "   Proposed by the agent (p-a1b2c3), not seen yet.",
+        "   Warning: a grant in force already covers this (gr-0d0d0d)."
+      ],
+      "args": "apply 4821",
+      "reply": "1. Updated gr-0a0a0a: destination `api.example.com` (persistent, until you revoke it; it was to end 2026-11-26 12:00 UTC).",
+      "grants_after": [
+        {
+          "id": "gr-0a0a0a",
+          "kind": "destination",
+          "pattern": "api.example.com",
+          "scope": "persistent"
+        },
+        {
+          "id": "gr-0d0d0d",
+          "kind": "destination",
+          "pattern": "*.example.com",
+          "scope": "persistent"
+        }
+      ]
+    }
+  ]
+}

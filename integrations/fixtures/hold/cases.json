@@ -4,7 +4,6 @@
   "declined_text": "The owner declined this action for this job, so Sentrook did not run it. Continue without it.",
   "hold_days": 7,
   "v1_hold_hours": 24,
-  "grant_days": 30,
   "pass_days": 30,
   "exact_pass_days": 7,
   "block_at": 80,

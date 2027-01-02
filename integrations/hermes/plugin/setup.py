@@ -25,8 +25,9 @@ the scanner flagged exposure (or the traffic log is off, so it could not be chec
 over more than one registrable domain (`*.com`) is refused as the grant command refuses it; whether any other
 pattern is too broad to relieve anything is the scanner's call.
 
-Lifetimes: a grant backed by reviews the owner approved lasts until revoked; any other lasts 30 days (`hold.GRANT_TTL`,
-as for a grant set from a suggestion), or less when the agent asked for less. A channel binding lasts until removed.
+Lifetimes: a grant lasts until revoked, or less when the agent asked for less. A channel binding lasts until removed.
+An item let through only by a grant with an end date is still listed, with that date, and applying it moves the end date
+of the grant already set for it; an end date is never brought forward.
 `apply <code> --expires 90d` or `--until-revoked` sets every grant's lifetime instead.
 
 Applying needs the four-digit code the screen ends with: it is new each time the screen is shown, lasts `CODE_TTL`,
@@ -68,8 +69,6 @@ MAX_ITEMS = 30
 UNCHECKED_WARNING = (
     "Sentrook could not check what this chat read just before the agent proposed this"
 )
-#: Minutes an unseen grant lasts.
-DEFAULT_MINUTES = int(hold.GRANT_TTL.total_seconds() // 60)
 
 PROPOSAL_ID = re.compile(r"p-[0-9a-f]{6}")
 _GRANT_ID = re.compile(r"gr-[0-9a-f]{6}")
@@ -606,7 +605,8 @@ def in_force(
     cfg: PluginConfig, data: dict[str, Any] | None, now: datetime
 ) -> list[tuple[str, dict[str, Any]]]:
     """(label, grant) for each grant in force everywhere: persistent config and file grants that have not expired,
-    and every channel binding as a destination grant. A destination Sentrook ignores as too broad is not in force."""
+    and every channel binding as a destination grant. A grant with an end date carries it as `expires_at`. A destination
+    Sentrook ignores as too broad is not in force."""
     out: list[tuple[str, dict[str, Any]]] = [
         (f"cfg-{i + 1}", g)
         for i, g in enumerate(cfg.grants)
@@ -617,7 +617,8 @@ def in_force(
     ]
     for raw, g in grants._file_grants(data):
         if g["scope"] == "persistent" and not grants.expired(raw, now):
-            out.append((grant_label(raw.get("id")), g))
+            end = {"expires_at": raw["expires_at"]} if "expires_at" in raw else {}
+            out.append((grant_label(raw.get("id")), {**g, **end}))
     out += [
         ("a channel binding", {"kind": "destination", "pattern": b["pattern"].strip()})
         for b in grants._file_bindings(data)
@@ -656,6 +657,23 @@ def covers(existing: dict[str, Any], cand: dict[str, Any]) -> bool:
     head, domain = e[:i], e[i + 2 :]
     rest = c[len(head) :]
     return c.startswith(head) and (rest == domain or rest.endswith("." + domain))
+
+
+def _covering(
+    force: list[tuple[str, dict[str, Any]]], cand: dict[str, Any]
+) -> tuple[str | None, tuple[str, datetime] | None]:
+    """The label of a grant in force with no end date that covers `cand`, or else the label and end date of the one
+    that covers it longest; None for each when there is none."""
+    ending: tuple[str, datetime] | None = None
+    for label, g in force:
+        if not covers(g, cand):
+            continue
+        end = read_time(g.get("expires_at"))
+        if end is None:
+            return label, None
+        if ending is None or end > ending[1]:
+            ending = (label, end)
+    return None, ending
 
 
 def host_of(item: dict[str, Any]) -> str | None:
@@ -944,9 +962,9 @@ def build(
     for item in items.values():
         cand = {"kind": "destination", "pattern": item["pattern"]} if item["binding"] else item
         if item["kind"] in TRUST_KINDS:
-            covering = _trusted_already(trusted, item)
+            covering, ending = _trusted_already(trusted, item), None
         else:
-            covering = next((label for label, g in force if covers(g, cand)), None)
+            covering, ending = _covering(force, cand)
         agent = [s for s in item["sources"] if s["from"] == "proposal"]
         if covering is not None and not agent:
             continue
@@ -955,10 +973,7 @@ def build(
             minutes = None
         else:
             asked = [s["minutes"] for s in agent if s["minutes"] is not None]
-            if backed:
-                minutes = min(asked) if asked else None
-            else:
-                minutes = min([*asked, DEFAULT_MINUTES])
+            minutes = min(asked) if asked else None
         lines = []
         for s in item["sources"]:
             if s["from"] == "cron":
@@ -984,6 +999,9 @@ def build(
                     f"{'person' if n == 1 else 'people'} in this chat, "
                     f"the last {last_text(now, seen['last'])}."
                 )
+        if ending is not None:
+            label, end = ending
+            lines.append(f"A grant already covers this until {_show(end)} ({label}).")
         warnings = item_warnings(item)
         if covering is not None:
             warnings.append(
@@ -1079,8 +1097,8 @@ def render(
             CAVEAT,
             f"To set them all, send: {setup} apply {code}",
             f"To set some, list their numbers: {setup} apply {code} 1,3",
-            "Add --expires 90d or --until-revoked to change how long the grants last; channels stay until you "
-            f"remove them. The code works for {int(CODE_TTL.total_seconds() // 60)} minutes.",
+            "Add --expires 90d to set an end date for every grant, or --until-revoked for none; channels stay until "
+            f"you remove them. The code works for {int(CODE_TTL.total_seconds() // 60)} minutes.",
         ]
         if any(item["proposals"] for item in items):
             lines.append(f"To drop an agent proposal: {setup} discard <id>")
@@ -1483,24 +1501,20 @@ def _apply_one(
     if item["kind"] == "folder":
         return _apply_folder(cfg, data, item, tags, parsed, who, now, n)
     want = sorted(item["allows"]) if item.get("allows") else None
-    for g in data["grants"]:
-        if (
-            isinstance(g, dict)
-            and g.get("kind") == item["kind"]
-            and g.get("pattern") == p
-            and (sorted(g["allows"]) if isinstance(g.get("allows"), list) and g["allows"] else None)
-            == want
-            and g.get("scope") == "persistent"
-            and not grants.expired(g, now)
-        ):
-            return f"{n}. Already set: {item['kind']} `{p}` ({hold.inert(g.get('id'), 20)}).", None
-    minutes = (
-        None
-        if parsed["until_revoked"]
-        else parsed["minutes"]
-        if parsed["minutes"] is not None
-        else item["minutes"]
-    )
+    same = [
+        g
+        for g in data["grants"]
+        if isinstance(g, dict)
+        and g.get("kind") == item["kind"]
+        and g.get("pattern") == p
+        and (sorted(g["allows"]) if isinstance(g.get("allows"), list) and g["allows"] else None)
+        == want
+        and g.get("scope") == "persistent"
+        and not grants.expired(g, now)
+    ]
+    end = _end(parsed, item, now)
+    if same:
+        return _extend(max(same, key=_ends), end, n)
     taken = {g.get("id") for g in data["grants"] if isinstance(g, dict)}
     gid = f"gr-{secrets.token_hex(3)}"
     while gid in taken:
@@ -1509,20 +1523,56 @@ def _apply_one(
     if item.get("allows"):
         entry["allows"] = list(item["allows"])
     entry.update({"scope": "persistent", "granted_at": _iso(now)})
-    if minutes is not None:
-        entry["expires_at"] = _iso(now + timedelta(minutes=minutes))
+    if end is not None:
+        entry["expires_at"] = _iso(end)
     entry.update({"set_by": who, "source": tags})
     data["grants"].append(entry)
-    allows = f", allows {','.join(entry['allows'])}" if entry.get("allows") else ""
-    life = (
-        "until you revoke it"
-        if minutes is None
-        else f"expires {_show(now + timedelta(minutes=minutes))}"
+    return (
+        f"{n}. Granted {gid}: {item['kind']} `{p}`{_allows(entry)} (persistent, {grants.life(entry)}).",
+        {
+            "op": "grant",
+            "entry": entry,
+        },
     )
-    return f"{n}. Granted {gid}: {item['kind']} `{p}`{allows} (persistent, {life}).", {
-        "op": "grant",
-        "entry": entry,
-    }
+
+
+def _allows(entry: dict[str, Any]) -> str:
+    return f", allows {','.join(entry['allows'])}" if entry.get("allows") else ""
+
+
+def _end(parsed: dict[str, Any], item: dict[str, Any], now: datetime) -> datetime | None:
+    """When a grant applied now ends, to the second as it is stored: as the apply says, or else as the screen showed
+    it; None for until revoked."""
+    if parsed["until_revoked"]:
+        return None
+    minutes = parsed["minutes"] if parsed["minutes"] is not None else item["minutes"]
+    return None if minutes is None else read_time(_iso(now + timedelta(minutes=minutes)))
+
+
+def _ends(entry: dict[str, Any]) -> datetime:
+    """When a live grant ends, for comparing; the end of time for until revoked."""
+    return read_time(entry.get("expires_at")) or datetime.max.replace(tzinfo=UTC)
+
+
+def _extend(
+    entry: dict[str, Any], end: datetime | None, n: int
+) -> tuple[str, dict[str, Any] | None]:
+    """Moves the end date of a stored grant to `end` (None: until revoked), unless it already lasts that long."""
+    gid, what = hold.inert(entry.get("id"), 20), f"{entry['kind']} `{entry['pattern']}`"
+    had, want = _ends(entry), end or datetime.max.replace(tzinfo=UTC)
+    if had >= want:
+        longer = (
+            " It lasts longer than what you applied, so it was left as it is." if had > want else ""
+        )
+        return f"{n}. Already set: {what} ({gid}, {grants.life(entry)}).{longer}", None
+    if end is None:
+        del entry["expires_at"]
+    else:
+        entry["expires_at"] = _iso(end)
+    return (
+        f"{n}. Updated {gid}: {what}{_allows(entry)} (persistent, {grants.life(entry)}; it was to end {_show(had)}).",
+        {"op": "extend", "entry": entry},
+    )
 
 
 def _apply_trust(
@@ -1572,13 +1622,7 @@ def _apply_folder(
         return f"{n}. {got}", None
     pattern, manifest = got
     gone = grants._drop_folder(data, pattern)
-    minutes = (
-        None
-        if parsed["until_revoked"]
-        else parsed["minutes"]
-        if parsed["minutes"] is not None
-        else item["minutes"]
-    )
+    end = _end(parsed, item, now)
     taken = {g.get("id") for g in data["grants"] if isinstance(g, dict)} | {
         g.get("id") for g in gone
     }
@@ -1593,18 +1637,17 @@ def _apply_folder(
     if item.get("follow"):
         entry["follow"] = item["follow"]
     entry.update({"scope": "persistent", "granted_at": _iso(now)})
-    if minutes is not None:
-        entry["expires_at"] = _iso(now + timedelta(minutes=minutes))
+    if end is not None:
+        entry["expires_at"] = _iso(end)
     entry.update({"set_by": who, "source": tags})
     data["grants"].append(entry)
-    life = (
-        "until you revoke it"
-        if minutes is None
-        else f"expires {_show(now + timedelta(minutes=minutes))}"
-    )
     replaced = f", replaces {', '.join(str(g.get('id')) for g in gone)}" if gone else ""
+    lasted = [g for g in gone if g.get("scope") == "persistent" and not grants.expired(g, now)]
+    if lasted and _ends(longest := max(lasted, key=_ends)) > _ends(entry):
+        # what the folder holds now is trusted only as long as applied, and the owner is told it is shorter
+        replaced += f", which lasted longer: {grants.life(longest)}"
     return (
-        f"{n}. Trusted {gid}: folder `{pattern}` ({folders.describe(manifest)}, {life}{replaced}).",
+        f"{n}. Trusted {gid}: folder `{pattern}` ({folders.describe(manifest)}, {grants.life(entry)}{replaced}).",
         {"op": "grant", "entry": entry},
     )
 

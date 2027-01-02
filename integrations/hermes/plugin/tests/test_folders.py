@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from datetime import UTC, datetime, timedelta
@@ -83,7 +84,7 @@ def repo(home):
 def trust(state: Path, home: Path, pattern: str, follow: str | None = None, now=NOW) -> str:
     rest = f"folder {pattern}" + (f" --follow {follow}" if follow else "")
     reply, record = grants.add_grant(
-        state, rest, None, BY, now, lambda s: f"/sentrook {s}", home=str(home)
+        state, rest, BY, now, lambda s: f"/sentrook {s}", home=str(home)
     )
     assert record is not None, reply
     return record["entry"]["id"]
@@ -141,7 +142,7 @@ def test_a_folder_that_cannot_be_trusted_is_refused(repo, home, state, pattern, 
     (home / ".hermes" / "skills").mkdir(parents=True)
     (home / ".openclaw").mkdir()
     pattern = pattern.format(home=home, parent=home.parent)
-    reply, record = grants.add_grant(state, f"folder {pattern}", None, BY, NOW, str, home=str(home))
+    reply, record = grants.add_grant(state, f"folder {pattern}", BY, NOW, str, home=str(home))
     assert record is None and reply.startswith("Not trusted:") and why in reply
     assert not (state / "folders").exists() or not list((state / "folders").iterdir())
 
@@ -157,18 +158,18 @@ def test_the_state_folder_cannot_be_trusted(home):
 
 def test_follow_is_for_folder_grants_and_git_repositories(repo, home, state):
     assert (
-        grants.parse_grant("file ~/x --follow origin/main", str)
+        grants.parse_grant("file ~/x --follow origin/main")
         == "--follow applies to folder grants only."
     )
-    assert "branch" in grants.parse_grant("folder ~/x --follow main", str)
+    assert "branch" in grants.parse_grant("folder ~/x --follow main")
     plain = home / "notes"
     plain.mkdir()
     reply, record = grants.add_grant(
-        state, f"folder {plain} --follow origin/main", None, BY, NOW, str, home=str(home)
+        state, f"folder {plain} --follow origin/main", BY, NOW, str, home=str(home)
     )
     assert record is None and "needs a git repository" in reply
     reply, record = grants.add_grant(
-        state, f"folder {repo} --follow upstream/main", None, BY, NOW, str, home=str(home)
+        state, f"folder {repo} --follow upstream/main", BY, NOW, str, home=str(home)
     )
     assert record is None and 'no remote "upstream"' in reply
 
@@ -362,7 +363,7 @@ def test_a_remote_url_changed_in_the_repository_is_not_followed(repo, home, stat
 def test_a_remote_tip_not_yet_fetched_is_refused_when_trusting(repo, home, state):
     push_change(home, ORDERS + "3. New.\n")
     reply, record = grants.add_grant(
-        state, f"folder {repo} --follow origin/main", None, BY, NOW, str, home=str(home)
+        state, f"folder {repo} --follow origin/main", BY, NOW, str, home=str(home)
     )
     assert record is None and "not fetched yet" in reply
 
@@ -388,7 +389,7 @@ def test_a_folder_over_the_limits_is_refused(home, state, monkeypatch):
     for i in range(4):
         (notes / f"{i}.md").write_text("x")
     monkeypatch.setattr(folders, "MAX_FILES", 3)
-    reply, record = grants.add_grant(state, f"folder {notes}", None, BY, NOW, str, home=str(home))
+    reply, record = grants.add_grant(state, f"folder {notes}", BY, NOW, str, home=str(home))
     assert record is None and "smaller folder" in reply
 
 
@@ -623,7 +624,15 @@ def test_a_folder_item_applied_from_the_setup_screen_records_the_folder(
     proposals.save(state, [item], "s_000000000001", NOW)
     run("")
     again = run("apply 4821 1")
-    assert "replaces " + gid in again
+    assert f"until you revoke it, replaces {gid})." in again
+    # set for a shorter time: the reply says the one it replaces lasted longer
+    proposals.save(state, [item], "s_000000000001", NOW)
+    run("")
+    shorter = run("apply 4821 1 --expires 4h")
+    assert re.search(
+        r"expires 20\S+ \S+ UTC, replaces gr-[0-9a-f]{6}, which lasted longer: until you revoke it\)\.",
+        shorter,
+    )
     assert len(live(state)) == 1 and folders.load(state, gid) is None
 
 
@@ -685,7 +694,7 @@ def test_follow_ignores_the_global_git_config(repo, home, state, monkeypatch):
 
 def test_a_git_folder_over_the_size_limit_is_refused(repo, home, state, monkeypatch):
     monkeypatch.setattr(folders, "MAX_BYTES", 10)
-    reply, record = grants.add_grant(state, f"folder {repo}", None, BY, NOW, str, home=str(home))
+    reply, record = grants.add_grant(state, f"folder {repo}", BY, NOW, str, home=str(home))
     assert record is None and "smaller folder" in reply
 
 
