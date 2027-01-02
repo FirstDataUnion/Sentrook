@@ -8,10 +8,11 @@ covers the home as it covers `~/.hermes`, with no list of its own. Nothing else 
 meaning, and a scan that names no other home is unchanged.
 
 The user's home may be the Hermes home itself (the Docker image). There only Hermes's own entries (`OWN_ENTRIES`) are
-read this way: a project beside them is not Hermes's. Elsewhere the whole home is, except a workspace inside it.
+read this way: a project beside them is not Hermes's. Elsewhere the whole home is, as all of `~/.hermes` is.
 
 Known limits: a path relative to a folder above the home (`cd /mnt && cat home/config.yaml`), one a program builds
-from pieces, and one written with a variable other than `$HOME` keep their own spelling.
+from pieces, and one written with a variable other than `$HOME` keep their own spelling. Where the user's home is the
+Hermes home, so does a path relative to it (`cron/jobs.json`).
 """
 
 from __future__ import annotations
@@ -53,7 +54,7 @@ _HOME_WORDS = ("~", "$HOME", "${HOME}")
 _BEFORE = r"(?:(?<![\w.~}\-/])|(?<=file://))"
 _END = r"(?![\w\-]|\.\w)"
 _WORD = r"(?:~|\$HOME|\$\{HOME\})"
-_TOKEN = re.compile(_BEFORE + _WORD + r"?/[^\s\"'`;|&<>()]*")
+_TOKEN = re.compile(_BEFORE + _WORD + r"?/[^\s\"'`;|&<>(){}\[\],:]*")
 
 
 def _walk(value: Any, fn: Callable[[str], str]) -> Any:
@@ -73,7 +74,7 @@ def _inside(path: str, folder: str) -> bool:
 class AgentHome:
     """The rewriting for one scan: `to_known` for its request, `from_known` for its response."""
 
-    def __init__(self, roots: list[str], home: str, workspace: str | None, fold: bool):
+    def __init__(self, roots: list[str], home: str, fold: bool):
         self.home = home
         self.roots = roots
         flags = re.IGNORECASE if fold else 0
@@ -87,10 +88,6 @@ class AgentHome:
             tail = ""
             if _inside(home, root):
                 tail = rf"(?=/+(?:{own}){_END})"
-            elif workspace and workspace != root and _inside(workspace, root):
-                first = workspace[len(root) + 1 :].split("/")[0]
-                if first not in OWN_ENTRIES:
-                    tail = rf"(?!{re.escape(workspace[len(root) :])}{_END})"
             forms.append(f"(?:{'|'.join(heads)}){tail}{_END}")
         self._find = re.compile(
             rf"{_BEFORE}(?:{'|'.join(forms)})(?:/+profiles/+(?P<profile>[\w.\-]+))?", flags
@@ -108,7 +105,7 @@ class AgentHome:
     def _plain(self, m: re.Match[str]) -> str:
         """A token with `.`, `..` or doubled slashes that names something in the home, written plainly."""
         token = m.group(0)
-        if "/." not in token and "//" not in token:
+        if token.startswith("//") or ("/." not in token and "//" not in token):
             return token
         path = re.sub(rf"\A{_WORD}(?=/)", lambda _: self.home, token)
         path = posixpath.normpath(path)
@@ -157,7 +154,5 @@ def agent_home(raw: Any) -> AgentHome | None:
         roots.append(root)
     if not roots:
         return None
-    ws = host.get("workspace_root")
-    workspace = posixpath.normpath(ws) if isinstance(ws, str) and ws.startswith("/") else None
     fold = host.get("os") in (OS.MACOS.value, OS.WINDOWS.value)
-    return AgentHome(roots, home, workspace, fold)
+    return AgentHome(roots, home, fold)
