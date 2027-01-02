@@ -105,11 +105,15 @@ class AgentHome:
     def _plain(self, m: re.Match[str]) -> str:
         """A token with `.`, `..` or doubled slashes that names something in the home, written plainly."""
         token = m.group(0)
-        if token.startswith("//") or ("/." not in token and "//" not in token):
+        if "/." not in token and "//" not in token:
             return token
+        if token.startswith("//"):
+            if m.string[max(0, m.start() - 1) : m.start()] == ":":
+                return token  # a URL's host
+            token = "/" + token.lstrip("/")
         path = re.sub(rf"\A{_WORD}(?=/)", lambda _: self.home, token)
         path = posixpath.normpath(path)
-        return path if any(_inside(path, r) for r in self.roots) else token
+        return path if any(_inside(path, r) for r in self.roots) else m.group(0)
 
     def _text_to_known(self, text: str) -> str:
         if "/" not in text:
