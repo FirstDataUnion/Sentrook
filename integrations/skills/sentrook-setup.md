@@ -144,7 +144,7 @@ approved.
    The tool only adds the items to the list; it sets nothing. Go on to step 2 only once it has answered "Added N
    items"; until then nothing is on the list, so never tell the owner something is there. It checks each item as the owner's own commands would and
    tells you which it did not add and why. It never takes settings or attended platforms:
-   explain those to the owner instead. It also takes no grant for one chat only, as there is no such grant to set. Anywhere but the owner's direct chat it adds nothing and says
+   explain those to the owner instead. There is no grant for one chat only, so it refuses that too. Anywhere but the owner's direct chat it adds nothing and says
    "Setup needs the owner in a direct chat." and nothing more, so ask the owner to talk to you directly.
 2. **Then tell the owner to open `{{cmd setup}}`** ({{owner_commands_where_short}}), with the command in a code block:
 
@@ -292,10 +292,10 @@ a direct message. Sentrook refuses these commands in a group, from the owner too
    `{{cmd passes}}` lists what those answers set.
 5. **Look for grants that stopped covering a job, and ones no longer needed.** Run `{{cli grants}}` (it only shows the
    list). Grants set with an earlier version of Sentrook may cover only the chat they were set in (scope `session`) or
-   have an end date, and one that has ended says `expired` and is later taken off the list. When a job that used to run is asked about or held
-   again, its grant may be one of these: tell the owner, and give them the command that sets it again, from the table
-   in "If the setup tools are missing". Set again that way, it lasts until they revoke it. Then name any grant that
-   nothing you do needs any more, and suggest the owner removes it with `{{cmd revoke}} <id>`.
+   have an end date; one that has ended says `expired`, and is later taken off the list. When a job that used to run
+   is asked about or held again, its grant may be one of these: tell the owner, and give them the command that sets it
+   again, from the table in "If the setup tools are missing". Set again that way, it lasts until they revoke it. Then
+   name any grant that nothing you do needs any more, and suggest the owner removes it with `{{cmd revoke}} <id>`.
 6. **For a key sent to its own service**, nothing is needed: Sentrook already lets it through. If the owner mentions a
    key the report does not list, add a credential item with `sentrook_propose_setup` (see "Hand over").
 

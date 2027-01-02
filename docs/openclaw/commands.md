@@ -584,8 +584,8 @@ you set it: with `/sentrook grant`, from `/sentrook setup`, or with
   date keeps it, and the setup list shows it.
 - Grants in the config and channel bindings last until you remove them.
 - Grants set before this version keep the scope and end date they had. `/sentrook grants` shows both: one marked
-  `session` covers only the session it was set in, and one that has ended says `expired` until it is taken off the list. Set the grant again to
-  make it last.
+  `session` covers only the session it was set in, and one that has ended says `expired` until it is taken off the
+  list. Set the grant again to make it last.
 - Look through `/sentrook grants` from time to time, and revoke what you no longer need.
 
 ### When Sentrook suggests a grant

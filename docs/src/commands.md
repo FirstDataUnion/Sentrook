@@ -740,8 +740,8 @@ you set it: with `{{cmd grant}}`, from `{{cmd setup}}`, or with
 {{/hermes}}
 - Grants in the config and channel bindings last until you remove them.
 - Grants set before this version keep the scope and end date they had. `{{cmd grants}}` shows both: one marked
-  `session` covers only the session it was set in, and one that has ended says `expired` until it is taken off the list. Set the grant again to
-  make it last.
+  `session` covers only the session it was set in, and one that has ended says `expired` until it is taken off the
+  list. Set the grant again to make it last.
 - Look through `{{cmd grants}}` from time to time, and revoke what you no longer need.
 
 ### When Sentrook suggests a grant
