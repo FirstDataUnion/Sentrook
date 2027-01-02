@@ -43,7 +43,7 @@ import urllib
 import urllib.parse
 import warnings
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import TypeVar
 from urllib.parse import urljoin, urlsplit
@@ -65,6 +65,9 @@ class CodeReach:
     #: The hosts every request call is aimed at, when each target is a URL written in the code; None
     #: when the code reaches no network or a target is not followed.
     targets: frozenset[str] | None = None
+    #: Each request call when `targets` is known, as (method, URL text, whether that is the whole URL or only the
+    #: written start of it). The method is "" when the code does not write it out.
+    requests: tuple[tuple[str, str, bool], ...] = field(default=(), compare=False)
 
 
 _T = TypeVar("_T")
@@ -136,6 +139,24 @@ _LOCAL_MODULES = frozenset(
         "xml.etree.ElementTree",
         "zipfile",
         "zlib",
+    }
+)
+
+#: Modules that build a mail message, local too when a program is read as one that saves a mail draft
+#: (`python_reach(…, mail=True)`).
+_MAIL_MODULES = frozenset(
+    {
+        "email",
+        "email.encoders",
+        "email.header",
+        "email.message",
+        "email.mime",
+        "email.mime.application",
+        "email.mime.base",
+        "email.mime.multipart",
+        "email.mime.text",
+        "email.policy",
+        "email.utils",
     }
 )
 
@@ -601,6 +622,30 @@ def _url_arg(call: ast.Call) -> ast.expr | None:
     return first
 
 
+def _request_method(call: ast.Call, name: str) -> str:
+    """The HTTP method a request call uses: the one its name or its method argument says, else POST when a
+    `urllib` call is given data and GET when it is not. "" when the code does not write it out."""
+    if name in ("get", "head", "options", "post", "put", "patch", "delete"):
+        return name.upper()
+    given = next((k.value for k in call.keywords if k.arg == "method"), None)
+    if given is None and call.args:
+        first = call.args[0]
+        literal = isinstance(first, ast.Constant) and str(first.value).upper() in _METHODS
+        if name in ("request", "stream") or literal:
+            given = first
+    if given is not None:
+        written = isinstance(given, ast.Constant) and isinstance(given.value, str)
+        return given.value.upper() if written else ""  # type: ignore[attr-defined]
+    if name not in ("urlopen", "Request"):
+        return ""
+    data = next((k.value for k in call.keywords if k.arg == "data"), None)
+    if data is None and len(call.args) > 1:
+        data = call.args[1]
+    return (
+        "GET" if data is None or (isinstance(data, ast.Constant) and data.value is None) else "POST"
+    )
+
+
 def _argument(call: ast.Call, args: ast.arguments, param: ast.arg) -> ast.expr | None:
     """What `call` passes for `param`: the argument in its place, by keyword, or the parameter's default.
     None when the call unpacks arguments (`*a`, `**kw`) or `param` collects them."""
@@ -894,11 +939,13 @@ class _Pending:
     node: ast.AST
 
 
-def _check_module(obj: object, restricted: dict[str, frozenset[str]] = _RESTRICTED) -> None:
+def _check_module(
+    obj: object,
+    restricted: dict[str, frozenset[str]] = _RESTRICTED,
+    local: frozenset[str] = _LOCAL_MODULES,
+) -> None:
     if inspect.ismodule(obj) and not (
-        obj.__name__ in _LOCAL_MODULES
-        or obj.__name__ in _PATH_MODULES
-        or obj.__name__ in restricted
+        obj.__name__ in local or obj.__name__ in _PATH_MODULES or obj.__name__ in restricted
     ):
         raise _Unfollowed
 
@@ -984,7 +1031,11 @@ def _tolerant_restricted() -> dict[str, frozenset[str]]:
 
 
 class _Reader:
-    def __init__(self, tree: ast.Module, *, tolerant: bool = False) -> None:
+    def __init__(self, tree: ast.Module, *, tolerant: bool = False, mail: bool = False) -> None:
+        #: Reading a program that saves a mail draft: the modules that build a message are local, and an f-string
+        #: that starts with a name set to a written text is read with that text.
+        self.mail = mail
+        self.local = _LOCAL_MODULES | _MAIL_MODULES if mail else _LOCAL_MODULES
         #: Reading what a program leaves in the interpreter (`kernel_effects`): the web-read tools and the
         #: followed HTTP clients are allowed, and so are names an earlier program bound.
         self.tolerant = tolerant
@@ -1088,11 +1139,11 @@ class _Reader:
                         a.name.split(".", 1)[1]
                     )
                 continue
-            if a.name not in _LOCAL_MODULES and a.name not in self.restricted_map:
+            if a.name not in self.local and a.name not in self.restricted_map:
                 raise _Unfollowed
             if module in self.restricted_map:
                 self.restricted.setdefault(bound, set()).update(self.restricted_map[module])
-            elif module not in _LOCAL_MODULES:
+            elif module not in self.local:
                 raise _Unfollowed
             self._object(bound, module, None)
 
@@ -1116,7 +1167,7 @@ class _Reader:
                 if a.asname and a.asname != a.name:
                     raise _Unfollowed  # `from shutil import copy as c`
                 self.shutil_funcs[a.name] = a.name
-        if "*" in names and module not in _LOCAL_MODULES:
+        if "*" in names and module not in self.local:
             raise _Unfollowed
         if module in _HTTP_MODULES or (module == "urllib" and "request" in names):
             self.http = True
@@ -1137,7 +1188,7 @@ class _Reader:
             allowed = self.restricted_map[module]
             if any(n not in allowed for n in names):
                 raise _Unfollowed
-        elif module not in _LOCAL_MODULES:
+        elif module not in self.local:
             raise _Unfollowed
         for a in node.names:
             if a.name != "*":
@@ -1156,7 +1207,7 @@ class _Reader:
             if not hasattr(obj, name):
                 return
             obj = getattr(obj, name)
-            _check_module(obj, self.restricted_map)
+            _check_module(obj, self.restricted_map, self.local)
             if self.tolerant and inspect.ismodule(obj) and obj.__name__ in _PROCESS_ATTRS:
                 raise _Unfollowed  # `from glob import os`
             if inspect.ismodule(obj) and obj.__name__ in _DIRECT_ONLY:
@@ -2180,7 +2231,7 @@ class _Reader:
             if not hasattr(obj, parent.attr):
                 return
             obj = getattr(obj, parent.attr)
-            _check_module(obj, self.restricted_map)
+            _check_module(obj, self.restricted_map, self.local)
             if self.tolerant and inspect.ismodule(obj) and obj.__name__ in _PROCESS_ATTRS:
                 raise _Unfollowed  # `os.path.os.system`: a process run where its call is not read
             if inspect.ismodule(obj) and obj.__name__ in _DIRECT_ONLY:
@@ -2272,6 +2323,29 @@ class _Reader:
             hosts |= found
             seen = True
         return frozenset(hosts) if seen else None
+
+    def requests(self) -> tuple[tuple[str, str, bool], ...]:
+        """Each request call of a program whose targets are known (`targets`), with its method. A `Request` it
+        opens is listed where it is built; one opened with data of its own has no written method."""
+        out: list[tuple[str, str, bool]] = []
+        for node in ast.walk(self.tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = _call_name(node.func)
+            if isinstance(node.func, ast.Name):
+                if self._own_function(node.func):
+                    continue
+                name = self.http_funcs.get(name or "", name)
+            url = _url_arg(node) if name in _REQUEST_CALLS else None
+            if name is None or url is None or (name == "get" and self._plain_key(url)):
+                continue
+            method = _request_method(node, name)
+            values = self._values(url, frozenset())
+            if values is not None:
+                out.extend((method, text, exact) for text, exact in values)
+            elif method != "GET":
+                out.append(("", "", False))
+        return tuple(out)
 
     def _makes_types(self) -> bool:
         """The program does something this reading does not model where a request goes, and its targets are
@@ -2576,6 +2650,12 @@ class _Reader:
         if isinstance(expr, ast.JoinedStr):
             text = ""
             for part in expr.values:
+                if self.mail and isinstance(part, ast.FormattedValue):
+                    known = self._values(part.value, seen)
+                    plain = part.conversion == -1 and part.format_spec is None
+                    if plain and known is not None and len(known) == 1 and known[0][1]:
+                        text += known[0][0]
+                        continue
                 if not (isinstance(part, ast.Constant) and isinstance(part.value, str)):
                     return [(text, False)]
                 text += part.value
@@ -2878,21 +2958,60 @@ class _Flow:
 
 
 @lru_cache(maxsize=256)
-def python_reach(source: str) -> CodeReach | None:
-    """What `source` (Python) can reach; None when it does not parse, so callers keep reading it as text."""
+def python_reach(source: str, *, mail: bool = False) -> CodeReach | None:
+    """What `source` (Python) can reach; None when it does not parse, so callers keep reading it as text. `mail`:
+    it is read as a program that saves a mail draft (`_Reader.mail`)."""
     try:
         tree = _parse(source)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None
-    reader = _Reader(tree)
+    reader = _Reader(tree, mail=mail)
     try:
         _Flow(tree).run(tree)
         reader.scan()
         if not reader.http:
             return _LOCAL
-        return CodeReach(network=True, targets=reader.targets())
+        targets = reader.targets()
+        requests = reader.requests() if targets is not None else ()
+        return CodeReach(network=True, targets=targets, requests=requests)
     except (_Unfollowed, RecursionError):
         return _UNFOLLOWED
+
+
+class _FilesOpened(ast.NodeTransformer):
+    def visit_With(self, node: ast.With) -> ast.stmt | list[ast.stmt]:
+        self.generic_visit(node)
+        out: list[ast.stmt] = []
+        for item in node.items:
+            call = item.context_expr
+            if not (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Name)
+                and call.func.id == "open"
+            ):
+                return node
+            if item.optional_vars is None:
+                out.append(ast.Expr(call))
+            else:
+                out.append(ast.Assign(targets=[item.optional_vars], value=call))
+        return [*out, *node.body]
+
+
+@lru_cache(maxsize=256)
+def with_files_opened(source: str) -> str:
+    """`source` with each `with open(…) as f:` block written as `f = open(…)` and the block's lines. A file never
+    swallows an exception, so what the block binds is bound after it, which the flow reading does not assume of a
+    context manager. The source itself when it does not parse, or binds `open` itself."""
+    try:
+        tree = _parse(source)
+        if any(
+            isinstance(n, ast.Name) and n.id == "open" and isinstance(n.ctx, ast.Store)
+            for n in ast.walk(tree)
+        ) or any("open" in _stmt_binds(n) for n in ast.walk(tree) if isinstance(n, ast.stmt)):
+            return source
+        return ast.unparse(ast.fix_missing_locations(_FilesOpened().visit(tree)))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return source
 
 
 # ------------------------------------------------------------------ what a program leaves in the interpreter

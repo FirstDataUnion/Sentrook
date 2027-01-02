@@ -74,8 +74,15 @@ from ..state.token import (
     settle_pending,
 )
 from . import own_store_files, scheduled_save, views
-from .code_reach import KernelEffects, kernel_effects, kernel_reads, tool_module_effects
+from .code_reach import (
+    KernelEffects,
+    kernel_effects,
+    kernel_reads,
+    tool_module_effects,
+    with_files_opened,
+)
 from .copies import CopyHistory, copy_history
+from .draft_save import is_draft_program
 from .entities import (
     Entity,
     EntityKind,
@@ -1831,6 +1838,11 @@ def mark_kernel_clear(
         )
     for c in code:
         reads = kernel_reads(c.command or "")
+        if reads is None and is_draft_program(c.command or ""):
+            # the draft check alone also reads on past a `with open(…)` block
+            reads, opened = kernel_reads(with_files_opened(c.command or "")), True
+        else:
+            opened = False
         if unknown or reads is None:
             continue
         others = set(tracked)
@@ -1846,7 +1858,10 @@ def mark_kernel_clear(
         module_files = set().union(*(names for o, names in written if o is not c))
         if any(r.startswith("m:") and r[2:] in module_files for r in reads):
             continue
-        c.kernel_clear = True
+        if opened:
+            c.kernel_clear_opened = True
+        else:
+            c.kernel_clear = True
 
 
 def _outputs_showing_nothing(planir: PlanIR) -> dict[str, frozenset[str]]:

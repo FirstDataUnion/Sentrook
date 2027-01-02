@@ -156,6 +156,9 @@ class CanonicalCall:
     #: nothing from earlier calls that the program could reach without binding it itself: its code may then
     #: be read as code (`prepare.code_reach`). Set by preparation; False means read it as text.
     kernel_clear: bool = False
+    #: The same, for a program that saves a mail draft and can be read only with its `with open(…)` blocks written as
+    #: assignments (`prepare.code_reach.with_files_opened`): used by `prepare.draft_save` alone.
+    kernel_clear_opened: bool = False
     #: A code-tool call of a batch that reads what another call of the batch leaves in the interpreter: what it
     #: leaves is not known (`prepare.kernel_effects_of`). Set by preparation.
     kernel_batch_unknown: bool = False
