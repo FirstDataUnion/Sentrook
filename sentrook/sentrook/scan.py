@@ -31,6 +31,7 @@ from .jev.questions import QuestionSet, load_question_set
 from .oracle.client import NullOracle, OracleClient, SeedOracle
 from .planir.validate import InvalidPlanIR
 from .prepare import Prepared, PrepareOptions, prepare
+from .prepare.agent_home import agent_home
 from .prepare.context_limits import ContextLimits, apply_context_limits
 from .prepare.redact import REDACTION_VERSION
 from .prepare.redact_shapes import load_shapes
@@ -402,6 +403,17 @@ class Scanner:
                     )
 
     def scan(self, raw: dict[str, Any], options: ScanOptions | None = None) -> ScanResult:
+        """Scan one request. A Hermes home outside `~/.hermes` is read as a profile of it (`prepare.agent_home`)."""
+        where = agent_home(raw)
+        if where is None:
+            return self._scan(raw, options)
+        result = self._scan(where.to_known(raw), options)
+        result.response = Response.model_validate(
+            where.from_known(result.response.model_dump(mode="json"))
+        )
+        return result
+
+    def _scan(self, raw: dict[str, Any], options: ScanOptions | None = None) -> ScanResult:
         options = options or ScanOptions()
         started = time.perf_counter()
         clock = options.clock if (options.deterministic and options.clock) else datetime.now(tz=UTC)

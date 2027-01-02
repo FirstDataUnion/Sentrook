@@ -23,6 +23,7 @@ from . import build, host_turns, owner_hint, trust
 from .config import (
     TOO_BROAD,
     PluginConfig,
+    agent_homes,
     bucket_of,
     destination_ok,
     grant_too_broad,
@@ -776,6 +777,11 @@ def build_planir(
             "plugin_build": build.RUNNING.id,
             "workspace_root": os.getcwd(),
             "home": str(Path.home()),
+            **(
+                {"agent_homes": homes}
+                if (homes := agent_homes(dict(os.environ), Path.home()))
+                else {}
+            ),
             "os": {"Darwin": "macos", "Windows": "windows"}.get(_platform.system(), "linux"),
             "policy": {
                 "exec_mode": "unknown",

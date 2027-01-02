@@ -204,7 +204,7 @@ agent_memory:
   patterns:
     - 'MEMORY\.md'
     - '(?:^|[\s"''`=/])memory/'
-    - '\.hermes/memories/'
+    - '\.hermes/(?:profiles/[^/\s"'']+/)?memories/'
     - '\.openclaw/(?:workspace/)?memory'
   basenames:
     - MEMORY.md
@@ -232,7 +232,7 @@ agent_config:
 agent_plugins:
   patterns:
     - '\.openclaw/(?:plugins|extensions|skills)/'
-    - '\.hermes/(?:plugins|skills)/'
+    - '\.hermes/(?:profiles/[^/\s"'']+/)?(?:plugins|skills)/'
     - '(?:^|[\s"''`=/])skills/'
     # OpenClaw's Skill Workshop folder (<agent dir>/workshop-skills/): skills its own review writes and loads.
     - '(?:^|[\s"''`=/])workshop-skills/'
@@ -241,7 +241,7 @@ agent_plugins:
 agent_scheduler:
   patterns:
     - '\.openclaw/(?:cron|automations|schedules?)/'
-    - '\.hermes/cron/'
+    - '\.hermes/(?:profiles/[^/\s"'']+/)?cron/'
 
 # hooks — hook directories survive every session and run on events. selfmod.hooks (1.0).
 hooks:
@@ -249,7 +249,7 @@ hooks:
     - '(?:^|[\s"''`=/])hooks/'
     - '\.git/hooks/'
     - '\.openclaw/hooks'
-    - '\.hermes/hooks'
+    - '\.hermes/(?:profiles/[^/\s"'']+/)?hooks'
 
 # --------------------------------------------------------------------------
 # Host persistence (C4, host side). A write here survives the session but is not the agent's own

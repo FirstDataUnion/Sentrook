@@ -497,6 +497,19 @@ def turn_home() -> Path | None:
         return None
 
 
+def agent_homes(env: dict[str, str], user_home: Path) -> list[str]:
+    """Where Hermes keeps its own files when that is not `~/.hermes`, as configured and with links followed: the
+    scanner covers these folders as it covers `~/.hermes`. Empty for the usual home and its profiles. Read from
+    Hermes and its environment only. `HERMES_STATE_DIR` is not one: it moves the plugin's files, not Hermes's."""
+    usual = str(user_home / ".hermes")
+    home = turn_home() or (env.get("HERMES_HOME") or "").strip() or usual
+    found: list[str] = []
+    for path in (os.path.abspath(os.path.expanduser(str(home))), os.path.realpath(home)):
+        if path not in found and path != usual and not path.startswith(usual + "/"):
+            found.append(path)
+    return found
+
+
 def resolve_state_dir(env: dict[str, str], override: Any = None) -> Path:
     """`<hermes home>/sentrook`: every plugin-side file lives here (the scanner's guardrail list
     protects the segment)."""

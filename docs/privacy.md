@@ -28,8 +28,9 @@ summary. Commands are shown as `/sentrook …`; on OpenClaw they are written `/s
   whether the sender is you, someone you trust or someone else. No names or IDs.
 - **Where the tool comes from.** For an MCP tool: the server's name and its remote host or package, or a hash of
   the local command.
-- **Facts about your machine.** Operating system, home and workspace folder paths, and the versions and approval
-  settings of the plugin and your agent host. Folder paths can identify you.
+- **Facts about your machine.** Operating system, home and workspace folder paths, Hermes's own folder when it is not
+  `~/.hermes`, and the versions and approval settings of the plugin and your agent host. Folder paths can identify
+  you.
 - **References.** Session, run and agent IDs, each hashed with a key that never leaves your machine, and a signed
   token the scan service uses to carry its own state from one check to the next.
 - **Your grants.** Only the grants and bindings that could apply to this action.
