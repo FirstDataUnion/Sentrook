@@ -511,8 +511,8 @@ export function dropFolder(data: GrantsFile, pattern: string): Entry[] {
   return gone;
 }
 
-/** How long a new grant lasts, as the reply says it. */
-function life(entry: Entry): string {
+/** How long a grant lasts, as a reply says it. */
+export function life(entry: Entry): string {
   const at = readTime(entry.expires_at);
   return at ? `expires ${show(at)}` : "until you revoke it";
 }

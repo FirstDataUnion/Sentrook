@@ -530,8 +530,8 @@ def _drop_folder(data: dict[str, Any], pattern: str) -> list[dict[str, Any]]:
     return gone
 
 
-def _life(entry: dict[str, Any]) -> str:
-    """How long a new grant lasts, as the reply says it."""
+def life(entry: dict[str, Any]) -> str:
+    """How long a grant lasts, as a reply says it."""
     at = read_time(entry.get("expires_at"))
     return f"expires {_show(at)}" if at else "until you revoke it"
 
@@ -576,7 +576,7 @@ def add_grant(
         details = ["persistent"]
         if entry.get("allows"):
             details.append(f"allows {','.join(entry['allows'])}")
-        details.append(_life(entry))
+        details.append(life(entry))
         if manifest is not None:
             details.append(folders.describe(manifest))
         if replaced:
@@ -737,7 +737,7 @@ def add_suggested(
         for g in data["grants"]:
             if isinstance(g, dict) and g.get(source) == hold_id and not expired(g, now):
                 return (
-                    f"Granted {g.get('id')}: {describe_grant(g, True)} ({g.get('scope', scope)}, {_life(g)}).",
+                    f"Granted {g.get('id')}: {describe_grant(g, True)} ({g.get('scope', scope)}, {life(g)}).",
                     {"op": "grant", "entry": g, "existing": True},
                 )
         taken = {g.get("id") for g in data["grants"] if isinstance(g, dict)}
@@ -756,7 +756,7 @@ def add_suggested(
         }
         data["grants"].append(entry)
         return (
-            f"Granted {gid}: {describe_grant(entry, True)} ({scope}, {_life(entry)}).",
+            f"Granted {gid}: {describe_grant(entry, True)} ({scope}, {life(entry)}).",
             {"op": "grant", "entry": entry},
         )
 

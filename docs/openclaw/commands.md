@@ -637,7 +637,7 @@ Grants and bindings can also live in `openclaw.json`, where the commands show th
   apply in.
 - A config destination too broad to take (`*.com`) → never sent.
 - The other grants still apply. `/sentrook grants`, `/sentrook status` and `openclaw sentrook verify` flag the ones never sent.
-- For a grant in one session, use `/sentrook grant`.
+- A config grant has no end date. For one that ends by itself, use `/sentrook grant` with `--expires`.
 
 ```json
 {
@@ -778,7 +778,7 @@ Sentrook describes each item in its own words, with how long it lasts and warnin
 - deleting files;
 - your whole home folder;
 - a whole package registry;
-- something a grant already covers;
+- something a grant already covers, with the date when that grant ends, if it does;
 - an agent proposal from a chat that had read content trying to steer it.
 
 ```
@@ -797,7 +797,8 @@ Applying:
   Everything on it is Sentrook's own text, and the code only proves the list was shown in your chat.
 - How long each applied item lasts: [Scope and expiry](#scope-and-expiry).
 - Applied grants list in `/sentrook grants` and record where they came from.
-- Applying an item twice sets nothing new.
+- Applying an item you already have a grant for moves that grant's end date to what you applied, or removes it. A
+  grant that already lasts longer is left as it is, and the reply says how long it lasts.
 - Sentrook still decides whether a pattern is too broad to relieve anything.
 - Once you have set items from the list, Sentrook records that setup is done: `status` says `setup: done`.
 

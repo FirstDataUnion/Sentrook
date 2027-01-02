@@ -294,8 +294,9 @@ a direct message. Sentrook refuses these commands in a group, from the owner too
    list). Grants set with an earlier version of Sentrook may cover only the chat they were set in (scope `session`) or
    have an end date; one that has ended says `expired`, and is later taken off the list. When a job that used to run
    is asked about or held again, its grant may be one of these: tell the owner, and give them the command that sets it
-   again, from the table in "If the setup tools are missing". Set again that way, it lasts until they revoke it. Then
-   name any grant that nothing you do needs any more, and suggest the owner removes it with `{{cmd revoke}} <id>`.
+   again, from the table in "If the setup tools are missing". Set again that way, it lasts until they revoke it.
+   Proposing it with `sentrook_propose_setup` works too: the setup list shows when the current grant ends, and applying
+   the item makes that grant last. Then name any grant that nothing you do needs any more, and suggest the owner removes it with `{{cmd revoke}} <id>`.
 6. **For a key sent to its own service**, nothing is needed: Sentrook already lets it through. If the owner mentions a
    key the report does not list, add a credential item with `sentrook_propose_setup` (see "Hand over").
 

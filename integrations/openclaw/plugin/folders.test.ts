@@ -675,6 +675,25 @@ t("a folder proposal is checked and named as it will be recorded", () => {
   );
 });
 
+t("a folder set again from the setup list for a shorter time says the grant it replaces lasted longer", () => {
+  const w = world();
+  const pattern = `${real(w.repo)}/`;
+  const item = { kind: "folder", pattern, reason: "x" };
+  const cfg = resolveConfig({ stateDir: w.state }, { HOME: w.home });
+  const proposal = { id: "p-a1b2c3", session_ref: "s_000000000001", created_at: NOW.toISOString(), expires_at: new Date(NOW.getTime() + 3600_000).toISOString(), items: [item] };
+  const apply = (args: string) => {
+    writeFileSync(path.join(w.state, "proposals.json"), JSON.stringify({ version: 1, proposals: [proposal] }));
+    const run = (rest: string) =>
+      setup.run(cfg, rest, BY, NOW, CMD, () => {}, () => {}, { openclawDir: w.home, hostConfig: {}, code: () => "4821" });
+    run("");
+    return run(`apply 4821 1${args}`);
+  };
+  const first = /Trusted (gr-[0-9a-f]{6})/.exec(apply(""))![1];
+  const again = apply("");
+  assert.ok(again.includes(`until you revoke it, replaces ${first}).`), again);
+  assert.match(apply(" --expires 4h"), /expires 20\S+ \S+ UTC, replaces gr-[0-9a-f]{6}, which lasted longer: until you revoke it\)\./);
+});
+
 test("a folder item on the setup list warns and says what it does", () => {
   const repo = "/srv/owner/ledger-jobs";
   const item = setup.proposalItem({ kind: "folder", pattern: `${repo}/`, follow: "origin/main", reason: "x" })!;

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from datetime import UTC, datetime, timedelta
@@ -623,7 +624,15 @@ def test_a_folder_item_applied_from_the_setup_screen_records_the_folder(
     proposals.save(state, [item], "s_000000000001", NOW)
     run("")
     again = run("apply 4821 1")
-    assert "replaces " + gid in again
+    assert f"until you revoke it, replaces {gid})." in again
+    # set for a shorter time: the reply says the one it replaces lasted longer
+    proposals.save(state, [item], "s_000000000001", NOW)
+    run("")
+    shorter = run("apply 4821 1 --expires 4h")
+    assert re.search(
+        r"expires 20\S+ \S+ UTC, replaces gr-[0-9a-f]{6}, which lasted longer: until you revoke it\)\.",
+        shorter,
+    )
     assert len(live(state)) == 1 and folders.load(state, gid) is None
 
 

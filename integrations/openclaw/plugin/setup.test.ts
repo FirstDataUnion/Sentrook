@@ -227,7 +227,7 @@ test("applying the same item twice changes nothing", () => {
   store.saveSetup(kept);
   const reply = s.run("apply 4821");
   assert.ok(reply.includes("1. Already set: channel `discord:#daily-brief`."), reply);
-  assert.match(reply, /2\. Already set: destination `api\.example\.com` \(gr-[0-9a-f]{6}\)\./);
+  assert.match(reply, /2\. Already set: destination `api\.example\.com` \(gr-[0-9a-f]{6}, until you revoke it\)\./);
   assert.equal(readFileSync(path.join(s.state, "grants.json"), "utf8"), first);
 });
 
@@ -574,3 +574,55 @@ test("the apply reply's first line says plainly whether it worked", () => {
   assert.equal(setup.applyHeadline(0, 3, 0), "✅ Nothing to change: every item you chose was already set.");
   assert.equal(setup.applyHeadline(0, 2, 1), "❌ Nothing was set from your setup list (2 were already set): see below for why.");
 });
+
+// ---- items a stored grant already lets through for a while --------------------------------------------------------
+
+for (const c of JSON.parse(readFileSync(path.join(FIXTURES, "lifetimes.json"), "utf8")).cases) {
+  test(`an item with a stored grant gets the lifetime applied: ${c.name}`, () => {
+    const s = scene();
+    const put = (file: string, text: string) => writeFileSync(path.join(s.state, file), text);
+    put("traffic.jsonl", "");
+    put("grants.json", JSON.stringify({ grants: c.grants, bindings: [] }));
+    const proposal = {
+      id: "p-a1b2c3",
+      session_ref: "s_0000000000a1",
+      created_at: "2026-11-24T11:00:00Z",
+      expires_at: "2026-11-25T11:00:00Z",
+      items: c.items,
+    };
+    put("proposals.json", JSON.stringify({ version: 1, proposals: c.items.length ? [proposal] : [] }));
+    writeFileSync(path.join(s.oc, "cron", "jobs.json"), JSON.stringify({ jobs: [] }));
+    const run = (args: string) =>
+      setup.run(s.cfg(), args, BY, NOW, CMD, (r) => s.records.push(r), () => undefined, {
+        openclawDir: s.oc,
+        hostConfig: { mcp: { servers: c.mcp_servers ?? {} } },
+        code: () => META.code,
+      });
+    const screen = run("");
+    if (c.screen === null) {
+      assert.ok(screen.includes("nothing to set up right now"), screen);
+      return;
+    }
+    const block = screen.split("\n\n")[1]!.split("\n").filter((l) => !l.includes("could not check"));
+    assert.deepEqual(block, c.screen);
+    const lines = run(c.args).split("\n").filter((l) => /^\d+\. /.test(l));
+    assert.deepEqual(c.reply.includes("gr-??????") ? lines.map(noIds) : lines, [c.reply]);
+    const before = new Map<string, any>(c.grants.map((g: any) => [g.id, g]));
+    const after: any[] = JSON.parse(readFileSync(path.join(s.state, "grants.json"), "utf8")).grants;
+    assert.deepEqual(
+      after.map(({ granted_at, set_by, source, ...g }) => ({ ...g, id: before.has(g.id) ? g.id : "gr-??????" })),
+      c.grants_after,
+    );
+    // an updated grant changes its end date and nothing else
+    const drop = ({ expires_at, ...g }: any) => g;
+    for (const g of after) if (before.has(g.id)) assert.deepEqual(drop(g), drop(before.get(g.id)));
+    const changed = JSON.stringify(after) !== JSON.stringify(c.grants);
+    assert.deepEqual(
+      s.records.filter((r) => r.kind === "grants").map((r) => r.op),
+      changed ? [c.reply.includes("Updated") ? "extend" : "grant"] : [],
+    );
+    const last = setup.lastApply(s.state)!;
+    const set = Object.values(last.set).reduce((a: number, b) => a + Number(b), 0);
+    assert.deepEqual([set, last.already], changed ? [1, 0] : [0, 1]);
+  });
+}

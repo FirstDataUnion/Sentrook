@@ -353,7 +353,8 @@ def test_applying_the_same_item_twice_changes_nothing(scene):
     reply = scene["run"]("apply 4821")
     assert "1. Already set: channel `discord:#daily-brief`." in reply
     assert re.search(
-        r"2\. Already set: destination `api\.example\.com` \(gr-[0-9a-f]{6}\)\.", reply
+        r"2\. Already set: destination `api\.example\.com` \(gr-[0-9a-f]{6}, until you revoke it\)\.",
+        reply,
     )
     assert (scene["state"] / "grants.json").read_text() == first
 
@@ -521,3 +522,70 @@ def test_the_apply_replys_first_line_says_plainly_whether_it_worked():
     assert setup.apply_headline(0, 2, 1) == (
         "❌ Nothing was set from your setup list (2 were already set): see below for why."
     )
+
+
+# ---- items a stored grant already lets through for a while ------------------------------------------------------
+
+LIFETIMES = json.loads((FIXTURES / "lifetimes.json").read_text())["cases"]
+
+
+@pytest.mark.parametrize("case", LIFETIMES, ids=lambda c: c["name"])
+def test_an_item_with_a_stored_grant_gets_the_lifetime_applied(case, tmp_path):
+    home = tmp_path / "home"
+    state = home / "sentrook"
+    state.mkdir(parents=True)
+    (state / "traffic.jsonl").write_text("")
+    (state / "grants.json").write_text(json.dumps({"grants": case["grants"], "bindings": []}))
+    proposal = {
+        "id": "p-a1b2c3",
+        "session_ref": "s_0000000000a1",
+        "created_at": "2026-11-24T11:00:00Z",
+        "expires_at": "2026-11-25T11:00:00Z",
+        "items": case["items"],
+    }
+    (state / "proposals.json").write_text(
+        json.dumps({"version": 1, "proposals": [proposal] if case["items"] else []})
+    )
+    records = []
+
+    def run(args):
+        return setup.run(
+            resolve_config({}, {"HOME": str(tmp_path), "HERMES_HOME": str(home)}),
+            args,
+            WHO,
+            NOW,
+            CMD,
+            records.append,
+            home=home,
+            host_cfg={"mcp_servers": case.get("mcp_servers", {})},
+            code=lambda: META["code"],
+        )
+
+    screen = run("")
+    if case["screen"] is None:
+        assert "nothing to set up right now" in screen
+        return
+    block = [x for x in screen.split("\n\n")[1].split("\n") if "could not check" not in x]
+    assert block == case["screen"]
+    reply = run(case["args"])
+    [line] = _item_lines(reply)
+    assert (no_ids(line) if "gr-??????" in case["reply"] else line) == case["reply"]
+    before = {g["id"]: g for g in case["grants"]}
+    after = json.loads((state / "grants.json").read_text())["grants"]
+    left_out = ("granted_at", "set_by", "source")
+    assert [
+        {k: v for k, v in g.items() if k not in left_out}
+        | {"id": g["id"] if g["id"] in before else "gr-??????"}
+        for g in after
+    ] == case["grants_after"]
+    # an updated grant changes its end date and nothing else
+    for g in after:
+        if g["id"] in before:
+            drop = lambda e: {k: v for k, v in e.items() if k != "expires_at"}  # noqa: E731
+            assert drop(g) == drop(before[g["id"]])
+    changed = after != case["grants"]
+    assert [r["op"] for r in records if r["kind"] == "grants"] == (
+        [] if not changed else ["extend" if "Updated" in case["reply"] else "grant"]
+    )
+    last = setup.last_apply(state)
+    assert (sum(last["set"].values()), last["already"]) == ((1, 0) if changed else (0, 1))
